@@ -1,0 +1,13 @@
+{"version": "1.2.0",
+ "packagesDir": ".lake/packages",
+ "packages":
+ [{"type": "path",
+   "scope": "",
+   "name": "«secp-shim»",
+   "manifestFile": "lake-manifest.json",
+   "inherited": false,
+   "dir": "c",
+   "configFile": "lakefile.lean"}],
+ "name": "«btc-policy-verifier»",
+ "lakeDir": ".lake",
+ "fixedToolchain": false}

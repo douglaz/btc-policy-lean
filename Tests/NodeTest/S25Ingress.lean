@@ -1,0 +1,832 @@
+import Node.S25.Runtime
+import Verifier.CoreTransaction
+
+namespace Tests.NodeTest.S25Ingress
+
+open Lean Node Verifier
+
+def check (passed : Bool) (message : String) : IO Unit :=
+  unless passed do throw (IO.userError message)
+
+def scalar (n : UInt8) : IO Secret.Key := do
+  let .ok key ← Secret.loadKey ⟨Array.replicate 31 0 |>.push n⟩ | throw (IO.userError "fixture key")
+  return key
+
+def publicKey (n : UInt8) : IO ByteArray := do
+  let some publicKey ← Secret.publicKey (← scalar n) | throw (IO.userError "fixture public key")
+  return publicKey
+
+def fixture (dir : System.FilePath) (limits : S25.Limits := {}) (fail := false)
+    (readPreflight : IO Unit := pure ()) (sendRelay : IO Unit := pure ())
+    (source : Option Clock.Source := none) (memberZero : S25.Digest := 7) (holdMs := 300)
+    (peerAnswer : IO Unit := pure ()) : IO S25Ingress.Service := do
+  let user ← publicKey 1
+  let coordinator ← publicKey 8
+  let peer ← publicKey 13
+  let own ← publicKey 12
+  let signer ← publicKey 14
+  let wallet := ByteArray.mk (Array.replicate 32 0x77)
+  let manifest := ByteArray.mk (Array.replicate 32 0x88)
+  let policy : S25.Policy := {
+    wallet := Encoding.bigValue wallet, policyVersion := 2
+    members := [⟨0, memberZero⟩, ⟨1, Encoding.bigValue own⟩, ⟨2, Encoding.bigValue signer⟩]
+    threshold := 2
+    vaultScripts := [([0x51], [0x51])], hotScripts := [[0x52]], escapeScripts := [[0x53]]
+    hold := 40, slack := 10, duressDelay := 100, epsilon := 1, deliveryHorizon := 5
+    maxAge := 300, hotWindow := 400, hotMaxTx := 8500, hotMaxWindow := 17000
+    refreshAge := 30, refreshRate := 50, escapeCoverage := 90, escapeFloor := 1
+    escapeOperator := some ⟨70, .loopback⟩ }
+  let crypto := S25Config.nodeCrypto (← scalar 12) (Encoding.bigValue own) user
+  let .ok cfg := S25Config.checked policy 1 limits crypto | throw (IO.userError "fixture policy")
+  let clock : Clock.Source := source.getD ⟨pure 1000, IO.monoNanosNow, ← IO.monoNanosNow⟩
+  let shared ← S25State.create cfg clock (pure true)
+  -- Each file is a slot's 32-byte verifier and its role mask. The Duress slot comes first.
+  let slot := fun file byte => do
+    let enrolled ← IO.FS.readBinFile (dir / file)
+    return (⟨⟨19, 1, 32, 1, 32⟩, ⟨Array.replicate 16 byte⟩, enrolled.extract 0 32, Secret.byteAt enrolled 32⟩ :
+      Configuration.PinSlot)
+  let localConfig : S25Ingress.Local := {
+    wallet, coordinator, keys := ⟨coordinator, user, ⟨#[0x51]⟩⟩
+    pinSlots := ⟨← slot "first.slot" 2, ← slot "second.slot" 1⟩
+    pinBudget := { maxAttempts := 1 }
+    carrierSalt := ByteArray.mk (Array.replicate 16 0x90)
+    preflight := fun _ groups => do
+      readPreflight
+      return {
+        fresh := !fail
+        stamp := 17
+        tipMtp := some 200
+        prevouts := groups.flatten.map (fun point => ⟨⟨point, 10000, [0x51], [0x51]⟩, some 100⟩) }
+    send := fun _ _ _ _ _ fence => do
+      sendRelay
+      let _ ← fence do
+        let submitted ← IO.Promise.new
+        submitted.resolve (.ok ())
+        return some submitted
+      peerAnswer
+      return .taken }
+  return ⟨shared, localConfig, ⟨1, wallet, manifest, [⟨⟨2, "", "", "", []⟩, .empty, peer⟩], false⟩, 10000, 600, ← Std.Mutex.new {},
+    ← Std.Mutex.new {}, holdMs⟩
+
+def snapshot (service : S25Ingress.Service) : IO S25.NodeState := do
+  let job ← Locks.spawn service.shared.snapshot
+  IO.ofExcept (← IO.wait job)
+
+def zero (bytes : ByteArray) : Bool := !Secret.anyByte bytes (· != 0)
+
+/-- Polls instead of racing a sleeping task, which would hold process exit until it wakes. -/
+def within (millis : Nat) (task : Task α) : BaseIO Bool := do
+  for _ in [:millis / 10] do
+    unless ← IO.hasFinished task do IO.sleep 10
+  IO.hasFinished task
+
+/-- The sending workers run after the reply. True once every Carrier has left the outbox. -/
+def drained (service : S25Ingress.Service) : IO Bool := do
+  for _ in [:300] do
+    if (← snapshot service).effectJournal.relays.isEmpty then return true
+    IO.sleep 10
+  return false
+
+def send (service : S25Ingress.Service) (dir : System.FilePath) (file : String)
+    (channel := false) (responded : Option (IO.Promise Unit) := none) : IO Routes.Reply := do
+  let .ok (bytes, _) ← Secret.openConfig (dir / file).toString true
+    | throw (IO.userError "cannot read S25 fixture")
+  let reply ← if channel then service.channel bytes.size (pure (.body bytes))
+    else service.sign bytes.size (fun _ => pure bytes) responded
+  check (zero bytes) (if channel then "S25 channel raw envelope was not wiped" else "S25 sign raw body was not wiped")
+  return reply
+
+def json (reply : Routes.Reply) : IO Json :=
+  IO.ofExcept ((Json.parse (String.fromUTF8! reply.body)).mapError IO.userError)
+
+def field (js : Json) (path : List String) : Option Json :=
+  path.foldlM (fun js key => (js.getObjVal? key).toOption) js
+
+private def refusal (reply : Routes.Reply) (code checkName : String) : IO Unit := do
+  let value ← json reply
+  check (reply.status == 200 && field value ["refusal", "code"] == some (.str code) &&
+    field value ["refusal", "check"] == some (.str checkName)) s!"S25 expected refusal {code}/{checkName}: {value.compress}"
+
+def accepted (reply : Routes.Reply) : IO Unit := do
+  check (reply.status == 200 && (field (← json reply) ["accepted", "commitment_id"]).isSome) "S25 expected acceptance"
+
+/-- An accepted request once its Carrier has left the outbox: the sending workers run after
+    the reply, and the steps that follow read the settled state. -/
+def sent (service : S25Ingress.Service) (dir : System.FilePath) (file : String) : IO Unit := do
+  accepted (← send service dir file)
+  check (← drained service) "S25 accepted request kept its Carrier queued"
+
+private def routing (dir : System.FilePath) : IO Unit := do
+  let service ← fixture dir { channelPermits := 1 }
+  let read ← IO.mkRef false
+  let signTooLarge ← service.sign (Wire.maxBodyBytes + 1) (fun _ => do read.set true; pure .empty)
+  check (signTooLarge.status == 413 && !(← read.get)) "S25 sign read past the body limit"
+  for name in ["removed-rungs", "removed-clawback", "unknown", "duplicate"] do
+    check ((← send service dir (name ++ ".json")).status == 400) "S25 removed or duplicate signing field accepted"
+  let taken ← IO.Promise.new
+  let finish ← IO.Promise.new
+  let owner ← service.shared.spawnOwner .channel fun _ => do
+    taken.resolve ()
+    let _ ← IO.wait finish.result?
+  let _ ← IO.wait taken.result?
+  try
+    let limited ← service.channel 1 (do read.set true; pure .malformed)
+    check (limited.status == 429 && !(← read.get)) "S25 channel read before permit"
+    service.shared.poisonLatch
+    let poisoned ← service.channel 1 (do read.set true; pure .malformed)
+    check (poisoned.status == 500 && !(← read.get)) "S25 channel poison lost to saturation or body read"
+  finally
+    finish.resolve ()
+    let _ ← IO.wait owner
+
+private def spend (dir : System.FilePath) : IO Unit := do
+  let service ← fixture dir
+  let first ← send service dir "normal.json"
+  accepted first
+  check (← drained service) "S25 accepted Spend kept its Carrier queued"
+  let staged ← snapshot service
+  check (staged.candidates.length == 2 && staged.retainedHistory.accepted.length == 2 &&
+    staged.candidates.all (!·.opened) && staged.inFlightTokens.isEmpty && staged.reservedRelayBytes == 0)
+    "S25 Spend acceptance lost history, token cleanup, or closed candidates"
+  let replay ← send service dir "replay.json"
+  check (replay.body == first.body) "S25 accepted replay changed the reply"
+  refusal (← send service dir "refresh.json") "REFRESH_SUBORDINATED" "refresh_subordination"
+  let counted ← send service dir "exact.channel" true
+  check (counted.status == 200) "S25 exact Carrier did not acknowledge"
+  let opened ← snapshot service
+  check (!opened.armed && opened.candidates.any (fun c => c.role == .hot && c.opened)) "S25 Normal holder decision did not open"
+  let cache ← send service dir "refuse.json"
+  refusal cache "DEST_NOT_ALLOWED" "destination_allowlist"
+  check ((field (← json cache) ["refusal", "faults", "entries"]).isSome) "S25 decoded fault list missing"
+  let hit ← send service dir "refuse-alt.json"
+  check (hit.body == cache.body) "S25 principal-only cached refusal changed the reply"
+  check ((← send service dir "refuse-malformed.json").status == 400) "S25 cached refusal masked gate 17"
+  let failed ← fixture dir (fail := true)
+  refusal (← send failed dir "normal.json") "PSBT_INCONSISTENT" "prevout_ground_truth"
+  let exited ← snapshot failed
+  check (exited.inFlightTokens.isEmpty && exited.reservedRelayBytes == 0 && exited.selectedSlots.isEmpty &&
+    exited.intents.any (fun i => i.boundPair.isSome && !i.ruling)) "S25 gate 21 leaked the provisional owner or binding"
+  let limited ← fixture dir { outboxBytes := 1 }
+  refusal (← send limited dir "normal.json") "HISTORY_CAPACITY" "relay_outbox_capacity"
+  let exhausted ← snapshot limited
+  check (exhausted.nonceLog.length == 1 && exhausted.intents.isEmpty && exhausted.inFlightTokens.isEmpty)
+    "S25 fanout exhaustion failed to consume the nonce without staging"
+  let budget ← fixture dir
+  refusal (← send budget dir "bad-pin.json") "BAD_PIN" "pin"
+  refusal (← send budget dir "duress.json") "BAD_PIN" "pin_attempt_budget"
+  check ((← snapshot budget).intents.any (fun i => i.localDuress && !i.ruling)) "S25 budget-exhaustion intent was not staged"
+  let fresh ← fixture dir
+  let job ← fresh.shared.spawnOwner .sign fun owner => do
+    let expired ← owner.chargePin fresh.localConfig.pinBudget .invalid 1000 id
+    let valid ← owner.chargePin fresh.localConfig.pinBudget .normal 1200 id
+    return expired.any (·.2.isNone) && (valid.bind Prod.snd).any (·.decision == .pass)
+  check ((← IO.ofExcept (← IO.wait job)) == some true) "S25 expired Spend charged the PIN budget"
+
+private def carrier (dir : System.FilePath) : IO Unit := do
+  let service ← fixture dir
+  sent service dir "duress.json"
+  let before ← snapshot service
+  check (!before.armed) "S25 Duress armed before the decision"
+  let stale ← send service dir "alternate-stale.channel" true
+  check (stale.status == 429 && field (← json stale) ["retry_after_secs"] == some (toJson (30 : Nat)))
+    "S25 outer-stale alternate did not produce a receipt"
+  let after ← snapshot service
+  check (!after.armed && after.alternateWork.isNone && after.channelReplay.isEmpty) "S25 outer-stale receipt gained authority"
+  check ((← send service dir "alternate.channel" true).status == 200) "S25 alternate Carrier did not acknowledge"
+  let armed ← snapshot service
+  check (armed.armed && armed.candidates.any (fun c => c.role == .hot && c.opened) &&
+    armed.intents.any (fun i => i.retired && i.committed) && armed.inFlightTokens.isEmpty)
+    "S25 Duress holder decision did not open, arm, and retire atomically"
+  let padding ← send service dir "padding.channel" true
+  check (padding.status == 400 && field (← json padding) ["reason"] == some (.str "MALFORMED_PAYLOAD"))
+    "S25 malformed inner padding did not follow envelope admission"
+  let replay ← send service dir "padding.channel" true
+  check (replay.status == 400 && field (← json replay) ["reason"] == some (.str "REPLAYED_NONCE"))
+    "S25 malformed inner payload failed to consume the authenticated envelope nonce"
+  let version ← send service dir "version.channel" true
+  check (version.status == 400 && field (← json version) ["reason"] == some (.str "BAD_PROTOCOL_VERSION"))
+    "S25 wrong channel revision did not precede authentication"
+  let kind ← send service dir "unknown-kind.channel" true
+  check (kind.status == 400 && field (← json kind) ["reason"] == some (.str "UNKNOWN_MSG_TYPE"))
+    "S25 unknown channel type did not follow authentication"
+  let relayed ← fixture dir
+  let firstRelay ← send relayed dir "exact.channel" true
+  let received ← snapshot relayed
+  check (firstRelay.status == 200 && received.candidates.length == 2 &&
+    received.candidates.all (·.opened) && received.inFlightTokens.isEmpty)
+    "S25 fresh channel Spend did not complete ingress and count its sender"
+  let other ← fixture dir
+  sent other dir "refresh.json"
+  let refreshed ← snapshot other
+  check (refreshed.candidates.any (fun c => c.role == .refresh && c.opened) && refreshed.pendingLog.isEmpty &&
+    refreshed.hotLedger.isEmpty && refreshed.retainedHistory.accepted.length == 1) "S25 Refresh was not registered open"
+  let unauthorized ← fixture dir
+  let replacement := { unauthorized with localConfig := { unauthorized.localConfig with
+    preflight := fun refresh groups => do
+      let view ← unauthorized.localConfig.preflight refresh groups
+      return { view with unconfirmedClaims := groups.flatten } } }
+  let rejected ← send replacement dir "refresh.json"
+  refusal rejected "UNKNOWN_INPUT" "replacement_inputs"
+  let fault := Json.mkObj [("input", toJson (0 : Nat)), ("code", .str "UNKNOWN_INPUT")]
+  check (field (← json rejected) ["refusal", "faults", "entries"] == some (.arr #[fault]))
+    "S25 Refresh missing replacement input fault"
+
+private def ruling (dir : System.FilePath) : IO Unit := do
+  let entered ← IO.Promise.new
+  let unblock ← IO.Promise.new
+  let relaying ← IO.Promise.new
+  let finishRelay ← IO.Promise.new
+  let holdHandoff ← IO.mkRef false
+  let service ← fixture dir (readPreflight := do
+    entered.resolve ()
+    let _ ← IO.wait unblock.result?) (sendRelay := do
+    if ← holdHandoff.get then
+      relaying.resolve ()
+      let _ ← IO.wait finishRelay.result?)
+  let job ← IO.asTask (prio := .dedicated) (send service dir "normal.json")
+  try
+    let entered ← IO.waitAny [entered.result?.map Option.isSome, job.map (fun _ => false)]
+    check entered "S25 Spend did not reach detached preflight"
+    let held ← snapshot service
+    check (held.inFlightTokens.length == 1 && held.reservedRelayBytes > 0 &&
+      held.intents.any (·.ruling)) "S25 preflight lacked a ruling reservation and token"
+    refusal (← send service dir "refresh.json") "REFRESH_SUBORDINATED" "refresh_subordination"
+    let response ← send service dir "exact.channel" true
+    let after ← snapshot service
+    check (response.status == 429 && after.inFlightTokens == held.inFlightTokens &&
+      after.intents == held.intents && after.alternateWork.isNone) "S25 Carrier changed a live ruling owner"
+    holdHandoff.set true
+    unblock.resolve ()
+    check (← within 4000 relaying.result?) "S25 Spend did not reach relay handoff"
+    let pending ← send service dir "exact-retry.channel" true
+    let waiting ← snapshot service
+    check (pending.status == 429 && waiting.candidates.all (!·.opened) &&
+      waiting.intents.all (!·.relayReady)) "S25 Carrier counted a peer before relay handoff"
+  finally
+    unblock.resolve ()
+    finishRelay.resolve ()
+  accepted (← IO.ofExcept (← IO.wait job))
+  check (← drained service) "S25 ruled Spend kept its Carrier queued"
+  let exited ← snapshot service
+  check (exited.inFlightTokens.isEmpty && exited.reservedRelayBytes == 0 && exited.effectJournal.relays.isEmpty)
+    "S25 ruling completion leaked a token or relay reservation"
+  check ((← send service dir "exact-after-handoff.channel" true).status == 200 &&
+    (← snapshot service).candidates.all (·.opened)) "S25 Carrier lost receipt after relay handoff"
+  let failing ← fixture dir (readPreflight := throw (IO.userError "fixture preflight interrupted"))
+  check ((← send failing dir "normal.json").status == 500) "S25 preflight interruption was swallowed"
+  let unwound ← snapshot failing
+  check (unwound.inFlightTokens.isEmpty && unwound.reservedRelayBytes == 0 &&
+    unwound.nonceLog.all (·.owner.isNone) && unwound.intents.all (·.retired))
+    "S25 preflight interruption leaked a ruling owner"
+
+/-- A copy that arrives while the owner is ruling waits for the owner's relay to begin and is
+    then counted, before any peer has answered that relay. A second copy from the same peer
+    is answered at once. -/
+private def heldReceipt (dir : System.FilePath) : IO Unit := do
+  let entered ← IO.Promise.new
+  let unblock ← IO.Promise.new
+  let answer ← IO.Promise.new
+  let service ← fixture dir (holdMs := 8000) (readPreflight := do
+    entered.resolve ()
+    let _ ← IO.wait unblock.result?) (peerAnswer := do
+    let _ ← IO.wait answer.result?)
+  let job ← IO.asTask (prio := .dedicated) (send service dir "normal.json")
+  try
+    check (← within 4000 entered.result?) "S25 Spend did not reach detached preflight"
+    let held ← IO.asTask (prio := .dedicated) (send service dir "exact.channel" true)
+    for _ in [:200] do
+      if (← service.rulings.atomically get).rows.all (·.waiting.isEmpty) then IO.sleep 10
+    check (!(← IO.hasFinished held)) "S25 Carrier was answered while its owner ruled"
+    let second ← IO.asTask (prio := .dedicated) (send service dir "exact-retry.channel" true)
+    check (← within 2000 second) "S25 second copy from one peer was held as well"
+    unblock.resolve ()
+    check (← within 4000 held) "S25 held Carrier outlasted the ruling"
+    check ((← IO.ofExcept (← IO.wait held)).status == 200 && (← snapshot service).candidates.all (·.opened))
+      "S25 held Carrier was not counted once the relay began"
+  finally
+    unblock.resolve ()
+    answer.resolve ()
+  accepted (← IO.ofExcept (← IO.wait job))
+  check (← drained service) "S25 held Spend kept its Carrier queued"
+  check ((← service.rulings.atomically get).rows.isEmpty) "S25 finished ruling stayed registered"
+
+/-- Every Carrier stays with busy peers, yet each peer keeps one sending worker. -/
+private def resendWorkers (dir : System.FilePath) : IO Unit := do
+  let base ← fixture dir
+  let workers ← IO.mkRef ([] : List (S25.NodeId × UInt64))
+  let sends ← IO.mkRef 0
+  let busy ← IO.mkRef true
+  let service := { base with localConfig := { base.localConfig with send := fun _ peer _ _ _ _ => do
+    let worker := (peer, ← IO.getTID)
+    workers.modify fun seen => if seen.contains worker then seen else worker :: seen
+    sends.modify (· + 1)
+    return if ← busy.get then .busy 1 else .taken } }
+  let files := (List.range 6).map (s!"resend-{·}.json")
+  let response ← IO.Promise.new
+  try
+    for file in files do accepted (← send service dir file (responded := some response))
+    check ((← sends.get) == 0) "S25 Carrier left before the sign response"
+  finally response.resolve ()
+  let held := do return (← snapshot service).effectJournal.relays.length
+  let reserved ← held
+  let wait := fun (done : IO Bool) => do
+    for _ in [:100] do
+      unless ← done do IO.sleep 100
+    done
+  let resent ← wait (return (← sends.get) ≥ 4)
+  busy.set false -- before any check fails: queued rows would hold process exit
+  check (reserved == files.length) "S25 busy Carriers lost their outbox reservations"
+  check resent "S25 re-send workers stopped with rows queued"
+  check ((← workers.get).length == 2) "S25 Carrier re-sends used more than one worker per peer"
+  check (← wait (return (← held) == 0)) "S25 delivered Carriers kept their outbox reservations"
+  check ((← service.resends.atomically get).rows.isEmpty) "S25 delivered Carriers stayed queued"
+  let row := fun id deadline due => (⟨id, deadline, [⟨2, due, 0⟩], fun _ _ => pure .taken, fun _ => pure ()⟩ : S25Ingress.Resend)
+  let queue : S25Ingress.Resends := { rows := [row 0 900 5, row 1 1200 3, row 2 1200 3] }
+  check ((queue.pick 2 901).1.map (·.1.id) == some 0 && (queue.pick 2 900).1.map (·.1.id) == some 0)
+    "S25 re-send allowed a later Carrier to overtake the first"
+  let first := (S25Ingress.Relayed.unreachable.retry ⟨2, 0, 0⟩ 1 100).getD ⟨2, 0, 0⟩
+  let limited := ((S25Ingress.Relayed.busy 9).retry first 5 3).getD ⟨2, 0, 0⟩
+  let second := (S25Ingress.Relayed.unreachable.retry limited 10 100).getD ⟨2, 0, 0⟩
+  check (first.due == 1001 && limited.due == 4005 && second.due == 2010 && second.failures == 2)
+    "S25 Carrier backoff did not preserve its step on a bounded RATE_LIMITED wait"
+
+private def alternateCapacity (dir : System.FilePath) : IO Unit := do
+  let service ← fixture dir
+  sent service dir "normal.json"
+  sent service dir "replay.json"
+  let state ← snapshot service
+  let [first, second] := state.intents | throw (IO.userError "S25 expected two independent Carrier memos")
+  let env := { S25Clock.noInput with rawWall := 1000, nowEff := 1000 }
+  let step := fun (state : S25.NodeState) (i : S25.HolderIntent) (n : Nat) =>
+    let cfg := S25Ingress.evidence service.shared.config { valid := true, signatureTag := i.signatureTag + 1 }
+    let header : S25.ChannelHeader := { peer := 2, authOk := true, nonce := List.replicate 16 0, sentAt := 1000 }
+    let auth : S25.AuthFields := ⟨5, i.nonceKey, i.expiryWall, 2, [], 0⟩
+    let principal := state.replayKeys.head?.map (·.key.principal)
+    match principal with
+    | none => none
+    | some member => some (S25Ingress.resumeRelay cfg ⟨.channel, n, n⟩ header .fresh
+        (.spend ⟨auth, member, member, []⟩) state env)
+  let some active := step state first 0 | throw (IO.userError "S25 missing exact replay key")
+  let some busy := step active.state second 1 | throw (IO.userError "S25 missing second replay key")
+  let some work := active.state.alternateWork | throw (IO.userError "S25 did not claim alternate worker")
+  check (busy.obs.status == 429 && busy.state.alternateWork == some work &&
+    busy.state.intents == active.state.intents) "S25 alternate worker queued a second derivation"
+  let cleaned := S25Ingress.alternateStep service.shared.config work.claim true busy.state env
+  check (cleaned.state.alternateWork.isNone && cleaned.state.intents.all (fun i => i.alternates.isEmpty))
+    "S25 alternate unwind leaked a pending claim"
+
+def fixtureClock (time : IO.Ref (Nat × Nat)) : Clock.Source :=
+  ⟨Prod.fst <$> time.get, (fun t => t.2 * Clock.second) <$> time.get, 0⟩
+
+def candidate (service : S25Ingress.Service) (role : S25.Role) : IO S25.Candidate := do
+  let some c := (← snapshot service).candidates.find? (·.role == role)
+    | throw (IO.userError "S25 partial fixture missing candidate")
+  return c
+
+def authorize (service : S25Ingress.Service) (c : S25.Candidate) (mode : S25.PartialMode)
+    (view : S25.ChainView) : IO S25.PublicReply := do
+  let job ← Locks.spawn fun worker => service.shared.authorizePartial worker c.id mode view
+  let obs ← IO.ofExcept (← IO.wait job)
+  let .reply result := obs.body | throw (IO.userError "S25 authorization returned no verdict")
+  return result
+
+def directView (service : S25Ingress.Service) (c : S25.Candidate) : IO S25.ChainView :=
+  service.localConfig.preflight (c.role == .refresh) [c.checked.inputs]
+
+private def authorization (dir : System.FilePath) : IO Unit := do
+  let clock ← IO.mkRef (1000, 10)
+  let service ← fixture dir (source := some (fixtureClock clock))
+  sent service dir "normal.json"
+  let hot ← candidate service .hot
+  let view ← directView service hot
+  check ((← authorize service hot .localWitness view) == .error .eligibility) "S25 closed Hot gained authority"
+  check ((← send service dir "exact.channel" true).status == 200) "S25 Hot Carrier did not open"
+  clock.set (1040, 49)
+  check ((← authorize service hot .localWitness view) == .error .eligibility) "S25 Hold released early"
+  clock.set (1040, 50)
+  let watchedOnly := { view with watched := view.prevouts.map S25.Coin.fact, prevouts := [] }
+  check ((← authorize service hot .localWitness watchedOnly) == .error .evidence) "S25 Hot used watched-only evidence"
+  let st ← snapshot service
+  let cfg := service.shared.config
+  let env := { S25Clock.noInput with rawWall := 1040, nowMono := 50, preflight := view }
+  let reserved : S25.NonceRecord := { key := [9], expiry := 1200, monoDeadline := none, relayBytes := cfg.limits.outboxBytes - 1390 }
+  let blocked := { st with nonceLog := [reserved] }
+  let queued := S25State.authorizeStep cfg hot.id (.publicTransport 2) blocked env
+  let withheld := S25State.authorizeStep cfg hot.id .localWitness blocked env
+  check (cfg.limits.outboxBytes == 64 * 1024 * 1024 && queued.obs.body == .reply (.error .queue) &&
+    queued.state.effectJournal == blocked.effectJournal && withheld.obs.body == .reply .ok &&
+    withheld.state.effectJournal.queue.isEmpty) "S25 outbox cap applied to the wrong authority"
+  let faulty := { st with effectJournal := { st.effectJournal with integrityFault := true } }
+  for mode in [.localWitness, .publicTransport 2] do
+    let refused := S25State.authorizeStep cfg hot.id mode faulty env
+    check (refused.obs.body == .reply (.error .integrity) && refused.effects.isEmpty)
+      "S25 journal integrity fault granted authority"
+  for flag in [fun (c : S25.Candidate) => { c with terminal := true },
+               fun (c : S25.Candidate) => { c with wasBroadcast := true }] do
+    let retired := st.updateCandidate hot.id flag
+    check ((S25State.authorizeStep cfg hot.id .localWitness retired env).obs.body == .reply (.error .eligibility))
+      "S25 terminal or broadcast Hot granted authority"
+  check ((← authorize service hot .localWitness view) == .ok) "S25 mature Hot local witness was refused"
+  check ((← authorize service hot (.publicTransport 2) view) == .ok) "S25 mature Hot partial was refused"
+  let exposed ← snapshot service
+  check (exposed.effectJournal.rows.length == 1 && exposed.effectJournal.queue.length == 1 &&
+    exposed.hotLedger.all (·.exposed) && exposed.effectJournal.rows.all (fun row =>
+      row.gen == hot.gen && row.originalDeadline == hot.fireAt + cfg.policy.slack))
+    "S25 Hot authorized without its exact exposed journal row"
+  let corrupt := { exposed with effectJournal := { exposed.effectJournal with rows := [] } }
+  let refused := S25State.dispatchStep cfg exposed.effectJournal.cursor corrupt env
+  check (refused.effects.isEmpty && refused.state.effectJournal.integrityFault)
+    "S25 partial dispatch trusted an unjournaled queue row"
+  let some entry := exposed.effectJournal.queue.head? | throw (IO.userError "S25 missing queued partial")
+  clock.set (2^64, 50)
+  let claim ← Locks.spawn fun worker => service.shared.dispatchPartial worker entry.id fun _ _ => pure .sent
+  let write ← Locks.spawn fun worker => service.shared.partialWriteFence worker entry (pure none)
+  check ((← IO.wait claim).isOk == false && (← IO.wait write).isOk == false &&
+    !(← service.shared.latches).poisoned && (← snapshot service).effectJournal == exposed.effectJournal)
+    "S25 clock error poisoned the partial write locks or changed the journal"
+  clock.set (1040, 50)
+  service.shared.poisonLatch
+  check ((← authorize service hot (.publicTransport 2) view) != .ok) "S25 poison granted partial authority"
+
+  clock.set (1000, 10)
+  let refresh ← fixture dir (source := some (fixtureClock clock))
+  sent refresh dir "refresh.json"
+  let c ← candidate refresh .refresh
+  let direct ← directView refresh c
+  check ((← authorize refresh c .localWitness direct) == .ok) "S25 Refresh direct authority was refused"
+  sent refresh dir "refresh-bump.json"
+  let bumped ← candidate refresh .refresh
+  let replaced := { direct with allowedReplacement := some c.checked.txid, unconfirmedClaims := c.checked.inputs }
+  check ((← authorize refresh bumped .localWitness replaced) == .ok) "S25 authorized Refresh replacement was refused"
+  check ((← authorize refresh c .localWitness replaced) == .error .evidence)
+    "S25 Refresh replaced the same resident transaction"
+  let before ← snapshot refresh
+  let inflight := { before with inFlightTokens := [⟨.sign, 0, 0⟩] }
+  let env := { S25Clock.noInput with rawWall := 1000, nowMono := 10, preflight := direct }
+  check ((S25State.authorizeStep refresh.shared.config c.id .localWitness inflight env).obs.body ==
+    .reply (.error .eligibility)) "S25 Refresh ignored an in-flight Spend"
+  sent refresh dir "normal.json"
+  check ((← authorize refresh c .localWitness direct) == .error .eligibility) "S25 Refresh ignored a live Hold"
+
+  let duress ← fixture dir (source := some (fixtureClock clock))
+  sent duress dir "duress.json"
+  check ((← send duress dir "alternate.channel" true).status == 200) "S25 Escape Carrier did not open"
+  let escape ← candidate duress .escape
+  let armed ← snapshot duress
+  clock.set (armed.overlayDeadline, 70)
+  let tick ← Locks.spawn duress.shared.deadlineTick
+  IO.ofExcept (← IO.wait tick)
+  let hot ← candidate duress .hot
+  check ((← authorize duress hot .localWitness (← directView duress hot)) == .error .eligibility)
+    "S25 armed Lockdown authorized Hot"
+  let view ← directView duress escape
+  let missing := { view with packageChecked := true, standaloneRate := some 50 }
+  let below := { missing with preWitness := some ⟨escape.gen, escape.checked, view.stamp⟩ }
+  let stale := { below with preWitness := some ⟨escape.gen + 1, escape.checked, view.stamp⟩ }
+  check ((← authorize duress escape .localWitness stale) == .error .evidence)
+    "S25 Escape accepted stale-generation pre-witness evidence"
+  check ((← authorize duress escape .localWitness view) == .error .evidence)
+    "S25 Escape authorized without pre-witness fee evidence"
+  check ((← authorize duress escape .localWitness below) == .ok) "S25 below-floor Escape authority was refused"
+  let escaped ← snapshot duress
+  check (escaped.lockedDown && escaped.armed && escaped.effectJournal.queue.isEmpty &&
+    escaped.effectJournal.rows.length == 1 && escaped.retainedHistory.cohorts == [(escape.id, [escape.id])])
+    "S25 first Escape authorization failed to fix its cohort"
+
+private def receivePartials (dir : System.FilePath) : IO Unit := do
+  let clock ← IO.mkRef (1000, 10)
+  let service ← fixture dir (source := some (fixtureClock clock))
+  sent service dir "normal.json"
+  let hot ← candidate service .hot
+  let rejected := fun file reason => do
+    let reply ← send service dir s!"partial-{file}.channel" true
+    check (reply.status == 400 && field (← json reply) ["reason"] == some (.str reason))
+      s!"S25 partial {file} rejection order"
+  rejected "pad" "MALFORMED_PAYLOAD"
+  rejected "hash" "WRONG_USER_SIG_HASH"
+  rejected "input" "WRONG_INPUT"
+  rejected "signature" "BAD_PARTIAL_SIG"
+  check ((← send service dir "partial-good.channel" true).status == 200) "S25 valid remote partial was refused"
+  let first ← candidate service .hot
+  check (first.gen == hot.gen && first.partials.length == 1 && !first.opened)
+    "S25 remote partial opened or changed the candidate generation"
+  check ((← send service dir "partial-duplicate.channel" true).status == 200 &&
+    (← candidate service .hot).partials == first.partials) "S25 later remote signature replaced the first"
+  clock.set (1201, 70)
+  rejected "wallet" "PAYLOAD_WALLET_MISMATCH"
+  rejected "signer" "SIGNER_MISMATCH"
+  rejected "sighash" "WRONG_SIGHASH_TYPE"
+  let held ← snapshot service
+  check (held.candidates.any (·.id == hot.id) && held.hotLedger.length == 1)
+    "S25 partial envelope checks reached expiry eviction"
+  let expired ← send service dir "partial-expired.channel" true
+  let refunded ← snapshot service
+  check (expired.status == 409 && field (← json expired) ["status"] == some (.str "UNKNOWN_CANDIDATE") &&
+    (S25.Candidate.find refunded hot.id).isNone && refunded.hotLedger.isEmpty)
+    "S25 partial expiry did not precede txid and atomically refund"
+  check (refunded.effectJournal.rows.isEmpty) "S25 remote witness granted local authority"
+  let cfg := service.shared.config
+  let state := { held with coordHighWater := 1201 }
+  let env := { S25Clock.noInput with rawWall := 1199 }
+  let msg : S25.PartialMessage := ⟨cfg.policy.wallet, hot.id, 0, 0, true, 0, 2, []⟩
+  let header : S25.ChannelHeader := { peer := 2, authOk := true, nonce := [], sentAt := 1199 }
+  let rolledBack := S25Partial.admittedStep cfg header msg state env
+  check (rolledBack.obs.status == 409 && (S25.Candidate.find rolledBack.state hot.id).isNone &&
+    rolledBack.state.hotLedger == held.hotLedger) "S25 effective expiry refunded before raw expiry"
+  clock.set (1000, 10)
+  let delayed ← fixture dir (source := some (fixtureClock clock))
+  sent delayed dir "duress.json"
+  clock.set (1195, 70)
+  check ((← send delayed dir "alternate.channel" true).status == 200)
+    "S25 delayed Escape Carrier failed"
+  let escape ← candidate delayed .escape
+  clock.set (1205, 80)
+  let atClose ← send delayed dir "partial-delayed.channel" true
+  check (atClose.status == 400 && field (← json atClose) ["reason"] == some (.str "WRONG_TXID") &&
+    (S25.Candidate.find (← snapshot delayed) escape.id).isSome)
+    "S25 partial ignored the selected slot window close"
+
+def ready : IO Unit := do
+  let out ← IO.getStdout
+  out.putStrLn "READY"
+  out.flush
+  let _ ← (← IO.getStdin).getLine
+
+def partialTests (directory : String) (hold := false) : IO UInt32 := do
+  let dir := System.FilePath.mk directory
+  authorization dir
+  receivePartials dir
+  if hold then
+    let service ← fixture dir
+    sent service dir "normal.json"
+    check ((← send service dir "partial-good.channel" true).status == 200) "S25 partial heap fixture refused a valid share"
+    ready
+  else IO.println "S25 partial receive and authorization fixtures passed"
+  return 0
+
+def partialDispatch (directory endpoint mode : String) : IO UInt32 := do
+  let dir := System.FilePath.mk directory
+  let clock ← IO.mkRef (1000, 10)
+  let service ← fixture dir (source := some (fixtureClock clock))
+  sent service dir "normal.json"
+  check ((← send service dir "exact.channel" true).status == 200) "S25 dispatch Carrier did not open"
+  let hot ← candidate service .hot
+  clock.set (1040, 50)
+  check ((← authorize service hot (.publicTransport 2) (← directView service hot)) == .ok)
+    "S25 dispatch fixture failed to authorize"
+  let queued := (← snapshot service).effectJournal
+  let members := service.identity.members.map (fun m => { m with peer.endpoints := [endpoint] })
+  let identity := { service.identity with members }
+  let key ← scalar 12
+  let start := do
+    let job ← Locks.spawn fun worker =>
+      S25Partial.dispatchPartial service.shared worker queued.cursor identity key endpoint 2 65536 2
+    IO.ofExcept (← IO.wait job)
+  let interrupt := fun (beforeWrite : BaseIO Unit) => do
+    let job ← Locks.spawn fun worker =>
+      S25Partial.dispatchPartial service.shared worker queued.cursor identity key endpoint 2 65536 2 beforeWrite
+    IO.ofExcept (← IO.wait job)
+  if mode == "poison" then
+    check ((← interrupt service.shared.poisonLatch).isNone) "S25 poisoned partial reached the write callback"
+    let after := (← snapshot service).effectJournal
+    check (after == queued) "S25 poison changed the queued partial or journal"
+  else if mode == "race" then
+    -- The hook runs after the fence read the guard, on the worker holding sign and store.
+    let stalled ← IO.mkRef false
+    let paused := fun (poison : Bool) => do
+      let opened := (← System.FilePath.readDir "/proc/self/fd").size
+      let job ← Locks.spawn fun worker =>
+        S25Partial.dispatchPartial service.shared worker queued.cursor identity key endpoint 2 65536 2
+          (beforeWrite := if poison then do
+            let latch ← IO.asTask (prio := .dedicated) service.shared.poisonLatch
+            unless ← within 5000 latch do stalled.set true
+          else pure ())
+      let delivery ← IO.ofExcept (← IO.wait job)
+      return (delivery, (← System.FilePath.readDir "/proc/self/fd").size == opened)
+    let (positive, closedPositive) ← paused false
+    check (positive == some .retry) "S25 paused unpoisoned partial was not delivered"
+    let delivered := (← snapshot service).effectJournal
+    let (poisoned, closedPoisoned) ← paused true
+    check (poisoned.isNone && !(← stalled.get)) "S25 poison inside the write fence reached the socket"
+    check ((← snapshot service).effectJournal == delivered) "S25 poison race changed the journal"
+    check (closedPositive && closedPoisoned) "S25 partial dispatch leaked a descriptor"
+  else
+    check ((← start) == some .retry) "S25 first partial dispatch did not keep a retry"
+    let retry := (← snapshot service).effectJournal
+    check (retry.queue == queued.queue && retry.rows == queued.rows &&
+      retry.partialAttempts == [⟨queued.cursor, hot.gen, 1, .retry⟩]) "S25 retry lost the exact journal binding"
+    if mode == "expiry" then
+      check ((← interrupt (clock.set (1051, 61))).isNone) "S25 partial retry ignored the original deadline"
+      check ((← snapshot service).effectJournal.queue.isEmpty)
+        "S25 expired dispatch was left queued"
+    else
+      check ((← start) == some .sent) "S25 partial retry did not deliver"
+      let after := (← snapshot service).effectJournal
+      check (after.queue.isEmpty && after.rows == queued.rows &&
+        after.partialAttempts == [⟨queued.cursor, hot.gen, 2, .sent⟩])
+        "S25 dispatch completion changed the immutable row"
+      check ((← authorize service hot (.publicTransport 2) (← directView service hot)) == .ok &&
+        (← snapshot service).effectJournal.queue.isEmpty) "S25 dispatch duplicated a completed recipient entry"
+  ready
+  return 0
+
+/-- The release pass's partial delivery to loopback endpoints, polled as the release driver
+    polls it. `failover` pins three endpoints, with one second left before the deadline: the
+    first refuses connections and the second never answers, so the third takes the partial.
+    `limited` pins one endpoint, which answers in turn: wait 3 s, unknown candidate, then wait
+    30 s once one second is left, then accepted. -/
+def partialSchedule (directory endpoints mode : String) : IO UInt32 := do
+  let dir := System.FilePath.mk directory
+  let clock ← IO.mkRef (1000, 10)
+  let service ← fixture dir (source := some (fixtureClock clock))
+  sent service dir "normal.json"
+  check ((← send service dir "exact.channel" true).status == 200) "S25 dispatch Carrier did not open"
+  let hot ← candidate service .hot
+  clock.set (1040, 50)
+  check ((← authorize service hot (.publicTransport 2) (← directView service hot)) == .ok)
+    "S25 dispatch fixture failed to authorize"
+  let some entry := (← snapshot service).effectJournal.queue.head?
+    | throw (IO.userError "S25 dispatch fixture queued no partial")
+  let late := max 1040 (entry.row.originalDeadline - 1)
+  let members := service.identity.members.map fun m => { m with peer.endpoints := endpoints.splitOn "," }
+  let identity := { service.identity with members }
+  let limits : Configuration.Channel := {
+    id := 1, nodes := [], expectedManifestHash := "", maxMsgBytes := 1048576, maxActiveCandidates := 16
+    maxCandidateStoreBytes := 1048576, perPeerQuotaPerMin := 10, maxConcurrentRequests := 2
+    maxResponseBytes := 65536, perSendDeadline := 5 }
+  let key ← scalar 12
+  let waits ← IO.mkRef []
+  let pass := do
+    let job ← Locks.spawn fun worker => do
+      S25Runtime.dispatchPartials service.shared identity key limits none waits worker
+        (← service.shared.snapshot worker)
+    IO.ofExcept (← IO.wait job)
+  let attempts := fun (state : S25.NodeState) =>
+    ((state.effectJournal.partialAttempts.find? (·.effectId == entry.id)).map (·.count)).getD 0
+  if mode == "failover" then
+    clock.set (late, 50 + late - 1040)
+    pass
+  else
+    for _ in [:200] do
+      let state ← snapshot service
+      if state.effectJournal.queue.isEmpty then break
+      if attempts state ≥ 2 then clock.set (late, 50 + late - 1040)
+      pass
+      IO.sleep 100
+  let after := (← snapshot service).effectJournal
+  check (after.queue.isEmpty && after.partialAttempts.any (fun a => a.effectId == entry.id && a.outcome == .sent))
+    "S25 partial schedule did not deliver its queued partial"
+  ready
+  return 0
+
+/-- The listener does not read until poison returns. With `hold`, the writer keeps its link open
+    inside the fence until the listener has drained, so only poison can stop the kernel's queue.
+    Without it, the write hands every byte to the kernel and waits for its response. -/
+def linkSever (directory endpoint : String) (size : Nat) (hold : Bool) : IO UInt32 := do
+  let service ← fixture (System.FilePath.mk directory)
+  let started ← IO.Promise.new
+  let drained ← IO.Promise.new
+  let fence : Http.WriteFence := fun write => do
+    let submitted ← write
+    started.resolve submitted.isSome
+    if hold then
+      let _ ← IO.wait drained.result?
+    return submitted
+  let post ← IO.asTask (prio := .dedicated) (Http.postChannel endpoint (Secret.buffer size)
+    64 8000 (fun _ _ => pure ()) fence (link := some service.shared.link)).run
+  check ((← IO.wait started.result?) == some true) "S25 link refused an unpoisoned write"
+  IO.sleep 200
+  service.shared.poisonLatch
+  if hold then
+    ready
+    drained.resolve ()
+  check (← within 4000 post) "S25 poison did not sever a registered write"
+  check (match ← IO.wait post with | .ok (.error _) => true | _ => false) "S25 severed write reported delivery"
+  unless hold do ready
+  return 0
+
+/-- One more `/sign`, whose parsed body stays allocated while the heap is scanned.
+    A buffer its owner did not wipe is still there to find, whatever the allocator reuses.
+    A relayed Spend comes last, so nothing allocates between its receive and the scan. -/
+private def heldBody (dir : System.FilePath) : IO Unit := do
+  let service ← fixture dir
+  let .ok (bytes, _) ← Secret.openConfig (dir / "normal.json").toString true
+    | throw (IO.userError "cannot read S25 fixture")
+  let .ok body ← Routes.readSign bytes.size (fun _ => pure bytes) | throw (IO.userError "S25 held body was refused")
+  accepted (← service.signBody body)
+  check (← drained service) "S25 held body kept its Carrier queued"
+  let relay ← fixture dir
+  check ((← send relay dir "exact.channel" true).status == 200) "S25 held relay was refused"
+  check (← drained relay) "S25 held relay kept its Carrier queued"
+  ready
+  check (body.pin.size > 0) "S25 held body had no PIN"
+
+def run (directory : String) (hold := false) : IO UInt32 := do
+  let dir := System.FilePath.mk directory
+  routing dir
+  heldReceipt dir
+  spend dir
+  carrier dir
+  ruling dir
+  resendWorkers dir
+  alternateCapacity dir
+  if hold then heldBody dir else IO.println "S25 ingress fixtures passed"
+  return 0
+
+def listen (directory endpoint : String) : IO UInt32 := do
+  let service ← fixture (System.FilePath.mk directory)
+  let socket ← Server.bind endpoint
+  socket.listen 32
+  let reads ← S25Http.create service.shared
+  Server.serveWith socket (service.handlers reads)
+  return 0
+
+/-- The installed relay transport against a loopback peer. In `poison` mode the
+    latch is published just before the fence reads it, so no byte may leave. In `silent`
+    mode another peer takes connections at both its endpoints and never answers. -/
+def relayDispatch (directory endpoint mode : String) : IO UInt32 := do
+  let dir := System.FilePath.mk directory
+  let wall ← IO.mkRef 1000
+  let base ← fixture dir (source := some ⟨wall.get, IO.monoNanosNow, ← IO.monoNanosNow⟩)
+  let members := base.identity.members.map (fun m => { m with peer.endpoints := [endpoint] })
+  let members := if mode != "silent" then members else
+    match members, endpoint.splitOn "," with
+    | [m], [silent, live] =>
+      [{ m with peer := { m.peer with id := 0, endpoints := [silent, silent] } },
+       { m with peer.endpoints := [live] }]
+    | _, _ => []
+  let identity := { base.identity with members }
+  let limits : Configuration.Channel := {
+    id := 1, nodes := [], expectedManifestHash := "", maxMsgBytes := 1048576, maxActiveCandidates := 16
+    maxCandidateStoreBytes := 1048576, perPeerQuotaPerMin := 10, maxConcurrentRequests := 2
+    maxResponseBytes := 65536, perSendDeadline := if mode == "silent" then 2 else 5 }
+  let key ← scalar 12
+  let attempts ← IO.mkRef 0
+  let answered ← IO.mkRef false
+  let relay : S25Ingress.Send := fun link peer encoded deadline live fence => do
+    let dial : Http.Linker := fun target deadline => do
+      let count ← attempts.modifyGet (fun n => (n, n + 1))
+      if (mode == "recover" && count == 0) || (mode == "expire" && count > 0) then return none
+      link target deadline
+    let answer ← S25Runtime.relaySend identity key base.shared.clock limits none dial peer encoded deadline live fun write => do
+      if mode == "poison" then base.shared.poisonLatch
+      fence write
+    if peer == 2 then answered.set true
+    return answer
+  let service := { base with
+    localConfig := { base.localConfig with send := relay }
+    maxResponseMs := if mode == "silent" then 3000 else base.maxResponseMs }
+  let reply ← send service dir "normal.json"
+  if mode == "silent" && reply.status == 408 then
+    service.shared.poisonLatch -- ends the re-sends, which would hold process exit
+    throw (IO.userError "S25 silent peer outlasted the /sign response deadline")
+  accepted reply
+  if mode == "expire" then
+    -- The busy peer answers the first send before the clock passes the Carrier's expiry.
+    for _ in [:500] do
+      unless ← answered.get do IO.sleep 10
+    let queued ← snapshot service
+    check (!queued.effectJournal.relays.isEmpty) "S25 relay dropped the busy reservation"
+    let late := { S25Clock.noInput with rawWall := 1201, nowEff := 1201 }
+    let pruned := S25State.pruneStep service.shared.config queued late
+    check (pruned.state.effectJournal.queueBytes == queued.effectJournal.queueBytes)
+      "S25 prune recycled outbox space before the relay worker wiped it"
+    wall.set 1201
+    let mut remaining := 40
+    while !(← snapshot service).effectJournal.relays.isEmpty && remaining > 0 do
+      IO.sleep 100
+      remaining := remaining - 1
+    let retired := (← snapshot service).effectJournal.relays.isEmpty
+    unless retired do service.shared.poisonLatch
+    check retired "S25 unreachable relay retained its expired reservation"
+  let stdout ← IO.getStdout
+  stdout.putStrLn "READY"
+  stdout.flush
+  let _ ← (← IO.getStdin).getLine
+  if mode == "silent" then
+    -- The silent peer's row waits for its next attempt. Poison must end it and its worker.
+    check (!(← service.resends.atomically get).rows.isEmpty) "S25 relay dropped the silent peer's Carrier"
+    service.shared.poisonLatch
+    let mut remaining := 50
+    while !(← service.resends.atomically get).workers.isEmpty && remaining > 0 do
+      IO.sleep 100
+      remaining := remaining - 1
+    let left ← service.resends.atomically get
+    check (left.rows.isEmpty && left.workers.isEmpty) "S25 poison left a Carrier with its re-send worker"
+  return 0
+
+/-- The relay and partial transports' reply path: classify one peer reply, then
+    hold the process for a heap scan. -/
+def replyHeap (endpoint : String) : IO UInt32 := do
+  let reply ← (Http.postChannel endpoint "e30=".toUTF8 65536 2000
+    (fun status body => pure (Sender.Reply.classify status body)) .allow).run
+  let stdout ← IO.getStdout
+  stdout.putStrLn (match reply with
+    | .ok (.rejected _) => "rejected"
+    | .ok .transport | .error _ => "transport"
+    | _ => "other")
+  stdout.flush
+  IO.sleep 30000
+  return 0
+
+end Tests.NodeTest.S25Ingress

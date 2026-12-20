@@ -1,0 +1,727 @@
+# Changes matching multiple patterns take the union of their entries.
+# See the Local gate section in the README for the pattern and case syntax.
+
+# A public export leaves the issue tracker out.
+[[entry]]
+patterns = [".beads/**"]
+optional = true
+
+[[entry]]
+patterns = ["LICENSE-MIT", "LICENSE-APACHE", "SECURITY.md"]
+
+[[entry]]
+patterns = [".gitignore"]
+full = "Ignore rules affect changed-file detection."
+
+[[entry]]
+patterns = ["flake.nix", "flake.lock", "lean-toolchain", "lakefile.toml", "lake-manifest.json", "c/**"]
+full = "Pinned inputs, build configuration and the native shim affect the whole build."
+
+[[entry]]
+patterns = ["tools/CheckAttributes.lean", "tools/Walk.lean", "tools/gate.sh", "tools/measure_quick.py"]
+full = "These files drive repository-wide checks."
+
+[[entry]]
+patterns = ["tools/gate.py", "tools/gate_registry.toml", "tools/gate.sh", "tools/measure_quick.py"]
+checks = ["registry", "quick-deadline-cleanup"]
+
+[[entry]]
+patterns = ["tests/revision_five.py", "Tests/NodeTest/RevisionFive.lean", "Node/Framing.lean",
+            "Verifier/Seal.lean", "Verifier/ManifestIndependence.lean", "Verifier/RecoverySequence.lean"]
+targets = ["node-test", "btc-policy-verify"]
+checks = ["revision-five"]
+
+[[entry]]
+patterns = ["Node/Framing.lean"]
+controls = ["revision-five-relay-compared-after-wipe", "s25-canonical-relay-boxed"]
+full = "The canonical-receive control rebuilds its installed fixtures in isolation."
+
+[[entry]]
+patterns = ["Node/S25/**", "Node/S25State.lean", "Node/S25Agreement.lean",
+            "Tests/NodeTest/S25State.lean", "Node/Clock.lean", "Node/Drivers.lean", "Node/Events.lean",
+            "Node/Health.lean", "Node/Locks.lean", "Node/Pending.lean", "Node/Poison.lean",
+            "S25Core/Lifecycle.lean"]
+targets = ["node-test"]
+checks = ["s25-agreement", "s25-state"]
+
+[[entry]]
+patterns = ["Node/S25/**", "Node/S25State.lean", "S25Core/Node.lean", "S25Core/Ingress.lean",
+            "S25Core/Carrier.lean", "S25Core/Lifecycle.lean", "S25Core/State.lean",
+            "Node/Server.lean", "Node/Wire.lean", "Node/Request.lean", "Verifier/ParentPresence.lean",
+            "Tests/NodeTest/S25Ingress.lean", "tests/s25_ingress.py"]
+targets = ["node-test"]
+checks = ["s25-ingress"]
+
+[[entry]]
+patterns = ["Node/S25/Partial.lean", "Node/S25State.lean", "S25Core/Release.lean",
+            "Node/PartialStore.lean", "Node/Secret.lean", "Node/Http.lean", "Node/Poison.lean", "c/node.c",
+            "Tests/NodeTest/S25Ingress.lean", "tests/s25_ingress.py"]
+targets = ["node-test"]
+checks = ["s25-partials", "s25-partial-schedule"]
+
+[[entry]]
+patterns = ["S25Core/Release.lean"]
+controls = ["s25-partial-ignores-journal-fault", "s25-partial-ignores-outbox-cap",
+            "s25-escape-pre-witness-ignores-generation", "s25-partial-retry-ignores-deadline",
+            "s25-partial-txid-before-expiry"]
+full = "The partial authorization, retry and receive controls rebuild the node in isolation."
+
+[[entry]]
+patterns = ["Node/S25/Assembly.lean", "Node/S25/Operator.lean", "Node/S25/Runtime.lean", "Node/S25State.lean",
+            "Node/Backend.lean", "Node/Rpc.lean", "Node/Http.lean",
+            "S25Core/Release.lean", "S25Core/Lifecycle.lean", "S25Core/Escape.lean",
+            "Tests/NodeTest/S25Assembly.lean", "Tests/NodeTest/S25Ingress.lean", "tests/s25_ingress.py",
+            "tests/node/escape_operator.py"]
+targets = ["node-test"]
+checks = ["s25-assembly", "s25-handoff", "s25-operator"]
+
+[[entry]]
+patterns = ["Node/S25/Assembly.lean"]
+controls = ["s25-export-any-rejection", "s25-operator-contacted-early"]
+full = "The CPFP evidence control rebuilds the test executable in isolation."
+
+[[entry]]
+patterns = ["Node/S25/Operator.lean"]
+controls = ["s25-operator-proof-unchecked", "s25-operator-receipt-unchecked"]
+full = "The escape operator controls rebuild the test executable in isolation."
+
+[[entry]]
+patterns = ["Node/S25State.lean"]
+controls = ["s25-handoff-skips-recheck"]
+full = "The handoff fence control rebuilds the test executable in isolation."
+
+[[entry]]
+patterns = ["Node/Rpc.lean"]
+controls = ["s25-handoff-unlinked-rpc"]
+full = "The linked submission control rebuilds the test executable in isolation."
+
+[[entry]]
+patterns = ["S25Core/Release.lean"]
+controls = ["s25-export-ignores-session", "s25-export-pre-horizon"]
+full = "The export controls rebuild the test executable in isolation."
+
+[[entry]]
+patterns = ["S25Core/Lifecycle.lean"]
+controls = ["s25-settlement-unmarks-terminal", "s25-settlement-unbounded"]
+full = "The settlement control rebuilds the test executable in isolation."
+
+[[entry]]
+patterns = ["S25Core/Escape.lean"]
+controls = ["s25-lineage-ignores-edge-cap", "s25-lineage-walks-after-stop"]
+full = "The runtime lineage control rebuilds the test executable in isolation."
+
+[[entry]]
+patterns = ["c/node.c"]
+functions = ["btc_policy_node_link_begin", "link_send"]
+checks = ["s25-partials"]
+controls = ["s25-partial-poison-unordered"]
+
+[[entry]]
+patterns = ["c/node.c"]
+functions = ["btc_policy_node_guard_sever", "link_abort"]
+checks = ["s25-partials"]
+controls = ["s25-poison-sever-keeps-queue"]
+
+[[entry]]
+patterns = ["c/node.c"]
+functions = ["btc_policy_node_link_finish", "link_release"]
+checks = ["s25-partials"]
+controls = ["s25-link-unregisters-before-response"]
+
+[[entry]]
+patterns = ["c/node.c"]
+controls = ["s25-poison-skips-sever"]
+full = "Quick runs s25-poison-sever-keeps-queue, a stronger plant on the same fixture."
+
+[[entry]]
+patterns = ["Node/S25State.lean"]
+controls = ["s25-partial-dispatch-outside-fence"]
+full = "The partial transport control rebuilds its loopback executable."
+
+[[entry]]
+patterns = ["Node/PartialStore.lean"]
+controls = ["s25-partial-signature-hex-unwiped", "s25-partial-signature-hex-boxed"]
+full = "The partial signature custody controls scan a rebuilt process."
+
+[[entry]]
+patterns = ["Node/S25/Partial.lean"]
+controls = ["s25-partial-payload-boxed", "s25-partial-envelope-unwiped", "s25-partial-inner-unwiped"]
+full = "The partial payload custody controls scan a rebuilt process."
+
+[[entry]]
+patterns = ["Node/S25/Ingress.lean"]
+controls = ["s25-sign-pin-unwiped", "s25-channel-envelope-unwiped", "s25-channel-poison-precedence",
+            "s25-relay-resend-unwiped", "s25-relay-drops-unreachable", "s25-relay-retry-skips-expiry",
+            "s25-relay-delays-unreached-peer", "s25-relay-ignores-reply-deadline", "s25-relay-ignores-retry-interval",
+            "s25-relay-worker-per-carrier", "s25-carrier-answers-during-ruling", "s25-carrier-holds-every-copy"]
+full = "The ingress memory and route controls rebuild the fixture executable in isolation."
+
+[[entry]]
+patterns = ["Node/S25State.lean"]
+controls = ["s25-relay-unmarked-at-first-write"]
+full = "The relay mark control rebuilds the fixture executable in isolation."
+
+[[entry]]
+patterns = ["S25Core/Carrier.lean"]
+controls = ["s25-carrier-ignores-ruling-owner"]
+full = "The ruling owner control rebuilds the fixture executable in isolation."
+
+[[entry]]
+patterns = ["Node/S25State.lean"]
+controls = ["s25-tick-skips-volatile-latch", "s25-detached-permit-leak"]
+full = "S25 ownership and deadline controls rebuild the test executable in isolation."
+
+[[entry]]
+patterns = ["Node/Poison.lean", "c/node.c"]
+controls = ["s25-poison-unfreezes-heartbeat", "s25-native-heartbeat-bucket"]
+full = "The S25 heartbeat control rebuilds the test executable in isolation."
+
+[[entry]]
+patterns = ["tools/gate.py"]
+controls = ["quick-deadline-unreachable"]
+
+[[entry]]
+patterns = ["tools/measure_quick.py"]
+controls = ["quick-measure-orphans"]
+
+[[entry]]
+patterns = ["S25Core.lean", "S25Core/**", "S25Proofs.lean", "S25Proofs/**", "S25Exhibits.lean", "S25Exhibits/**",
+            "tools/s25_*.py", "tools/gate.py", "lakefile.toml"]
+checks = ["s25"]
+
+[[entry]]
+patterns = ["S25Core.lean", "S25Core/**", "S25Proofs.lean", "S25Proofs/**", "S25Exhibits.lean",
+            "S25Exhibits/**", "tools/s25_*.py"]
+full = "The S25 planted laws, axiom audit and kernel replay run only in the full gate."
+
+[[entry]]
+patterns = ["S25Core.lean", "S25Core/**"]
+targets = ["btc-policy-node", "node-test"]
+checks = ["s25-agreement", "s25-state", "s25-assembly"]
+
+[[entry]]
+patterns = ["Node/Poison.lean", "Node/Locks.lean", "Node/Server.lean", "tests/node/lifecycle.py",
+            "tools/gate.py"]
+controls = ["receive-head-unwiped", "receive-chunk-unwiped", "connection-cap-exceeded", "sign-body-unbounded"]
+full = "These conformance controls rebuild the node in isolation."
+
+[[entry]]
+patterns = ["Node/Health.lean"]
+controls = ["surfaces-health-arm", "health-peers-any-give-up"]
+full = "The health controls rebuild the node in isolation."
+
+[[entry]]
+patterns = ["c/node.c", "Node/Http.lean", "Node/Server.lean", "Node/Routes.lean", "Tests/NodeTest/Tls.lean",
+            "Tests/NodeTest/Lifecycle.lean", "tests/node/tls.py", "tests/node/tls_checks.py",
+            "tests/vectors/f74_tls.json"]
+targets = ["node-test"]
+checks = ["node-tls"]
+controls = ["tls-binding-unverified", "tls-shared-binding-tag", "tls-drop-skipped", "tls-arrival-unpinned",
+            "read-unauthenticated", "read-member-certificate"]
+full = "The TLS controls rebuild the test binary in isolation. tests/regtest/multihost.sh runs the routable form on five hosts separately against the exact candidate."
+
+[[entry]]
+patterns = ["Node/Envelope.lean", "Tests/NodeTest/RevisionFive.lean"]
+controls = ["envelope-sender-unbound"]
+full = "The sender control rebuilds the test binary in isolation."
+
+[[entry]]
+patterns = ["docs/f74-wire-profiles.md"]
+full = "The wire profiles are reviewed with the full gate; tests/node/tls_checks.py reads the vectors they cite."
+
+[[entry]]
+patterns = ["Node/Pending.lean", "Node/S25/Http.lean"]
+controls = ["surfaces-pending-queue"]
+full = "The pending control rebuilds the node in isolation."
+
+[[entry]]
+patterns = ["c/node.c", "Node/Secret.lean", "Node/Request.lean", "Node/Envelope.lean"]
+checks = ["node-signature-stack"]
+
+[[entry]]
+patterns = ["Node.lean", "Node/**", "Tests/NodeTest.lean", "Tests/NodeTest/**", "tests/node/**"]
+targets = ["Node", "btc-policy-node", "node-test", "btc-policy-verify"]
+checks = ["node-backend", "node-smoke"]
+
+[[entry]]
+patterns = [
+  "Node/Config.lean", "Node/Toml.lean", "Node/Argon2.lean", "Node/Blake2b.lean", "Node/Keys.lean", "Node/TaggedHash.lean",
+  "Tests/NodeTest/Config.lean", "Tests/NodeTest/Kdf.lean", "tests/node/ceremony.py", "tests/node/kdf_vectors.py",
+]
+checks = ["node-config"]
+
+[[entry]]
+patterns = ["Node/Config.lean"]
+controls = ["config-short-combine-slack", "config-default-combine-slack",
+            "config-retired-pin-table", "config-pin-role-unchecked", "config-pin-first-match-returns",
+            "config-pin-input-unwiped"]
+full = "These controls rebuild the node configuration tests in isolation."
+
+[[entry]]
+patterns = ["Node/Argon2.lean"]
+controls = ["config-argon2-output-unwiped"]
+full = "The control rebuilds the node configuration tests in isolation."
+
+[[entry]]
+patterns = ["Node/TaggedHash.lean"]
+controls = ["config-tagged-output-unwiped"]
+full = "The control rebuilds the node configuration tests in isolation."
+
+[[entry]]
+patterns = ["tests/node/ceremony.py"]
+controls = ["ceremony-evidence-copy"]
+
+[[entry]]
+patterns = ["c/node.c"]
+functions = ["btc_policy_node_key_load"]
+checks = ["node-config"]
+controls = ["key-scalar-reduced"]
+
+[[entry]]
+patterns = ["c/node.c"]
+functions = ["btc_policy_node_read_secret_line", "btc_policy_node_read_pin_lines", "read_pin_line",
+             "read_pins", "btc_policy_node_open_config", "btc_policy_node_key_generate", "random_bytes"]
+checks = ["node-config", "node-key-heap"]
+
+[[entry]]
+patterns = ["c/node.c"]
+functions = ["btc_policy_node_ceremony_listen", "btc_policy_node_ceremony_accept", "btc_policy_node_ceremony_reply",
+             "btc_policy_node_ceremony_close", "btc_policy_node_ceremony_call", "ceremony_address", "ceremony_stale",
+             "ceremony_receive", "ceremony_send", "ceremony_same_user", "ceremony_on_signal", "ceremony_guard"]
+targets = ["btc-policy-node", "btc-policy-operator", "btc-policy-verify", "node-test"]
+checks = ["node-lifecycle", "node-kit"]
+
+[[entry]]
+patterns = [
+  "Node/Keys.lean", "Node/Secret.lean", "Node/Argon2.lean", "Node/Blake2b.lean", "Node/Enroll.lean",
+  "Node/Guardian.lean", "Tests/NodeTest/Kdf.lean", "tests/node/scan_key_heap.py",
+]
+checks = ["node-key-heap"]
+
+[[entry]]
+patterns = ["Node/Keys.lean", "tests/node/scan_key_heap.py"]
+controls = ["key-draw-unwiped"]
+
+[[entry]]
+patterns = ["Node/Guardian.lean", "tests/node/scan_key_heap.py"]
+controls = ["ceremony-pins-unwiped"]
+
+[[entry]]
+patterns = ["Node/Guardian.lean", "tests/node/lifecycle.py"]
+controls = ["ceremony-socket-outlives-start", "guardian-clone-accepted"]
+full = "The guardian start controls rebuild the installed node in isolation."
+
+[[entry]]
+patterns = ["c/node.c", "c/lakefile.lean", "lakefile.toml", "tools/node_elf.py"]
+targets = ["Node", "btc-policy-node", "btc-policy-verify", "node-test"]
+checks = ["node-elf"]
+controls = ["decode-wipe-in-verifier"]
+
+[[entry]]
+patterns = ["Verifier/ParentPresence.lean"]
+targets = ["Node", "btc-policy-node", "node-test"]
+
+[[entry]]
+patterns = ["Node.lean", "Node/**", "Tests/NodeTest.lean", "Tests/NodeTest/**", "tools/node_elf.py",
+  "tools/gate.py", "lakefile.toml", "lake-manifest.json", "flake.nix", "flake.lock", "lean-toolchain",
+  "Main.lean", "Verifier.lean", "Verifier/**", "c/**"]
+targets = ["btc-policy-node", "node-test", "btc-policy-verify"]
+checks = ["node-elf"]
+
+[[entry]]
+patterns = ["Node/Drivers.lean", "Node/Envelope.lean", "Node/Lifecycle.lean", "Node/Locks.lean",
+            "Node/Main.lean", "Node/Guardian.lean", "Node/Enroll.lean", "Node/Poison.lean", "Node/Request.lean",
+            "Node/Routes.lean", "Node/Server.lean", "Node/Wire.lean", "Tests/NodeTest.lean", "Tests/NodeTest/Lifecycle.lean",
+            "tests/node/ceremony.py", "tests/node/lifecycle.py"]
+checks = ["node-lifecycle"]
+
+[[entry]]
+patterns = ["Node/Envelope.lean", "Tests/NodeTest/S25Ingress.lean", "tests/s25_ingress.py", "tools/gate.py"]
+controls = ["envelope-fields-unwiped", "envelope-digest-joined", "signature-hex-boxed"]
+full = "The envelope custody controls rebuild the node in isolation."
+
+[[entry]]
+patterns = ["c/node.c"]
+functions = ["btc_policy_node_open_config", "btc_policy_node_close_config", "btc_policy_node_xattr_create",
+             "btc_policy_node_xattr_read", "btc_policy_node_latch_sync"]
+checks = ["node-lifecycle"]
+
+[[entry]]
+patterns = ["Node/Server.lean"]
+checks = ["node-connection-limits"]
+
+[[entry]]
+patterns = ["Node/Server.lean"]
+controls = ["lifecycle-marker-before-bind", "lifecycle-non-loopback", "lifecycle-replay-file"]
+full = "Lifecycle controls rebuild and run isolated socket and inode fixtures."
+
+[[entry]]
+patterns = ["Node/Poison.lean"]
+controls = ["lifecycle-latch-first"]
+full = "The crash control must run on an isolated build."
+
+[[entry]]
+patterns = ["Node/Locks.lean"]
+full = "The ranked locks back every critical section."
+
+[[entry]]
+patterns = ["Node/Routes.lean", "Node/S25State.lean", "Node/S25/Ingress.lean"]
+controls = ["lifecycle-shed-pin", "lifecycle-outer-poison"]
+full = "The shed and outer-failure controls rebuild the fault worker in isolation."
+
+[[entry]]
+patterns = ["Node/Main.lean"]
+controls = ["node-panic-accessor", "node-reached-hook", "node-linked-hook"]
+full = "The installed-binary controls rebuild and walk the node in isolation."
+
+[[entry]]
+patterns = ["README.md", "docs/libraries.md", "docs/trust-boundary.md", "docs/validator.md", "conformance/transaction-group-validator.yml"]
+targets = ["Verifier"]
+checks = ["validator-record"]
+
+[[entry]]
+patterns = ["conformance/offline-ceremony-verifier.yml"]
+full = "These documents describe coverage across multiple stages."
+
+[[entry]]
+patterns = ["tools/check_validator_record.py"]
+targets = ["Verifier"]
+checks = ["validator-record"]
+
+[[entry]]
+patterns = ["Verifier.lean", "Verifier/[!P]*.lean", "Verifier/Payee.lean", "Verifier/Psbt.lean"]
+targets = ["Verifier", "btc-policy-verify", "derivationVectors", "readerCases", "secpVectors",
+  "validatorCases", "vectors"]
+checks = ["tests", "derivation-vectors", "validator-record"]
+cases = ["reader:*", "validator:*"]
+smoke = true
+
+[[entry]]
+patterns = ["Main.lean"]
+targets = ["Verifier", "btc-policy-verify", "readerCases", "validatorCases"]
+checks = ["validator-record"]
+cases = ["reader:*", "validator:*"]
+smoke = true
+
+[[entry]]
+patterns = ["Tests/Reader.lean", "tests/run_reader_cases.py"]
+targets = ["readerCases", "btc-policy-verify"]
+cases = ["reader:*"]
+smoke = true
+
+[[entry]]
+patterns = ["Tests/Validator.lean", "tests/run_validator_cases.py"]
+targets = ["Verifier", "validatorCases", "btc-policy-verify"]
+checks = ["validator-record"]
+cases = ["validator:*"]
+smoke = true
+
+[[entry]]
+patterns = ["Tests/Derivation.lean", "tests/generate_derivation_vectors.py", "tests/run_derivation_vectors.py", "tests/derivation_vectors.tsv"]
+targets = ["Verifier", "derivationVectors"]
+checks = ["derivation-vectors", "derivation-fixtures", "validator-record"]
+
+[[entry]]
+patterns = ["Tests/Vectors.lean", "Tests/SecpVectors.lean", "tests/run_vectors.py", "tests/vectors/wire-tagged-vectors.json", "tests/vectors/protocol-vectors.json", "tests/run_secp_vectors.py", "tests/generate_secp_fixtures.py", "tests/secp_fixtures.json"]
+targets = ["vectors", "secpVectors", "btc-policy-verify"]
+checks = ["tests"]
+
+[[entry]]
+patterns = ["tests/reader_sets/**", "tests/generate_reader_sets.py", "tests/destination_fixtures.py"]
+targets = ["Verifier", "readerCases", "validatorCases", "btc-policy-verify"]
+checks = ["reader-fixtures", "validator-fixtures", "validator-record"]
+cases = ["reader:*", "validator:*"]
+smoke = true
+
+[[entry]]
+patterns = ["tests/validator_cases/**", "tests/generate_validator_cases.py", "tests/destination_vectors.py"]
+targets = ["Verifier", "validatorCases", "btc-policy-verify"]
+checks = ["validator-fixtures", "validator-record"]
+cases = ["validator:*"]
+smoke = true
+
+[[entry]]
+patterns = ["Main.lean"]
+controls = ["unchecked-stdout"]
+
+[[entry]]
+patterns = ["README.md"]
+controls = ["record-unknown-case", "record-orphan-case", "record-refusal-word", "display-output-word"]
+
+[[entry]]
+patterns = ["Verifier.lean"]
+controls = ["extern", "axiom", "proof-gap", "local-csimp"]
+
+[[entry]]
+patterns = ["Verifier/BIP32.lean"]
+controls = ["stale-chain-code"]
+
+[[entry]]
+patterns = ["Verifier/Base58.lean"]
+controls = ["prefix-only"]
+
+[[entry]]
+patterns = ["Verifier/DestinationScan.lean"]
+controls = [
+  "exclusive-destination-bound",
+  "first-multipath-only",
+  "abort-underivable-index",
+]
+
+[[entry]]
+patterns = ["Verifier/DestinationScript.lean"]
+controls = ["unsorted-sortedmulti"]
+
+[[entry]]
+patterns = ["Verifier/HMAC.lean"]
+controls = ["hmac-swapped-inputs"]
+
+[[entry]]
+patterns = ["Verifier/RIPEMD160.lean"]
+controls = ["ripemd160-round"]
+
+[[entry]]
+patterns = ["Verifier/Reader.lean"]
+controls = [
+  "revision-after-schema",
+  "revision-after-sibling",
+  "condition-1",
+  "condition-2",
+  "condition-3",
+  "condition-4",
+  "condition-5",
+  "condition-6",
+  "condition-7",
+  "condition-8",
+  "endorsements-accepted",
+  "first-endorsement-only",
+  "zero-lock-admitted",
+  "independence-unchecked",
+]
+
+[[entry]]
+patterns = ["Verifier/Request.lean"]
+controls = ["wallet-hint-ignored", "base64-trailing-bits-accepted"]
+
+[[entry]]
+patterns = ["Verifier/SocketAddress.lean"]
+controls = [
+  "endpoint-ipv6-loopback-admitted",
+  "endpoint-mapped-loopback-admitted",
+  "endpoint-ipv6-noncanonical-admitted",
+  "endpoint-localhost-admitted",
+  "endpoint-uppercase-name-admitted",
+]
+
+[[entry]]
+patterns = ["Verifier/SHA256.lean"]
+controls = ["sha-round", "single-tag"]
+
+[[entry]]
+patterns = ["Verifier/SHA512.lean"]
+controls = ["sha512-round"]
+
+[[entry]]
+patterns = ["Verifier/Secp.lean"]
+controls = ["failed-tweak-unchanged", "unlisted-secp-extern"]
+
+[[entry]]
+patterns = ["Verifier/Validate.lean"]
+controls = [
+  "implicit-sighash",
+  "non-witness-utxo-admitted",
+  "unsealed-witness-script",
+  "duplicate-outpoint-accepted",
+  "overspend-wrap",
+  "vault-change-in-outflow",
+  "missing-display-output",
+  "wrong-sighash-amount",
+  "short-sighash-script",
+  "foreign-input-owned",
+  "wrong-refresh-class",
+  "refresh-input-bound",
+  "refresh-version-unchecked",
+  "output-hint-admits",
+  "last-output-hint",
+  "vault-output-count-dropped",
+  "budget-before-destination",
+  "dust-output-admitted",
+  "budget-before-dust",
+  "fee-before-budget",
+  "mixed-class-admitted",
+  "ordered-pair-outpoints",
+  "self-pair-admitted",
+  "spend-locktime-admitted",
+  "spend-version-admitted",
+  "escape-locktime-admitted",
+  "escape-version-admitted",
+  "escape-sequence-admitted",
+  "escape-coverage-unchecked",
+  "escape-coverage-strict",
+  "escape-check-unprefixed",
+  "escape-before-spend",
+]
+full = "The validator matrix needs more scratch builds than quick can run."
+
+[[entry]]
+patterns = ["c/secp.c"]
+functions = ["parse_signature"]
+controls = ["high-s-accepted", "lax-der-accepted"]
+
+[[entry]]
+patterns = ["c/secp.c"]
+functions = ["verifier_secp_verify"]
+controls = ["always-verify"]
+
+[[entry]]
+patterns = ["c/secp.c"]
+functions = ["verifier_secp_tweak_add"]
+controls = ["unchecked-tweak-length"]
+
+[[entry]]
+patterns = ["conformance/transaction-group-validator.yml"]
+controls = ["record-unknown-case", "record-orphan-case"]
+
+[[entry]]
+patterns = ["docs/validator.md"]
+controls = ["record-refusal-word"]
+
+[[entry]]
+patterns = ["flake.nix"]
+controls = ["flake-lock-drift"]
+
+[[entry]]
+patterns = ["lake-manifest.json"]
+controls = ["lock-drift"]
+
+[[entry]]
+patterns = ["lakefile.toml"]
+controls = ["package-directory-drift", "package-override", "alternate-lake-config"]
+
+[[entry]]
+patterns = ["tests/validator_cases/cases.json"]
+controls = ["display-output-word"]
+
+[[entry]]
+patterns = ["tools/gate_registry.toml"]
+controls = [
+  "registry-unmapped-file",
+  "registry-empty-pattern",
+  "registry-unmapped-control",
+  "registry-unmapped-plant",
+  "registry-unknown-function",
+  "registry-function-mismatch",
+  "registry-s25-skips-full-gate",
+]
+
+[[entry]]
+patterns = ["Node/Backend.lean"]
+controls = ["backend-order", "backend-txid"]
+full = "These packet controls rebuild the node in isolation."
+
+[[entry]]
+patterns = ["Node/BackendJson.lean"]
+controls = ["backend-rounding"]
+full = "These packet controls rebuild the node in isolation."
+
+[[entry]]
+patterns = ["Node/Http.lean"]
+controls = ["backend-redirect"]
+full = "These packet controls rebuild the node in isolation."
+
+[[entry]]
+patterns = ["Node/Rpc.lean"]
+controls = ["backend-wallet-timeout"]
+full = "These packet controls rebuild the node in isolation."
+
+[[entry]]
+patterns = ["Node/Http.lean", "Node/Sender.lean", "Tests/NodeTest.lean", "tests/node/lifecycle.py"]
+checks = ["node-lifecycle"]
+
+[[entry]]
+patterns = ["Node/Locks.lean", "Node/Carrier.lean", "Node/Request.lean", "tools/gate.py"]
+controls = ["relay-un-stretched-identity"]
+full = "Relay mutation controls independently rebuild node-test or its kernel projection."
+
+[[entry]]
+patterns = ["conformance/minimal-node.yml", "docs/node.md"]
+full = "The revision-5 node profile is reviewed with the full gate."
+
+[[entry]]
+patterns = ["tests/regtest/**", "docs/regtest-federation.md", "docs/f22-empirical-report.md"]
+targets = ["btc-policy-node", "btc-policy-verify"]
+full = "tests/regtest/run.sh runs the federation, tests/regtest/multihost.sh the five-host TLS federation and tests/regtest/f22.sh the F22 audit, each separately against the exact candidate."
+
+[[entry]]
+patterns = ["tests/vectors/**"]
+full = "Published vectors pinned from the specification feed several suites."
+
+[[entry]]
+patterns = ["Node/S25/Runtime.lean"]
+targets = ["btc-policy-node", "node-test"]
+checks = ["s25-relay", "s25-partial-schedule"]
+controls = ["s25-partial-first-endpoint-only", "s25-partial-send-past-deadline", "s25-partial-ignores-retry-interval",
+            "s25-relay-outside-fence", "s25-relay-drops-busy-peer", "s25-watched-counts-mempool-spends", "s25-watched-omits-authorized-outputs",
+            "s25-settlement-needs-proposal", "s25-watch-unlinked-range", "s25-watch-active-stepback"]
+
+[[entry]]
+patterns = ["Node/Config.lean"]
+controls = ["config-accepts-revision-four", "config-operator-horizon"]
+
+[[entry]]
+patterns = ["Node/Budget.lean"]
+targets = ["node-test"]
+checks = ["s25-state"]
+controls = ["pin-budget-correct-resets", "pin-budget-forgets-failures"]
+
+[[entry]]
+patterns = ["Node/Request.lean", "tests/node/lifecycle.py"]
+controls = ["coordinator-signature-unverified"]
+full = "The coordinator-signature control rebuilds the installed node in isolation."
+
+[[entry]]
+patterns = ["conformance/minimal-node.yml", "tools/check_node_record.py", "docs/node.md", "README.md",
+            "tests/node/journey.py", "tests/node/journey.sh", "tests/node/escape_operator.py",
+            "tests/node/lifecycle.py", "tests/node/ceremony.py", "tests/node/kdf_vectors.py",
+            "tests/node/scan_key_heap.py", "tests/s25_ingress.py", "tests/node/tls.py", "tests/node/tls_checks.py",
+            "tests/regtest/multihost.py", "tests/regtest/multihost.sh",
+            "tests/revision_five.py", "Tests/NodeTest/**", "tools/Walk.lean", "tools/gate.py",
+            "Node/S25Agreement.lean", "S25Proofs/**"]
+checks = ["node-record"]
+controls = ["node-record-unknown-plant", "node-record-plant-elsewhere", "node-record-missing-source",
+            "node-record-run-skips-source", "node-record-uncited-assertion", "node-record-orphan-evidence",
+            "node-record-unknown-theorem", "node-record-comment-assertion",
+            "node-record-plant-unused-literal", "node-record-missing-journey"]
+
+[[entry]]
+patterns = ["Operator/**"]
+targets = ["btc-policy-operator", "btc-policy-node", "btc-policy-verify"]
+checks = ["node-kit", "node-smoke", "node-elf"]
+
+[[entry]]
+patterns = ["Operator/**"]
+controls = ["operator-panic-accessor"]
+full = "The operator kit's walk, replay and drill run against the exact candidate."
+
+[[entry]]
+patterns = ["Node/Enroll.lean", "Node/Guardian.lean", "Node/Main.lean", "Node/Config.lean", "tests/node/kit.py",
+            "tests/node/watch.py"]
+targets = ["btc-policy-operator", "btc-policy-node", "btc-policy-verify"]
+checks = ["node-kit"]
+
+[[entry]]
+patterns = ["Node/Config.lean", "Node/Enroll.lean", "Operator/Vault.lean", "tests/node/kit.py"]
+controls = ["node-mainnet-without-pilot", "operator-test-signer-signs-mainnet"]
+full = "The mainnet refusal controls rebuild the installed programs in isolation."
+
+[[entry]]
+patterns = ["tests/regtest/drill.py", "tests/regtest/drill.sh", "tests/node/kit.py", "docs/operator-guide.md"]
+full = "The operator drill runs live against the exact candidate."
+
+[[entry]]
+patterns = ["deploy/pilot/**", "tests/pilot_kit.py", "docs/pilot-signet-report.md"]
+checks = ["pilot-kit"]
+
+[[entry]]
+patterns = ["deploy/pilot/**"]
+full = "deploy/pilot/up.sh boots the five guardian VMs and drills.py runs the pilot drills against them, separately against the exact candidate."

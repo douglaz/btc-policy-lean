@@ -1,0 +1,74 @@
+import Node.S25State
+import Node.Health
+import Node.Pending
+import Node.Events
+
+namespace Node.S25Http
+
+structure Reads where
+  private mk ::
+  shared : S25State.Shared
+  private pendingActive : Std.Mutex Bool
+  peers : Option Health.Peers
+
+def create (shared : S25State.Shared) (peers : Option Health.Peers := none) : BaseIO Reads :=
+  return ⟨shared, ← Std.Mutex.new false, peers⟩
+
+def healthObs (config : S25.Config) (view : Poison.Snapshot) (serving claimed : Bool) : S25.PublicObs :=
+  (S25.Node.step config (view.applyTo (S25Config.initial config))
+    { S25Clock.noInput with serving, generationClaimed := claimed
+                            vaultWalletServing := view.walletServing } .health).obs
+
+def pendingObs (config : S25.Config) (state : S25.NodeState) (env : S25.StepEnv) : S25.PublicObs :=
+  (S25.Node.step config state env .pending).obs
+
+def eventsObs (config : S25.Config) (state : S25.NodeState) (since : Nat) : S25.PublicObs :=
+  (S25.Node.step config state S25Clock.noInput (.events since)).obs
+
+def pendingReply (obs : S25.PublicObs) : Routes.Reply :=
+  match obs.body with
+  | .pending ids => Pending.reply ids
+  | _ => Pending.failed
+
+def Reads.health (reads : Reads) : BaseIO Routes.Reply := do
+  let shared := reads.shared
+  return Health.reply (healthObs shared.config (← shared.latches) shared.serving shared.generationClaimed).body
+    (← reads.peers.mapM (·.report))
+
+def Reads.pending (reads : Reads) : IO Routes.Reply := do
+  if (← reads.shared.latches).poisoned then return Pending.failed
+  let admitted ← reads.pendingActive.atomically do
+    if ← get then return false
+    set true
+    return true
+  unless admitted do
+    return if (← reads.shared.latches).poisoned then Pending.failed else Pending.busy
+  let release := reads.pendingActive.atomically (set false)
+  let job ← try
+    Locks.spawn fun worker => do
+      try
+        if (← reads.shared.latches).poisoned then return Pending.failed
+        let (state, env) ← reads.shared.timedSnapshot worker
+        return pendingReply (pendingObs reads.shared.config state env)
+      finally release
+  catch error =>
+    release
+    throw error
+  return (← IO.wait job).toOption.getD Pending.failed
+
+def Reads.events (reads : Reads) (since : Nat) : IO Routes.Reply := do
+  let job ← Locks.spawn fun worker => reads.shared.snapshot worker
+  match ← IO.wait job with
+  | .ok state => return Events.reply (eventsObs reads.shared.config state since).body
+  | .error _ => return .error 500 "alert snapshot failed"
+
+/-- Dispatch already-framed read requests, including the parser's bounded events cursor. -/
+def Reads.respond (reads : Reads) (request : Http.Request) : IO Routes.Reply :=
+  match Routes.resolve request.method request.path with
+  | .error reply => pure reply
+  | .ok .health => reads.health
+  | .ok .pending => reads.pending
+  | .ok .events => reads.events request.since
+  | .ok _ => pure ⟨404, .empty⟩
+
+end Node.S25Http

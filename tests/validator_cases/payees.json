@@ -1,0 +1,139 @@
+[
+  {
+    "network": "bitcoin",
+    "script": "0014000102030405060708090a0b0c0d0e0f10111213",
+    "payee": "bc1qqqqsyqcyq5rqwzqfpg9scrgwpugpzysn4v0345"
+  },
+  {
+    "network": "regtest",
+    "script": "5120000102030405060708090a0b0c0d0e0f101112131415161718191a1b1c1d1e1f",
+    "payee": "bcrt1pqqqsyqcyq5rqwzqfpg9scrgwpugpzysnzs23v9ccrydpk8qarc0sj9hjuh"
+  },
+  {
+    "network": "signet",
+    "script": "6002abcd",
+    "payee": "tb1s40xswqjk2h"
+  },
+  {
+    "network": "bitcoin",
+    "script": "6a01ff",
+    "payee": "6a01ff"
+  },
+  {
+    "network": "bitcoin",
+    "script": "76a914000102030405060708090a0b0c0d0e0f1011121388ac",
+    "payee": "112D2adLM3UKy4Z4giRbReR6gjWuvHUqB"
+  },
+  {
+    "network": "bitcoin",
+    "script": "a914000102030405060708090a0b0c0d0e0f1011121387",
+    "payee": "31h38a54tFMrR8kzBnP2241MFD2EUHtGha"
+  },
+  {
+    "network": "signet",
+    "script": "76a914000102030405060708090a0b0c0d0e0f1011121388ac",
+    "payee": "mfWyW5fc9NUj75YAnFgoRLrjxgLDn2MMth"
+  },
+  {
+    "network": "signet",
+    "script": "a914000102030405060708090a0b0c0d0e0f1011121387",
+    "payee": "2MsFFCK16VhsCcvPXruztdzzcTZEQCbNKjJ"
+  },
+  {
+    "network": "regtest",
+    "script": "76a914000102030405060708090a0b0c0d0e0f1011121388ac",
+    "payee": "mfWyW5fc9NUj75YAnFgoRLrjxgLDn2MMth"
+  },
+  {
+    "network": "regtest",
+    "script": "a914000102030405060708090a0b0c0d0e0f1011121387",
+    "payee": "2MsFFCK16VhsCcvPXruztdzzcTZEQCbNKjJ"
+  },
+  {
+    "network": "bitcoin",
+    "script": "0014751e76e8199196d454941c45d1b3a323f1433bd6",
+    "payee": "bc1qw508d6qejxtdg4y5r3zarvary0c5xw7kv8f3t4",
+    "source": "BIP173"
+  },
+  {
+    "network": "signet",
+    "script": "00201863143c14c5166804bd19203356da136c985678cd4d27a1b8c6329604903262",
+    "payee": "tb1qrp33g0q5c5txsp9arysrx4k6zdkfs4nce4xj0gdcccefvpysxf3q0sl5k7",
+    "source": "BIP173"
+  },
+  {
+    "network": "bitcoin",
+    "script": "5128751e76e8199196d454941c45d1b3a323f1433bd6751e76e8199196d454941c45d1b3a323f1433bd6",
+    "payee": "bc1pw508d6qejxtdg4y5r3zarvary0c5xw7kw508d6qejxtdg4y5r3zarvary0c5xw7kt5nd6y",
+    "source": "BIP173",
+    "superseded": "bc1pw508d6qejxtdg4y5r3zarvary0c5xw7kw508d6qejxtdg4y5r3zarvary0c5xw7k7grplx"
+  },
+  {
+    "network": "bitcoin",
+    "script": "6002751e",
+    "payee": "bc1sw50qgdz25j",
+    "source": "BIP173",
+    "superseded": "bc1sw50qa3jx3s"
+  },
+  {
+    "network": "bitcoin",
+    "script": "5210751e76e8199196d454941c45d1b3a323",
+    "payee": "bc1zw508d6qejxtdg4y5r3zarvaryvaxxpcs",
+    "source": "BIP173",
+    "superseded": "bc1zw508d6qejxtdg4y5r3zarvaryvg6kdaj"
+  },
+  {
+    "network": "signet",
+    "script": "0020000000c4a5cad46221b2a187905e5266362b99d5e91c6ce24d165dab93e86433",
+    "payee": "tb1qqqqqp399et2xygdj5xreqhjjvcmzhxw4aywxecjdzew6hylgvsesrxh6hy",
+    "source": "BIP173"
+  },
+  {
+    "network": "bitcoin",
+    "script": "0014751e76e8199196d454941c45d1b3a323f1433bd6",
+    "payee": "bc1qw508d6qejxtdg4y5r3zarvary0c5xw7kv8f3t4",
+    "source": "BIP350"
+  },
+  {
+    "network": "signet",
+    "script": "00201863143c14c5166804bd19203356da136c985678cd4d27a1b8c6329604903262",
+    "payee": "tb1qrp33g0q5c5txsp9arysrx4k6zdkfs4nce4xj0gdcccefvpysxf3q0sl5k7",
+    "source": "BIP350"
+  },
+  {
+    "network": "bitcoin",
+    "script": "5128751e76e8199196d454941c45d1b3a323f1433bd6751e76e8199196d454941c45d1b3a323f1433bd6",
+    "payee": "bc1pw508d6qejxtdg4y5r3zarvary0c5xw7kw508d6qejxtdg4y5r3zarvary0c5xw7kt5nd6y",
+    "source": "BIP350"
+  },
+  {
+    "network": "bitcoin",
+    "script": "6002751e",
+    "payee": "bc1sw50qgdz25j",
+    "source": "BIP350"
+  },
+  {
+    "network": "bitcoin",
+    "script": "5210751e76e8199196d454941c45d1b3a323",
+    "payee": "bc1zw508d6qejxtdg4y5r3zarvaryvaxxpcs",
+    "source": "BIP350"
+  },
+  {
+    "network": "signet",
+    "script": "0020000000c4a5cad46221b2a187905e5266362b99d5e91c6ce24d165dab93e86433",
+    "payee": "tb1qqqqqp399et2xygdj5xreqhjjvcmzhxw4aywxecjdzew6hylgvsesrxh6hy",
+    "source": "BIP350"
+  },
+  {
+    "network": "signet",
+    "script": "5120000000c4a5cad46221b2a187905e5266362b99d5e91c6ce24d165dab93e86433",
+    "payee": "tb1pqqqqp399et2xygdj5xreqhjjvcmzhxw4aywxecjdzew6hylgvsesf3hn0c",
+    "source": "BIP350"
+  },
+  {
+    "network": "bitcoin",
+    "script": "512079be667ef9dcbbac55a06295ce870b07029bfcdb2dce28d959f2815b16f81798",
+    "payee": "bc1p0xlxvlhemja6c4dqv22uapctqupfhlxm9h8z3k2e72q4k9hcz7vqzk5jj0",
+    "source": "BIP350"
+  }
+]

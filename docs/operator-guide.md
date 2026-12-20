@@ -1,0 +1,1009 @@
+# Operator guide
+
+This guide takes an operator from nothing to a vault that spends, freezes and recovers. Each
+section is one flow. Each step is a command and the output to expect. Section 1 says who
+holds what. Section 13 is a rehearsal on one machine that runs the main path of sections 2
+to 10 against a regtest chain: do it before anything else.
+
+The commands come from three installed programs: `btc-policy-node` (a guardian),
+`btc-policy-operator` (everything else) and `btc-policy-verify` (the offline check).
+[Build and install](../README.md#build-and-run)
+
+`btc-policy-operator` prints `refused: <reason>` and exits 1 when it will not do something,
+and prints its usage and exits 2 for an argument list it does not know. `status` exits 3 when
+something needs attention. `watch` exits 3 when it raised an alert. `backup verify` exits 3
+when a check was not run.
+
+## 1. Who holds what
+
+A vault is 3-of-5: five guardians, any three of which sign. No machine ever holds two
+guardians' secrets. Nothing in this table is ever copied to another row.
+
+| Who | Machine | Holds | Never holds |
+| --- | --- | --- | --- |
+| Guardian 0 to 4 | One host each, with its own Bitcoin Core (`txindex=1`) | Its running process, which alone holds its key and PIN slots; its configuration file | Another guardian's configuration |
+| Coordinator | The operator's desk | The public sealed set, the coordinator key, the journal | Any guardian key, PIN slot, user key or cold key |
+| User | A signer of the user's choice | The user key and the two PINs. The user types a PIN at the coordinator's desk for each spend | Guardian or cold keys |
+| Cold key holders | Three separate signers, offline | One recovery key each | Anything else |
+| Escape wallet | One host with Bitcoin Core | The escape keys in a Core wallet, the escape credential, its TLS seed | Guardian, user or cold keys |
+
+The two PINs are the Normal PIN, which spends, and the Duress PIN, which looks the same to
+everyone watching and freezes the vault. Each guardian holds both as two unlabelled slots.
+
+**One process, one key.** A guardian is one process, from its ceremony to its end. At the
+ceremony it draws a 256-bit signing key from the system's random generator into locked
+memory, reads the two PINs once and hashes them into its two slots in memory. Neither the key
+nor the slots are ever written to disk, to tmpfs or to paper, and the process allows no core
+dump. Everything the guardian later does, the endorsement and the start included, it does
+with what that one process holds.
+
+So a guardian that stops is lost, with its key. This guide has no procedure that brings one
+back, and the vault is sized for that: it survives two losses, and `status` counts them. A new
+guardian process on the same host is a new key. Its start on the configuration of the one
+before is refused: on that file because the file has run once (exit 123), and on a copy of it
+because the key the copy seals is not the new process's (exit 113). The drill runs both.
+
+The guardian's memory is the one place its key lives, so a guardian host must not be
+snapshotted, hibernated, live-migrated or cloned, and should run without swap or with
+encrypted swap.
+
+## 2. Start each guardian's ceremony
+
+Each guardian does this on its own host, in a folder on tmpfs that only its user can read.
+Use a dedicated OS account for the guardian. While the ceremony socket is open, any
+process under that account can request an endorsement for a template naming the guardian's
+keys or submit a start configuration. Run only trusted processes under that account.
+
+1. Start the guardian. The command prints nothing while it waits. Type two lines, neither of
+   which is echoed: the Normal PIN, then the Duress PIN. A PIN is 1 to 63 bytes and the two
+   must differ.
+
+   ```sh
+   mkdir -m 700 /dev/shm/guardian
+   btc-policy-node --ceremony /dev/shm/guardian
+   ```
+
+   ```text
+   {
+     "signing_pubkey": "024659f8f3963d3751dfd9440f9258e67051e64fa0418be738416f89c571a7776f",
+     "channel_pubkey": "02d67055de8c230b9b5e2d1279705554d9fc8a182ef46c2df88c6759b3e67568f9"
+   }
+   ```
+
+   The guardian prints its public bundle, writes the same to `/dev/shm/guardian/bundle.json`
+   and goes on running: it waits for the endorsement and the start on the owner-only socket
+   `/dev/shm/guardian/ceremony.sock`. The process stays in the foreground, so run it in a
+   terminal session that outlives the login, such as `tmux`, and do not let anything stop or
+   restart it. The folder must be on tmpfs or ramfs.
+
+2. Send `bundle.json` to the coordinator. It is public, and the only thing that leaves the
+   guardian.
+
+The user types the same two PINs on every guardian. If a step is refused, the exit status and
+message are in the startup refusal table.
+[Startup refusals](../README.md#startup-refusals)
+
+## 3. Assemble, endorse and seal
+
+The coordinator works from public values only: the five bundles, the user's public key, the
+three recovery public keys, the escape wallet's descriptor and the policy.
+
+If the vault has an escape wallet host, its operator does step 1 of section 6 first: the
+ceremony needs that wallet's public values.
+
+1. Make the coordinator key. It signs every request the coordinator sends.
+
+   ```sh
+   btc-policy-operator key new --out desk/coordinator.key
+   ```
+
+   ```text
+   pubkey 0240e24e8f8b41ee1a99acaac8e383fff1a806824eecd4ca64e8f9c91de6474b33
+   desk/coordinator.key written, owner-only: it is a secret
+   ```
+
+2. Write `desk/ceremony.json`. List the guardians in ascending order of `signing_pubkey`:
+   the position in the list is the guardian's node id. Each entry is the guardian's bundle
+   plus its `endpoints` and the `chain_backend` address of its own Bitcoin Core.
+
+   ```json
+   {
+     "network": "regtest",
+     "user_pubkey": "032b878b99a6de9ee630f7f26cb095ee0027225365b2d73ee96b101991302f0ca8",
+     "recovery_pubkeys": ["0276…", "02f6…", "0364…"],
+     "recovery_timelock": 4224679,
+     "coordinator_auth_pubkey": "0240e24e8f8b41ee1a99acaac8e383fff1a806824eecd4ca64e8f9c91de6474b33",
+     "escape_descriptor": "wpkh([9caa9152/84h/1h/0h]tpubDCjo7…/0/*)#hj5ttg20",
+     "hot_allowlist": ["wpkh([d480015f/84h/1h/0h]tpubDCoiv…/0/*)#acpydrnj"],
+     "policy": {
+       "max_derivation_index": 8, "hot_max_per_tx": 50000000, "hot_max_per_window": 100000000,
+       "hot_window_secs": 172800, "refresh_min_interval_secs": 2592000, "refresh_max_feerate": 100,
+       "escape_coverage_pct": 95, "escape_feerate_floor": 1, "policy_version": 1,
+       "max_msg_bytes": 1048576, "hold_secs": 120, "max_commitment_age_secs": 600
+     },
+     "guardians": [
+       {"signing_pubkey": "0246…", "channel_pubkey": "02d6…",
+        "endpoints": ["guardian-0.example:8443"], "chain_backend": "127.0.0.1:8332"}
+     ]
+   }
+   ```
+
+   `escape_descriptor` is the receiving descriptor of the escape wallet, and each entry of
+   `hot_allowlist` that of a wallet the Hot spends may pay. From a Bitcoin Core wallet it is
+   the `wpkh` entry of `bitcoin-cli -rpcwallet=NAME listdescriptors` with `"internal": false`.
+   A `bitcoin` vault takes `xpub` keys and a test network `tpub` keys. The sealed set spells
+   them in its own canonical form, `'` for `h` and a new checksum, and lists the escape
+   descriptor after the Hot ones in the guardians' `allowlist`: the keys are the same.
+
+   `recovery_timelock` is `4194304 + units`, each unit 512 seconds: 4224679 is 180 days.
+   The `policy` members `hold_secs`, `max_commitment_age_secs`, `combine_slack_secs`,
+   `duress_delay_secs`, `epsilon_secs` and `delivery_horizon_secs` are node-local and
+   optional. Two more members are optional: `"read_auth": true` gives every guardian a read
+   credential (routable endpoints only), and `"escape_operator"` names the escape wallet
+   (section 6). A guardian entry may add `listen_addr`.
+   [Configuration keys](../README.md#node-configuration-and-keys)
+
+3. Assemble.
+
+   ```sh
+   btc-policy-operator ceremony assemble --spec desk/ceremony.json --out desk/assembly
+   ```
+
+   ```text
+   manifest_hash ef2d68818dc886457cd346f9f2ac97327fef932a8e85158f6e268be9232a14b7
+   wallet_id f875a4fb5ac9fe742688a7d4fc98820be9d8de76d7cac6b9fb97dd8e7b81d57d
+   assembled 5 unsigned templates in desk/assembly
+   ```
+
+   `desk/assembly` now holds the unendorsed `manifest.json`, the other public artifacts and
+   `node-0.unsigned.toml` to `node-4.unsigned.toml`. A spec with a member the tool does not
+   know, a secret or a key-derivation or PIN slot member of the earlier format among them
+   included, is refused.
+
+4. Send `desk/assembly/node-<id>.unsigned.toml` to guardian `<id>`: the guardian whose
+   `signing_pubkey` is entry `<id>` of `nodes` in `desk/assembly/manifest.json`. Each guardian
+   reads its template, since it is what it will run: the network, the descriptor, the limits.
+   Then it has its running guardian endorse it, and sends the one line back. The guardian
+   signs with the key it holds; it refuses a template that is another guardian's (exit 94).
+
+   ```sh
+   btc-policy-node --endorse /dev/shm/guardian /dev/shm/guardian/unsigned.toml
+   ```
+
+   ```text
+   304402202b2cd8fab77240c4c6d5971fa7ae4138d2b6dd7faeafa5b747c1dcb31b811c5d0220706b2f7e18ee078604343775db9b51efa24e34829e5a9c57997d08c0fcb4677b
+   ```
+
+   The coordinator saves it as `desk/assembly/endorsement-<id>.txt`.
+
+5. Seal.
+
+   ```sh
+   btc-policy-operator ceremony seal --assembly desk/assembly
+   ```
+
+   ```text
+   manifest_hash ef2d68818dc886457cd346f9f2ac97327fef932a8e85158f6e268be9232a14b7
+   sealed 12 public files in desk/assembly/sealed
+   ```
+
+   The hash is the one `ceremony assemble` printed: an endorsement does not change it. The
+   sealed folder holds `manifest.json`, `descriptor.txt`, `wallet-id.txt`,
+   `manifest-hash.txt`, `coordinator-auth.pubkey`, `descriptor-backup.json`,
+   `backup-index.json` and `node-0.toml` to `node-4.toml`. None holds a secret. Every command
+   below takes it as `--sealed`.
+
+6. Everyone checks the same set. Send the sealed folder to each guardian, the user and each
+   cold key holder. Each runs the offline verifier and reads the `manifest_hash` aloud. They
+   must all be the hash `ceremony seal` printed.
+
+   ```sh
+   btc-policy-verify verify desk/assembly/sealed
+   ```
+
+   ```text
+   {"wallet_id":"f875a4fb…","manifest_hash":"ef2d6881…","vault_descriptor":"wsh(or_i(…
+   ```
+
+7. Check the backup now, before any coin arrives (section 9).
+
+## 4. Start the guardians
+
+Each guardian does this on its own host.
+
+1. Copy `node-<id>.toml` from the sealed folder to `/dev/shm/guardian/config.toml`. Replace
+   every value that starts with `REPLACE-ON-THE-GUARDIAN:`. The comment at the top of the
+   file keeps the word.
+
+   | Key | Replace with |
+   | --- | --- |
+   | `auth` in `[chain_backend]` | The base64 of `user:password` for this guardian's Bitcoin Core: `printf '%s' 'user:password' \| base64 -w0` |
+   | `bearer_hex` in `[read_auth]` | 64 hex characters of fresh randomness: `openssl rand -hex 32`. Send it to whoever monitors this guardian |
+   | `credential_hex` in `[escape_operator]` | The credential the escape wallet's operator sent over a private channel (section 6) |
+
+2. Close the file to others.
+
+   ```sh
+   chmod 600 /dev/shm/guardian/config.toml
+   ```
+
+3. Have the running guardian start on it.
+
+   ```sh
+   btc-policy-node --start /dev/shm/guardian /dev/shm/guardian/config.toml
+   ```
+
+   ```text
+   serving point reached
+   ```
+
+   The guardian's own terminal shows the same start:
+
+   ```text
+   node_id 4
+   signing_pubkey 039dbef13993e4f4cf72e80ac8c81e57246c1f51f31b38dbb2d1812090e5175554
+   channel_pubkey 0299398c809a63ab71bc19c319983230ac97e866cee1f80c257d39c3233055adb4
+   started deadline thread, release and watch drivers
+   serving point reached
+   ```
+
+   Compare `signing_pubkey` with this guardian's entry in the manifest. The guardian binds its
+   listener and claims the generation before removing the ceremony socket and serving.
+   A startup refusal prints the reason and exit status and leaves the guardian waiting for
+   another start. For exit 124, free the port or correct `listen_addr` and retry with the
+   same guardian. Driver startup failure (exit 121) ends the guardian.
+
+A guardian that stops is gone with its key, and its file is gone after a reboot. Do not let
+guardian hosts reboot or update themselves. [Startup refusals](../README.md#startup-refusals)
+
+Once `status` (section 7) reports five guardians and `status: ok`, the vault can be funded.
+Its address is the one address of the sealed descriptor:
+
+```sh
+bitcoin-cli deriveaddresses "$(cat desk/assembly/sealed/descriptor.txt)"
+```
+
+## 5. Spend, refresh and freeze
+
+The coordinator plans, the user reads and signs, the coordinator submits. `--core` is the
+coordinator's own Bitcoin Core on `127.0.0.1`, and `--core-auth` a file that holds
+`user:password`.
+
+### A Hot spend
+
+1. Plan. The Hot output pays the first sealed Hot destination at address index 0, and the
+   Escape pays the sealed escape wallet from the same coins. `--hot-index N` and
+   `--escape-index N` choose another address of each, up to `max_derivation_index`.
+
+   ```sh
+   btc-policy-operator spend plan --sealed desk/assembly/sealed --core 127.0.0.1:8332 \
+       --core-auth desk/core.auth --amount 30000000 --fee 4000 --escape-fee 4000 --out desk/spend-1
+   ```
+
+   ```text
+   hot.psbt 0219aa03a95f81372cebbe0047ddca49db0501a7dfed405d3725f93aa5b3bdb2
+   escape.psbt 487129d2963ca5d3f11551de202a5fdf1529e569717e183dad8dd10271d3d745
+   request.json: btc-policy-verify validate SEALED request.json displays it; read that before signing
+   hot_charge 30004000 of hot_max_per_tx 50000000
+   window 100000000 sat per 172800 s on each guardian
+   unsigned: the user key signs both before spend submit
+   ```
+
+   A guardian counts the output and the fee against its budget: `hot_charge`. A fee above a
+   tenth of the chosen coins is refused here, as every guardian would refuse it.
+
+2. Read what will be signed, on the offline verifier.
+
+   ```sh
+   btc-policy-verify validate desk/assembly/sealed desk/spend-1/request.json
+   ```
+
+   ```text
+   vault f875a4fb5ac9fe742688a7d4fc98820be9d8de76d7cac6b9fb97dd8e7b81d57d authorization (caller hint; the sealed state is authority)
+   primary hot-destination transaction: 4000 sat fee, 30000000 sat leaving the vault, 1 input(s)
+     output 0: 30000000 sat to bcrt1qzv6cnkhvzwpvwh78kflfyjt0x86xq2n7r6tavp
+     output 1: 69996000 sat to bcrt1ql8sfflntsvnhmdvra38ueg3nhck4xmfn7genxqla4948plnmpwpsr6tcw8 (vault change)
+   escape-destination transaction: 4000 sat fee, 99996000 sat leaving the vault, 1 input(s)
+     output 0: 99996000 sat to bcrt1qkvjp47jpx9zr6a7f3egcvy0e8s57ftl72922p2
+   ```
+
+3. The user's signer signs `hot.psbt` and `escape.psbt` in place. Both are PSBTs in base64
+   with the witness script, so a signer that holds the user key signs them as they are. On a
+   test network the built-in test signer does it from a key file:
+
+   ```sh
+   btc-policy-operator test-sign --sealed desk/assembly/sealed --key keys/user.key \
+       --psbt desk/spend-1/hot.psbt --psbt desk/spend-1/escape.psbt
+   ```
+
+   ```text
+   signed desk/spend-1/hot.psbt 0219aa03a95f81372cebbe0047ddca49db0501a7dfed405d3725f93aa5b3bdb2
+   signed desk/spend-1/escape.psbt 487129d2963ca5d3f11551de202a5fdf1529e569717e183dad8dd10271d3d745
+   ```
+
+4. Submit. The command prints nothing while it waits: the user types the Normal PIN and
+   Enter. It is not echoed.
+
+   ```sh
+   btc-policy-operator spend submit --sealed desk/assembly/sealed --key desk/coordinator.key \
+       --hot desk/spend-1/hot.psbt --escape desk/spend-1/escape.psbt \
+       --journal desk/journal --save desk/spend-1/signed.json
+   ```
+
+   ```text
+   node 0 accepted
+   commitment_id 8c9fc96ad4a532ac2598947d42dc289a8f25eadb324b0dbf69f45390049c36ab
+   first_seen 1797604690
+   remaining_secs 16
+   ```
+
+   `remaining_secs` is what is left of the hold, here of a `hold_secs` of 15. When it ends the guardians sign and broadcast the Hot
+   transaction through their own Bitcoin Core. `--save` keeps the signed pair for a freeze,
+   and `--journal` records the commitment so that `status` knows it is yours. If the journal
+   cannot be written, the acceptance still prints, followed by a `WARNING:` line: add the
+   `commitment_id` to the journal by hand.
+
+   If the first guardian does not answer, the same signed request goes to the next one, and
+   the reply says so: `node 1 accepted after no answer from [0]`. `--node N` chooses where to
+   start. A refusal ends the command with the guardian's code:
+   `refused: node 0 refused: <code> check <check> detail <detail>`.
+
+### A Refresh
+
+A Refresh moves the vault's coins back into the vault as one coin. It takes no PIN and no
+hold. A guardian refuses it for a coin confirmed less than `refresh_min_interval_secs` ago:
+30 days in the example policy, 60 seconds in the drill.
+
+```sh
+btc-policy-operator refresh plan --sealed desk/assembly/sealed --core 127.0.0.1:8332 \
+    --core-auth desk/core.auth --fee 10000 --out desk/refresh-1
+btc-policy-verify validate desk/assembly/sealed desk/refresh-1/request.json
+btc-policy-operator test-sign --sealed desk/assembly/sealed --key keys/user.key --psbt desk/refresh-1/refresh.psbt
+btc-policy-operator refresh submit --sealed desk/assembly/sealed --key desk/coordinator.key \
+    --psbt desk/refresh-1/refresh.psbt --journal desk/journal
+```
+
+`refresh submit` prints the four lines of a spend submission. `refresh plan` prints:
+
+```text
+refresh.psbt <txid>
+request.json: btc-policy-verify validate SEALED request.json displays it; read that before signing
+unsigned: the user key signs it before refresh submit
+```
+
+### The freeze
+
+Two ways, with the same result. Either type the Duress PIN at `spend submit` in place of the
+Normal one, or send a pair saved by `--save` again. `freeze` waits for the Duress PIN in the
+same way:
+
+```sh
+btc-policy-operator freeze --sealed desk/assembly/sealed --key desk/coordinator.key \
+    --request desk/spend-1/signed.json --journal desk/journal
+```
+
+```text
+node 0 accepted
+commitment_id <64 hex characters>
+first_seen <unix time>
+remaining_secs <seconds>
+```
+
+The answer is the one a Normal PIN gets. When the hold ends the guardians lock down instead
+of releasing the Hot transaction, and the Escape leaves for the escape wallet. `status` then
+reports it and exits 3:
+
+```text
+FROZEN: 5 guardians are locked down; only the Escape leaves the vault
+```
+
+A freeze is final. Every guardian stays locked down, and the vault's remaining coins leave
+only by an Escape or by Recovery (section 10). No second start undoes it: a new guardian
+process is a new key, and its start is refused (section 1).
+
+The drill sends the freeze while the first submission is still in its hold. A freeze with a
+pair whose coins have already moved is not exercised. To be sure of a freeze at any time,
+keep a signed pair over the vault's current coins: plan and sign a small spend after every
+spend and Refresh, and do not submit it.
+
+## 6. The escape wallet
+
+The escape wallet receives the Escape. When the Escape's own fee is too low to relay, the
+guardians hand it to this wallet, which pays for it with a child transaction and submits both
+to Bitcoin Core as one package. Run it on its own host, beside a Bitcoin Core wallet that
+holds the keys of the sealed `escape_descriptor`.
+
+1. Before the ceremony, make the wallet's two secrets.
+
+   ```sh
+   btc-policy-operator escape-wallet init --out wallet
+   ```
+
+   ```text
+   tls_pubkey_hex 78f5bae6a47fa3e6bb26afdcb14b8fd77ace21b6da849738bcc472130f5853c5
+   credential.hex and tls-seed.hex written to wallet: the credential goes to each guardian over a private channel, the seed never leaves this machine
+   ```
+
+2. Give the coordinator the public part for `ceremony.json`. The node-local
+   `delivery_horizon_secs` must stay below `combine_slack_secs`: the defaults, 60 and 180, do.
+
+   ```json
+   "escape_operator": {"endpoint": "escape.example:8444", "recipient": 1,
+                       "tls_pubkey_hex": "78f5bae6a47fa3e6bb26afdcb14b8fd77ace21b6da849738bcc472130f5853c5"}
+   ```
+
+   `recipient` is a number of your choice that names this wallet to the guardians. With a
+   `127.0.0.1` endpoint leave `tls_pubkey_hex` out: loopback is served in plaintext.
+
+3. Send the line in `wallet/credential.hex` to each guardian over a private channel. Each
+   writes it as `credential_hex` (section 4).
+
+4. After the seal, serve. `--package-feerate` is what parent and child pay together, in
+   sat/vB.
+
+   ```sh
+   btc-policy-operator escape-wallet serve --sealed desk/assembly/sealed \
+       --credential wallet/credential.hex --tls-seed wallet/tls-seed.hex \
+       --core 127.0.0.1:8332 --core-auth wallet/core.auth --wallet escape --package-feerate 20
+   ```
+
+   ```text
+   {"event":"serving","endpoint":"escape.example:8444","tls":true,"recipient":1}
+   ```
+
+   It prints one line per event and keeps running.
+
+   | Event | Meaning |
+   | --- | --- |
+   | `session` with `"exported":false` | A guardian proved the credential and sent no parent. Expected outside the export window |
+   | `package` with `parent` and `child` | Bitcoin Core took the Escape and its child as one package |
+   | `refused` with `reason` | A caller failed the handshake or the proof, or Bitcoin Core did not take the package |
+
+`--listen HOST:PORT` binds another address than the sealed endpoint, for a host behind
+address translation. [The exchange](node.md#escape-operator-export)
+
+## 7. Status
+
+```sh
+btc-policy-operator status --sealed desk/assembly/sealed --key desk/coordinator.key --journal desk/journal
+```
+
+```text
+guardian 0 127.0.0.1:41840: serving, not locked down, heartbeat 1 s ago, generation claimed, backend wallet checked at startup, pending 1
+guardian 1 127.0.0.1:41841: serving, not locked down, heartbeat 1 s ago, generation claimed, backend wallet checked at startup, pending 0
+guardian 2 127.0.0.1:41842: serving, not locked down, heartbeat 1 s ago, generation claimed, backend wallet checked at startup, pending 0
+guardian 3 127.0.0.1:41843: serving, not locked down, heartbeat 1 s ago, generation claimed, backend wallet checked at startup, pending 0
+guardian 4 127.0.0.1:41844: serving, not locked down, heartbeat 1 s ago, generation claimed, backend wallet checked at startup, pending 0
+guardians lost 0 of 5; 2 more can be lost before quorum is gone
+hot bound: each guardian releases at most 100000000 sat per 172800 s of its own window; across the federation one window releases at most 5 x 100000000 / 3 = 166666666 sat
+hot bound with 1 guardian key(s) extracted: at most 4 x 100000000 / 2 = 200000000 sat per window
+hot bound with 2 guardian key(s) extracted: at most 3 x 100000000 / 1 = 300000000 sat per window
+status: ok
+```
+
+The last line is `status: ok` with exit 0, or `status: ATTENTION` with exit 3. Run it from a
+timer and alert on any exit but 0.
+
+Guardians on routable endpoints answer reads only to the coordinator key (`--key`) or to
+their own read credential. A monitoring host without the coordinator key passes
+`--bearers FILE`, one `INDEX HEX` line per guardian. Loopback guardians need neither.
+
+| Line | Meaning | What to do |
+| --- | --- | --- |
+| `UNREACHABLE`, `UNREACHABLE (HTTP 401)` | No answer on the guardian's endpoint, or it refused the read | Check the host and the network. If the process is gone, the guardian is lost: it does not start again |
+| `heartbeat N s ago STALE`, `NO HEARTBEAT` | The guardian's deadline clock has not ticked for `--stale-secs` (60) | Treat it as lost until it ticks again |
+| `LOCKED DOWN` | The guardian saw a freeze. It signs only an Escape | See `FROZEN` and `PARTIAL FREEZE` |
+| `BACKEND WALLET NOT READY AT STARTUP` | The guardian did not pass its Bitcoin Core wallet check when it started | Check that Bitcoin Core and the wallet |
+| `PENDING UNREAD (…)`, `EVENTS UNREAD (…)` | The guardian answered its health check and refused or failed the next read, so its pending spends or its alerts are unknown | Check the credential this desk reads with (`--key` or `--bearers`), then run `status` again. An unread guardian is never counted as clean |
+| `pending unreadable: POISONED` | The guardian met a fault it does not recover from | Count it as lost |
+| `ALERTS […]` | What the guardian reported: `RECOVERY_PATH_SPEND` (a vault coin left by the recovery branch), `UNRECOGNIZED_SPEND` (a vault coin left by a transaction this guardian did not sign) or `CHANNEL_FRESHNESS_REJECT` (a peer sent a stale message) | For the first two, find out who moved the coin: nobody should have. For the third, check that peer's clock |
+| `DELIVERY FAILING to members […]` | It cannot reach those guardians | Check the links between them |
+| `guardians lost 1 of 5; 1 more can be lost before quorum is gone` | One loss of the two the vault survives is spent | Plan the retirement of the vault (section 10) |
+| `guardians lost 2 of 5: quorum holds with none to spare; one more loss leaves Recovery as the only exit` | The next loss stops every spend | Retire the vault now, while a spend still gets three signers |
+| `QUORUM LOST: …` | Fewer than three guardians can sign | Recovery (section 8). Nothing else moves the coins |
+| `FROZEN: …` | Three or more guardians are locked down | Expected after a freeze. The Escape leaves; see section 6 |
+| `PARTIAL FREEZE: …` | Some guardians locked down, and three others still sign Hot spends | A freeze did not reach everyone. Send the freeze again, starting at a guardian that is not locked down (`--node N`) |
+| `SPLIT FREEZE: …` | Fewer than three guardians are locked down and fewer than three are not: no Hot spend gets three signers, and the Escape gets three only when the freeze reaches more guardians | Send the freeze again, starting at a guardian that is not locked down (`--node N`). If it cannot reach three, Recovery (section 8) |
+| `PENDING NOT SUBMITTED HERE: […]` | A commitment this journal does not hold | Someone else holds the coordinator key and a PIN. Freeze, then find out who |
+
+**The spending bound.** `hot_max_per_window` limits each guardian's own window. A spend
+counts against three guardians' windows, so five guardians together release up to
+`5 × hot_max_per_window / 3` in one window, and more once guardian keys are extracted. The
+`hot bound` lines state the proved numbers for this vault. Size `hot_max_per_window` with the
+first of them in mind, not the configured value alone.
+
+### Watch
+
+`watch` is `status` on a timer that remembers. Each poll reads every guardian's `/healthz`,
+`/pending` and `/events` with the same credentials as `status`, compares what is pending with
+the journal, and turns what changed into alerts. Every alert raised or cleared is one JSON line
+on standard output and, with `--log`, appended to that file. A raised alert also runs the
+`--on-alert` program.
+
+```sh
+btc-policy-operator watch --sealed desk/assembly/sealed --key desk/coordinator.key --journal desk/journal \
+    --interval 30 --log desk/watch.jsonl --on-alert /usr/local/bin/page-the-operator
+```
+
+```text
+{"at":1797011245,"class":"GUARDIAN_UNREACHABLE_OR_STALE","state":"raised","key":"guardian 2","level":"unreachable","summary":"guardian 2 10.77.0.12:7001: unreachable; it cannot sign until it answers with a fresh heartbeat","guardian":2,"endpoint":"10.77.0.12:7001"}
+{"at":1797011245,"class":"QUORUM_LOSSES_REDUCED","state":"raised","key":"federation","level":"1 lost","summary":"guardians lost 1 of 5; 1 more can be lost before quorum is gone","lost":1,"live":4,"threshold":3,"guardians":[2]}
+watch: poll 7: 4 of 5 guardians can sign, 2 alert(s) active
+```
+
+| Class | Raised when | Key |
+| --- | --- | --- |
+| `GUARDIAN_UNREACHABLE_OR_STALE` | A guardian does not answer, refuses the read, is not serving or poisoned, or its heartbeat is older than `--stale-secs` (60). The level says which | `guardian N` |
+| `QUORUM_LOSSES_REDUCED` | Fewer than five guardians can sign. The level is `1 lost`, `2 lost` or `quorum lost`, and a change of level is raised again | `federation` |
+| `LOCKED_DOWN` | A guardian reports `locked_down`. The latch is permanent, so the alert stays raised while that guardian does not answer | `guardian N` |
+| `RECOVERY_PATH_SPEND` | A guardian lists a vault coin spent by the recovery branch. Raised once per transaction | the spend's txid |
+| `CHANNEL_FRESHNESS_REJECT_BURST` | A guardian's freshness rejects grew by `--burst` (3) or more within `--burst-secs` (300). The first poll counts every reject a guardian still lists | `guardian N` |
+| `UNREQUESTED_PENDING_COMMITMENT` | A commitment is pending on a guardian and is not in the journal. Freeze before its Hold ends | the commitment id |
+
+A failed pending read leaves that guardian's last pending observation in place. A successful
+read or a matching journal entry can clear an unrequested commitment. The backend wallet
+label reports the startup check. Verify a current Bitcoin Core outage at the backend.
+
+A line's `state` is `raised`, `cleared` when the condition is gone, or `hook-failed` when the
+program exited non-zero, did not start or ran past `--hook-secs` (10) and was killed. The
+program runs directly with two arguments, the class and the line. Its environment contains
+only `BTC_POLICY_ALERT_CLASS`, `BTC_POLICY_ALERT_SUMMARY` and `BTC_POLICY_ALERT_JSON`. Give
+the hook an absolute path and use absolute paths for any programs it starts. At the timeout,
+watch kills the hook's process group and reaps the hook. Nothing in a line is a credential: the lines name guardians,
+endpoints, counts, commitment ids and transaction ids. Text a guardian sent reaches the
+program as data only.
+
+`--once` polls once and `--count N` polls `N` times; without either, `watch` runs until it is
+stopped. A run that ends exits 0 when it raised no alert and 3 when it raised one. A file
+`--log` cannot append to is refused before the first poll.
+
+## 8. Recovery
+
+Recovery moves every coin with two of the three cold keys and no guardian. It needs the
+sealed folder and the operator's own Bitcoin Core, nothing else. Each coin can move once the
+chain's median time past is `(recovery_timelock − 4194304) × 512` seconds beyond the median
+time past of the block before the coin's own.
+
+1. Plan, to an address of your own.
+
+   ```sh
+   btc-policy-operator recover plan --sealed desk/assembly/sealed --core 127.0.0.1:8332 \
+       --core-auth desk/core.auth --to bcrt1qckz3p278ve2lace4vf9t2epmjed4wa4uksgw45 \
+       --fee 10000 --out desk/recovery.psbt
+   ```
+
+   ```text
+   recovery 66c176c1927bc6ae3504e0451f3532737e2a513322bc84acfcfacd4ae0662643 version 2 sequence 4194305 on 1 input(s), 69986000 sat to bcrt1qckz3p278ve2lace4vf9t2epmjed4wa4uksgw45, fee 10000 sat
+   coin 0219aa03a95f81372cebbe0047ddca49db0501a7dfed405d3725f93aa5b3bdb2:1 69996000 sat: spendable at median time past 1797605198, 511 s after the tip's 1797604687
+   unsigned: two of the three recovery keys sign it before recover finalize
+   ```
+
+2. Two cold key holders sign `desk/recovery.psbt`, one after the other. On a test network:
+
+   ```sh
+   btc-policy-operator test-sign --sealed desk/assembly/sealed --key keys/cold-0.key --psbt desk/recovery.psbt
+   btc-policy-operator test-sign --sealed desk/assembly/sealed --key keys/cold-2.key --psbt desk/recovery.psbt
+   ```
+
+   Each prints `signed desk/recovery.psbt 66c176c1927bc6ae3504e0451f3532737e2a513322bc84acfcfacd4ae0662643`.
+
+3. Check it. Without `--broadcast yes` nothing is sent.
+
+   ```sh
+   btc-policy-operator recover finalize --sealed desk/assembly/sealed --core 127.0.0.1:8332 \
+       --core-auth desk/core.auth --psbt desk/recovery.psbt
+   ```
+
+   With one signature:
+
+   ```text
+   refused: input 0 carries 1 valid recovery signature(s); Recovery needs 2
+   ```
+
+   With two, before the lock has matured:
+
+   ```text
+   refused: recovery 66c176c1927bc6ae3504e0451f3532737e2a513322bc84acfcfacd4ae0662643: two cold signatures on each of 1 input(s)
+   coin 0219aa03a95f81372cebbe0047ddca49db0501a7dfed405d3725f93aa5b3bdb2:1 69996000 sat: spendable at median time past 1797605198, 511 s after the tip's 1797604687
+   Bitcoin Core does not take it yet: non-BIP68-final (the lock has not matured)
+   ```
+
+   With two, after:
+
+   ```text
+   recovery 66c176c1927bc6ae3504e0451f3532737e2a513322bc84acfcfacd4ae0662643: two cold signatures on each of 1 input(s)
+   coin 0219aa03a95f81372cebbe0047ddca49db0501a7dfed405d3725f93aa5b3bdb2:1 69996000 sat: spendable at median time past 1797605198, reached at the tip's 1797605415
+   accepted by Bitcoin Core's mempool test; not sent without --broadcast
+   ```
+
+4. Send it: the same command with `--broadcast yes`. The last line becomes
+   `broadcast 66c176c1927bc6ae3504e0451f3532737e2a513322bc84acfcfacd4ae0662643`.
+
+The signatures do not expire. Sign as soon as the plan exists and keep the signed file: then
+only the wait remains. A coin that moves afterwards, by a spend or a Refresh, needs a new
+plan.
+
+## 9. Check a backup
+
+What must survive is small: the sealed folder (public), two of the three cold keys (with
+their holders), and the escape wallet's keys (in its Bitcoin Core wallet). A guardian keeps no
+backup: its key lives in its process alone (section 1). Run this check after the seal and before the first deposit,
+and again whenever a copy is moved.
+
+1. Keep the sealed folder encrypted at rest with `age`, an existing file encryption tool
+   that this repository does not ship. The folder holds no secret, and it names the vault's
+   coins.
+
+   ```sh
+   tar -C desk/assembly -cf - sealed | age -p -o vault-backup.tar.age
+   ```
+
+2. Restore the copy onto a RAM disk, never onto a disk.
+
+   ```sh
+   mkdir -m 700 /dev/shm/restore
+   age -d vault-backup.tar.age | tar -C /dev/shm/restore -xf -
+   ```
+
+3. Prove the cold keys without bringing them here. Make a challenge, and have two cold key
+   holders sign it as they would sign a Recovery. It spends a coin that does not exist.
+
+   ```sh
+   btc-policy-operator backup challenge --sealed /dev/shm/restore/sealed --out desk/challenge.psbt
+   ```
+
+   ```text
+   challenge 8de3aed8452ce1883f7b557a5bb5ed4271360714b8c9213dd1b4782a2cac6a11 made at 1797604715: two recovery keys sign desk/challenge.psbt, then backup verify --cold-proof desk/challenge.psbt
+   ```
+
+4. Verify. `--expect-generation` is the manifest hash everyone confirmed at the seal.
+   `--escape-wallet` names the Bitcoin Core wallet that holds the escape keys, so run this
+   step on the escape wallet's host, with the restored folder and the signed challenge copied
+   there, and that host's own `--core` and `--core-auth`. The wallet must hold every escape
+   address a guardian admits: indexes 0 to `max_derivation_index`.
+
+   ```sh
+   btc-policy-operator backup verify /dev/shm/restore/sealed \
+       --expect-generation ef2d68818dc886457cd346f9f2ac97327fef932a8e85158f6e268be9232a14b7 \
+       --cold-proof desk/challenge.psbt --core 127.0.0.1:8332 --core-auth desk/core.auth \
+       --escape-wallet escape
+   ```
+
+   ```text
+   ok: 11 files match backup-index.json, generation ef2d68818dc886457cd346f9f2ac97327fef932a8e85158f6e268be9232a14b7
+   ok: the public artifacts verify as one 3-of-5 vault on network regtest
+   ok: descriptor-backup.json names the descriptor and network regtest
+   ok: 5 guardian templates hold no secret; the escape and Hot descriptors derive
+   ok: recovery keys at positions [0, 1] signed a challenge made 0 s ago
+   ok: escape wallet escape holds the sealed escape addresses at indexes 0 to 8
+   backup: verified
+   ```
+
+   Only `backup: verified` with exit 0 is a verified backup. Without `--cold-proof` or
+   `--escape-wallet` the unrun checks are listed as `NOT CHECKED`, the last line is
+   `backup: INCOMPLETE, the public set verifies and the checks above were not run`, and the
+   exit status is 3. A challenge older than a day is refused: `--max-age-secs` changes that.
+
+5. Remove `/dev/shm/restore`.
+
+A failed check exits 1 and names the file and the fix:
+
+| Refusal | Fix |
+| --- | --- |
+| `<file>: missing from the backup` | Restore it from another copy of the same generation |
+| `<file>: altered or truncated: its SHA-256 is not the one backup-index.json records` | Restore it from another copy of the same generation |
+| `backup-index.json: it records generation …, but the manifest hashes to …: two generations are mixed` | Restore every file from one generation |
+| `<file>: not part of the sealed set` | Keep only the sealed files in the backup folder |
+| `manifest.json: this backup is generation …, not the expected …` | Find the backup of the vault that is funded |
+| `descriptor-backup.json: it names no network` | Write the descriptor backup again with `ceremony seal`: a descriptor without its network is not a usable backup |
+| `<file>: N of the recovery branch's three keys signed the challenge; two must` | The cold keys in hand are not this vault's, or one did not sign. Find the right ones before relying on Recovery |
+| `<file>: the challenge is older than … s` | Make a fresh challenge and sign it again |
+| `escape wallet <name>: it is watch-only and holds no private key` | Name the wallet that holds the escape descriptor's private keys. A watch-only wallet sees the coins and cannot move them |
+| `escape wallet <name>: it does not hold the sealed escape address …` | Import the escape descriptor's private keys into that wallet, or name the wallet that holds them |
+| `node-<id>.toml: it holds a secret value` | Remove it from the backup, keep the template from `ceremony seal`, and replace the secret it exposed |
+
+## 10. Retire a vault
+
+This protocol revision has no transaction that moves a vault to its successor. Three routes
+exist, and `retire plan` states them with their cost before any coin moves. The plan reads
+the sealed set alone. It does not ask the guardians, so run `status` first: routes 1 and 2
+need three guardians that can sign.
+
+```sh
+btc-policy-operator retire plan --sealed desk/assembly/sealed --balance 69986000 \
+    --record desk/retire-record.json
+```
+
+```text
+Routes that exist for this vault (protocol revision 5 has no migration transaction):
+1. Hot spends within the sealed budget. Each needs the Normal PIN and 3 guardians that are not locked down,
+   pays only the 1 sealed Hot destination(s), and is capped at 50000000 sat a spend
+   and 100000000 sat per 172800 s on each guardian. The vault stays alive.
+   69986000 sat needs 2 spend(s) or more over 1 window(s) or more: at least 0 s, plus the hold of each spend and its fee
+2. The Escape: every coin at once to the sealed escape wallet. It needs the Duress PIN and 3 live
+   guardians, delivers at least 95% of each spent coin, and is terminal: every guardian
+   locks down for good. Cost: the Escape fee, the federation itself, and a new ceremony for
+   whatever comes next.
+3. Recovery: two of the three cold recovery keys and no guardian. Each coin can move 512 s
+   (0 days) of median time past after it confirmed. Cost: the wait, the fee, and a public
+   spend that every guardian reports as a recovery-path spend.
+Below 3 guardians that can sign, route 3 is the only one left: with 5 guardians, the vault survives
+2 losses. A guardian that stops does not start again from its own file (exit 123).
+no successor given: --successor DIR checks one against this vault before any coin moves
+audit record written to desk/retire-record.json
+```
+
+`--successor DIR` is the sealed folder of a vault made by a new ceremony, with new keys
+throughout. A successor that passes replaces the `no successor given` line with
+`successor <wallet id>: timelock <N> is not shorter, 3-of-5 is not smaller, and none of its 15 keys appears in this vault`.
+It is refused when its recovery timelock is shorter, its federation smaller, any
+of its keys is one of this vault's, or it is on another network. `--record` writes the plan
+as JSON once: an existing record is never replaced, and a second run with the same file is
+refused. Keep it with the vault's papers.
+
+The coins themselves move by one of the routes: to a Hot destination the successor's owner
+controls, to the escape wallet, or by Recovery to the successor's address.
+
+## 11. Mainnet
+
+The evidence in this repository is from regtest. The programs refuse `network = "bitcoin"`
+unless told otherwise, and one of them always does.
+
+| Command | Answer |
+| --- | --- |
+| `btc-policy-node --start DIR FILE` or `--endorse DIR FILE` on a `bitcoin` configuration | Exit 135: `network bitcoin needs the explicit pilot setting --pilot-mainnet` |
+| The same with `--pilot-mainnet` | Proceeds. The flag is the operator's statement that this is an approved pilot |
+| `btc-policy-operator test-sign` on a `bitcoin` vault | `refused: the built-in test signer never signs for network bitcoin: use an external signer`. No flag changes this |
+
+The other operator commands take no such flag: they hold no vault key. A `bitcoin` vault
+moves only through guardians started with `--pilot-mainnet` and a user signer of its own.
+
+## 12. The drill
+
+`tests/regtest/drill.sh` runs sections 2 to 11 with the installed programs alone, on one
+machine: five guardians, each in its own network and mount namespace with its own Bitcoin
+Core, a coordinator, an escape wallet over TLS and the cold key holders. It needs
+unprivileged user namespaces and takes about three minutes.
+
+```sh
+tests/regtest/drill.sh
+```
+
+```text
+[  12.5s] ceremony: five vaults: each guardian drew its key and hashed its PIN slots in its own memory, then the sets were assembled, endorsed by the guardians and sealed; btc-policy-verify accepts each; manifest hashes equal the independent encoder's
+[  12.7s] isolation: inside a guardian's mount namespace its own folder is the only one of the run: the other guardians', the coordinator's and the key holders' folders are not there
+…
+[ 144.3s] guide-rehearsal: section 13 of the operator guide, run as printed: a spending vault, the refused restart and copy, Recovery refused twice and then confirmed, the backup verified
+[ 145.9s] secret-scan: 173 coordinator files and the drill record hold none of the 311 scalars, PINs and credentials of the run
+[ 147.5s] drill: PASS, 27 steps recorded in .lake/drill-record.json
+```
+
+The record lists every step with its outcome: `ok`, `refused-as-expected`,
+`attention-reported` or `not-run`. Set `DRILL_RECORD` to write it elsewhere. The
+steps are the ceremony, the isolation check, the mainnet refusals, startup, a Hot spend, a
+Refresh, failover past a dead guardian, status after one, two and three losses, the refused
+restart and the refused copies of section 1, Recovery refused with one key, refused before the
+lock and confirmed after it with no guardian alive, a spend entered without the journal that
+`watch` raises as `UNREQUESTED_PENDING_COMMITMENT` inside its Hold, the second-PIN freeze, the Escape
+package through the escape wallet, the Duress freeze, the standalone Escape, the backup check
+and its refusals, the retirement plan and its refusals, the rehearsal of section 13 pasted as
+this guide prints it (`not-run` on a machine without `jq`), and the scan of everything the
+coordinator holds for every secret of the run.
+
+## 13. Rehearsal on one machine
+
+This runs the main path of sections 2 to 10 on regtest with every role on one machine, which
+a real vault never does. It needs Linux, `bash`, the three programs, Bitcoin Core 31
+(`bitcoin-cli --version`), `jq`, `openssl` and the usual `awk`, `sed`, `cut` and `base64`.
+The development shell of this repository has Bitcoin Core. Start there, and use that one
+shell for every step:
+
+```sh
+nix develop --no-update-lock-file
+export PATH="$HOME/.local/bin:$PATH"
+```
+
+The rehearsal leaves out the Refresh (the example policy makes a coin wait 30 days), the
+freeze, the escape wallet and the encrypted restore of section 9. The drill of section 12
+runs the first three, over TLS between separate hosts.
+
+1. Make a new folder on tmpfs. If the folder exists, an earlier attempt left it: stop here
+   and see "Starting over" at the end.
+
+   ```sh
+   mkdir -m 700 /dev/shm/vault-rehearsal && cd /dev/shm/vault-rehearsal
+   ```
+
+2. Bitcoin Core, three wallets and a hundred and one blocks. `RPC` is Bitcoin Core's port
+   and the guardians take the five ports from `BASE` up. If `ss -ltn` shows one of them
+   taken, choose others.
+
+   ```sh
+   mkdir -m 700 core desk keys
+   RPC=18443; BASE=18500
+   printf 'vault:%s\n' "$(openssl rand -hex 16)" > desk/core.auth && chmod 600 desk/core.auth
+   bitcoind -regtest -datadir="$PWD/core" -daemon -txindex=1 -listen=0 -rpcport=$RPC \
+       -rpcuser=vault -rpcpassword="$(cut -d: -f2 desk/core.auth)" -fallbackfee=0.0002
+   cli() { bitcoin-cli -regtest -datadir="$PWD/core" -rpcport=$RPC -rpcuser=vault \
+       -rpcpassword="$(cut -d: -f2 desk/core.auth)" "$@"; }
+   cli -rpcwait getblockcount
+   for w in miner hot escape; do cli createwallet $w > /dev/null; done
+   MINER=$(cli -rpcwallet=miner getnewaddress)
+   cli generatetoaddress 101 "$MINER" > /dev/null
+   CORE="--core 127.0.0.1:$RPC --core-auth desk/core.auth"
+   S=desk/assembly/sealed
+   ```
+
+   It prints `Bitcoin Core starting` and then `0`.
+
+3. Keys. On regtest the user key and the cold keys are throwaway files for the test signer.
+   A real user or recovery key is never made this way: it comes from the signer that holds
+   it.
+
+   ```sh
+   pub() { awk '/^pubkey/ {print $2}' "$1"; }
+   btc-policy-operator key new --out desk/coordinator.key > desk/coordinator.pub
+   for k in user cold-0 cold-1 cold-2; do btc-policy-operator key new --out keys/$k.key > keys/$k.pub; done
+   desc() { cli -rpcwallet=$1 listdescriptors | jq -r '.descriptors[] | select(.internal == false) | select(.desc | startswith("wpkh(")) | .desc'; }
+   ESCAPE=$(desc escape); HOT=$(desc hot)
+   echo "$ESCAPE"; echo "$HOT"
+   ```
+
+   It prints the two `wpkh([…]tpub…/0/*)#…` descriptors.
+
+4. Start five guardians' ceremonies (section 2). Here the shell types the two PINs, `correct
+   horse` and `battery staple`, so that the steps can be pasted, and each guardian runs in the
+   background with its output in `node.log`; `GUARDIANS` keeps their process ids. The loop
+   prints nothing and takes a few seconds.
+
+   ```sh
+   for g in g0 g1 g2 g3 g4; do
+       mkdir -m 700 $g
+       printf 'correct horse\nbattery staple\n' | btc-policy-node --ceremony $g > $g/node.log 2>&1 &
+       GUARDIANS="$GUARDIANS $!"
+   done
+   for g in g0 g1 g2 g3 g4; do until [ -s $g/bundle.json ]; do sleep 0.2; done; done
+   ```
+
+5. Write the spec and assemble (section 3). The recovery timelock is one unit, 512 seconds.
+
+   ```sh
+   jq -s --argjson base $BASE --arg core "127.0.0.1:$RPC" 'sort_by(.signing_pubkey) | to_entries
+       | map(.value + {endpoints: ["127.0.0.1:\($base + .key)"], chain_backend: $core})' g*/bundle.json > desk/guardians.json
+   jq -n --arg user "$(pub keys/user.pub)" --arg c0 "$(pub keys/cold-0.pub)" --arg c1 "$(pub keys/cold-1.pub)" \
+       --arg c2 "$(pub keys/cold-2.pub)" --arg coord "$(pub desk/coordinator.pub)" --arg escape "$ESCAPE" \
+       --arg hot "$HOT" --slurpfile guardians desk/guardians.json '{
+     network: "regtest", user_pubkey: $user, recovery_pubkeys: [$c0, $c1, $c2], recovery_timelock: 4194305,
+     coordinator_auth_pubkey: $coord, escape_descriptor: $escape, hot_allowlist: [$hot],
+     policy: {max_derivation_index: 8, hot_max_per_tx: 50000000, hot_max_per_window: 100000000,
+              hot_window_secs: 172800, refresh_min_interval_secs: 2592000, refresh_max_feerate: 100,
+              escape_coverage_pct: 95, escape_feerate_floor: 1, policy_version: 1, max_msg_bytes: 1048576,
+              hold_secs: 15, max_commitment_age_secs: 600},
+     guardians: $guardians[0]}' > desk/ceremony.json
+   btc-policy-operator ceremony assemble --spec desk/ceremony.json --out desk/assembly
+   ```
+
+   It prints `manifest_hash`, `wallet_id` and `assembled 5 unsigned templates in desk/assembly`.
+
+6. Each guardian finds its node id in the assembled manifest and endorses its template. The
+   coordinator seals, and the verifier accepts the set.
+
+   ```sh
+   for g in g0 g1 g2 g3 g4; do
+       jq -r --arg key "$(jq -r .signing_pubkey $g/bundle.json)" \
+           '.nodes[] | select(.signing_pubkey == $key) | .node_id' desk/assembly/manifest.json > $g/node-id
+       cp desk/assembly/node-$(cat $g/node-id).unsigned.toml $g/unsigned.toml
+       btc-policy-node --endorse $g $g/unsigned.toml > desk/assembly/endorsement-$(cat $g/node-id).txt
+   done
+   btc-policy-operator ceremony seal --assembly desk/assembly
+   btc-policy-verify verify $S
+   ```
+
+   The seal prints the same `manifest_hash` and `sealed 12 public files in desk/assembly/sealed`,
+   and the verifier prints the sealed set as one line of JSON.
+
+7. Complete each configuration and start the five guardians (section 4).
+
+   ```sh
+   AUTH=$(printf '%s' "$(cat desk/core.auth)" | base64 -w0)
+   for g in g0 g1 g2 g3 g4; do
+       sed "s|REPLACE-ON-THE-GUARDIAN:base64-of-rpcuser:rpcpassword|$AUTH|" $S/node-$(cat $g/node-id).toml > $g/config.toml
+       chmod 600 $g/config.toml
+       btc-policy-node --start $g $g/config.toml
+   done
+   sleep 3; tail -n 1 g0/node.log
+   btc-policy-operator status --sealed $S --journal desk/journal
+   ```
+
+   Each start prints `serving point reached`, `g0/node.log` ends with the same line, and
+   `status` ends with `status: ok`. If it does not yet, wait and run `status` again. These
+   guardians are on loopback, so `status` needs no `--key`.
+
+8. Fund the vault with one bitcoin and spend 0.3 of it (section 5). The hold is 15 seconds.
+
+   ```sh
+   cli -rpcwallet=miner sendtoaddress "$(cli deriveaddresses "$(cat $S/descriptor.txt)" | jq -r '.[0]')" 1
+   cli generatetoaddress 1 "$MINER" > /dev/null
+   btc-policy-operator spend plan --sealed $S $CORE --amount 30000000 --fee 4000 --escape-fee 4000 --out desk/spend-1
+   btc-policy-verify validate $S desk/spend-1/request.json
+   btc-policy-operator test-sign --sealed $S --key keys/user.key --psbt desk/spend-1/hot.psbt --psbt desk/spend-1/escape.psbt
+   echo "correct horse" | btc-policy-operator spend submit --sealed $S --key desk/coordinator.key \
+       --hot desk/spend-1/hot.psbt --escape desk/spend-1/escape.psbt --journal desk/journal --save desk/spend-1/signed.json
+   btc-policy-operator status --sealed $S --journal desk/journal
+   sleep 20; cli getrawmempool
+   cli generatetoaddress 1 "$MINER" > /dev/null
+   cli -rpcwallet=hot getbalance
+   ```
+
+   In order: the deposit's transaction id; the plan; the display of both transactions; two
+   `signed` lines; `node 0 accepted` with its commitment; a status with `pending 1` on
+   guardian 0 and `status: ok`; the `hot.psbt` transaction id from the plan, in the mempool;
+   and the Hot wallet's balance, `0.30000000`.
+
+9. Lose every guardian, then recover the remaining coin with two cold keys (section 8).
+   `kill` stops the five guardians this shell started, and the shell reports each as
+   terminated. A new guardian in `g0` is a new key: its start on `g0`'s configuration, or on a
+   copy of it, is refused.
+
+   ```sh
+   kill $GUARDIANS; sleep 1
+   printf 'correct horse\nbattery staple\n' | btc-policy-node --ceremony g0 > g0/again.log 2>&1 &
+   until [ -S g0/ceremony.sock ]; do sleep 0.2; done
+   btc-policy-node --start g0 g0/config.toml; echo "exit $?"
+   cp g0/config.toml g0/copy.toml
+   btc-policy-node --start g0 g0/copy.toml; echo "exit $?"
+   kill $!; sleep 1
+   btc-policy-operator status --sealed $S --journal desk/journal; echo "exit $?"
+   TO=$(cli -rpcwallet=miner getnewaddress)
+   btc-policy-operator recover plan --sealed $S $CORE --to "$TO" --fee 10000 --out desk/recovery.psbt
+   btc-policy-operator test-sign --sealed $S --key keys/cold-0.key --psbt desk/recovery.psbt
+   btc-policy-operator recover finalize --sealed $S $CORE --psbt desk/recovery.psbt; echo "exit $?"
+   btc-policy-operator test-sign --sealed $S --key keys/cold-2.key --psbt desk/recovery.psbt
+   btc-policy-operator recover finalize --sealed $S $CORE --psbt desk/recovery.psbt; echo "exit $?"
+   ```
+
+   In order: `configuration generation has already run` and `exit 123`; `guardian signing
+   public key is absent from the vault descriptor` and `exit 113`; five `UNREACHABLE`
+   lines, `QUORUM LOST` and `exit 3`; the plan; the one-key refusal and `exit 1`; the refusal
+   before the lock has matured and `exit 1`.
+
+10. Let the lock mature. On regtest, move the chain's clock 700 seconds ahead and mine eleven
+    blocks. Then send the Recovery.
+
+    ```sh
+    cli setmocktime $(( $(date +%s) + 700 ))
+    cli generatetoaddress 11 "$MINER" > /dev/null
+    cli setmocktime 0
+    btc-policy-operator recover finalize --sealed $S $CORE --psbt desk/recovery.psbt --broadcast yes
+    cli generatetoaddress 1 "$MINER" > /dev/null
+    cli -rpcwallet=miner getreceivedbyaddress "$TO"
+    ```
+
+    The last lines are `broadcast <txid>` and `0.69986000`.
+
+11. Check the backup and print the retirement plan (sections 9 and 10).
+
+    ```sh
+    btc-policy-operator backup challenge --sealed $S --out desk/challenge.psbt
+    btc-policy-operator test-sign --sealed $S --key keys/cold-0.key --psbt desk/challenge.psbt
+    btc-policy-operator test-sign --sealed $S --key keys/cold-1.key --psbt desk/challenge.psbt
+    btc-policy-operator backup verify $S --expect-generation "$(cat $S/manifest-hash.txt)" \
+        --cold-proof desk/challenge.psbt $CORE --escape-wallet escape
+    btc-policy-operator retire plan --sealed $S --balance 69986000 --record desk/retire-record.json
+    ```
+
+    The check ends with `backup: verified`. The plan lists the three routes for this vault
+    and ends with `audit record written to desk/retire-record.json`. It reads the sealed set
+    alone, so it lists routes 1 and 2 even though no guardian of this vault is left.
+
+12. Stop Bitcoin Core. It prints `Bitcoin Core stopping`.
+
+    ```sh
+    cli stop
+    ```
+
+    Then leave the folder and remove it: `cd /dev/shm && rm -r /dev/shm/vault-rehearsal`.
+
+**Starting over.** A guardian's key lives in its process, so a rehearsal that failed after
+step 4 cannot be resumed. In the shell that ran it, `kill $GUARDIANS` and `cli stop`. Then remove the
+folder as in step 12, or begin again at step 1 with another folder name.

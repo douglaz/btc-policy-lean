@@ -1,0 +1,320 @@
+import Node
+import Node.Enroll
+import Node.Keys
+import Node.S25.Operator
+import Node.S25.Runtime
+
+/-! One guardian process, from its ceremony to its serving point. The process draws its signing
+    key, derives its channel key and enrolls its two PIN slots in locked memory, and none of them
+    is ever written anywhere: a guardian that stops is gone, and its configuration starts no other
+    process. Until it starts, it answers endorsement and start requests on an owner-only socket
+    in its ceremony folder, and the start turns this same process into the serving node. -/
+
+namespace Node.Guardian
+
+open Configuration (Error)
+
+abbrev StartupError := UInt32 × String
+
+/-- What the guardian holds in memory for the life of the process. -/
+structure Held where
+  signing : Secret.Key
+  channel : Secret.Key
+  signingPublic : ByteArray
+  channelPublic : ByteArray
+  pinSlots : Configuration.PinSlots
+  allowDurable : Bool
+
+/-- A request on the ceremony socket. `pilot` is the mainnet pilot setting the operator typed
+    with it. A start names the sealed configuration by its absolute path, so no configuration
+    secret crosses the socket. -/
+inductive Request where
+  | endorse (pilot : Bool) (template : ByteArray)
+  | start (pilot : Bool) (path : String)
+
+def Request.encode : Request → ByteArray
+  | .endorse pilot template => ⟨#[101, if pilot then 1 else 0]⟩ ++ template
+  | .start pilot path => ⟨#[115, if pilot then 1 else 0]⟩ ++ path.toUTF8
+
+def Request.decode (bytes : ByteArray) : Option Request := do
+  let pilot ← match Secret.byteAt bytes 1 with
+    | 0 => some false
+    | 1 => some true
+    | _ => none
+  let body := bytes.extract 2 bytes.size
+  guard (bytes.size > 2)
+  match Secret.byteAt bytes 0 with
+  | 101 => return .endorse pilot body
+  | 115 =>
+    -- An absolute path with no NUL byte, which would cut the name the C side opens.
+    guard (Secret.byteAt bytes 2 == 47 && !Secret.anyByte body (· == 0))
+    let path ← String.fromUTF8? body
+    return .start pilot path
+  | _ => none
+
+/-- A reply is its status on one line, then its text. -/
+def replyBytes (status : UInt32) (text : String) : ByteArray := s!"{status}\n{text}".toUTF8
+
+structure Ready where
+  lifecycle : Lifecycle.Loaded
+  config : Configuration.Loaded
+  prepared : Configuration.Prepared
+  s25 : S25.Config
+  witness : ByteArray
+  tls : Option Http.Tls
+
+private def checked (result : Except Error α) : ExceptT StartupError IO α :=
+  liftExcept (result.mapError Error.diagnostic)
+
+/-- Under the routable form, and for an escape operator off this machine, the node holds a
+    TLS key in a certificate bound to its sealed channel key. -/
+private def tlsIdentity (config : Configuration.Loaded) (prepared : Configuration.Prepared)
+    (channel : Secret.Key) : ExceptT StartupError IO (Option Http.Tls) := do
+  unless prepared.routable || config.escapeOperator.any (·.tlsKey.isSome) do return none
+  let manifest := (Verifier.hexDecode prepared.channel.expectedManifestHash).getD .empty
+  let members := prepared.members.foldl (fun keys member => keys ++ member.channelKey) .empty
+  let some tls ← Http.Tls.create channel manifest config.coordinator members
+    | throw Error.tlsIdentity.diagnostic
+  return some tls
+
+/-- A refused or failed start closes its configuration's descriptor: the guardian keeps
+    waiting, and each refusal would otherwise hold one more. -/
+private def onFailure (cleanup : BaseIO Unit) (action : ExceptT StartupError IO α) :
+    ExceptT StartupError IO α := do
+  match ← (action.run.toBaseIO : IO _) with
+  | .ok (.ok value) => return value
+  | .ok (.error failure) =>
+    cleanup
+    throw failure
+  | .error error =>
+    cleanup
+    throwThe IO.Error error
+
+private def wipeCredentials (config : Configuration.Loaded) : BaseIO Unit := do
+  for credential in config.readCredential do Secret.wipe credential
+  for operator in config.escapeOperator do Secret.wipe operator.credential
+
+/-- The shared revision-5 public validator runs before any local check. Revision 4 and older
+    configurations are refused here, and so is any configuration that is not this guardian's:
+    the key it holds was drawn in this process, so a copied configuration names another key. -/
+def validate (held : Held) (path : String) (pilot : Bool) : ExceptT StartupError IO Ready := do
+  let (file, bytes, isVolatile) ← match ← Secret.openConfigFile path held.allowDurable with
+    | .ok opened => pure opened
+    | .error 2 => throw Error.durableStorage.diagnostic
+    | .error _ => throw Error.configRead.diagnostic
+  onFailure (Secret.closeConfigFile file) do
+    let (config, sealed) ← try checked (Configuration.parseRevisionFive bytes held.pinSlots)
+      finally Secret.wipe bytes
+    onFailure (wipeCredentials config) do
+      unless isVolatile do IO.eprintln "WARNING: configuration filesystem is not tmpfs or ramfs"
+      let prepared ← checked config.prepare
+      checked (Configuration.checkPilot config.network pilot)
+      checked (← (Keys.checkReadCredential config).run)
+      let lifecycle ← liftExcept ((← Lifecycle.load file).mapError Lifecycle.Error.diagnostic)
+      liftExcept ((← lifecycle.checkFresh).mapError Lifecycle.Error.diagnostic)
+      unless config.vault.signingKeys.contains held.signingPublic do throw Error.signingMembership.diagnostic
+      unless prepared.own.signing == held.signingPublic do throw Error.ownSigning.diagnostic
+      checked (config.checkChannelKey prepared held.channelPublic)
+      let crypto := S25Config.nodeCrypto held.signing (Verifier.Encoding.bigValue held.signingPublic)
+        config.vault.user
+      let s25 ← checked (S25Config.fromValidated config sealed crypto)
+      let some witness := Verifier.decodeTemplate sealed.template | throw Error.descriptorRecovery.diagnostic
+      let tls ← tlsIdentity config prepared held.channel
+      return { lifecycle, config, prepared, s25, witness, tls }
+
+/-- The routable form serves TLS 1.3 only, at the node-local listen address, for connections
+    that arrive at `pins`. The loopback form serves plaintext on `127.0.0.1` only. Either binds
+    before the inode is claimed. -/
+private def openListener (ready : Ready) (pins : List (String × String)) :
+    IO (Except Lifecycle.Error (Server.Handlers → IO Unit)) := do
+  let port := ready.config.listenPort
+  match ready.prepared.routable, ready.tls with
+  | false, _ =>
+    return (← Server.openListener ready.lifecycle ("127.0.0.1:" ++ toString port)).map Server.serveWith
+  | true, some tls =>
+    let listener ← Server.openTlsListener ready.lifecycle ready.prepared.listenHost port.toUInt16
+    return listener.map fun listener => Server.serveTls listener tls pins
+  | true, none => throw (IO.userError "TLS identity required")
+
+/-- Startup after the listener claims the generation: the S25 holder, ingress,
+    reads and drivers, all over the node's one poison guard. -/
+private def runtime (held : Held) (ready : Ready) (client : Rpc.Client)
+    (backend : Configuration.ChainBackend) (wallet : Bool) : IO (S25Runtime.Runtime × S25Runtime.Running) := do
+  let shared ← S25State.start ready.s25 (← Clock.system) ready.lifecycle ready.tls
+  shared.setWalletServing wallet
+  let identity := Envelope.Identity.ofConfig ready.config ready.prepared
+  let limits := ready.prepared.channel
+  let keys : Request.Keys := ⟨ready.config.coordinator, ready.config.vault.user, ready.witness⟩
+  -- The peer-delivery report exists under the routable form only.
+  let peers ← if identity.routable then
+      some <$> Health.Peers.create ((identity.members.map (·.peer.id)).filter (· != identity.id))
+    else pure none
+  let service ← S25Ingress.Service.fromConfig shared ready.config ready.prepared keys client
+    (fun link peer body deadline live fence =>
+      S25Runtime.relaySend identity held.channel shared.clock limits peers link peer body deadline live fence
+        (poisoned := return (← shared.latches).poisoned))
+    (fun peer => do if let some peers := peers then peers.gaveUp peer (← shared.clock.unix))
+  let port := S25Assembly.guarded shared client backend.rpcAddr backend.auth
+    (S25Operator.openOperator shared ready.config.escapeOperator)
+  let rt : S25Runtime.Runtime := {
+    shared, service, reads := ← S25Http.create shared peers, client, port, identity
+    channelKey := held.channel, limits, vaultScript := Verifier.p2wsh ready.witness
+    witness := ready.witness.data.toList, partialWaits := ← IO.mkRef [], peers }
+  let tip ← IO.ofExcept ((← (Backend.tip client).run).mapError fun _ => IO.userError "backend tip")
+  return (rt, ← S25Runtime.start rt tip)
+
+/-- Everything a start checks while the ceremony socket stays open, so that a refusal leaves
+    the guardian waiting for a corrected start: the configuration, the chain backend, and the
+    host names its pinned endpoints resolve to. -/
+private def prepareStart (held : Held) (path : String) (pilot : Bool) :
+    ExceptT StartupError IO (Ready × Configuration.ChainBackend × Rpc.Client × Bool ×
+      (Server.Handlers → IO Unit)) := do
+  let ready ← validate held path pilot
+  onFailure (do
+    wipeCredentials ready.config
+    Secret.closeConfigFile ready.lifecycle.file) do
+    let some backend := ready.config.chainBackend | throw Error.backendMissing.diagnostic
+    let client := Rpc.localCore backend.rpcAddr backend.auth
+    let wallet ← match ← (Backend.startup client ready.config.network).run with
+      | .error failure => throw (120, s!"backend check failed {repr failure}")
+      | .ok false =>
+        IO.eprintln "WARNING: wallet RPC unavailable, using slow vault scans"
+        pure false
+      | .ok true => pure true
+    let pins ← if ready.prepared.routable then Http.arrivalPins ready.prepared.own.peer.endpoints
+      else pure (.ok [])
+    let .ok pins := pins | throw (130, "local endpoint host name does not resolve")
+    let .ok opened ← (openListener ready pins).toBaseIO | throw (124, "listener bind failed")
+    let serve ← liftExcept (opened.mapError Lifecycle.Error.diagnostic)
+    return (ready, backend, client, wallet, serve)
+
+/-- Refuses before the socket closes: the operator sees the reason and the guardian waits. -/
+private def refuse (connection : Secret.CeremonyConnection) (failure : StartupError) : IO Unit := do
+  IO.eprintln failure.2
+  discard <| Secret.ceremonyReply connection (replyBytes failure.1 failure.2)
+
+/-- Once the listener is bound and the generation claimed, remove the ceremony socket before
+    serving requests on the network. The client that asked for the start hears the outcome. -/
+private def start (held : Held) (listener : Secret.CeremonyListener)
+    (connection : Secret.CeremonyConnection) (ready : Ready) (backend : Configuration.ChainBackend)
+    (client : Rpc.Client) (wallet : Bool) (serve : Server.Handlers → IO Unit) : IO UInt32 := do
+  Secret.ceremonyClose listener
+  let started ← try some <$> runtime held ready client backend wallet catch _ => pure none
+  let some (rt, running) := started
+    | wipeCredentials ready.config
+      refuse connection (121, "driver startup failed")
+      return 121
+  let credential := ready.config.readCredential.getD .empty
+  try
+    IO.println s!"node_id {ready.prepared.channel.id}"
+    IO.println s!"signing_pubkey {Verifier.hexEncode held.signingPublic}"
+    IO.println s!"channel_pubkey {Verifier.hexEncode held.channelPublic}"
+    IO.println "started deadline thread, release and watch drivers"
+    IO.println "serving point reached"
+    (← IO.getStdout).flush
+    discard <| Secret.ceremonyReply connection (replyBytes 0 "serving point reached")
+    serve { rt.service.handlers rt.reads with credential }
+    return (0 : UInt32)
+  finally
+    try running.finish finally wipeCredentials ready.config
+
+/-- Answers requests until a start succeeds or the socket fails. -/
+private partial def answer (held : Held) (listener : Secret.CeremonyListener) : IO UInt32 := do
+  let some (connection, bytes) ← Secret.ceremonyAccept listener
+    | Secret.ceremonyClose listener
+      IO.eprintln Error.ceremonySocket.diagnostic.2
+      return Error.ceremonySocket.diagnostic.1
+  match Request.decode bytes with
+  | none => refuse connection Error.ceremonyRequest.diagnostic
+  | some (.endorse pilot template) =>
+    match ← (Enroll.endorse held.signing held.signingPublic held.channelPublic template pilot).run with
+    | .ok signature => discard <| Secret.ceremonyReply connection (replyBytes 0 signature)
+    | .error error => refuse connection error.diagnostic
+  | some (.start pilot path) =>
+    match ← (prepareStart held path pilot).run with
+    | .error failure => refuse connection failure
+    | .ok (ready, backend, client, wallet, serve) =>
+      return ← start held listener connection ready backend client wallet serve
+  answer held listener
+
+/-- The public bundle the coordinator assembles. It names no secret. -/
+def bundle (signingPublic channelPublic : ByteArray) : String :=
+  "{\n" ++
+  s!"  \"signing_pubkey\": \"{Verifier.hexEncode signingPublic}\",\n" ++
+  s!"  \"channel_pubkey\": \"{Verifier.hexEncode channelPublic}\"\n" ++ "}"
+
+/-- Writes the public bundle beside the socket under a name of this process, then moves it
+    over `bundle.json`, so a reader never sees half a bundle. -/
+private def publish (folder : System.FilePath) (text : String) : ExceptT Error IO Unit := do
+  let staged := folder / s!".bundle.{← IO.Process.getPID}.json"
+  unless ← Secret.writePrivate staged.toString text.toUTF8 do throw .bundleFile
+  match ← (IO.FS.rename staged (folder / "bundle.json")).toBaseIO with
+  | .ok () => pure ()
+  | .error _ =>
+    let _ ← (IO.FS.removeFile staged).toBaseIO
+    throw .bundleFile
+
+/-- The guardian's secrets for this process: its key from `draw`, its channel key, and the two
+    PIN slots at `cost`. Both PIN lines are read before either is hashed, and both are wiped on
+    every path. -/
+def enroll (draw : ExceptT Error IO Secret.Key) (cost : Argon2.Params) :
+    ExceptT Error IO (Secret.Key × Secret.Key × ByteArray × ByteArray × Configuration.PinSlots) := do
+  let signing ← draw
+  let some channel ← Secret.channelKey signing | throw .channelDerivation
+  let (signingPublic, channelPublic) ← Enroll.publicKeys signing
+  let (normal, duress) ← Enroll.readPins
+  let slots ← try Enroll.slots cost normal duress
+    finally
+      Secret.wipe normal
+      Secret.wipe duress
+  return (signing, channel, signingPublic, channelPublic, slots)
+
+/-- `btc-policy-node --ceremony DIR`: the socket first, so that a folder another guardian uses
+    is refused before any PIN is typed; then the keys and the PIN slots; then the public bundle
+    on standard output and in `DIR/bundle.json`; then requests until the start. -/
+def ceremony (folder : String) (draw : ExceptT Error IO Secret.Key) (weak allowDurable : Bool) :
+    IO UInt32 := do
+  Secret.abortOnPanic
+  let fail := fun (error : Error) => do
+    IO.eprintln error.diagnostic.2
+    return error.diagnostic.1
+  unless ← Secret.hardenProcess do return ← fail .hardening
+  let (listener, isVolatile) ← match ← Secret.ceremonyListen folder allowDurable with
+    | .ok opened => pure opened
+    | .error 2 => return ← fail .durableStorage
+    | .error 3 => return ← fail .ceremonyFolder
+    | .error _ => return ← fail .ceremonySocket
+  try
+    unless isVolatile do IO.eprintln "WARNING: ceremony filesystem is not tmpfs or ramfs"
+    let prepared : ExceptT Error IO Held := do
+      let .ok secrets ← (enroll draw (Enroll.pinCost weak)).run.toBaseIO | throw .keyLock
+      let (signing, channel, signingPublic, channelPublic, pinSlots) ← liftExcept secrets
+      let text := bundle signingPublic channelPublic
+      publish folder (text ++ "\n")
+      let writeBundle : IO Unit := do
+        IO.println text
+        (← IO.getStdout).flush
+      let .ok () ← writeBundle.toBaseIO | throw .bundleFile
+      return { signing, channel, signingPublic, channelPublic, pinSlots, allowDurable }
+    match ← prepared.run with
+    | .error error => fail error
+    | .ok held => answer held listener
+  finally Secret.ceremonyClose listener
+
+/-- `--endorse DIR FILE` and `--start DIR FILE`: one request to the guardian in `DIR`, whose
+    answer is printed, with its status as the exit status. -/
+def call (folder : String) (request : Request) : IO UInt32 := do
+  let fail := fun (error : Error) => do
+    IO.eprintln error.diagnostic.2
+    return error.diagnostic.1
+  let some reply ← Secret.ceremonyCall folder request.encode | fail .guardianUnreachable
+  let some text := String.fromUTF8? reply | fail .guardianUnreachable
+  let (head, body) := match text.splitOn "\n" with
+    | head :: rest => (head, "\n".intercalate rest)
+    | [] => ("", "")
+  let some status := head.toNat? | fail .guardianUnreachable
+  unless status < 256 do return ← fail .guardianUnreachable
+  if status == 0 then IO.println body else IO.eprintln body
+  return status.toUInt32
+
+end Node.Guardian

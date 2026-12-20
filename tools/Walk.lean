@@ -1,0 +1,182 @@
+import Lean
+import Main
+
+open Lean Elab Command
+
+private def checkedModule (moduleName : Name) : Bool :=
+  moduleName == `Main || (`Verifier).isPrefixOf moduleName ||
+    (`S25Core).isPrefixOf moduleName ||
+    (`Node).isPrefixOf moduleName || (`Operator).isPrefixOf moduleName
+
+private def allowedExtern (moduleName name : Name) (data : ExternAttrData) : Bool :=
+  match moduleName, privateToUserName name, data.entries with
+    | `Verifier.Secp, `Verifier.Secp.checkPointNative, [.standard `all "verifier_secp_check_point"]
+    | `Verifier.Secp, `Verifier.Secp.checkSignatureNative, [.standard `all "verifier_secp_check_signature"]
+    | `Verifier.Secp, `Verifier.Secp.verifyNative, [.standard `all "verifier_secp_verify"]
+    | `Verifier.Secp, `Verifier.Secp.tweakAddNative, [.standard `all "verifier_secp_tweak_add"]
+    | `Node.Secret, `Node.Secret.wipe, [.standard `all "btc_policy_node_wipe_bytes"]
+    | `Node.Secret, `Node.Secret.loadKey, [.standard `all "btc_policy_node_key_load"]
+    | `Node.Secret, `Node.Secret.generateKey, [.standard `all "btc_policy_node_key_generate"]
+    | `Node.Secret, `Node.Secret.signDigest, [.standard `all "btc_policy_node_key_sign"]
+    | `Node.Secret, `Node.Secret.signShare, [.standard `all "btc_policy_node_sign_share"]
+    | `Node.Secret, `Node.Secret.verifyShare, [.standard `all "btc_policy_node_verify_share"]
+    | `Node.Secret, `Node.Secret.verifySignatureNative, [.standard `all "btc_policy_node_verify_signature"]
+    | `Node.Secret, `Node.Secret.publicKey, [.standard `all "btc_policy_node_key_public"]
+    | `Node.Secret, `Node.Secret.channelKey, [.standard `all "btc_policy_node_key_channel"]
+    | `Node.Secret, `Node.Secret.randomBytes, [.standard `all "btc_policy_node_random_bytes"]
+    | `Node.Secret, `Node.Secret.hardenProcess, [.standard `all "btc_policy_node_harden_process"]
+    | `Node.Secret, `Node.Secret.openConfigFile, [.standard `all "btc_policy_node_open_config"]
+    | `Node.Secret, `Node.Secret.closeConfigFile, [.standard `all "btc_policy_node_close_config"]
+    | `Node.Secret, `Node.Secret.createPrivate, [.standard `all "btc_policy_node_create_private"]
+    | `Node.Secret, `Node.Secret.writePrivate, [.standard `all "btc_policy_node_write_private"]
+    | `Node.Secret, `Node.Secret.readSecretFile, [.standard `all "btc_policy_node_read_secret_file"]
+    | `Node.Lifecycle, `Node.Lifecycle.createAttribute, [.standard `all "btc_policy_node_xattr_create"]
+    | `Node.Lifecycle, `Node.Lifecycle.readAttribute, [.standard `all "btc_policy_node_xattr_read"]
+    | `Node.Lifecycle, `Node.Lifecycle.syncLatch, [.standard `all "btc_policy_node_latch_sync"]
+    | `Node.Poison, `Node.Poison.newCell, [.standard `all "btc_policy_node_guard_create"]
+    | `Node.Poison, `Node.Poison.readCell, [.standard `all "btc_policy_node_guard_read"]
+    | `Node.Poison, `Node.Poison.closeCell, [.standard `all "btc_policy_node_guard_close"]
+    | `Node.Poison, `Node.Poison.tickCell, [.standard `all "btc_policy_node_guard_heartbeat"]
+    | `Node.Poison, `Node.Poison.compareCell, [.standard `all "btc_policy_node_guard_compare"]
+    | `Node.Poison, `Node.Poison.walletCell, [.standard `all "btc_policy_node_guard_wallet"]
+    | `Node.Poison, `Node.Poison.severCell, [.standard `all "btc_policy_node_guard_sever"]
+    | `Node.Poison, `Node.Poison.openLink, [.standard `all "btc_policy_node_link_open"]
+    | `Node.Poison, `Node.Poison.dialLink, [.standard `all "btc_policy_node_link_dial"]
+    | `Node.Http, `Node.Http.Link.begin, [.standard `all "btc_policy_node_link_begin"]
+    | `Node.Http, `Node.Http.Link.finish, [.standard `all "btc_policy_node_link_finish"]
+    | `Node.Http, `Node.Http.Link.recv, [.standard `all "btc_policy_node_link_recv"]
+    | `Node.Http, `Node.Http.Link.close, [.standard `all "btc_policy_node_link_close"]
+    | `Node.Http, `Node.Http.Link.localAddress, [.standard `all "btc_policy_node_link_local"]
+    | `Node.Http, `Node.Http.resolveHost, [.standard `all "btc_policy_node_resolve"]
+    | `Node.Http, `Node.Http.Link.arm, [.standard `all "btc_policy_node_link_arm"]
+    | `Node.Http, `Node.Http.Link.admit, [.standard `all "btc_policy_node_link_admit"]
+    | `Node.Http, `Node.Http.Link.reply, [.standard `all "btc_policy_node_link_reply"]
+    | `Node.Http, `Node.Http.Tls.create, [.standard `all "btc_policy_node_tls_create"]
+    | `Node.Http, `Node.Http.Tls.classify, [.standard `all "btc_policy_node_tls_classify"]
+    | `Node.Http, `Node.Http.Tls.unbound, [.standard `all "btc_policy_node_tls_unbound"]
+    | `Node.Http, `Node.Http.Tls.seedPublic, [.standard `all "btc_policy_node_tls_public"]
+    | `Node.Http, `Node.Http.Link.answer, [.standard `all "btc_policy_node_link_answer"]
+    | `Node.Http, `Node.Http.Listener.bind, [.standard `all "btc_policy_node_tls_listen"]
+    | `Node.Http, `Node.Http.Listener.accept, [.standard `all "btc_policy_node_tls_accept"]
+    | `Node.Secret, `Node.Secret.readSecretLine, [.standard `all "btc_policy_node_read_secret_line"]
+    | `Node.Secret, `Node.Secret.readPinLines, [.standard `all "btc_policy_node_read_pin_lines"]
+    | `Node.Secret, `Node.Secret.ceremonyListen, [.standard `all "btc_policy_node_ceremony_listen"]
+    | `Node.Secret, `Node.Secret.ceremonyAccept, [.standard `all "btc_policy_node_ceremony_accept"]
+    | `Node.Secret, `Node.Secret.ceremonyReply, [.standard `all "btc_policy_node_ceremony_reply"]
+    | `Node.Secret, `Node.Secret.ceremonyClose, [.standard `all "btc_policy_node_ceremony_close"]
+    | `Node.Secret, `Node.Secret.ceremonyCall, [.standard `all "btc_policy_node_ceremony_call"]
+    | `Node.Secret, `Node.Secret.abortOnPanic, [.standard `all "btc_policy_node_abort_on_panic"]
+    | `Operator.Watch, `Operator.Watch.killHook, [.standard `all "btc_policy_operator_kill_hook"] => true
+    | _, _, _ => false
+
+private def inspect (alreadyChecked : Array Name) : CommandElabM Nat := do
+  let env ← getEnv
+  let selected := env.header.moduleNames.map fun name =>
+    checkedModule name && !alreadyChecked.contains name
+  let allowed := [``propext, ``Classical.choice, ``Quot.sound]
+  let mut count := 0
+  for (name, info) in env.constants.toList do
+    let some idx := env.getModuleIdxFor? name | continue
+    unless selected[idx.toNat]! do continue
+    let moduleName := env.header.moduleNames[idx.toNat]!
+    count := count + 1
+    if info matches .axiomInfo _ then
+      logError m!"{name} is a declared axiom"
+    let dependencies ← liftCoreM (collectAxioms name)
+    for axiomName in dependencies do
+      unless allowed.contains axiomName do
+        logError m!"{name} depends on {axiomName}"
+    if let some data := getExternAttrData? env name then
+      unless allowedExtern moduleName name data do
+        logError m!"{name} has an extern attribute"
+    if (Compiler.implementedByAttr.getParam? env name).isSome then
+      logError m!"{name} has an implemented_by attribute"
+  for index in [:env.header.moduleNames.size] do
+    let moduleName := env.header.moduleNames[index]!
+    if selected[index]! then
+      for entry in Compiler.CSimp.ext.ext.getModuleEntries env (show ModuleIdx from index) do
+        let theoremName := match entry with
+          | .global value | .scoped _ value => value.thmName
+        logError m!"{theoremName} has a csimp attribute in {moduleName}"
+      IO.println s!"module {moduleName}"
+  return count
+
+private def walk : CommandElabM Unit := do
+  let count ← inspect #[]
+  if count == 0 then
+    logError "no declarations inspected"
+  IO.println s!"declarations {count}"
+
+private def isTest (name : Name) : Bool :=
+  (`Tests).isPrefixOf name || (`Node.TestHook).isPrefixOf name
+
+private def panics (name : Name) : Bool :=
+  let name := privateToUserName name
+  name == `panic || name == `panicCore || name == `panicWithPos ||
+  name == `panicWithPosWithDecl || name == `outOfBounds ||
+    match name with
+    | .str _ final =>
+      ["getElem!", "get!", "head!", "tail!", "back!", "getLast!", "front!"].contains final
+    | _ => false
+
+/-- Binary.byte projects getElem? and refuses a missing byte. The generic
+    instance also stores the unused panicking method in its dictionary. -/
+private def optionalByteAccess (caller dependency : Name) (callers : List Name) : Bool :=
+  dependency == `outOfBounds && caller == `instGetElem?OfGetElemOfDecidable &&
+    callers[1]? == some `Verifier.Binary.byte
+
+private def nodeCalls (root library : Name) : CommandElabM Unit := do
+  let env ← getEnv
+  let mut todo : Array (Name × List Name) := #[(`main, [root])]
+  for moduleName in env.header.moduleNames do
+    if isTest moduleName then
+      logError m!"panic-free walk: {root} imports test module {moduleName}"
+  for (name, info) in env.constants.toList do
+    if let some index := env.getModuleIdxFor? name then
+      if (library).isPrefixOf env.header.moduleNames[index.toNat]! && (info.value? true).isSome then
+        todo := todo.push (name, [])
+  let mut seen : NameSet := {}
+  while !todo.isEmpty do
+    let some (name, callers) := todo.back? | break
+    todo := todo.pop
+    let caller := callers.headD root
+    if isTest (privateToUserName name) then
+      logError m!"panic-free walk: {caller} reaches test declaration {name}"
+      continue
+    if optionalByteAccess caller name callers then continue
+    if panics name then
+      logError m!"panic-free walk: {caller} reaches {name} (via {callers.reverse})"
+      continue
+    if seen.contains name then continue
+    seen := seen.insert name
+    let some info := env.find? name | continue
+    -- Proofs are kernel-checked by the replay and erased from the executable.
+    if info matches .thmInfo _ then continue
+    if let some body := info.value? true then
+      for dependency in body.getUsedConstants do
+        todo := todo.push (dependency, name :: callers)
+    if let some implementation := Compiler.implementedByAttr.getParam? env name then
+      todo := todo.push (implementation, name :: callers)
+  IO.println s!"node calls {seen.size}"
+
+/-- The operator kit is walked from its own entry point. Its walk inspects the kit's modules
+    alone: the node walk has inspected the node modules it links. -/
+private unsafe def walkNode (operator : Bool) : CommandElabM Unit := do
+  enableInitializersExecution
+  let library := if operator then `Operator else `Node
+  let roots := if operator then #[{ module := `Operator.Main : Import }]
+    else #[{ module := `Node.Main }, { module := `Node.S25Agreement }]
+  let nodeEnv ← importModules roots {} (loadExts := true)
+  withEnv nodeEnv do
+    nodeCalls (if operator then `Operator.Main else `Node.Main) library
+    let otherModules := nodeEnv.header.moduleNames.filter (!library.isPrefixOf ·)
+    let count ← inspect otherModules
+    if count == 0 then
+      logError "no node declarations inspected"
+    IO.println s!"declarations {count}"
+
+run_cmd do
+  match ← IO.getEnv "BTC_POLICY_WALK_ROOT" with
+  | some "node" => walkNode false
+  | some "operator" => walkNode true
+  | _ => walk

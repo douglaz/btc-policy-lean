@@ -1,0 +1,1312 @@
+{
+  "refresh-one-input": {
+    "vault": "good-bitcoin",
+    "display": "vault 3349b55dafa5aea3bfad2bc42624d5d38f44ebf581bfaea0d28719d60ea337b7 authorization (caller hint; the sealed state is authority)\nvault-refresh transaction: 5000 sat fee, 0 sat leaving the vault, 1 input(s)\n  output 0: 165000 sat to bc1qfg9u3ac3d4w5j9t54zmqu2agjkl7h0n0cpqh6rkxtc26am6gnaescjhpap (vault change)\n",
+    "digests": [
+      "a3e8b77eb579f8b73647f1f7411e40745f6d256a24173957664d074df01d8dc6"
+    ]
+  },
+  "refresh-two-inputs": {
+    "vault": "good-signet",
+    "display": "vault 3349b55dafa5aea3bfad2bc42624d5d38f44ebf581bfaea0d28719d60ea337b7 authorization (caller hint; the sealed state is authority)\nvault-refresh transaction: 23000 sat fee, 0 sat leaving the vault, 2 input(s)\n  output 0: 100000 sat to tb1qfg9u3ac3d4w5j9t54zmqu2agjkl7h0n0cpqh6rkxtc26am6gnaes06pw8w (vault change)\n  output 1: 112000 sat to tb1qfg9u3ac3d4w5j9t54zmqu2agjkl7h0n0cpqh6rkxtc26am6gnaes06pw8w (vault change)\n",
+    "digests": [
+      "4aa9d4aae20527b45b092bd0a693fd9f5c3ba7a81739ba3c012ed25f2bdee5f8",
+      "19c3ba59f8c0e3a621d5bc5c65fde3b5e419a436ecdc7e6b2191317f8e4a0308"
+    ]
+  },
+  "refresh-wide-sums": {
+    "vault": "good-regtest",
+    "display": "vault 3349b55dafa5aea3bfad2bc42624d5d38f44ebf581bfaea0d28719d60ea337b7 authorization (caller hint; the sealed state is authority)\nvault-refresh transaction: 0 sat fee, 0 sat leaving the vault, 2 input(s)\n  output 0: 18446744073709551615 sat to bcrt1qfg9u3ac3d4w5j9t54zmqu2agjkl7h0n0cpqh6rkxtc26am6gnaeszrtgj5 (vault change)\n  output 1: 18446744073709551615 sat to bcrt1qfg9u3ac3d4w5j9t54zmqu2agjkl7h0n0cpqh6rkxtc26am6gnaeszrtgj5 (vault change)\n",
+    "digests": [
+      "f2058e0ac8b35a366326705bf0bc324dbd3ef1d28242d9621d5c8ab4bc022584",
+      "361e7756af2ee9fcbd5fcc9504c3d3d06d0c6fecf76b7a7d92663d6dbed11c35"
+    ]
+  },
+  "fee-cap-equality": {
+    "vault": "good-bitcoin",
+    "display": "vault 3349b55dafa5aea3bfad2bc42624d5d38f44ebf581bfaea0d28719d60ea337b7 authorization (caller hint; the sealed state is authority)\nvault-refresh transaction: 17000 sat fee, 0 sat leaving the vault, 1 input(s)\n  output 0: 153000 sat to bc1qfg9u3ac3d4w5j9t54zmqu2agjkl7h0n0cpqh6rkxtc26am6gnaescjhpap (vault change)\n",
+    "digests": [
+      "0509d370938ca324f5bd87263963d8a6b972532716c1c92bbed70f9ca34a7256"
+    ]
+  },
+  "refresh-lock-alternatives": {
+    "vault": "good-lock-alternatives",
+    "display": "vault 3349b55dafa5aea3bfad2bc42624d5d38f44ebf581bfaea0d28719d60ea337b7 authorization (caller hint; the sealed state is authority)\nvault-refresh transaction: 5000 sat fee, 0 sat leaving the vault, 1 input(s)\n  output 0: 165000 sat to bc1qfg9u3ac3d4w5j9t54zmqu2agjkl7h0n0cpqh6rkxtc26am6gnaescjhpap (vault change)\n",
+    "digests": [
+      "a3e8b77eb579f8b73647f1f7411e40745f6d256a24173957664d074df01d8dc6"
+    ]
+  },
+  "refresh-max-inputs": {
+    "vault": "good-bitcoin",
+    "display": "vault 3349b55dafa5aea3bfad2bc42624d5d38f44ebf581bfaea0d28719d60ea337b7 authorization (caller hint; the sealed state is authority)\nvault-refresh transaction: 1000 sat fee, 0 sat leaving the vault, 24 input(s)\n  output 0: 239000 sat to bc1qfg9u3ac3d4w5j9t54zmqu2agjkl7h0n0cpqh6rkxtc26am6gnaescjhpap (vault change)\n",
+    "digests": [
+      "8d9e00b05e3769b09eb8309b6068cfcf2ce325ea3e4789ef80fcbdee5bd07237",
+      "7a2f0f6e33b1e8cf759c6d61ff2b4828b644425fd0682f82ca13d320c44bb8a4",
+      "90d586c5728155b539efa41f7b1636e1bdc87b6d2f9904a8b8e91b2dcd619668",
+      "ee2c99b09f7543d6d5e67233ff7f620018b24469b225e0352bf3b1bee9fe7ec7",
+      "fe131175b8ab504fabd3945e97571cac2b711fab9b398a2c12897c564553eac7",
+      "7f43dd334b5791be40582c4d421b74cec9374a6918791bc15190ba4acec28c3f",
+      "770ca1d39e1ef9512a0c4601c9328676ad8d96722a45b7ac621c3ce12c3e0135",
+      "cb277e3f2ebf0306385e6003b497c78db5e9fdd485c6374ecc377e7410ff6c99",
+      "5e0ece5f7e7e179968d6eb0654e6122a5d9c82387092f96c59b859a1c209ff59",
+      "94a6f57fcdbe6d406ed0e3f6173bed93c87e195f4545d29daf801a45224c2f84",
+      "d4c849b3ff99052d8c8b18183ed4708366ae671219005df38c00559e25deeba9",
+      "f10678a236d253173a50a53894a06808810fc26b5ad24b9e4bc27ff17640d0e2",
+      "6fb7d703a608d8e3b62314394ff18b81ede0456e6dcd89b188c13cb8a8a8731d",
+      "9e471f13fbe0afe4d3d6e0a8d6c2bd7664640bdf907d6186d12e781474157aaa",
+      "e06f7e4b9d836b661527c648a130e7ec2ffe19b3c3aca7d7e319d063c9e346ea",
+      "e2347d721224c01e51c9df9b8060737e3c854467a773d3f9bf3ba6038ec6a80e",
+      "2f61b89e8ae3c9453cdecebf0878c013aa81a280bf2652ca3dffa43814af5aa9",
+      "28eb3713b378e1d1d62571ebfc848ca3662b12dadf76fc7453378a57d32a1473",
+      "6f3519f84b453a71f0ae06a00b48c6e0b0605d68c7d2b7461afdcce7aa423c2f",
+      "d7ab8f3d10d6c2ec8137bfb8153bc1e9d3271ab54421f473b5b405bfa67a1485",
+      "67a743f19100df96d44b6c8e766187b589af47d5965e566af636a57a807a6808",
+      "cf98189b1f852f03fa218f2e971c55a9ee29858e62da38229f213b67bc65770d",
+      "c3feb5f2f86f11c4c6ad28c9bebad630f3ef6f00f27a5091bd689ffd2d786016",
+      "15c700ebe1258fe5c59df564e36474f97756927ab111157c0bba5a6d7023270b"
+    ],
+    "coverage": [
+      "refresh-input-bound"
+    ]
+  },
+  "refresh-too-many-inputs": {
+    "vault": "good-bitcoin",
+    "coverage": [
+      "refresh-input-bound"
+    ],
+    "refusal": "stage-3:refresh:PSBT_INCONSISTENT:transaction_class",
+    "explanation": "The transaction is inconsistent with the validation rules."
+  },
+  "refresh-version": {
+    "vault": "good-bitcoin",
+    "refusal": "stage-3:refresh:PSBT_INCONSISTENT:transaction_class",
+    "explanation": "The transaction is inconsistent with the validation rules."
+  },
+  "refresh-locktime": {
+    "vault": "good-bitcoin",
+    "refusal": "stage-3:refresh:PSBT_INCONSISTENT:transaction_class",
+    "explanation": "The transaction is inconsistent with the validation rules."
+  },
+  "refresh-sequence": {
+    "vault": "good-bitcoin",
+    "refusal": "stage-3:refresh:PSBT_INCONSISTENT:transaction_class",
+    "explanation": "The transaction is inconsistent with the validation rules."
+  },
+  "magic": {
+    "vault": "good-bitcoin",
+    "refusal": "stage-2:refresh:psbt-magic",
+    "explanation": "The refresh transaction failed validation against the sealed vault."
+  },
+  "map-nonminimal": {
+    "vault": "good-bitcoin",
+    "refusal": "stage-2:refresh:map-framing",
+    "explanation": "The refresh transaction failed validation against the sealed vault."
+  },
+  "map-truncated": {
+    "vault": "good-bitcoin",
+    "refusal": "stage-2:refresh:map-framing",
+    "explanation": "The refresh transaction failed validation against the sealed vault."
+  },
+  "map-trailing-data": {
+    "vault": "good-bitcoin",
+    "refusal": "stage-2:refresh:map-framing",
+    "explanation": "The refresh transaction failed validation against the sealed vault."
+  },
+  "map-missing": {
+    "vault": "good-bitcoin",
+    "refusal": "stage-2:refresh:map-counts",
+    "explanation": "The refresh transaction failed validation against the sealed vault."
+  },
+  "map-extra": {
+    "vault": "good-bitcoin",
+    "refusal": "stage-2:refresh:map-counts",
+    "explanation": "The refresh transaction failed validation against the sealed vault."
+  },
+  "duplicate-key": {
+    "vault": "good-bitcoin",
+    "refusal": "stage-2:refresh:duplicate-key",
+    "explanation": "The refresh transaction failed validation against the sealed vault."
+  },
+  "key-data": {
+    "vault": "good-bitcoin",
+    "refusal": "stage-2:refresh:key-data",
+    "explanation": "The refresh transaction failed validation against the sealed vault."
+  },
+  "key-type-input": {
+    "vault": "good-bitcoin",
+    "refusal": "stage-2:refresh:key-type",
+    "explanation": "The refresh transaction failed validation against the sealed vault."
+  },
+  "key-type-global": {
+    "vault": "good-bitcoin",
+    "refusal": "stage-2:refresh:key-type",
+    "explanation": "The refresh transaction failed validation against the sealed vault."
+  },
+  "key-type-output": {
+    "vault": "good-bitcoin",
+    "refusal": "stage-2:refresh:key-type",
+    "explanation": "The refresh transaction failed validation against the sealed vault."
+  },
+  "psbt-version": {
+    "vault": "good-bitcoin",
+    "refusal": "stage-2:refresh:psbt-version",
+    "explanation": "The refresh transaction failed validation against the sealed vault."
+  },
+  "missing-transaction": {
+    "vault": "good-bitcoin",
+    "refusal": "stage-2:refresh:missing-transaction",
+    "explanation": "The refresh transaction failed validation against the sealed vault."
+  },
+  "transaction-trailing": {
+    "vault": "good-bitcoin",
+    "refusal": "stage-2:refresh:transaction-framing",
+    "explanation": "The refresh transaction failed validation against the sealed vault."
+  },
+  "transaction-nonminimal": {
+    "vault": "good-bitcoin",
+    "refusal": "stage-2:refresh:transaction-framing",
+    "explanation": "The refresh transaction failed validation against the sealed vault."
+  },
+  "huge-count": {
+    "vault": "good-bitcoin",
+    "refusal": "stage-2:refresh:transaction-framing",
+    "explanation": "The refresh transaction failed validation against the sealed vault."
+  },
+  "sighash-width": {
+    "vault": "good-bitcoin",
+    "refusal": "stage-2:refresh:sighash-value",
+    "explanation": "The refresh transaction failed validation against the sealed vault."
+  },
+  "derivation-point": {
+    "vault": "good-bitcoin",
+    "refusal": "stage-2:refresh:bip32-derivation",
+    "explanation": "The refresh transaction failed validation against the sealed vault."
+  },
+  "derivation-width": {
+    "vault": "good-bitcoin",
+    "refusal": "stage-2:refresh:bip32-derivation",
+    "explanation": "The refresh transaction failed validation against the sealed vault."
+  },
+  "output-witness-script": {
+    "vault": "good-bitcoin",
+    "refusal": "stage-2:refresh:output-witness-script",
+    "explanation": "The refresh transaction failed validation against the sealed vault."
+  },
+  "output-witness-script-p2sh": {
+    "vault": "good-bitcoin",
+    "refusal": "stage-2:refresh:output-witness-script",
+    "explanation": "The refresh transaction failed validation against the sealed vault."
+  },
+  "script-sig": {
+    "vault": "good-bitcoin",
+    "refusal": "stage-2:refresh:signed-input",
+    "explanation": "The refresh transaction failed validation against the sealed vault."
+  },
+  "unsigned-witness": {
+    "vault": "good-bitcoin",
+    "refusal": "stage-2:refresh:signed-input",
+    "explanation": "The refresh transaction failed validation against the sealed vault."
+  },
+  "unsigned-witness-ambiguous": {
+    "vault": "good-bitcoin",
+    "refusal": "stage-2:refresh:signed-input",
+    "explanation": "The refresh transaction failed validation against the sealed vault."
+  },
+  "duplicate-outpoint": {
+    "vault": "good-bitcoin",
+    "refusal": "stage-2:refresh:duplicate-outpoint",
+    "explanation": "The refresh transaction failed validation against the sealed vault."
+  },
+  "sighash-missing": {
+    "vault": "good-bitcoin",
+    "refusal": "stage-2:refresh:sighash-type",
+    "explanation": "The refresh transaction failed validation against the sealed vault."
+  },
+  "sighash-wrong": {
+    "vault": "good-bitcoin",
+    "refusal": "stage-2:refresh:sighash-type",
+    "explanation": "The refresh transaction failed validation against the sealed vault."
+  },
+  "non-witness-utxo": {
+    "vault": "good-bitcoin",
+    "coverage": [
+      "full-parent"
+    ],
+    "refusal": "stage-2:refresh:non-witness-utxo",
+    "explanation": "The refresh transaction failed validation against the sealed vault."
+  },
+  "non-witness-utxo-before-witness-utxo": {
+    "vault": "good-bitcoin",
+    "coverage": [
+      "full-parent"
+    ],
+    "refusal": "stage-2:refresh:non-witness-utxo",
+    "explanation": "The refresh transaction failed validation against the sealed vault."
+  },
+  "witness-utxo-missing": {
+    "vault": "good-bitcoin",
+    "refusal": "stage-2:refresh:missing-witness-utxo",
+    "explanation": "The refresh transaction failed validation against the sealed vault."
+  },
+  "witness-utxo-trailing": {
+    "vault": "good-bitcoin",
+    "refusal": "stage-2:refresh:witness-utxo-framing",
+    "explanation": "The refresh transaction failed validation against the sealed vault."
+  },
+  "witness-script": {
+    "vault": "good-bitcoin",
+    "refusal": "stage-2:refresh:witness-script",
+    "explanation": "The refresh transaction failed validation against the sealed vault."
+  },
+  "overspend": {
+    "vault": "good-bitcoin",
+    "refusal": "stage-2:refresh:overspend",
+    "explanation": "The refresh transaction failed validation against the sealed vault."
+  },
+  "overspend-wide": {
+    "vault": "good-bitcoin",
+    "refusal": "stage-2:refresh:overspend",
+    "explanation": "The refresh transaction failed validation against the sealed vault."
+  },
+  "fee-cap": {
+    "vault": "good-bitcoin",
+    "refusal": "stage-2:refresh:FEE_EXCEEDS_CAP:fee_cap",
+    "explanation": "The refresh transaction failed validation against the sealed vault."
+  },
+  "dust-output": {
+    "vault": "good-bitcoin",
+    "refusal": "stage-2:refresh:PSBT_INCONSISTENT:psbt_consistency",
+    "explanation": "The transaction is inconsistent with the validation rules."
+  },
+  "zero-output": {
+    "vault": "good-bitcoin",
+    "refusal": "stage-2:refresh:PSBT_INCONSISTENT:psbt_consistency",
+    "explanation": "The transaction is inconsistent with the validation rules."
+  },
+  "empty-inputs": {
+    "vault": "good-bitcoin",
+    "refusal": "stage-2:refresh:PSBT_INCONSISTENT:psbt_consistency",
+    "explanation": "The transaction is inconsistent with the validation rules."
+  },
+  "empty-outputs": {
+    "vault": "good-bitcoin",
+    "refusal": "stage-2:refresh:PSBT_INCONSISTENT:psbt_consistency",
+    "explanation": "The transaction is inconsistent with the validation rules."
+  },
+  "vault-output-count": {
+    "vault": "good-bitcoin",
+    "refusal": "stage-2:refresh:PSBT_INCONSISTENT:transaction_class",
+    "explanation": "The transaction is inconsistent with the validation rules."
+  },
+  "foreign-input": {
+    "vault": "good-bitcoin",
+    "refusal": "stage-2:refresh:UNKNOWN_INPUT:input_ownership",
+    "explanation": "The refresh transaction failed validation against the sealed vault."
+  },
+  "non-vault-output": {
+    "vault": "good-bitcoin",
+    "refusal": "stage-2:refresh:DEST_NOT_ALLOWED:destination_allowlist",
+    "explanation": "The refresh transaction failed validation against the sealed vault."
+  },
+  "ownership-before-destination": {
+    "vault": "good-bitcoin",
+    "refusal": "stage-2:refresh:UNKNOWN_INPUT:input_ownership",
+    "explanation": "The refresh transaction failed validation against the sealed vault."
+  },
+  "base64-trailing-bits": {
+    "vault": "good-bitcoin",
+    "refusal": "stage-2:refresh:base64",
+    "explanation": "The refresh transaction failed validation against the sealed vault."
+  },
+  "base64-missing-padding": {
+    "vault": "good-bitcoin",
+    "refusal": "stage-2:refresh:base64",
+    "explanation": "The refresh transaction failed validation against the sealed vault."
+  },
+  "base64-alphabet": {
+    "vault": "good-bitcoin",
+    "refusal": "stage-2:refresh:base64",
+    "explanation": "The refresh transaction failed validation against the sealed vault."
+  },
+  "base64-space": {
+    "vault": "good-bitcoin",
+    "refusal": "stage-2:refresh:base64",
+    "explanation": "The refresh transaction failed validation against the sealed vault."
+  },
+  "base64-interior-padding": {
+    "vault": "good-bitcoin",
+    "refusal": "stage-2:refresh:base64",
+    "explanation": "The refresh transaction failed validation against the sealed vault."
+  },
+  "invalid-utf8": {
+    "vault": "good-bitcoin",
+    "refusal": "request:invalid-utf8",
+    "explanation": "The signing request could not be read or matched to the sealed vault."
+  },
+  "invalid-json": {
+    "vault": "good-bitcoin",
+    "refusal": "request:json",
+    "explanation": "The signing request could not be read or matched to the sealed vault."
+  },
+  "trailing-json": {
+    "vault": "good-bitcoin",
+    "refusal": "request:json-trailing-data",
+    "explanation": "The signing request could not be read or matched to the sealed vault."
+  },
+  "duplicate-member": {
+    "vault": "good-bitcoin",
+    "refusal": "request:duplicate-member",
+    "explanation": "The signing request could not be read or matched to the sealed vault."
+  },
+  "deep-json": {
+    "vault": "good-bitcoin",
+    "refusal": "request:json-depth",
+    "explanation": "The signing request could not be read or matched to the sealed vault."
+  },
+  "unknown-arm": {
+    "vault": "good-bitcoin",
+    "refusal": "request:schema",
+    "explanation": "The signing request could not be read or matched to the sealed vault."
+  },
+  "closed-schema": {
+    "vault": "good-bitcoin",
+    "refusal": "request:schema",
+    "explanation": "The signing request could not be read or matched to the sealed vault."
+  },
+  "member-type": {
+    "vault": "good-bitcoin",
+    "refusal": "request:member-type",
+    "explanation": "The signing request could not be read or matched to the sealed vault."
+  },
+  "wallet-id-form": {
+    "vault": "good-bitcoin",
+    "refusal": "request:wallet-id-form",
+    "explanation": "The signing request could not be read or matched to the sealed vault."
+  },
+  "wallet-id-hint": {
+    "vault": "good-bitcoin",
+    "refusal": "request:wallet-id-mismatch",
+    "explanation": "The signing request could not be read or matched to the sealed vault."
+  },
+  "spend-unsupported": {
+    "vault": "good-bitcoin",
+    "refusal": "stage-3:group:self-pair",
+    "explanation": "The spend and Escape must be different unsigned transactions."
+  },
+  "removed-escape-bumps": {
+    "vault": "good-bitcoin",
+    "refusal": "request:schema",
+    "explanation": "The signing request could not be read or matched to the sealed vault."
+  },
+  "removed-clawback": {
+    "vault": "good-bitcoin",
+    "refusal": "request:schema",
+    "explanation": "The signing request could not be read or matched to the sealed vault."
+  },
+  "spend-member-type": {
+    "vault": "good-bitcoin",
+    "refusal": "request:member-type",
+    "explanation": "The signing request could not be read or matched to the sealed vault."
+  },
+  "request-missing": {
+    "vault": "good-bitcoin",
+    "refusal": "request:missing",
+    "explanation": "The signing request could not be read or matched to the sealed vault.",
+    "special": "missing"
+  },
+  "request-directory": {
+    "vault": "good-bitcoin",
+    "refusal": "request:not-regular",
+    "explanation": "The signing request could not be read or matched to the sealed vault.",
+    "special": "directory"
+  },
+  "request-inaccessible": {
+    "vault": "good-bitcoin",
+    "refusal": "request:inaccessible",
+    "explanation": "The signing request could not be read or matched to the sealed vault.",
+    "special": "inaccessible"
+  },
+  "request-cap-plus-one": {
+    "vault": "good-bitcoin",
+    "refusal": "request:oversized",
+    "explanation": "The signing request could not be read or matched to the sealed vault.",
+    "special": "cap-plus-one"
+  },
+  "request-cap": {
+    "vault": "good-bitcoin",
+    "display": "vault 3349b55dafa5aea3bfad2bc42624d5d38f44ebf581bfaea0d28719d60ea337b7 authorization (caller hint; the sealed state is authority)\nvault-refresh transaction: 5000 sat fee, 0 sat leaving the vault, 1 input(s)\n  output 0: 165000 sat to bc1qfg9u3ac3d4w5j9t54zmqu2agjkl7h0n0cpqh6rkxtc26am6gnaescjhpap (vault change)\n",
+    "digests": [
+      "a3e8b77eb579f8b73647f1f7411e40745f6d256a24173957664d074df01d8dc6"
+    ],
+    "special": "cap"
+  },
+  "request-symlink": {
+    "vault": "good-bitcoin",
+    "display": "vault 3349b55dafa5aea3bfad2bc42624d5d38f44ebf581bfaea0d28719d60ea337b7 authorization (caller hint; the sealed state is authority)\nvault-refresh transaction: 5000 sat fee, 0 sat leaving the vault, 1 input(s)\n  output 0: 165000 sat to bc1qfg9u3ac3d4w5j9t54zmqu2agjkl7h0n0cpqh6rkxtc26am6gnaescjhpap (vault change)\n",
+    "digests": [
+      "a3e8b77eb579f8b73647f1f7411e40745f6d256a24173957664d074df01d8dc6"
+    ],
+    "special": "symlink"
+  },
+  "vault-before-request": {
+    "vault": "good-bitcoin",
+    "refusal": "vault:artifact:manifest.json:missing",
+    "explanation": "The public ceremony artifacts could not be verified.",
+    "special": "missing-vault"
+  },
+  "vault-revision-four": {
+    "vault": "revision-4",
+    "refusal": "vault:revision:unsupported",
+    "explanation": "The public ceremony artifacts could not be verified."
+  },
+  "spend-one-input": {
+    "vault": "destination-wpkh",
+    "display": "vault 3349b55dafa5aea3bfad2bc42624d5d38f44ebf581bfaea0d28719d60ea337b7 authorization (caller hint; the sealed state is authority)\nprimary hot-destination transaction: 5000 sat fee, 100000 sat leaving the vault, 1 input(s)\n  output 0: 100000 sat to bc1qn596lhfeudhc4rxmlzf7w6a9nfrgc093guzmq2\n  output 1: 65000 sat to bc1qfg9u3ac3d4w5j9t54zmqu2agjkl7h0n0cpqh6rkxtc26am6gnaescjhpap (vault change)\nescape-destination transaction: 5000 sat fee, 165000 sat leaving the vault, 1 input(s)\n  output 0: 165000 sat to bc1qv8vfkfxys6wzw9rdkpkz9qk305d48u8ffdr7gm\n",
+    "digests": [
+      "e6ac49249324d34b738b018bfa95f3449da3b23724a8bba855f7387c9be74d28",
+      "c7570256eebb9dd24ab16caece68259a9df2351ed7eb686a7dbc51d46da5497d"
+    ],
+    "coverage": [
+      "one-input",
+      "spend-change",
+      "escape-no-change"
+    ]
+  },
+  "spend-two-inputs": {
+    "vault": "destination-wpkh",
+    "display": "vault 3349b55dafa5aea3bfad2bc42624d5d38f44ebf581bfaea0d28719d60ea337b7 authorization (caller hint; the sealed state is authority)\nprimary hot-destination transaction: 5000 sat fee, 120000 sat leaving the vault, 2 input(s)\n  output 0: 80000 sat to bc1qn596lhfeudhc4rxmlzf7w6a9nfrgc093guzmq2\n  output 1: 40000 sat to bc1qn596lhfeudhc4rxmlzf7w6a9nfrgc093guzmq2\n  output 2: 110000 sat to bc1qfg9u3ac3d4w5j9t54zmqu2agjkl7h0n0cpqh6rkxtc26am6gnaescjhpap (vault change)\nescape-destination transaction: 10000 sat fee, 225000 sat leaving the vault, 2 input(s)\n  output 0: 225000 sat to bc1qv8vfkfxys6wzw9rdkpkz9qk305d48u8ffdr7gm\n",
+    "digests": [
+      "774f87b68683dd11f1cc7b2a669cee9d73e39706f46166145a9805a9c76c3745",
+      "3fefeea4011769144b17f7b600e9bf22916e20185c6fe82b87bce4d43a47781f",
+      "b4ec5ddec38ca0b737473f9d50da3ef895378328d3c8a9ed979a1d41c3a8bbd2",
+      "0c3e65b1d07d52422a9e4f902f23af8c31e2695566080ae8a4eb6085e7108282"
+    ],
+    "coverage": [
+      "several-inputs",
+      "several-hot-outputs",
+      "non-composer-fields"
+    ]
+  },
+  "spend-reordered-inputs": {
+    "vault": "destination-wpkh",
+    "display": "vault 3349b55dafa5aea3bfad2bc42624d5d38f44ebf581bfaea0d28719d60ea337b7 authorization (caller hint; the sealed state is authority)\nprimary hot-destination transaction: 5000 sat fee, 120000 sat leaving the vault, 2 input(s)\n  output 0: 80000 sat to bc1qn596lhfeudhc4rxmlzf7w6a9nfrgc093guzmq2\n  output 1: 40000 sat to bc1qn596lhfeudhc4rxmlzf7w6a9nfrgc093guzmq2\n  output 2: 110000 sat to bc1qfg9u3ac3d4w5j9t54zmqu2agjkl7h0n0cpqh6rkxtc26am6gnaescjhpap (vault change)\nescape-destination transaction: 10000 sat fee, 225000 sat leaving the vault, 2 input(s)\n  output 0: 225000 sat to bc1qv8vfkfxys6wzw9rdkpkz9qk305d48u8ffdr7gm\n",
+    "digests": [
+      "774f87b68683dd11f1cc7b2a669cee9d73e39706f46166145a9805a9c76c3745",
+      "3fefeea4011769144b17f7b600e9bf22916e20185c6fe82b87bce4d43a47781f",
+      "631dfa239ad360b6f8925844bf9bbad2190f87895bb91d5e2647838e646357c5",
+      "093e043b14a667fa2f63e11debcae42ea38c927e9f84cfe7468c0eb8f949ce7a"
+    ],
+    "coverage": [
+      "reordered-inputs"
+    ]
+  },
+  "spend-fee-cap-equality": {
+    "vault": "destination-coverage-floor",
+    "display": "vault 3349b55dafa5aea3bfad2bc42624d5d38f44ebf581bfaea0d28719d60ea337b7 authorization (caller hint; the sealed state is authority)\nprimary hot-destination transaction: 17000 sat fee, 153000 sat leaving the vault, 1 input(s)\n  output 0: 153000 sat to bc1qn596lhfeudhc4rxmlzf7w6a9nfrgc093guzmq2\nescape-destination transaction: 17000 sat fee, 153000 sat leaving the vault, 1 input(s)\n  output 0: 153000 sat to bc1qv8vfkfxys6wzw9rdkpkz9qk305d48u8ffdr7gm\n",
+    "digests": [
+      "b54078cbef4abeb7d5067cab73e8ca3bda06bffb2a504cd093d3e52d5fd587c1",
+      "cf1f7e5251c09b0ab5af927f21fce43cfcb30a13e2da02e0a4a836d0f2734d1a"
+    ],
+    "coverage": [
+      "fee-cap-equality"
+    ]
+  },
+  "spend-escape-coverage-floor": {
+    "vault": "destination-coverage-floor",
+    "display": "vault 3349b55dafa5aea3bfad2bc42624d5d38f44ebf581bfaea0d28719d60ea337b7 authorization (caller hint; the sealed state is authority)\nprimary hot-destination transaction: 5000 sat fee, 100000 sat leaving the vault, 1 input(s)\n  output 0: 100000 sat to bc1qn596lhfeudhc4rxmlzf7w6a9nfrgc093guzmq2\n  output 1: 65000 sat to bc1qfg9u3ac3d4w5j9t54zmqu2agjkl7h0n0cpqh6rkxtc26am6gnaescjhpap (vault change)\nescape-destination transaction: 5000 sat fee, 86700 sat leaving the vault, 1 input(s)\n  output 0: 86700 sat to bc1qv8vfkfxys6wzw9rdkpkz9qk305d48u8ffdr7gm\n  output 1: 78300 sat to bc1qfg9u3ac3d4w5j9t54zmqu2agjkl7h0n0cpqh6rkxtc26am6gnaescjhpap (vault change)\n",
+    "digests": [
+      "e6ac49249324d34b738b018bfa95f3449da3b23724a8bba855f7387c9be74d28",
+      "6bb0d32d2d056f856b19ebdcca307daee2ec21524e1d7bb3514778dcbeb0d5bb"
+    ],
+    "coverage": [
+      "escape-change",
+      "coverage-floor"
+    ]
+  },
+  "spend-escape-below-coverage": {
+    "vault": "destination-coverage-floor",
+    "coverage": [
+      "coverage-floor"
+    ],
+    "refusal": "stage-2:escape:PSBT_INCONSISTENT:escape:transaction_class",
+    "explanation": "The transaction is inconsistent with the validation rules."
+  },
+  "spend-hot-budget-equality": {
+    "vault": "destination-wpkh",
+    "display": "vault 3349b55dafa5aea3bfad2bc42624d5d38f44ebf581bfaea0d28719d60ea337b7 authorization (caller hint; the sealed state is authority)\nprimary hot-destination transaction: 5000 sat fee, 286331153 sat leaving the vault, 1 input(s)\n  output 0: 143165576 sat to bc1qn596lhfeudhc4rxmlzf7w6a9nfrgc093guzmq2\n  output 1: 143165577 sat to bc1qn596lhfeudhc4rxmlzf7w6a9nfrgc093guzmq2\n  output 2: 286326153 sat to bc1qfg9u3ac3d4w5j9t54zmqu2agjkl7h0n0cpqh6rkxtc26am6gnaescjhpap (vault change)\nescape-destination transaction: 5000 sat fee, 572657306 sat leaving the vault, 1 input(s)\n  output 0: 572657306 sat to bc1qv8vfkfxys6wzw9rdkpkz9qk305d48u8ffdr7gm\n",
+    "digests": [
+      "4c99190acd0117ba5ada86f895c8ac897aa387d7cf214758c77adf43f7a4c3a9",
+      "ca573cfc3c3f7fb98ac2328023a2fc39798fe9439f54b96ffc458899da144779"
+    ],
+    "coverage": [
+      "hot-budget-equality"
+    ]
+  },
+  "spend-spend-stranger": {
+    "vault": "destination-wpkh",
+    "refusal": "stage-2:spend:DEST_NOT_ALLOWED:destination_allowlist",
+    "explanation": "The spend transaction failed validation against the sealed vault."
+  },
+  "spend-spend-stranger-hint": {
+    "vault": "destination-wpkh",
+    "refusal": "stage-2:spend:CHANGE_NOT_DERIVABLE:verified_change",
+    "explanation": "The spend transaction failed validation against the sealed vault."
+  },
+  "spend-spend-fee-over": {
+    "vault": "destination-wpkh",
+    "refusal": "stage-2:spend:FEE_EXCEEDS_CAP:fee_cap",
+    "explanation": "The spend transaction failed validation against the sealed vault."
+  },
+  "spend-spend-overspend": {
+    "vault": "destination-wpkh",
+    "refusal": "stage-2:spend:overspend",
+    "explanation": "The spend transaction failed validation against the sealed vault."
+  },
+  "spend-spend-missing-witness-utxo": {
+    "vault": "destination-wpkh",
+    "refusal": "stage-2:spend:missing-witness-utxo",
+    "explanation": "The spend transaction failed validation against the sealed vault."
+  },
+  "spend-spend-non-witness-utxo": {
+    "vault": "destination-wpkh",
+    "refusal": "stage-2:spend:non-witness-utxo",
+    "explanation": "The spend transaction failed validation against the sealed vault."
+  },
+  "spend-spend-map-count": {
+    "vault": "destination-wpkh",
+    "refusal": "stage-2:spend:map-counts",
+    "explanation": "The spend transaction failed validation against the sealed vault."
+  },
+  "spend-spend-base64": {
+    "vault": "destination-wpkh",
+    "refusal": "stage-2:spend:base64",
+    "explanation": "The spend transaction failed validation against the sealed vault."
+  },
+  "spend-spend-container": {
+    "vault": "destination-wpkh",
+    "refusal": "stage-2:spend:psbt-magic",
+    "explanation": "The spend transaction failed validation against the sealed vault."
+  },
+  "spend-spend-transaction": {
+    "vault": "destination-wpkh",
+    "refusal": "stage-2:spend:transaction-framing",
+    "explanation": "The spend transaction failed validation against the sealed vault."
+  },
+  "spend-spend-empty-outputs": {
+    "vault": "destination-wpkh",
+    "refusal": "stage-2:spend:PSBT_INCONSISTENT:psbt_consistency",
+    "explanation": "The transaction is inconsistent with the validation rules."
+  },
+  "spend-spend-foreign-input": {
+    "vault": "destination-wpkh",
+    "refusal": "stage-2:spend:UNKNOWN_INPUT:input_ownership",
+    "explanation": "The spend transaction failed validation against the sealed vault."
+  },
+  "spend-spend-mixed": {
+    "vault": "destination-wpkh",
+    "refusal": "stage-2:spend:PSBT_INCONSISTENT:transaction_class",
+    "explanation": "The transaction is inconsistent with the validation rules."
+  },
+  "spend-spend-dust-output": {
+    "vault": "destination-wpkh",
+    "refusal": "stage-2:spend:PSBT_INCONSISTENT:psbt_consistency",
+    "explanation": "The transaction is inconsistent with the validation rules."
+  },
+  "spend-spend-zero-output": {
+    "vault": "destination-wpkh",
+    "refusal": "stage-2:spend:PSBT_INCONSISTENT:psbt_consistency",
+    "explanation": "The transaction is inconsistent with the validation rules."
+  },
+  "spend-spend-vault-output-count": {
+    "vault": "destination-wpkh",
+    "refusal": "stage-2:spend:PSBT_INCONSISTENT:transaction_class",
+    "explanation": "The transaction is inconsistent with the validation rules."
+  },
+  "spend-spend-budget-over": {
+    "vault": "destination-wpkh",
+    "refusal": "stage-2:spend:HOT_BUDGET_EXCEEDED:hot_budget",
+    "explanation": "The spend transaction failed validation against the sealed vault."
+  },
+  "spend-spend-destination-before-budget": {
+    "vault": "destination-wpkh",
+    "refusal": "stage-2:spend:DEST_NOT_ALLOWED:destination_allowlist",
+    "explanation": "The spend transaction failed validation against the sealed vault."
+  },
+  "spend-spend-dust-before-budget": {
+    "vault": "destination-wpkh",
+    "refusal": "stage-2:spend:PSBT_INCONSISTENT:psbt_consistency",
+    "explanation": "The transaction is inconsistent with the validation rules."
+  },
+  "spend-spend-budget-before-fee": {
+    "vault": "destination-wpkh",
+    "refusal": "stage-2:spend:HOT_BUDGET_EXCEEDED:hot_budget",
+    "explanation": "The spend transaction failed validation against the sealed vault."
+  },
+  "spend-escape-stranger": {
+    "vault": "destination-wpkh",
+    "refusal": "stage-2:escape:DEST_NOT_ALLOWED:escape:destination_allowlist",
+    "explanation": "The Escape transaction failed validation against the sealed vault."
+  },
+  "spend-escape-stranger-hint": {
+    "vault": "destination-wpkh",
+    "refusal": "stage-2:escape:CHANGE_NOT_DERIVABLE:escape:verified_change",
+    "explanation": "The Escape transaction failed validation against the sealed vault."
+  },
+  "spend-escape-fee-over": {
+    "vault": "destination-wpkh",
+    "refusal": "stage-2:escape:FEE_EXCEEDS_CAP:escape:fee_cap",
+    "explanation": "The Escape transaction failed validation against the sealed vault."
+  },
+  "spend-escape-overspend": {
+    "vault": "destination-wpkh",
+    "refusal": "stage-2:escape:overspend",
+    "explanation": "The Escape transaction failed validation against the sealed vault."
+  },
+  "spend-escape-missing-witness-utxo": {
+    "vault": "destination-wpkh",
+    "refusal": "stage-2:escape:missing-witness-utxo",
+    "explanation": "The Escape transaction failed validation against the sealed vault."
+  },
+  "spend-escape-non-witness-utxo": {
+    "vault": "destination-wpkh",
+    "refusal": "stage-2:escape:non-witness-utxo",
+    "explanation": "The Escape transaction failed validation against the sealed vault."
+  },
+  "spend-escape-map-count": {
+    "vault": "destination-wpkh",
+    "refusal": "stage-2:escape:map-counts",
+    "explanation": "The Escape transaction failed validation against the sealed vault."
+  },
+  "spend-escape-base64": {
+    "vault": "destination-wpkh",
+    "refusal": "stage-2:escape:base64",
+    "explanation": "The Escape transaction failed validation against the sealed vault."
+  },
+  "spend-escape-container": {
+    "vault": "destination-wpkh",
+    "refusal": "stage-2:escape:psbt-magic",
+    "explanation": "The Escape transaction failed validation against the sealed vault."
+  },
+  "spend-escape-transaction": {
+    "vault": "destination-wpkh",
+    "refusal": "stage-2:escape:transaction-framing",
+    "explanation": "The Escape transaction failed validation against the sealed vault."
+  },
+  "spend-escape-empty-outputs": {
+    "vault": "destination-wpkh",
+    "refusal": "stage-2:escape:PSBT_INCONSISTENT:escape:psbt_consistency",
+    "explanation": "The transaction is inconsistent with the validation rules."
+  },
+  "spend-escape-foreign-input": {
+    "vault": "destination-wpkh",
+    "refusal": "stage-2:escape:UNKNOWN_INPUT:escape:input_ownership",
+    "explanation": "The Escape transaction failed validation against the sealed vault."
+  },
+  "spend-escape-mixed": {
+    "vault": "destination-wpkh",
+    "refusal": "stage-2:escape:PSBT_INCONSISTENT:escape:transaction_class",
+    "explanation": "The transaction is inconsistent with the validation rules."
+  },
+  "spend-escape-dust-output": {
+    "vault": "destination-wpkh",
+    "refusal": "stage-2:escape:PSBT_INCONSISTENT:escape:psbt_consistency",
+    "explanation": "The transaction is inconsistent with the validation rules."
+  },
+  "spend-escape-zero-output": {
+    "vault": "destination-wpkh",
+    "refusal": "stage-2:escape:PSBT_INCONSISTENT:escape:psbt_consistency",
+    "explanation": "The transaction is inconsistent with the validation rules."
+  },
+  "spend-escape-vault-output-count": {
+    "vault": "destination-wpkh",
+    "refusal": "stage-2:escape:PSBT_INCONSISTENT:escape:transaction_class",
+    "explanation": "The transaction is inconsistent with the validation rules."
+  },
+  "spend-escape-budget-over": {
+    "vault": "destination-wpkh",
+    "refusal": "stage-2:escape:HOT_BUDGET_EXCEEDED:escape:hot_budget",
+    "explanation": "The Escape transaction failed validation against the sealed vault."
+  },
+  "spend-escape-destination-before-budget": {
+    "vault": "destination-wpkh",
+    "refusal": "stage-2:escape:DEST_NOT_ALLOWED:escape:destination_allowlist",
+    "explanation": "The Escape transaction failed validation against the sealed vault."
+  },
+  "spend-escape-dust-before-budget": {
+    "vault": "destination-wpkh",
+    "refusal": "stage-2:escape:PSBT_INCONSISTENT:escape:psbt_consistency",
+    "explanation": "The transaction is inconsistent with the validation rules."
+  },
+  "spend-escape-budget-before-fee": {
+    "vault": "destination-wpkh",
+    "refusal": "stage-2:escape:HOT_BUDGET_EXCEEDED:escape:hot_budget",
+    "explanation": "The Escape transaction failed validation against the sealed vault."
+  },
+  "spend-spend-before-escape": {
+    "vault": "destination-wpkh",
+    "refusal": "stage-2:spend:DEST_NOT_ALLOWED:destination_allowlist",
+    "explanation": "The spend transaction failed validation against the sealed vault."
+  },
+  "spend-self-pair": {
+    "vault": "destination-wpkh",
+    "refusal": "stage-3:group:self-pair",
+    "explanation": "The spend and Escape must be different unsigned transactions."
+  },
+  "spend-self-pair-before-escape-pair": {
+    "vault": "destination-wpkh",
+    "refusal": "stage-3:group:self-pair",
+    "explanation": "The spend and Escape must be different unsigned transactions."
+  },
+  "spend-escape-pair": {
+    "vault": "destination-wpkh",
+    "refusal": "stage-3:group:escape-pair",
+    "explanation": "The spend and Escape cannot both pay only the escape destination."
+  },
+  "spend-primary-refresh-class": {
+    "vault": "destination-wpkh",
+    "refusal": "stage-3:spend:PSBT_INCONSISTENT:transaction_class",
+    "explanation": "The transaction is inconsistent with the validation rules. The spend must be hot-class."
+  },
+  "spend-primary-escape-class": {
+    "vault": "destination-wpkh",
+    "refusal": "stage-3:spend:PSBT_INCONSISTENT:transaction_class",
+    "explanation": "The transaction is inconsistent with the validation rules. The spend must be hot-class."
+  },
+  "spend-primary-version": {
+    "vault": "destination-wpkh",
+    "refusal": "stage-5:spend:version",
+    "explanation": "The spend must use transaction version 2."
+  },
+  "spend-primary-locktime": {
+    "vault": "destination-wpkh",
+    "refusal": "stage-5:spend:locktime",
+    "explanation": "The spend must have zero nLockTime."
+  },
+  "spend-escape-hot-class": {
+    "vault": "destination-wpkh",
+    "refusal": "stage-3:escape:PSBT_INCONSISTENT:escape:transaction_class",
+    "explanation": "The transaction is inconsistent with the validation rules. The Escape must be escape-class."
+  },
+  "spend-escape-refresh-class": {
+    "vault": "destination-wpkh",
+    "refusal": "stage-3:escape:PSBT_INCONSISTENT:escape:transaction_class",
+    "explanation": "The transaction is inconsistent with the validation rules. The Escape must be escape-class."
+  },
+  "spend-class-before-sequence": {
+    "vault": "destination-wpkh",
+    "refusal": "stage-3:escape:PSBT_INCONSISTENT:escape:transaction_class",
+    "explanation": "The transaction is inconsistent with the validation rules. The Escape must be escape-class."
+  },
+  "spend-disjoint-inputs": {
+    "vault": "destination-wpkh",
+    "refusal": "stage-3:group:input-set",
+    "explanation": "The spend and Escape must spend the same non-empty set of outpoints."
+  },
+  "spend-overlapping-inputs": {
+    "vault": "destination-wpkh",
+    "refusal": "stage-3:group:input-set",
+    "explanation": "The spend and Escape must spend the same non-empty set of outpoints."
+  },
+  "spend-escape-sequence-0": {
+    "vault": "destination-wpkh",
+    "refusal": "stage-3:escape:sequence",
+    "explanation": "Every Escape input must have nSequence 0xfffffffd."
+  },
+  "spend-escape-sequence-1": {
+    "vault": "destination-wpkh",
+    "refusal": "stage-3:escape:sequence",
+    "explanation": "Every Escape input must have nSequence 0xfffffffd."
+  },
+  "spend-sequence-before-locktime": {
+    "vault": "destination-wpkh",
+    "refusal": "stage-3:escape:sequence",
+    "explanation": "Every Escape input must have nSequence 0xfffffffd."
+  },
+  "spend-escape-locktime": {
+    "vault": "destination-wpkh",
+    "refusal": "stage-5:escape:locktime",
+    "explanation": "The Escape must have zero nLockTime."
+  },
+  "spend-locktime-before-version": {
+    "vault": "destination-wpkh",
+    "refusal": "stage-5:escape:locktime",
+    "explanation": "The Escape must have zero nLockTime."
+  },
+  "spend-escape-version": {
+    "vault": "destination-wpkh",
+    "refusal": "stage-5:escape:version",
+    "explanation": "The Escape must use transaction version 2."
+  },
+  "spend-hot-wpkh": {
+    "vault": "destination-wpkh",
+    "display": "vault 3349b55dafa5aea3bfad2bc42624d5d38f44ebf581bfaea0d28719d60ea337b7 authorization (caller hint; the sealed state is authority)\nprimary hot-destination transaction: 5000 sat fee, 100000 sat leaving the vault, 1 input(s)\n  output 0: 100000 sat to bc1qn596lhfeudhc4rxmlzf7w6a9nfrgc093guzmq2\n  output 1: 65000 sat to bc1qfg9u3ac3d4w5j9t54zmqu2agjkl7h0n0cpqh6rkxtc26am6gnaescjhpap (vault change)\nescape-destination transaction: 5000 sat fee, 165000 sat leaving the vault, 1 input(s)\n  output 0: 165000 sat to bc1qpdgm4u9sdr6at9rdf0zy0tx632c7q0fnm5rcl9\n",
+    "digests": [
+      "e6ac49249324d34b738b018bfa95f3449da3b23724a8bba855f7387c9be74d28",
+      "9dc9bf91aaeb71d34e6fdcf78d07e97e58024cb7c5476231b788500083b5e874"
+    ],
+    "coverage": [
+      "descriptor-wpkh",
+      "index-zero"
+    ]
+  },
+  "spend-hot-multipath-two": {
+    "vault": "destination-multipath-two",
+    "display": "vault 3349b55dafa5aea3bfad2bc42624d5d38f44ebf581bfaea0d28719d60ea337b7 authorization (caller hint; the sealed state is authority)\nprimary hot-destination transaction: 5000 sat fee, 100000 sat leaving the vault, 1 input(s)\n  output 0: 100000 sat to tb1q4cecthaz2yjyu8r37fuw56sfjufw0kmqe9gle0\n  output 1: 65000 sat to tb1qfg9u3ac3d4w5j9t54zmqu2agjkl7h0n0cpqh6rkxtc26am6gnaes06pw8w (vault change)\nescape-destination transaction: 5000 sat fee, 165000 sat leaving the vault, 1 input(s)\n  output 0: 165000 sat to tb1qpdgm4u9sdr6at9rdf0zy0tx632c7q0fn3jctyk\n",
+    "digests": [
+      "9e99212099e746a2da7e93abeff094c4a1524806c6b2a1d13f1fb96a1fa0bb71",
+      "9dc9bf91aaeb71d34e6fdcf78d07e97e58024cb7c5476231b788500083b5e874"
+    ],
+    "coverage": [
+      "descriptor-multipath-two",
+      "later-branch"
+    ]
+  },
+  "spend-hot-multipath-three": {
+    "vault": "destination-multipath-three",
+    "display": "vault 3349b55dafa5aea3bfad2bc42624d5d38f44ebf581bfaea0d28719d60ea337b7 authorization (caller hint; the sealed state is authority)\nprimary hot-destination transaction: 5000 sat fee, 100000 sat leaving the vault, 1 input(s)\n  output 0: 100000 sat to bcrt1q98ncvw20pmfh6eekjl5tfr582ny0s583es0acxsleewmkneph8ksy73m0z\n  output 1: 65000 sat to bcrt1qfg9u3ac3d4w5j9t54zmqu2agjkl7h0n0cpqh6rkxtc26am6gnaeszrtgj5 (vault change)\nescape-destination transaction: 5000 sat fee, 165000 sat leaving the vault, 1 input(s)\n  output 0: 165000 sat to bcrt1qpdgm4u9sdr6at9rdf0zy0tx632c7q0fnnmpxnl\n",
+    "digests": [
+      "6a82d7f819d1af519e5d502e7f4b95c6eaac27a43c59fd10b198f8ba691222c9",
+      "9dc9bf91aaeb71d34e6fdcf78d07e97e58024cb7c5476231b788500083b5e874"
+    ],
+    "coverage": [
+      "descriptor-multipath-three",
+      "later-branch",
+      "inclusive-bound"
+    ]
+  },
+  "spend-hot-wsh-pk": {
+    "vault": "destination-wsh-pk",
+    "display": "vault 3349b55dafa5aea3bfad2bc42624d5d38f44ebf581bfaea0d28719d60ea337b7 authorization (caller hint; the sealed state is authority)\nprimary hot-destination transaction: 5000 sat fee, 100000 sat leaving the vault, 1 input(s)\n  output 0: 100000 sat to bc1qajxqmx4a0uruspvhshv50475ruv277a28k3q8fzsa46sarhyqhuskkkf7l\n  output 1: 65000 sat to bc1qfg9u3ac3d4w5j9t54zmqu2agjkl7h0n0cpqh6rkxtc26am6gnaescjhpap (vault change)\nescape-destination transaction: 5000 sat fee, 165000 sat leaving the vault, 1 input(s)\n  output 0: 165000 sat to bc1qpdgm4u9sdr6at9rdf0zy0tx632c7q0fnm5rcl9\n",
+    "digests": [
+      "f1642e7ed62c0521d0f511e33a2481f255d68b8ba8abe0097995cd2b18b305c1",
+      "9dc9bf91aaeb71d34e6fdcf78d07e97e58024cb7c5476231b788500083b5e874"
+    ],
+    "coverage": [
+      "descriptor-wsh-pk"
+    ]
+  },
+  "spend-hot-wsh-pkh": {
+    "vault": "destination-wsh-pkh",
+    "display": "vault 3349b55dafa5aea3bfad2bc42624d5d38f44ebf581bfaea0d28719d60ea337b7 authorization (caller hint; the sealed state is authority)\nprimary hot-destination transaction: 5000 sat fee, 100000 sat leaving the vault, 1 input(s)\n  output 0: 100000 sat to tb1qyqmk0fh55gkhduj8ygqutjuu044yg5j43rk4h3j8n53dvscdhz4s99873l\n  output 1: 65000 sat to tb1qfg9u3ac3d4w5j9t54zmqu2agjkl7h0n0cpqh6rkxtc26am6gnaes06pw8w (vault change)\nescape-destination transaction: 5000 sat fee, 165000 sat leaving the vault, 1 input(s)\n  output 0: 165000 sat to tb1qpdgm4u9sdr6at9rdf0zy0tx632c7q0fn3jctyk\n",
+    "digests": [
+      "85bc17fbb5fbc5572c33ef2dc459cc641856740bcd4d22b045e07e17e9408503",
+      "9dc9bf91aaeb71d34e6fdcf78d07e97e58024cb7c5476231b788500083b5e874"
+    ],
+    "coverage": [
+      "descriptor-wsh-pkh"
+    ]
+  },
+  "spend-hot-wsh-sortedmulti": {
+    "vault": "destination-wsh-sortedmulti",
+    "display": "vault 3349b55dafa5aea3bfad2bc42624d5d38f44ebf581bfaea0d28719d60ea337b7 authorization (caller hint; the sealed state is authority)\nprimary hot-destination transaction: 5000 sat fee, 100000 sat leaving the vault, 1 input(s)\n  output 0: 100000 sat to bc1qejajz2smalatrjunall600988rhfuvdrgpqn68x0h5s4cf49eccsm0j7jh\n  output 1: 65000 sat to bc1qfg9u3ac3d4w5j9t54zmqu2agjkl7h0n0cpqh6rkxtc26am6gnaescjhpap (vault change)\nescape-destination transaction: 5000 sat fee, 165000 sat leaving the vault, 1 input(s)\n  output 0: 165000 sat to bc1qpdgm4u9sdr6at9rdf0zy0tx632c7q0fnm5rcl9\n",
+    "digests": [
+      "66b020f1ede4592a32c788a8eaf99218849f4a918eeb54451c7e9db81cbbd0c4",
+      "9dc9bf91aaeb71d34e6fdcf78d07e97e58024cb7c5476231b788500083b5e874"
+    ],
+    "coverage": [
+      "descriptor-wsh-sortedmulti"
+    ]
+  },
+  "spend-hot-wsh-older": {
+    "vault": "destination-wsh-older",
+    "display": "vault 3349b55dafa5aea3bfad2bc42624d5d38f44ebf581bfaea0d28719d60ea337b7 authorization (caller hint; the sealed state is authority)\nprimary hot-destination transaction: 5000 sat fee, 100000 sat leaving the vault, 1 input(s)\n  output 0: 100000 sat to bc1qj8mlu5glt8us4v4stdc9h0nvkz322rah4e09mgyghjfl435l2vrq5gq55m\n  output 1: 65000 sat to bc1qfg9u3ac3d4w5j9t54zmqu2agjkl7h0n0cpqh6rkxtc26am6gnaescjhpap (vault change)\nescape-destination transaction: 5000 sat fee, 165000 sat leaving the vault, 1 input(s)\n  output 0: 165000 sat to bc1qpdgm4u9sdr6at9rdf0zy0tx632c7q0fnm5rcl9\n",
+    "digests": [
+      "a59daf23c109a0dba90f93b90f81704f9b906c0699ff6eee60efeb7e4be678a9",
+      "9dc9bf91aaeb71d34e6fdcf78d07e97e58024cb7c5476231b788500083b5e874"
+    ],
+    "coverage": [
+      "descriptor-wsh-older"
+    ]
+  },
+  "spend-hot-wsh-after": {
+    "vault": "destination-wsh-after",
+    "display": "vault 3349b55dafa5aea3bfad2bc42624d5d38f44ebf581bfaea0d28719d60ea337b7 authorization (caller hint; the sealed state is authority)\nprimary hot-destination transaction: 5000 sat fee, 100000 sat leaving the vault, 1 input(s)\n  output 0: 100000 sat to bc1q9gkupxgrjmhmky7a2cduhh5lvawxge0mhw720s63sarrp46k979sz4ccl4\n  output 1: 65000 sat to bc1qfg9u3ac3d4w5j9t54zmqu2agjkl7h0n0cpqh6rkxtc26am6gnaescjhpap (vault change)\nescape-destination transaction: 5000 sat fee, 165000 sat leaving the vault, 1 input(s)\n  output 0: 165000 sat to bc1qpdgm4u9sdr6at9rdf0zy0tx632c7q0fnm5rcl9\n",
+    "digests": [
+      "31b15b6aa9b62f50c9f0bb771bf9156431500b1692908034fb9eb9f78930ddaf",
+      "9dc9bf91aaeb71d34e6fdcf78d07e97e58024cb7c5476231b788500083b5e874"
+    ],
+    "coverage": [
+      "descriptor-wsh-after"
+    ]
+  },
+  "spend-hot-wsh-and-v": {
+    "vault": "destination-wsh-and-v",
+    "display": "vault 3349b55dafa5aea3bfad2bc42624d5d38f44ebf581bfaea0d28719d60ea337b7 authorization (caller hint; the sealed state is authority)\nprimary hot-destination transaction: 5000 sat fee, 100000 sat leaving the vault, 1 input(s)\n  output 0: 100000 sat to bcrt1q9mv2jk3d7phd4wchgh3q6962zhaml3hnr3rnev5scv9sa8e6g3qqpsx3u2\n  output 1: 65000 sat to bcrt1qfg9u3ac3d4w5j9t54zmqu2agjkl7h0n0cpqh6rkxtc26am6gnaeszrtgj5 (vault change)\nescape-destination transaction: 5000 sat fee, 165000 sat leaving the vault, 1 input(s)\n  output 0: 165000 sat to bcrt1qpdgm4u9sdr6at9rdf0zy0tx632c7q0fnnmpxnl\n",
+    "digests": [
+      "946d78f3e5de427b033471ef9af33b02f4310f24760490900fdd619c1885f694",
+      "9dc9bf91aaeb71d34e6fdcf78d07e97e58024cb7c5476231b788500083b5e874"
+    ],
+    "coverage": [
+      "descriptor-wsh-and-v"
+    ]
+  },
+  "spend-hot-wsh-or-i": {
+    "vault": "destination-wsh-or-i",
+    "display": "vault 3349b55dafa5aea3bfad2bc42624d5d38f44ebf581bfaea0d28719d60ea337b7 authorization (caller hint; the sealed state is authority)\nprimary hot-destination transaction: 5000 sat fee, 100000 sat leaving the vault, 1 input(s)\n  output 0: 100000 sat to bc1qf7eh458hdlztqyqjqx3vphqd40xdmamnr6udv7fc0v8cfr6c8v6s7qkpcg\n  output 1: 65000 sat to bc1qfg9u3ac3d4w5j9t54zmqu2agjkl7h0n0cpqh6rkxtc26am6gnaescjhpap (vault change)\nescape-destination transaction: 5000 sat fee, 165000 sat leaving the vault, 1 input(s)\n  output 0: 165000 sat to bc1qpdgm4u9sdr6at9rdf0zy0tx632c7q0fnm5rcl9\n",
+    "digests": [
+      "aa297f1aa302e878cec91e3b8c69a2e7dc4e1412c6fb8895bcd56efba0e932c5",
+      "9dc9bf91aaeb71d34e6fdcf78d07e97e58024cb7c5476231b788500083b5e874"
+    ],
+    "coverage": [
+      "descriptor-wsh-or-i"
+    ]
+  },
+  "spend-hot-sh-wpkh": {
+    "vault": "destination-sh-wpkh",
+    "display": "vault 3349b55dafa5aea3bfad2bc42624d5d38f44ebf581bfaea0d28719d60ea337b7 authorization (caller hint; the sealed state is authority)\nprimary hot-destination transaction: 5000 sat fee, 100000 sat leaving the vault, 1 input(s)\n  output 0: 100000 sat to 2NCsQydEJjMA5e9KHbb6enzKbgMAgkdjBRh\n  output 1: 65000 sat to bcrt1qfg9u3ac3d4w5j9t54zmqu2agjkl7h0n0cpqh6rkxtc26am6gnaeszrtgj5 (vault change)\nescape-destination transaction: 5000 sat fee, 165000 sat leaving the vault, 1 input(s)\n  output 0: 165000 sat to bcrt1qpdgm4u9sdr6at9rdf0zy0tx632c7q0fnnmpxnl\n",
+    "digests": [
+      "dfdb4399300e9ddd754d31512a2fbbdf713384b67f14de8d269c6ceb4d3a88e8",
+      "9dc9bf91aaeb71d34e6fdcf78d07e97e58024cb7c5476231b788500083b5e874"
+    ],
+    "coverage": [
+      "descriptor-sh-wpkh"
+    ]
+  },
+  "spend-hot-sh-wsh": {
+    "vault": "destination-sh-wsh",
+    "display": "vault 3349b55dafa5aea3bfad2bc42624d5d38f44ebf581bfaea0d28719d60ea337b7 authorization (caller hint; the sealed state is authority)\nprimary hot-destination transaction: 5000 sat fee, 100000 sat leaving the vault, 1 input(s)\n  output 0: 100000 sat to 2N6ZngRU7HZvz6kwXjo75rF5TEa8pfE96mz\n  output 1: 65000 sat to tb1qfg9u3ac3d4w5j9t54zmqu2agjkl7h0n0cpqh6rkxtc26am6gnaes06pw8w (vault change)\nescape-destination transaction: 5000 sat fee, 165000 sat leaving the vault, 1 input(s)\n  output 0: 165000 sat to tb1qpdgm4u9sdr6at9rdf0zy0tx632c7q0fn3jctyk\n",
+    "digests": [
+      "a564bffa6f07ab7f6efdac4da130db79a276063afda01d59f8cd607ab22af77f",
+      "9dc9bf91aaeb71d34e6fdcf78d07e97e58024cb7c5476231b788500083b5e874"
+    ],
+    "coverage": [
+      "descriptor-sh-wsh"
+    ]
+  },
+  "spend-hot-sh-sortedmulti": {
+    "vault": "destination-sh-sortedmulti",
+    "display": "vault 3349b55dafa5aea3bfad2bc42624d5d38f44ebf581bfaea0d28719d60ea337b7 authorization (caller hint; the sealed state is authority)\nprimary hot-destination transaction: 5000 sat fee, 100000 sat leaving the vault, 1 input(s)\n  output 0: 100000 sat to 3CXRGPqSyTDyTf7LLQLz4MsMR9XrhF87mR\n  output 1: 65000 sat to bc1qfg9u3ac3d4w5j9t54zmqu2agjkl7h0n0cpqh6rkxtc26am6gnaescjhpap (vault change)\nescape-destination transaction: 5000 sat fee, 165000 sat leaving the vault, 1 input(s)\n  output 0: 165000 sat to bc1qpdgm4u9sdr6at9rdf0zy0tx632c7q0fnm5rcl9\n",
+    "digests": [
+      "6f12312e82e6735a660249c99b025d722ba3f10ad2e77af79676ab83efe45482",
+      "9dc9bf91aaeb71d34e6fdcf78d07e97e58024cb7c5476231b788500083b5e874"
+    ],
+    "coverage": [
+      "descriptor-sh-sortedmulti"
+    ]
+  },
+  "spend-hot-bare-pk": {
+    "vault": "destination-bare-pk",
+    "display": "vault 3349b55dafa5aea3bfad2bc42624d5d38f44ebf581bfaea0d28719d60ea337b7 authorization (caller hint; the sealed state is authority)\nprimary hot-destination transaction: 5000 sat fee, 100000 sat leaving the vault, 1 input(s)\n  output 0: 100000 sat to 2102139ae46a1133f1f9d23f25efba0f6dd87bf7ddaf568a5fb9e0a3bfda73176237ac\n  output 1: 65000 sat to bc1qfg9u3ac3d4w5j9t54zmqu2agjkl7h0n0cpqh6rkxtc26am6gnaescjhpap (vault change)\nescape-destination transaction: 5000 sat fee, 165000 sat leaving the vault, 1 input(s)\n  output 0: 165000 sat to bc1qpdgm4u9sdr6at9rdf0zy0tx632c7q0fnm5rcl9\n",
+    "digests": [
+      "79b23a4b31476c9a417e31a012d45f98ce208aa215169d4829b23a209f93dd93",
+      "9dc9bf91aaeb71d34e6fdcf78d07e97e58024cb7c5476231b788500083b5e874"
+    ],
+    "coverage": [
+      "descriptor-bare-pk"
+    ]
+  },
+  "spend-hot-bare-pkh": {
+    "vault": "destination-bare-pkh",
+    "display": "vault 3349b55dafa5aea3bfad2bc42624d5d38f44ebf581bfaea0d28719d60ea337b7 authorization (caller hint; the sealed state is authority)\nprimary hot-destination transaction: 5000 sat fee, 100000 sat leaving the vault, 1 input(s)\n  output 0: 100000 sat to muwRVvfxgDqtyFucR1QdaEfri7n4bXj2ro\n  output 1: 65000 sat to bcrt1qfg9u3ac3d4w5j9t54zmqu2agjkl7h0n0cpqh6rkxtc26am6gnaeszrtgj5 (vault change)\nescape-destination transaction: 5000 sat fee, 165000 sat leaving the vault, 1 input(s)\n  output 0: 165000 sat to bcrt1qv8vfkfxys6wzw9rdkpkz9qk305d48u8fpzpqyp\n",
+    "digests": [
+      "5f7d380ab6b4b31e8336d0921fa253611023cd979f0a1689db6ced5bf23310fc",
+      "c7570256eebb9dd24ab16caece68259a9df2351ed7eb686a7dbc51d46da5497d"
+    ],
+    "coverage": [
+      "descriptor-bare-pkh"
+    ]
+  },
+  "spend-hot-bare-multi": {
+    "vault": "destination-bare-multi",
+    "display": "vault 3349b55dafa5aea3bfad2bc42624d5d38f44ebf581bfaea0d28719d60ea337b7 authorization (caller hint; the sealed state is authority)\nprimary hot-destination transaction: 5000 sat fee, 100000 sat leaving the vault, 1 input(s)\n  output 0: 100000 sat to 5121033bb9aec1f1eb9ec7fa735fc4fcd0ab7c7b00f024a9728087f745ddaa42583d112102bc82dd73e5161dba0884a36f2080d682ffc274bf62fca8f9eb0aadf82a8d733c21027461f371914ab32671045a155d9831ea8793d77cd59592c4340f86cbc18347b553ae\n  output 1: 65000 sat to bc1qfg9u3ac3d4w5j9t54zmqu2agjkl7h0n0cpqh6rkxtc26am6gnaescjhpap (vault change)\nescape-destination transaction: 5000 sat fee, 165000 sat leaving the vault, 1 input(s)\n  output 0: 165000 sat to bc1qpdgm4u9sdr6at9rdf0zy0tx632c7q0fnm5rcl9\n",
+    "digests": [
+      "bdbaa0f7dcf6b348e6a85b3ba1c5ad50300652793d60a68d698baefd31a8ff6d",
+      "9dc9bf91aaeb71d34e6fdcf78d07e97e58024cb7c5476231b788500083b5e874"
+    ],
+    "coverage": [
+      "descriptor-bare-multi"
+    ]
+  },
+  "spend-hot-bare-sortedmulti": {
+    "vault": "destination-bare-sortedmulti",
+    "display": "vault 3349b55dafa5aea3bfad2bc42624d5d38f44ebf581bfaea0d28719d60ea337b7 authorization (caller hint; the sealed state is authority)\nprimary hot-destination transaction: 5000 sat fee, 100000 sat leaving the vault, 1 input(s)\n  output 0: 100000 sat to 5221027461f371914ab32671045a155d9831ea8793d77cd59592c4340f86cbc18347b52102bc82dd73e5161dba0884a36f2080d682ffc274bf62fca8f9eb0aadf82a8d733c21033bb9aec1f1eb9ec7fa735fc4fcd0ab7c7b00f024a9728087f745ddaa42583d1153ae\n  output 1: 65000 sat to tb1qfg9u3ac3d4w5j9t54zmqu2agjkl7h0n0cpqh6rkxtc26am6gnaes06pw8w (vault change)\nescape-destination transaction: 5000 sat fee, 165000 sat leaving the vault, 1 input(s)\n  output 0: 165000 sat to tb1qpdgm4u9sdr6at9rdf0zy0tx632c7q0fn3jctyk\n",
+    "digests": [
+      "5600e8b3abc364265369c5ca3507a7ef64e63caff1f6f40f6cfbf3925bf0b138",
+      "9dc9bf91aaeb71d34e6fdcf78d07e97e58024cb7c5476231b788500083b5e874"
+    ],
+    "coverage": [
+      "descriptor-bare-sortedmulti"
+    ]
+  },
+  "spend-escape-several-outputs": {
+    "vault": "destination-wpkh",
+    "display": "vault 3349b55dafa5aea3bfad2bc42624d5d38f44ebf581bfaea0d28719d60ea337b7 authorization (caller hint; the sealed state is authority)\nprimary hot-destination transaction: 5000 sat fee, 100000 sat leaving the vault, 2 input(s)\n  output 0: 100000 sat to bc1qn596lhfeudhc4rxmlzf7w6a9nfrgc093guzmq2\n  output 1: 130000 sat to bc1qfg9u3ac3d4w5j9t54zmqu2agjkl7h0n0cpqh6rkxtc26am6gnaescjhpap (vault change)\nescape-destination transaction: 4000 sat fee, 231000 sat leaving the vault, 2 input(s)\n  output 0: 100000 sat to bc1qv8vfkfxys6wzw9rdkpkz9qk305d48u8ffdr7gm\n  output 1: 81000 sat to bc1qe8mk4wajpjdhnh6592gn66vsr6537yjcdw5gn7\n  output 2: 50000 sat to bc1qv8vfkfxys6wzw9rdkpkz9qk305d48u8ffdr7gm\n",
+    "digests": [
+      "c37259d5c46bc8ab1da91885bdf38c1009725440d7b8c8d39cf427136de19421",
+      "527e8639ec5809f93972522e9efbbe523c05071ab815aa124624f98daa9e9884",
+      "619b9cba3b54f9392ac1f0b78e195678fc592c6c6faa60e38ed00f3f3200c3bd",
+      "b67a9c413265fb3a9b0bec735cbd6b5e40f8d059174b7bf1a468397732a7fe7d"
+    ],
+    "coverage": [
+      "inclusive-bound",
+      "several-inputs",
+      "several-outputs"
+    ]
+  },
+  "spend-escape-beyond-bound": {
+    "vault": "destination-wpkh",
+    "coverage": [
+      "beyond-bound"
+    ],
+    "refusal": "stage-2:escape:DEST_NOT_ALLOWED:escape:destination_allowlist",
+    "explanation": "The Escape transaction failed validation against the sealed vault."
+  },
+  "spend-escape-hint-only-change": {
+    "vault": "destination-wpkh",
+    "coverage": [],
+    "refusal": "stage-2:escape:CHANGE_NOT_DERIVABLE:escape:verified_change",
+    "explanation": "The Escape transaction failed validation against the sealed vault."
+  },
+  "spend-escape-first-plain": {
+    "vault": "destination-wpkh",
+    "coverage": [],
+    "refusal": "stage-2:escape:DEST_NOT_ALLOWED:escape:destination_allowlist",
+    "explanation": "The Escape transaction failed validation against the sealed vault."
+  },
+  "spend-escape-first-hint": {
+    "vault": "destination-wpkh",
+    "coverage": [],
+    "refusal": "stage-2:escape:CHANGE_NOT_DERIVABLE:escape:verified_change",
+    "explanation": "The Escape transaction failed validation against the sealed vault."
+  },
+  "refresh-escape-class": {
+    "vault": "destination-wpkh",
+    "coverage": [
+      "refresh-destination-class"
+    ],
+    "refusal": "stage-3:refresh:PSBT_INCONSISTENT:transaction_class",
+    "explanation": "The transaction is inconsistent with the validation rules."
+  },
+  "refresh-hot-class": {
+    "vault": "destination-wpkh",
+    "coverage": [
+      "refresh-destination-class"
+    ],
+    "refusal": "stage-3:refresh:PSBT_INCONSISTENT:transaction_class",
+    "explanation": "The transaction is inconsistent with the validation rules."
+  },
+  "refresh-stranger-hint": {
+    "vault": "destination-wpkh",
+    "coverage": [
+      "refresh-stranger-hint"
+    ],
+    "refusal": "stage-2:refresh:CHANGE_NOT_DERIVABLE:verified_change",
+    "explanation": "The refresh transaction failed validation against the sealed vault."
+  },
+  "vault-3-of-5-bitcoin-refresh": {
+    "vault": "vault-3-of-5-bitcoin",
+    "display": "vault f52b18a7d558c4b75f22b56e68e468817d5fa3c82e0059c8ac13c4749897d35b authorization (caller hint; the sealed state is authority)\nvault-refresh transaction: 500 sat fee, 0 sat leaving the vault, 2 input(s)\n  output 0: 799500 sat to bc1qatdwylhg5sseswkha08h38fsf86wtu3th7uaup30kj8qw2jathmsqd979f (vault change)\n",
+    "digests": [
+      "0aa64b55f76d1625edbdd704d70d6765ddb5de22beed80fd51c693c6ced76d99",
+      "80cb8e46bff1d45be86c0c4a89bb163e062a4ebd0a5ffd45995a0ef467cdc9ad"
+    ]
+  },
+  "vault-3-of-5-bitcoin-spend": {
+    "vault": "vault-3-of-5-bitcoin",
+    "display": "vault f52b18a7d558c4b75f22b56e68e468817d5fa3c82e0059c8ac13c4749897d35b authorization (caller hint; the sealed state is authority)\nprimary hot-destination transaction: 500 sat fee, 100000 sat leaving the vault, 2 input(s)\n  output 0: 100000 sat to bc1qnjcyurk5gguqcgtupl76a5pjv3fknk42jsryf0\n  output 1: 699500 sat to bc1qatdwylhg5sseswkha08h38fsf86wtu3th7uaup30kj8qw2jathmsqd979f (vault change)\nescape-destination transaction: 500 sat fee, 799500 sat leaving the vault, 2 input(s)\n  output 0: 799500 sat to bc1qa65v2r2mdfnkd2t5d6hcqr6cdhzgxxqkcggs9x\n",
+    "digests": [
+      "1ab48280765130f4e7be82588efbc022b04ef8b590fa1bfae89724dd807ec901",
+      "15c003cc42272d2f85bdbe6503a73a4fe0ac42f1e3314debe1cb489251806f57",
+      "0613924c623b76b1545ba6e98da91d2635c1e8c7474d3affe270fed75925686b",
+      "af40355541789bb1dc74175fab44fecfa9d7e605a3ab55ba2d2d5fcfd4ab7a6d"
+    ],
+    "coverage": []
+  },
+  "vault-3-of-5-bitcoin-refresh-hint": {
+    "vault": "vault-3-of-5-bitcoin",
+    "refusal": "request:wallet-id-mismatch",
+    "explanation": "The signing request could not be read or matched to the sealed vault."
+  },
+  "vault-3-of-5-signet-refresh": {
+    "vault": "vault-3-of-5-signet",
+    "display": "vault f52b18a7d558c4b75f22b56e68e468817d5fa3c82e0059c8ac13c4749897d35b authorization (caller hint; the sealed state is authority)\nvault-refresh transaction: 500 sat fee, 0 sat leaving the vault, 2 input(s)\n  output 0: 799500 sat to tb1qatdwylhg5sseswkha08h38fsf86wtu3th7uaup30kj8qw2jathmsh9n3lx (vault change)\n",
+    "digests": [
+      "0aa64b55f76d1625edbdd704d70d6765ddb5de22beed80fd51c693c6ced76d99",
+      "80cb8e46bff1d45be86c0c4a89bb163e062a4ebd0a5ffd45995a0ef467cdc9ad"
+    ]
+  },
+  "vault-3-of-5-signet-spend": {
+    "vault": "vault-3-of-5-signet",
+    "display": "vault f52b18a7d558c4b75f22b56e68e468817d5fa3c82e0059c8ac13c4749897d35b authorization (caller hint; the sealed state is authority)\nprimary hot-destination transaction: 500 sat fee, 100000 sat leaving the vault, 2 input(s)\n  output 0: 100000 sat to tb1qnjcyurk5gguqcgtupl76a5pjv3fknk42ckchju\n  output 1: 699500 sat to tb1qatdwylhg5sseswkha08h38fsf86wtu3th7uaup30kj8qw2jathmsh9n3lx (vault change)\nescape-destination transaction: 500 sat fee, 799500 sat leaving the vault, 2 input(s)\n  output 0: 799500 sat to tb1qa65v2r2mdfnkd2t5d6hcqr6cdhzgxxqkjwnr74\n",
+    "digests": [
+      "1ab48280765130f4e7be82588efbc022b04ef8b590fa1bfae89724dd807ec901",
+      "15c003cc42272d2f85bdbe6503a73a4fe0ac42f1e3314debe1cb489251806f57",
+      "0613924c623b76b1545ba6e98da91d2635c1e8c7474d3affe270fed75925686b",
+      "af40355541789bb1dc74175fab44fecfa9d7e605a3ab55ba2d2d5fcfd4ab7a6d"
+    ],
+    "coverage": []
+  },
+  "vault-3-of-5-signet-refresh-sighash": {
+    "vault": "vault-3-of-5-signet",
+    "refusal": "stage-2:refresh:sighash-type",
+    "explanation": "The refresh transaction failed validation against the sealed vault."
+  },
+  "vault-3-of-5-regtest-refresh": {
+    "vault": "vault-3-of-5-regtest",
+    "display": "vault f52b18a7d558c4b75f22b56e68e468817d5fa3c82e0059c8ac13c4749897d35b authorization (caller hint; the sealed state is authority)\nvault-refresh transaction: 500 sat fee, 0 sat leaving the vault, 2 input(s)\n  output 0: 799500 sat to bcrt1qatdwylhg5sseswkha08h38fsf86wtu3th7uaup30kj8qw2jathms6ueh2u (vault change)\n",
+    "digests": [
+      "0aa64b55f76d1625edbdd704d70d6765ddb5de22beed80fd51c693c6ced76d99",
+      "80cb8e46bff1d45be86c0c4a89bb163e062a4ebd0a5ffd45995a0ef467cdc9ad"
+    ]
+  },
+  "vault-3-of-5-regtest-spend": {
+    "vault": "vault-3-of-5-regtest",
+    "display": "vault f52b18a7d558c4b75f22b56e68e468817d5fa3c82e0059c8ac13c4749897d35b authorization (caller hint; the sealed state is authority)\nprimary hot-destination transaction: 500 sat fee, 100000 sat leaving the vault, 2 input(s)\n  output 0: 100000 sat to bcrt1qnjcyurk5gguqcgtupl76a5pjv3fknk426lp694\n  output 1: 699500 sat to bcrt1qatdwylhg5sseswkha08h38fsf86wtu3th7uaup30kj8qw2jathms6ueh2u (vault change)\nescape-destination transaction: 500 sat fee, 799500 sat leaving the vault, 2 input(s)\n  output 0: 799500 sat to bcrt1qa65v2r2mdfnkd2t5d6hcqr6cdhzgxxqks82wfu\n",
+    "digests": [
+      "1ab48280765130f4e7be82588efbc022b04ef8b590fa1bfae89724dd807ec901",
+      "15c003cc42272d2f85bdbe6503a73a4fe0ac42f1e3314debe1cb489251806f57",
+      "0613924c623b76b1545ba6e98da91d2635c1e8c7474d3affe270fed75925686b",
+      "af40355541789bb1dc74175fab44fecfa9d7e605a3ab55ba2d2d5fcfd4ab7a6d"
+    ],
+    "coverage": []
+  },
+  "vault-3-of-5-regtest-refresh-sequence": {
+    "vault": "vault-3-of-5-regtest",
+    "refusal": "stage-3:refresh:PSBT_INCONSISTENT:transaction_class",
+    "explanation": "The transaction is inconsistent with the validation rules."
+  },
+  "vault-8-of-15-regtest-refresh": {
+    "vault": "vault-8-of-15-regtest",
+    "display": "vault f7179a39914c8e214a4c73a35ecb615de2a2e89fd1b15753ee4311b79f2ae0f5 authorization (caller hint; the sealed state is authority)\nvault-refresh transaction: 500 sat fee, 0 sat leaving the vault, 2 input(s)\n  output 0: 799500 sat to bcrt1qkafv24v3hyqz69jdh3d2rf3ztmxrq0ygnc83s2mdxzt82st7qxjshp72y7 (vault change)\n",
+    "digests": [
+      "640d3ea02b43144077c584aa3d2e60826dd3c5de2236513f9373c67e066f7816",
+      "58355e9c3dea5b90f2a49e044d4d28bd9208f5a870410097dcb3c5090dbcd6a8"
+    ]
+  },
+  "vault-8-of-15-regtest-spend": {
+    "vault": "vault-8-of-15-regtest",
+    "display": "vault f7179a39914c8e214a4c73a35ecb615de2a2e89fd1b15753ee4311b79f2ae0f5 authorization (caller hint; the sealed state is authority)\nprimary hot-destination transaction: 500 sat fee, 100000 sat leaving the vault, 2 input(s)\n  output 0: 100000 sat to bcrt1qnjcyurk5gguqcgtupl76a5pjv3fknk426lp694\n  output 1: 699500 sat to bcrt1qkafv24v3hyqz69jdh3d2rf3ztmxrq0ygnc83s2mdxzt82st7qxjshp72y7 (vault change)\nescape-destination transaction: 500 sat fee, 799500 sat leaving the vault, 2 input(s)\n  output 0: 799500 sat to bcrt1qa65v2r2mdfnkd2t5d6hcqr6cdhzgxxqks82wfu\n",
+    "digests": [
+      "28483ef64637f8a23c30a0692934e1fa79c71a446953f2dd43dd70769e06975c",
+      "54f972310eb8fafc88cfcea6b7032c20dfdd05fdbe56e67f2680f2b47fdae68b",
+      "a010b3e711630d22ca241a25fcdcd19467eb29474d6134240efc734f105d3785",
+      "06090c32787fd3829743b6229791769000a725d251b5a43a118211093a8ed2a0"
+    ],
+    "coverage": []
+  },
+  "vault-8-of-15-regtest-spend-escape-sequence": {
+    "vault": "vault-8-of-15-regtest",
+    "refusal": "stage-3:escape:sequence",
+    "explanation": "Every Escape input must have nSequence 0xfffffffd."
+  },
+  "bip174-invalid-01": {
+    "vault": "good-bitcoin",
+    "source": "Network transaction, not PSBT format",
+    "refusal": "stage-2:refresh:psbt-magic",
+    "explanation": "The refresh transaction failed validation against the sealed vault."
+  },
+  "bip174-invalid-02": {
+    "vault": "good-bitcoin",
+    "source": "PSBT missing outputs",
+    "refusal": "stage-2:refresh:map-counts",
+    "explanation": "The refresh transaction failed validation against the sealed vault."
+  },
+  "bip174-invalid-03": {
+    "vault": "good-bitcoin",
+    "source": "PSBT where one input has a filled scriptSig in the unsigned tx",
+    "refusal": "stage-2:refresh:key-type",
+    "explanation": "The refresh transaction failed validation against the sealed vault."
+  },
+  "bip174-invalid-04": {
+    "vault": "good-bitcoin",
+    "source": "PSBT where inputs and outputs are provided but without an unsigned tx",
+    "refusal": "stage-2:refresh:missing-transaction",
+    "explanation": "The refresh transaction failed validation against the sealed vault."
+  },
+  "bip174-invalid-05": {
+    "vault": "good-bitcoin",
+    "source": "PSBT with duplicate keys in an input",
+    "refusal": "stage-2:refresh:duplicate-key",
+    "explanation": "The refresh transaction failed validation against the sealed vault."
+  },
+  "bip174-invalid-06": {
+    "vault": "good-bitcoin",
+    "source": "PSBT with invalid global transaction typed key",
+    "refusal": "stage-2:refresh:key-data",
+    "explanation": "The refresh transaction failed validation against the sealed vault."
+  },
+  "bip174-invalid-07": {
+    "vault": "good-bitcoin",
+    "source": "PSBT with invalid input witness utxo typed key",
+    "refusal": "stage-2:refresh:key-data",
+    "explanation": "The refresh transaction failed validation against the sealed vault."
+  },
+  "bip174-invalid-08": {
+    "vault": "good-bitcoin",
+    "source": "PSBT with invalid pubkey length for input partial signature typed key",
+    "refusal": "stage-2:refresh:key-type",
+    "explanation": "The refresh transaction failed validation against the sealed vault."
+  },
+  "bip174-invalid-09": {
+    "vault": "good-bitcoin",
+    "source": "PSBT with invalid redeemscript typed key",
+    "refusal": "stage-2:refresh:key-type",
+    "explanation": "The refresh transaction failed validation against the sealed vault."
+  },
+  "bip174-invalid-10": {
+    "vault": "good-bitcoin",
+    "source": "PSBT with invalid witnessscript typed key",
+    "refusal": "stage-2:refresh:key-type",
+    "explanation": "The refresh transaction failed validation against the sealed vault."
+  },
+  "bip174-invalid-11": {
+    "vault": "good-bitcoin",
+    "source": "PSBT with invalid pubkey in input BIP 32 derivation paths typed key",
+    "refusal": "stage-2:refresh:key-type",
+    "explanation": "The refresh transaction failed validation against the sealed vault."
+  },
+  "bip174-invalid-12": {
+    "vault": "good-bitcoin",
+    "source": "PSBT with invalid non-witness utxo typed key",
+    "refusal": "stage-2:refresh:key-data",
+    "explanation": "The refresh transaction failed validation against the sealed vault."
+  },
+  "bip174-invalid-13": {
+    "vault": "good-bitcoin",
+    "source": "PSBT with invalid final scriptsig typed key",
+    "refusal": "stage-2:refresh:key-type",
+    "explanation": "The refresh transaction failed validation against the sealed vault."
+  },
+  "bip174-invalid-14": {
+    "vault": "good-bitcoin",
+    "source": "PSBT with invalid final script witness typed key",
+    "refusal": "stage-2:refresh:key-type",
+    "explanation": "The refresh transaction failed validation against the sealed vault."
+  },
+  "bip174-invalid-15": {
+    "vault": "good-bitcoin",
+    "source": "PSBT with invalid pubkey in output BIP 32 derivation paths typed key",
+    "refusal": "stage-2:refresh:key-type",
+    "explanation": "The refresh transaction failed validation against the sealed vault."
+  },
+  "bip174-invalid-16": {
+    "vault": "good-bitcoin",
+    "source": "PSBT with invalid input sighash type typed key",
+    "refusal": "stage-2:refresh:map-counts",
+    "explanation": "The refresh transaction failed validation against the sealed vault."
+  },
+  "bip174-invalid-17": {
+    "vault": "good-bitcoin",
+    "source": "PSBT with invalid output redeemScript typed key",
+    "refusal": "stage-2:refresh:key-type",
+    "explanation": "The refresh transaction failed validation against the sealed vault."
+  },
+  "bip174-invalid-18": {
+    "vault": "good-bitcoin",
+    "source": "PSBT with invalid output witnessScript typed key",
+    "refusal": "stage-2:refresh:key-type",
+    "explanation": "The refresh transaction failed validation against the sealed vault."
+  },
+  "bip174-invalid-19": {
+    "vault": "good-bitcoin",
+    "source": "PSBT with unsigned tx serialized with witness serialization format",
+    "refusal": "stage-2:refresh:transaction-framing",
+    "explanation": "The refresh transaction failed validation against the sealed vault."
+  },
+  "bip174-invalid-20": {
+    "vault": "good-bitcoin",
+    "source": "PSBT with an invalid value data due to its size being not the stated size",
+    "refusal": "stage-2:refresh:transaction-framing",
+    "explanation": "The refresh transaction failed validation against the sealed vault."
+  }
+}

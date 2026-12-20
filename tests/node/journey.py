@@ -1,0 +1,822 @@
+"""Cumulative revision-5 3-of-5 regtest journey over the installed node, verifier and operator.
+
+Runs as PID 1 of the private namespace that tests/node/journey.sh creates. Every
+vault, configuration and chain lives on that namespace's tmpfs, so nothing
+survives the run. Three fresh 5-node vaults share one Bitcoin Core regtest:
+A (Hot spend, Refresh, Duress with standalone Escape), B (below-floor Escape
+exported to `btc-policy-operator escape-wallet serve` on loopback, which pays
+for it in a 1p1c package) and C (refused Duress freeze, then terminal generation).
+
+The installed node poisons only on an internal fault, which nothing outside the
+process can cause, so the frozen heartbeat beside a poisoned latch is checked by
+the s25-state fixture instead. Here the persisted Lockdown latch and the refused
+restart on the same inode stand for terminal death.
+"""
+import argparse
+import base64
+from contextlib import ExitStack, contextmanager
+from decimal import Decimal
+import hmac
+import http.client
+import json
+import os
+from pathlib import Path
+import shutil
+import signal
+import socket
+import subprocess
+import sys
+import time
+
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+import ceremony as c
+import escape_operator
+import heap
+import kit
+import lifecycle as l
+from ceremony import insist
+
+HOST = "127.0.0.1"
+COIN = 100_000_000
+# Node-local timing (MAN-7). Epsilon 0 puts T at most at the Hot fire time; the
+# horizon sits below the slack, as an escape operator requires.
+TIMING = {"hold_secs": 15, "combine_slack_secs": 30, "duress_delay_secs": 12, "epsilon_secs": 0,
+          "delivery_horizon_secs": 5}
+ENV = {"BTC_POLICY_ALLOW_WEAK_KDF": "1"}
+STARTED = time.monotonic()
+
+
+def log(message):
+    print(f"[{time.monotonic() - STARTED:6.1f}s] {message}", flush=True)
+
+
+def install_binaries(source):
+    """Install into the private mount so the copies disappear with the processes."""
+    # PID 1 must catch forwarded signals. Its exit kills even workers stuck in I/O.
+    for sig in (signal.SIGTERM, signal.SIGINT):
+        signal.signal(sig, lambda signum, _: os._exit(128 + signum))
+    target = Path("/dev/shm/bin")
+    target.mkdir()
+    for name in ("btc-policy-node", "btc-policy-verify", "btc-policy-operator"):
+        if not (source / name).exists():
+            continue
+        shutil.copyfile(source / name, target / name)
+        (target / name).chmod(0o755)
+    return target
+
+
+def until(check, seconds, what):
+    end = time.monotonic() + seconds
+    while time.monotonic() < end:
+        if value := check():
+            return value
+        time.sleep(0.5)
+    raise ValueError(f"timed out waiting for {what}")
+
+
+class Core:
+    """One regtest daemon. A 2 sat/vB relay floor leaves room for an Escape between
+    the sealed 1 sat/vB floor and standalone relay."""
+
+    network = "listen=0\n"
+
+    def __init__(self, root, inventory, name="core"):
+        self.path = root / name
+        self.rpc = l.port()
+        self.password = c.secret(inventory, 16).hex()
+        self.auth = base64.b64encode(f"fixture:{self.password}".encode()).decode()
+        self.backend = {"rpc_addr": f"{HOST}:{self.rpc}", "auth": self.auth}
+        self.child = None
+
+    def __call__(self, method, *params, wallet=""):
+        client = http.client.HTTPConnection(HOST, self.rpc, timeout=60)
+        try:
+            client.request("POST", "/wallet/" + wallet if wallet else "/",
+                           json.dumps({"jsonrpc": "2.0", "id": 1, "method": method, "params": params},
+                                      default=float),
+                           {"Authorization": "Basic " + self.auth})
+            reply = json.loads(client.getresponse().read(), parse_float=Decimal)
+        finally:
+            client.close()
+        if reply.get("error"):
+            raise RpcFailure(method, reply["error"])
+        return reply["result"]
+
+    def command(self):
+        return [shutil.which("bitcoind"), f"-datadir={self.path}", "-nosettings"]
+
+    def start(self):
+        if not self.path.exists():
+            self.path.mkdir(mode=0o700)
+            c.write_private(self.path / "bitcoin.conf", (
+                f"regtest=1\nrpcuser=fixture\nrpcpassword={self.password}\ntxindex=1\ndnsseed=0\n"
+                "fixedseeds=0\nminrelaytxfee=0.00002\nfallbackfee=0.0002\n"
+                f"[regtest]\nrpcbind={HOST}\nrpcallowip={HOST}\nrpcport={self.rpc}\n{self.network}"))
+        self.child = subprocess.Popen(self.command(), cwd=self.path, env={}, stdout=subprocess.DEVNULL,
+                                      stderr=subprocess.DEVNULL)
+        until(lambda: self.ready(self.child), 30, "regtest RPC")
+
+    def stop(self, kill=False):
+        """Stop the daemon; `kill` is an abrupt outage."""
+        child, self.child = self.child, None
+        if kill:
+            insist(child is not None and child.poll() is None, "bitcoind was already down before SIGKILL")
+        if child is None or child.poll() is not None:
+            return
+        child.kill() if kill else child.terminate()
+        try:
+            child.wait(timeout=30)
+        except subprocess.TimeoutExpired:
+            child.kill()
+            child.wait()
+            raise
+        if kill:
+            insist(child.returncode == -signal.SIGKILL, "bitcoind did not exit from SIGKILL")
+
+    @property
+    def up(self):
+        return self.child is not None
+
+    def miner(self):
+        self("createwallet", "miner")
+        self.address = self("getnewaddress", wallet="miner")
+        self.mine(101)
+        log(subprocess.check_output([shutil.which("bitcoind"), f"-datadir={self.path}", "-version"], env={}, text=True).splitlines()[0])
+
+    @contextmanager
+    def running(self):
+        try:
+            self.start()
+            self.miner()
+            yield self
+            insist(self.child.poll() is None, "bitcoind exited during the journey")
+        finally:
+            self.stop()
+
+    def ready(self, child):
+        insist(child.poll() is None, "bitcoind exited")
+        try:
+            return self("getindexinfo", "txindex").get("txindex", {}).get("synced", False)
+        except (ConnectionRefusedError, ConnectionResetError):
+            return False
+        except RpcFailure as error:
+            if error.code != -28:
+                raise
+            return False
+
+    def mine(self, count=1, relay=True):
+        return self("generatetoaddress", count, self.address)
+
+    def fund(self, vault, amount):
+        address = self("deriveaddresses", vault.manifest["vault_descriptor"])[0]
+        txid = self("sendtoaddress", address, Decimal(amount) / COIN, wallet="miner")
+        script = vault_script(vault).hex()
+        vout = next(o["n"] for o in self("getrawtransaction", txid, True)["vout"]
+                    if o["scriptPubKey"]["hex"] == script)
+        return (txid, vout, amount)
+
+    def confirmed(self, txid):
+        return self("getrawtransaction", txid, True).get("confirmations", 0) > 0
+
+    def pool(self):
+        return set(self("getrawmempool"))
+
+    def entered(self, txid):
+        return self("getmempoolentry", txid)["time"]
+
+
+class RpcFailure(ValueError):
+    def __init__(self, method, error):
+        self.code = error["code"]
+        super().__init__(f"RPC {method} failed: {error['message']}")
+
+
+def vault_script(vault):
+    return b"\x00\x20" + c.sha256(l.witness(vault))
+
+
+def wpkh(destination):
+    return b"\x00\x14" + c.hash160(destination.points[1])
+
+
+def unsigned(vault, coins, outputs, sequence=0xFFFFFFFD):
+    """A version-2 transaction spending vault coins, and each input's BIP143 SIGHASH_ALL digest."""
+    ws = l.witness(vault)
+    sequence = l.le(sequence, 4)
+    prevs = [bytes.fromhex(txid)[::-1] + l.le(n, 4) for txid, n, _ in coins]
+    outs = b"".join(outputs)
+    tx = (l.le(2, 4) + bytes([len(coins)]) + b"".join(p + b"\x00" + sequence for p in prevs) +
+          bytes([len(outputs)]) + outs + l.le(0, 4))
+    return tx, [l.hash256(l.le(2, 4) + l.hash256(b"".join(prevs)) + l.hash256(sequence * len(coins)) + prev +
+                          l.blob(ws) + l.le(value, 8) + sequence + l.hash256(outs) + l.le(0, 4) + l.le(1, 4))
+                for prev, (_, _, value) in zip(prevs, coins)]
+
+
+def psbt(vault, coins, outputs):
+    """A version-2 PSBT with the user's SIGHASH_ALL signature on every input. Returns it and its txid."""
+    ws = l.witness(vault)
+    tx, digests = unsigned(vault, coins, outputs)
+    maps = []
+    for (_, _, value), digest in zip(coins, digests):
+        signature = l.low_s(vault.user, digest) + b"\x01"
+        maps.append(l.psbt_map([(b"\x01", l.txout(value, vault_script(vault))), (b"\x03", l.le(1, 4)),
+                                (b"\x05", ws), (b"\x02" + c.public(vault.user), signature)]))
+    encoded = base64.b64encode(b"psbt\xff" + l.psbt_map([(b"\x00", tx)]) + b"".join(maps) +
+                               b"\x00" * len(outputs)).decode()
+    return encoded, l.hash256(tx)[::-1].hex()
+
+
+def pair(vault, coin, hot_amount, escape_fee, hot_fee=5000):
+    """A Spend of one vault coin to the Hot allowlist with vault change, and its Escape."""
+    txid, n, value = coin
+    spend, hot = psbt(vault, [coin], [l.txout(hot_amount, wpkh(vault.destinations[1])),
+                                      l.txout(value - hot_amount - hot_fee, vault_script(vault))])
+    escape, escape_txid = psbt(vault, [coin], [l.txout(value - escape_fee, wpkh(vault.destinations[0]))])
+    return {"primary": spend, "escape": escape}, hot, escape_txid
+
+
+def sign(port, body):
+    status, answer = l.request(port, "POST", "/sign", body, {"Content-Type": "text/plain"})
+    insist(status == 200, f"/sign HTTP status {status}")
+    return json.loads(answer)
+
+
+def accepted(port, body, hold):
+    reply = sign(port, body)
+    row = reply.get("accepted")
+    insist(row is not None and set(row) == {"commitment_id", "first_seen", "remaining_secs"},
+           f"request was not accepted: {reply.get('refusal')}")
+    # Gate 27 sets fireAt = nowEff + hold at registration, after admission set first_seen.
+    insist(row["remaining_secs"] >= hold and row["first_seen"] + row["remaining_secs"] - hold <= time.time(),
+           "accepted reply hold differs")
+    return row
+
+
+def refused(port, body, code, check=None):
+    refusal = sign(port, body).get("refusal", {})
+    insist(refusal.get("code") == code and check in (None, refusal.get("check")),
+           f"expected {code}, got {refusal.get('code')} {refusal.get('check')}")
+    return refusal
+
+
+def health(ports, locked):
+    rows = [l.read_surface(port, "/healthz") for port in ports]
+    for row in rows:
+        l.check_health(row, locked, wallet=True)
+    return rows
+
+
+def prefix(vault, row, events, probe, cutoff):
+    """Sample the same operations on the Normal and Duress paths."""
+    ports = vault.ports
+    pending = []
+    for port, before in zip(ports, events, strict=True):
+        visible = l.read_surface(port, "/pending")
+        insist(visible == {"pending": [row["commitment_id"]]}, "pending surface differs")
+        pending.append(len(visible["pending"]))
+        insist(l.read_surface(port, "/events?since=0") == before, "events surface differs")
+    live = [{key: value for key, value in node.items() if key != "last_deadline_tick"}
+            for node in health(ports, False)]
+    refusals = [refused(port, vault.request("refresh", primary=probe), "REFRESH_SUBORDINATED",
+                        "refresh_subordination") for port in ports]
+    insist(time.time() < cutoff, "silent prefix sample crossed its cutoff")
+    return (set(row), pending, live, refusals)
+
+
+class Vault:
+    """Five guardian processes and the vault they seal. The guardian spawned k-th runs where
+    `wrap(k)` puts it and serves beside `backends[k]`; its node id follows its key."""
+    # A subclass may set other timing, and leave the keys in `unset` to the node's defaults.
+    timing = TIMING
+    unset = ()
+    # Spawn indexes whose guardians run on keys the test holds, for a test that signs as them.
+    held = ()
+    env = ENV
+    flags = ("--allow-weak-kdf",)
+
+    def wrap(self, spawned):
+        return list
+
+    def __init__(self, name, root, backends, inventory, operator=None, *, binary, **create):
+        folder = root / name
+        folder.mkdir()
+        self.folder, self.binary = folder, binary
+        listen = []
+        while len(listen) < 5:
+            candidate = l.port()
+            listen += [candidate] if candidate not in listen else []
+        spawn = l.guardians(folder, binary, inventory, held=self.held, env=self.env, wrap=self.wrap,
+                            flags=self.flags)
+        self.v = c.create(folder, inventory, backends=backends, listen_ports=listen, refresh_interval=60,
+                          spawn=spawn, **create)
+        # Node i is the guardian spawned spawned[i]-th; the test holds the keys of nodes `held_nodes`.
+        self.spawned = [member.spawn_index for member in self.v.members]
+        self.held_nodes = [i for i, member in enumerate(self.v.members) if hasattr(member, "scalar")]
+        for index, (top, local, peers, backend) in enumerate(self.v.configs):
+            written = {key: value for key, value in self.timing.items() if key not in self.unset}
+            keys, tables = self.local(index, top)
+            text = c.config_text(top | written | keys, local, peers, backend) + tables
+            if operator is not None and index == 0:
+                text += operator.table
+            c.write_private(self.v.sealed / f"node-{index}.toml", text)
+        # Node i listens on its own sealed endpoint; the ceremony numbers nodes by signing key.
+        self.ports = [int(node["transport_endpoints"][0].rsplit(":", 1)[1]) for node in self.v.manifest["nodes"]]
+
+    def local(self, index, top):
+        """More node-local configuration for node `index`: top-level keys, then tables."""
+        return {}, ""
+
+    def request(self, kind, pin=None, **fields):
+        if kind == "spend":
+            fields["pin"] = self.v.pins[1 if pin == "duress" else 0]
+        return l.signed(self.v, kind, **fields)
+
+    def node(self, spawned):
+        """The node id of the guardian spawned `spawned`-th."""
+        return self.spawned.index(spawned)
+
+    def guardian(self, name, index, pins=None):
+        """A new guardian process on the host of node `index`: a new key, not a member's."""
+        return l.Guardian(self.binary, self.folder / name, pins or self.v.pins, env=self.env,
+                          wrap=self.wrap(self.spawned[index]), flags=self.flags)
+
+    @contextmanager
+    def nodes(self, binary, cwd, deadline=30):
+        """Starts each member on its sealed configuration. The guardians end with the block."""
+        with ExitStack() as stack:
+            children = []
+            for i, path, member, expected in c.startups(self.v):
+                stack.enter_context(member)
+                member.start(path)
+                insist(b"".join(member.line(deadline) for _ in expected.splitlines()) == expected,
+                       f"node {i} startup")
+                children.append(member)
+            yield children
+
+
+class Operator(escape_operator.Operator):
+    """The escape wallet one vault's node 0 is configured for. Off loopback it serves TLS 1.3
+    under `identity`, whose key the node pins."""
+
+    def __init__(self, inventory, host=HOST, identity=None, port=0):
+        super().__init__(c.secret(inventory, 32), host=host, port=port,
+                         tls=identity and identity.context(server=True))
+        self.table = (f'\n[escape_operator]\nendpoint = "{host}:{self.server_port}"\n'
+                      f'credential_hex = "{self.credential.hex()}"\nrecipient = 1\n')
+        if identity is not None:
+            self.table += f'tls_pubkey_hex = "{identity.public.hex()}"\n'
+
+
+def ceremony_checks(vault, binary, verifier, cwd):
+    result = subprocess.run([verifier, "verify", vault.v.sealed], env={}, cwd=cwd, capture_output=True, timeout=60)
+    insist(result.returncode == 0, "btc-policy-verify refused the sealed revision-5 set")
+    four = vault.v.sealed / "revision-4.toml"
+    text = (vault.v.sealed / "node-0.toml").read_text()
+    insist(text.count("protocol_version = 5\n") == 1, "configuration revision line")
+    c.write_private(four, text.replace("protocol_version = 5\n", "protocol_version = 4\n"))
+    # A refused start leaves the guardian waiting for its next request.
+    member = vault.v.members[0]
+    refused_four = member.call("--start", four, expect=None)
+    insist((refused_four.returncode, refused_four.stderr) ==
+           (17, b"unsupported protocol version (expected 5)\n"), "revision-4 configuration was not refused")
+    four.unlink()
+    # A read credential that repeats the coordinator's key stops the start. Only a routable
+    # manifest takes a read credential. A PIN line is at most 63 bytes, so no PIN the guardian
+    # holds can be a 64-character read credential.
+    top = vault.v.configs[0][0]
+    wide = c.reseal_local(vault.v, {}, [[f"10.25.0.{index + 1}:{top['listen_port']}"] for index in range(5)])
+    reused = vault.v.sealed / "read-credential.toml"
+    c.write_private(reused, c.config_text(*wide) + f'\n[read_auth]\nbearer_hex = "{vault.v.coordinator.hex()}"\n')
+    refused_reuse = member.call("--start", reused, expect=None)
+    insist((refused_reuse.returncode, refused_reuse.stderr) ==
+           (127, b"read credential repeats a key, a PIN, a PIN digest or another credential\n"),
+           "a read credential that repeats the coordinator key was not refused")
+    insist(member.process.poll() is None, "a refused start ended the guardian")
+    reused.unlink()
+    log("ceremony: btc-policy-verify accepted the sealed set; the guardian refused revision 4 with status 17 "
+        "and a read credential that repeats the coordinator key with status 127, and stayed")
+
+
+def witness_quorum(core, txid, vault):
+    """The finalized normal branch: empty, three node signatures, user, selector, script."""
+    inputs = core("getrawtransaction", txid, True)["vin"]
+    insist(inputs, "finalized transaction has no inputs")
+    for vin in inputs:
+        stack = vin["txinwitness"]
+        insist(len(stack) == 7 and stack[0] == "" and stack[5] == "01" and
+               stack[6] == l.witness(vault.v).hex() and len(set(stack[1:4])) == 3
+               and all(len(signature) > 2 and signature.endswith("01") for signature in stack[1:5]),
+               "finalized witness is not a 3-of-5 normal branch")
+
+
+def hot_spend(vault, core, deposit, refresh_coin):
+    """Normal Hot spend through the Hold, with a subordinated Refresh while it pends."""
+    ports, hold = vault.ports, vault.timing["hold_secs"]
+    spend, hot_txid, _ = pair(vault.v, deposit, 30_000_000, 4000)
+    events = [l.read_surface(port, "/events?since=0") for port in ports]
+    row = accepted(ports[0], vault.request("spend", **spend), hold)
+    commit = row["commitment_id"]
+    until(lambda: all(l.read_surface(p, "/pending") == {"pending": [commit]} for p in ports), 10,
+          "the Hot commitment on every /pending")
+    # Each node registered the Hot by now, so no node's fire time is later than this.
+    latest_fire = int(time.time()) + hold
+    probe, _ = psbt(vault.v, [refresh_coin], [l.txout(refresh_coin[2] - 5000, vault_script(vault.v))])
+    normal = prefix(vault, row, events, probe, row["first_seen"] + hold)
+    before = health(ports, False)
+    log(f"hot: accepted {commit[:16]}, pending on 5 nodes, Refresh subordinated")
+    hot_release(vault, core, row, hot_txid, ports)
+    insist(all(a["last_deadline_tick"] <= b["last_deadline_tick"] for a, b in zip(before, health(ports, False))),
+           "heartbeat moved backwards")
+    return (hot_txid, 1, deposit[2] - 30_000_000 - 5000), latest_fire, normal
+
+
+def hot_release(vault, core, row, hot_txid, ports):
+    """Nothing leaves before the Hold; then a 3-of-5 broadcast is mined and /pending clears on `ports`."""
+    hold = vault.timing["hold_secs"]
+    insist(hot_txid not in core.pool(), "Hot spend left before its Hold")
+    until(lambda: hot_txid in core.pool(), hold + 20, "the Hot broadcast")
+    insist(core.entered(hot_txid) >= row["first_seen"] + hold, "Hot broadcast before Hold maturity")
+    core.mine()
+    insist(core.confirmed(hot_txid), "Hot spend not confirmed")
+    witness_quorum(core, hot_txid, vault)
+    until(lambda: all(l.read_surface(p, "/pending") == {"pending": []} for p in ports), 30, "/pending to clear")
+    log(f"hot: {hot_txid[:16]} held, then broadcast and mined with a 3-of-5 witness; /pending cleared")
+
+
+def refresh(vault, core, coins):
+    """A mature, non-conflicting PIN-less Refresh consolidates the vault at zero Hot charge."""
+    stamp = int(time.time())
+    core("setmocktime", stamp + 600)
+    core.mine(11)
+    core("setmocktime", 0)
+    total = sum(value for _, _, value in coins)
+    body, txid = psbt(vault.v, coins, [l.txout(total - 10000, vault_script(vault.v))])
+    row = accepted(vault.ports[2], vault.request("refresh", primary=body), 0)
+
+    def released():
+        insist(all(l.read_surface(p, "/pending") == {"pending": []} for p in vault.ports),
+               "Refresh entered /pending before confirmation")
+        return txid in core.pool()
+
+    limit = vault.timing["hold_secs"] // 2
+    until(released, limit, "the Refresh broadcast without a Hold")
+    insist(core.entered(txid) <= row["first_seen"] + row["remaining_secs"] + limit,
+           "Refresh reached a mempool too late for a Hold-free release")
+    core.mine()
+    insist(core.confirmed(txid), "Refresh not confirmed")
+    witness_quorum(core, txid, vault)
+    insist(all(l.read_surface(p, "/pending") == {"pending": []} for p in vault.ports), "Refresh entered /pending")
+    log(f"refresh: {row['commitment_id'][:16]} matured after 600 s of chain time, opened with no Hold, mined")
+    return (txid, 0, total - 10000)
+
+
+def duress_escape(vault, core, coin, latest_fire, normal, margin=3):
+    """Paired Duress: silent until `margin` seconds before T. Returns T and the pair's txids."""
+    ports, hold = vault.ports, vault.timing["hold_secs"]
+    # A settled Hot a node did not broadcast caps T (DUR-13) until that node's window closes;
+    # past every node's window, T is the Duress delay.
+    closed = latest_fire + vault.timing["combine_slack_secs"] + 1
+    time.sleep(max(0, closed - time.time()))
+    events = [l.read_surface(port, "/events?since=0") for port in ports]
+    spend, hot_txid, escape_txid = pair(vault.v, coin, 10_000_000, 4000)
+    row = accepted(ports[3], vault.request("spend", "duress", **spend), hold)
+    deadline = row["first_seen"] + vault.timing["duress_delay_secs"]
+    until(lambda: all(l.read_surface(p, "/pending") == {"pending": [row["commitment_id"]]} for p in ports),
+          8, "the Duress commitment on every /pending")
+    probe, _ = psbt(vault.v, [coin], [l.txout(coin[2] - 5000, vault_script(vault.v))])
+    passes = 0
+    while time.time() < deadline - margin:
+        insist(prefix(vault, row, events, probe, deadline) == normal,
+               "Duress surfaces differ from the Normal prefix")
+        insist(not {hot_txid, escape_txid} & core.pool(), "egress before T")
+        passes += 1
+        time.sleep(1)
+    insist(passes > 0, "silent prefix checks ran late")
+    log(f"duress: /pending, /events, /healthz and /sign matched the Normal prefix on 5 nodes ({passes} passes)")
+    return deadline, hot_txid, escape_txid
+
+
+def wait_lockdown(ports, deadline):
+    """Allow one scheduler tick and polling time after T."""
+    end = deadline + 3
+
+    def latched():
+        locked = [l.read_surface(port, "/healthz")["locked_down"] for port in ports]
+        insist(time.time() >= deadline or not any(locked), "Lockdown before T")
+        return all(locked)
+
+    until(latched, end - time.time(), "Lockdown on every node")
+    insist(time.time() <= end, "Lockdown observed after T + 3 s")
+    health(ports, True)
+
+
+def lockdown_escape(vault, core, coin, deadline, hot_txid, escape_txid):
+    """Lockdown and FRAUD_SUSPECTED on every node at T, then the standalone Escape inside the window."""
+    ports = vault.ports
+    wait_lockdown(ports, deadline)
+    fresh, _, _ = pair(vault.v, coin, 1_000_000, 4000)
+    for port in ports:
+        refused(port, vault.request("spend", **fresh), "FRAUD_SUSPECTED", "lockdown")
+    until(lambda: escape_txid in core.pool(), vault.timing["combine_slack_secs"], "the standalone Escape")
+    insist(deadline <= core.entered(escape_txid) <= deadline + vault.timing["combine_slack_secs"],
+           "Escape outside its window")
+    insist(hot_txid not in core.pool(), "the Duress Hot entered a mempool")
+    core.mine()
+    insist(core.confirmed(escape_txid) and hot_txid not in core.pool(), "Escape not confirmed alone")
+    witness_quorum(core, escape_txid, vault)
+    log(f"duress: Lockdown, FRAUD_SUSPECTED on 5 nodes, Escape {escape_txid[:16]} broadcast and mined")
+
+
+def below_floor(vault, coin):
+    """Return the accepted row, T and Escape txid for a below-standalone-floor Duress pair."""
+    # 1-in/1-out bounds: 191 vB lower, 239 vB upper. 300 sat meets the 1 sat/vB floor
+    # at the upper bound and falls below 2 sat/vB standalone relay at the lower bound.
+    spend, _, escape_txid = pair(vault.v, coin, 10_000_000, 300)
+    row = accepted(vault.ports[1], vault.request("spend", "duress", **spend), vault.timing["hold_secs"])
+    return row, row["first_seen"] + vault.timing["duress_delay_secs"], escape_txid
+
+
+def exported(vault, core, operator, coin, deadline, escape_txid):
+    """The first parent the operator took: inside its window, exact, and below standalone relay."""
+    def exports():
+        if operator.errors:
+            raise ValueError("escape operator failed") from operator.errors[0]
+        return operator.parents[:1]
+
+    timing = vault.timing
+    received, parent = until(exports, timing["duress_delay_secs"] + timing["combine_slack_secs"],
+                             "the exported parent")[0]
+    insist(deadline + timing["delivery_horizon_secs"] < int(received) <= deadline + timing["combine_slack_secs"],
+           "parent export outside its delivery window")
+    insist(all(deadline + timing["delivery_horizon_secs"] < int(stamp) and request["txid"] == escape_txid
+               for stamp, request in operator.sessions), "the escape operator was contacted before the horizon")
+    health(vault.ports, True)
+    insist(parent["txid"] == escape_txid and parent["fee"] == 300 and
+           parent["wallet_id"] == vault.v.manifest["wallet_id"], "exported parent identity differs")
+    accept = core("testmempoolaccept", [parent["hex"]])[0]
+    insist(accept["txid"] == escape_txid and accept["allowed"] is False and
+           accept["reject-reason"] == "min relay fee not met", "parent was not below standalone relay")
+    (_, amount), = parent["outputs"]
+    insist(amount == coin[2] - 300, "exported output amount")
+    return parent
+
+
+def child(core, vault, parent, fee):
+    """The escape wallet's child of the exported parent, paying `fee`."""
+    (index, amount), = parent["outputs"]
+    destination = vault.v.destinations[0]
+    wif = c.base58check(b"\xef" + destination.scalars[1] + b"\x01")
+    raw = core("createrawtransaction", [{"txid": parent["txid"], "vout": index}],
+               {core.address: Decimal(amount - fee) / COIN})
+    prevout = [{"txid": parent["txid"], "vout": index, "scriptPubKey": wpkh(destination).hex(),
+                "amount": Decimal(amount) / COIN}]
+    signed = core("signrawtransactionwithkey", raw, [wif], prevout)
+    insist(signed["complete"], "child signing")
+    return signed["hex"], core("decoderawtransaction", signed["hex"])["txid"]
+
+
+def submit_package(vault, core, parent, child_hex, child_txid):
+    """One 1p1c submitpackage, both per-transaction results checked, then mined."""
+    package = core("submitpackage", [parent["hex"], child_hex])
+    results = list(package["tx-results"].values())
+    insist(package["package_msg"] == "success" and len(results) == 2 and
+           {row["txid"] for row in results if "error" not in row} == {parent["txid"], child_txid},
+           "package was not accepted per transaction")
+    # Peers keep minrelaytxfee for a non-TRUC parent, so the package is mined where it was submitted.
+    core.mine(relay=False)
+    insist(core.confirmed(parent["txid"]) and core.confirmed(child_txid), "package not confirmed")
+    witness_quorum(core, parent["txid"], vault)
+    log(f"cpfp: parent {parent['txid'][:16]} exported past T + horizon, package with child mined")
+
+
+def cpfp_export(vault, core, operator, coin):
+    """A below-floor Escape goes to the escape operator, which pays for it in one package."""
+    _, deadline, escape_txid = below_floor(vault, coin)
+    parent = exported(vault, core, operator, coin, deadline, escape_txid)
+    submit_package(vault, core, parent, *child(core, vault, parent, 20000))
+
+
+class EscapeWallet:
+    """The escape wallet of one vault: `btc-policy-operator escape-wallet serve` on loopback,
+    over a Core wallet that holds the escape keys."""
+
+    def __init__(self, inventory, root, core):
+        self.folder, self.port, self.credential = root / "escape-wallet", l.port(), c.secret(inventory, 32)
+        self.folder.mkdir(mode=0o700)
+        c.write_private(self.folder / "credential.hex", self.credential.hex() + "\n")
+        c.write_private(self.folder / "core.auth", f"fixture:{core.password}\n")
+        self.table = (f'\n[escape_operator]\nendpoint = "{HOST}:{self.port}"\n'
+                      f'credential_hex = "{self.credential.hex()}"\nrecipient = 1\n')
+
+    @contextmanager
+    def serving(self, operator, vault, core):
+        kit.escape_keys(core, "escape", vault.v.destinations[0])
+        # The wallet's sealed set holds the template's placeholder where node 0's file holds the
+        # credential, as a sealed set does, so the credential reaches the wallet from its file alone.
+        sealed = self.folder / "sealed"
+        shutil.copytree(vault.v.sealed, sealed)
+        template = (sealed / "node-0.toml").read_text()
+        insist(template.count(self.credential.hex()) == 1, "node 0's file states the credential once")
+        (sealed / "node-0.toml").write_text(template.replace(
+            self.credential.hex(), "REPLACE-ON-THE-GUARDIAN:64-hex-shared-with-the-escape-wallet"))
+        child = l.Node([operator, "escape-wallet", "serve", "--sealed", sealed, "--credential",
+                        self.folder / "credential.hex", "--core", f"{HOST}:{core.rpc}", "--core-auth",
+                        self.folder / "core.auth", "--wallet", "escape", "--package-feerate", "20"], self.folder)
+        try:
+            insist(json.loads(child.line()) == {"event": "serving", "endpoint": f"{HOST}:{self.port}",
+                                                "tls": False, "recipient": 1}, "the escape wallet's first line")
+            # The credential is held as bytes. Its file's hex text is read into no buffer left unwiped.
+            found, _ = heap.scan(child.process.pid, {"credential": [self.credential],
+                                                     "credential text": [self.credential.hex().encode()]})
+            insist(found == {"credential"}, f"escape-wallet serve heap after startup: {sorted(found)}")
+            yield child
+        finally:
+            child.kill()
+
+
+def cpfp_package(vault, core, listener, coin):
+    """A below-floor Escape goes to `escape-wallet serve`, which pays for it in one package."""
+    _, deadline, escape_txid = below_floor(vault, coin)
+    timing = vault.timing
+    horizon = deadline + timing["delivery_horizon_secs"]
+    end = time.time() + timing["duress_delay_secs"] + timing["combine_slack_secs"] + 10
+    while True:
+        # A release pass may open a session and not export. None comes before the horizon.
+        event = json.loads(listener.line(max(1, end - time.time())))
+        insist(event.get("event") in ("session", "package") and event["parent"] == escape_txid and
+               event["at"] > horizon, f"the escape wallet was contacted before the horizon, or for another parent: {event}")
+        if event["event"] == "package":
+            break
+    entry = core("getmempoolentry", escape_txid)
+    insist(horizon < entry["time"] <= deadline + timing["combine_slack_secs"],
+           "the escape wallet took the parent outside its delivery window")
+    insist(entry["fees"]["base"] * COIN == 300 and 300 < 2 * entry["vsize"],
+           "the packaged parent was not below standalone relay")
+    insist({escape_txid, event["child"]} <= core.pool() and entry["spentby"] == [event["child"]],
+           "the escape wallet's package was not accepted per transaction")
+    health(vault.ports, True)
+    packaged = [(txid, core("getrawtransaction", txid)) for txid in (escape_txid, event["child"])]
+    # Peers keep minrelaytxfee for a non-TRUC parent, so the package is mined where it was submitted.
+    core.mine(relay=False)
+    insist(core.confirmed(escape_txid) and core.confirmed(event["child"]), "package not confirmed")
+    witness_quorum(core, escape_txid, vault)
+    log(f"cpfp: parent {escape_txid[:16]} exported past T + horizon to escape-wallet serve, "
+        f"package with child {event['child'][:16]} mined")
+    return packaged
+
+
+def post(link, path, body):
+    """One request on an open connection to `escape-wallet serve`, and its status and JSON reply."""
+    data = json.dumps(body, separators=(",", ":")).encode()
+    link.sendall(f"POST {path} HTTP/1.1\r\nHost: {HOST}\r\nContent-Type: application/json\r\n"
+                 f"Content-Length: {len(data)}\r\n\r\n".encode() + data)
+    reply = b""
+    while b"\r\n\r\n" not in reply:
+        chunk = link.recv(4096)
+        insist(chunk, "the escape wallet closed the connection before its reply")
+        reply += chunk
+    head, body = reply.split(b"\r\n\r\n", 1)
+    lines = head.decode().split("\r\n")
+    length = int(next(line.split(":", 1)[1] for line in lines[1:] if line.lower().startswith("content-length:")))
+    while len(body) < length:
+        chunk = link.recv(4096)
+        insist(chunk, "the escape wallet closed the connection inside its reply")
+        body += chunk
+    return int(lines[0].split()[1]), json.loads(body)
+
+
+def crafted_export(vault, wallet, listener, txid, text, vsize, outputs):
+    """An export from a client that holds the credential and proves this session, carrying a
+    parent of its own making. What the wallet records for it is returned."""
+    session = {"wallet_id": vault.v.manifest["wallet_id"], "recipient": 1, "txid": txid,
+               "challenge": os.urandom(32).hex()}
+    with socket.create_connection((HOST, wallet.port), timeout=30) as link:
+        status, reply = post(link, "/session", session)
+        answer = reply.get("answer", "")
+        insist(status == 200 and hmac.compare_digest(
+            reply.get("proof", ""), escape_operator.mac(wallet.credential, "listener", session, answer)),
+            f"the escape wallet did not prove the session: {status}")
+        status, _ = post(link, "/export", session | {
+            "answer": answer, "proof": escape_operator.mac(wallet.credential, "node", session, answer),
+            "hex": text, "vsize": vsize, "fee": 0, "outputs": outputs})
+    end = time.time() + 30
+    while True:
+        # A guardian's release pass may still open a session of its own.
+        event = json.loads(listener.line(max(1, end - time.time())))
+        if event.get("event") != "session":
+            return status, event
+
+
+def crafted_refusals(vault, core, wallet, listener, packaged):
+    """`escape-wallet serve` refuses an authenticated export whose parent is not lowercase hex
+    or whose stated vsize is not the one Bitcoin Core decodes, also for a parent it has packaged."""
+    (parent, parent_hex), (fresh, fresh_hex) = packaged
+    decoded = core("decoderawtransaction", fresh_hex)
+    outputs = [[0, int(decoded["vout"][0]["value"] * COIN)]]
+    cases = (("an unpackaged parent in upper case", fresh, fresh_hex.upper(), decoded["vsize"], outputs,
+              "the parent is not lowercase hex"),
+             ("an unpackaged parent with a JSON quote", fresh, fresh_hex + '"', decoded["vsize"], outputs,
+              "the parent is not lowercase hex"),
+             ("an unpackaged parent with a stated vsize one above Core's", fresh, fresh_hex, decoded["vsize"] + 1,
+              outputs, "the stated vsize is not the parent's"),
+             ("the packaged parent again, in upper case", parent, parent_hex.upper(),
+              core("decoderawtransaction", parent_hex)["vsize"], [[0, 1]], "the parent is not lowercase hex"))
+    failed = []
+    for name, txid, text, vsize, rows, reason in cases:
+        status, event = crafted_export(vault, wallet, listener, txid, text, vsize, rows)
+        if status != 503 or event != {"event": "refused", "reason": f"export for {txid} not packaged: {reason}"}:
+            failed.append(f"{name}: HTTP {status}, recorded {event}")
+    insist(not failed, "escape-wallet serve took a malformed export: " + "; ".join(failed))
+    log(f"escape wallet: {len(cases)} authenticated exports with a malformed parent refused")
+
+
+def staged_freeze(vault, core, coin):
+    """A Hot-budget refusal under the Duress PIN still stages, arms, and freezes a due Hot."""
+    ports, hold = vault.ports, vault.timing["hold_secs"]
+    spend, hot_txid, escape_txid = pair(vault.v, coin, 20_000_000, 4000)
+    row = accepted(ports[0], vault.request("spend", **spend), hold)
+    # Its own Escape: an Escape equal to the resident one would select that slot (DUR-10) and fire at T.
+    over, over_hot, over_escape = pair(vault.v, coin, 60_000_000, 5000)
+    refused(ports[2], vault.request("spend", "duress", **over), "HOT_BUDGET_EXCEEDED", "hot_budget")
+    until(lambda: all(h["locked_down"] for h in (l.read_surface(p, "/healthz") for p in ports)),
+          hold + 5, "Lockdown from the staged refusal")
+    insist(time.time() < row["first_seen"] + row["remaining_secs"], "Lockdown came after the Hot fire time")
+    named = {hot_txid: "frozen Hot", escape_txid: "inert Escape", over_hot: "refused Hot",
+             over_escape: "refused Escape"}
+    end = row["first_seen"] + row["remaining_secs"] + vault.timing["combine_slack_secs"] + 1
+    while True:
+        pool = core.pool()
+        insist(not pool and core("gettxout", coin[0], coin[1]),
+               f"left the federation: {sorted(named.get(txid, 'other') for txid in pool)}")
+        if time.time() >= end:
+            break
+        time.sleep(0.5)
+    insist(all(l.read_surface(p, "/pending") == {"pending": [row["commitment_id"]]} for p in ports),
+           "frozen Hot left /pending")
+    log("freeze: refused Duress staged and armed; the due Hot and both refused members stayed home")
+
+
+def terminal(vault, binary, cwd, children):
+    path = vault.v.sealed / "node-4.toml"
+    insist(os.getxattr(path, l.LATCH) == b"1", "Lockdown latch not persisted")
+    children[4].kill()
+    refused_restart(vault, binary, cwd, 4)
+    log("terminal: persisted Lockdown latch; a new guardian's start on the same inode refused with status 123")
+
+
+def refused_restart(vault, binary, cwd, index):
+    """A guardian that stopped is gone with its key: a new one's start on its file is refused."""
+    with vault.guardian(f"restart-{index}", index) as again:
+        restart = again.call("--start", vault.v.sealed / f"node-{index}.toml", expect=None)
+    insist((restart.returncode, restart.stderr) == (123, b"configuration generation has already run\n"),
+           "restart on the claimed inode was not refused")
+
+
+def journey(bindir):
+    inventory = []
+    binary, verifier = bindir / "btc-policy-node", bindir / "btc-policy-verify"
+    with c.ram_folder("policy-journey-") as root, l.stopping_guardians(), ExitStack() as stack:
+        cwd = root / "cwd"
+        cwd.mkdir()
+        core = stack.enter_context(Core(root, inventory).running())
+
+        a = Vault("a", root, [core.backend] * 5, inventory, binary=binary)
+        ceremony_checks(a, binary, verifier, cwd)
+        deposit, spare = core.fund(a.v, COIN), core.fund(a.v, 50_000_000)
+        core.mine()
+        with a.nodes(binary, cwd):
+            health(a.ports, False)
+            change, latest_fire, normal = hot_spend(a, core, deposit, spare)
+            consolidated = refresh(a, core, [change, spare])
+            lockdown_escape(a, core, consolidated, *duress_escape(a, core, consolidated, latest_fire, normal))
+
+        wallet = EscapeWallet(inventory, root, core)
+        b = Vault("b", root, [core.backend] * 5, inventory, wallet, binary=binary)
+        coin = core.fund(b.v, COIN)
+        core.mine()
+        with wallet.serving(bindir / "btc-policy-operator", b, core) as listener, b.nodes(binary, cwd):
+            crafted_refusals(b, core, wallet, listener, cpfp_package(b, core, listener, coin))
+
+        cv = Vault("c", root, [core.backend] * 5, inventory, binary=binary)
+        coin = core.fund(cv.v, COIN)
+        core.mine()
+        with cv.nodes(binary, cwd) as children:
+            staged_freeze(cv, core, coin)
+            terminal(cv, binary, cwd, children)
+    log("journey: PASS")
+
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("bindir", type=Path, help="directory holding the built binaries")
+    args = parser.parse_args()
+    insist(os.getpid() == 1, "the journey requires its own PID namespace")
+    try:
+        journey(install_binaries(args.bindir))
+    except (ValueError, OSError, subprocess.SubprocessError) as error:
+        print(f"journey: FAIL: {error}", file=sys.stderr, flush=True)
+        raise SystemExit(1)
+
+
+if __name__ == "__main__":
+    main()

@@ -1,0 +1,216 @@
+import Operator.Client
+import Std.Time
+import Node.TaggedHash
+
+/-! The coordinator's requests: plan a transaction, hand it to a signer, submit it. The user
+    key signs outside the kit, except under the built-in signer for test networks. -/
+
+namespace Operator.Coordinator
+
+open Verifier
+open Psbt (Coin Packet)
+
+def escapeSequence : Nat := 0xfffffffd
+
+/-- The smallest output the kit plans: the P2WSH dust limit at the default relay fee. -/
+def dust : Nat := 330
+
+private def total (coins : List Coin) : Nat := coins.foldl (· + ·.amount) 0
+
+private def packet (vault : Sealed) (coins : List Coin) (outputs : List (ByteArray × Nat)) : Run Packet := do
+  for (_, amount) in outputs do
+    unless amount ≥ dust do throw s!"an output of {amount} sat is below the {dust} sat dust limit"
+  need (Packet.build (Psbt.spending coins escapeSequence outputs) coins vault.witness)
+    "the planned transaction does not encode"
+
+private def write (directory name : String) (packet : Packet) : Run String := do
+  writeText s!"{directory}/{name}" (packet.text ++ "\n")
+  return s!"{name} {packet.txid}"
+
+/-- A request as `btc-policy-verify validate` reads it, so that the plan can be read on the
+    offline verifier's display before anyone signs, and a signed pair can be sent again. -/
+def requestFile (vault : Sealed) (arm : String) (members : List (String × String)) : String :=
+  Json.object [(arm, Json.object ([("wallet_id", Json.quote (hexEncode vault.vault.walletId))] ++
+    members.map fun (name, value) => (name, Json.quote value)) "  ")] ++ "\n"
+
+private def review : String :=
+  "request.json: btc-policy-verify validate SEALED request.json displays it; read that before signing"
+
+/-- Every guardian and the offline validator refuse a fee above a tenth of the coins spent. -/
+private def feeCap (fee funds : Nat) : Run Unit := do
+  unless fee * 100 ≤ 10 * funds do
+    throw s!"a fee of {fee} sat is above 10% of the {funds} sat the chosen coins hold"
+
+/-- A Hot spend with vault change and its Escape over the same coins. The Hot charge a
+    guardian reserves is the destination output plus the fee. -/
+def planSpend (vault : Sealed) (coins : List Coin) (amount fee escapeFee hotIndex escapeIndex : Nat)
+    (out : String) : Run String := do
+  let hot ← need vault.vault.allowlist[0]? "the sealed set has no Hot destination"
+  let funds := total coins
+  let charge := amount + fee
+  unless charge ≤ vault.vault.hotMaxPerTx do
+    throw s!"Hot charge {charge} sat (output {amount} + fee {fee}) is above hot_max_per_tx {vault.vault.hotMaxPerTx}"
+  unless charge ≤ funds do throw s!"the chosen coins hold {funds} sat, below the {charge} sat this spend needs"
+  feeCap fee funds
+  feeCap escapeFee funds
+  let change := funds - charge
+  let spend ← packet vault coins
+    ([(← scriptAt hot hotIndex, amount)] ++ (if change == 0 then [] else [(vault.script, change)]))
+  unless escapeFee < funds do throw "the Escape fee takes the whole value"
+  unless (funds - escapeFee) * 100 ≥ funds * vault.vault.escapeCoveragePct do
+    throw s!"the Escape would deliver under {vault.vault.escapeCoveragePct}% of the coins"
+  let escape ← packet vault coins [(← scriptAt vault.vault.escapeDescriptor escapeIndex, funds - escapeFee)]
+  attempt (IO.FS.createDirAll out) s!"cannot create {out}"
+  let rows ← [("hot.psbt", spend), ("escape.psbt", escape)].mapM fun (name, packet) => write out name packet
+  writeText s!"{out}/request.json" (requestFile vault "spend" [("spend", spend.text), ("escape", escape.text)])
+  return "\n".intercalate (rows ++ [review, s!"hot_charge {charge} of hot_max_per_tx {vault.vault.hotMaxPerTx}",
+    s!"window {vault.vault.hotMaxPerWindow} sat per {vault.vault.hotWindowSecs} s on each guardian",
+    "unsigned: the user key signs both before spend submit"])
+
+/-- One vault output that consolidates the chosen coins. -/
+def planRefresh (vault : Sealed) (coins : List Coin) (fee : Nat) (out : String) : Run String := do
+  let funds := total coins
+  unless fee < funds do throw "the fee takes the whole value"
+  feeCap fee funds
+  let refresh ← packet vault coins [(vault.script, funds - fee)]
+  attempt (IO.FS.createDirAll out) s!"cannot create {out}"
+  writeText s!"{out}/request.json" (requestFile vault "refresh" [("refresh", refresh.text)])
+  return (← write out "refresh.psbt" refresh) ++ s!"\n{review}\nunsigned: the user key signs it before refresh submit"
+
+/-- The built-in signer holds a test user or recovery key from a file and signs every input. -/
+def testSign (vault : Sealed) (keyPath : String) (paths : List String) : Run String := do
+  vault.testNetwork
+  let key ← loadKey keyPath "the test key"
+  let some point ← Node.Secret.publicKey key | throw "the test key has no public key"
+  let template := vault.vault.template
+  unless (template.userKey :: template.recoveryKeys).contains (hexEncode point) do
+    throw "the key is neither this vault's user key nor one of its recovery keys"
+  let rows ← paths.mapM fun path => do
+    let signed ← (← Packet.read path).sign key
+    writeText path (signed.text ++ "\n")
+    return s!"signed {path} {signed.txid}"
+  return "\n".intercalate rows
+
+private def userSigned (vault : Sealed) (packet : Packet) (what : String) : Run Unit := do
+  let user ← hexBytes vault.vault.template.userKey 33 "user key"
+  for index in [:packet.tx.inputs.size] do
+    unless ← packet.signedBy index user do throw s!"{what}: input {index} lacks the user's signature"
+
+def unixNow : IO Nat :=
+  return (← Std.Time.Timestamp.now).toSecondsSinceUnixEpoch.val.toNat
+
+inductive Kind where
+  | spend (escape : String) (pin : ByteArray)
+  | refresh
+
+/-- S25-NCH-2: the request in canonical member order, signed by the coordinator key over the
+    tagged digest of its fields. The body holds the PIN and is wiped by the caller. The PIN is
+    only ever copied into exact-size byte arrays that are wiped, never into a string. -/
+def requestBody (vault : Sealed) (key : Node.Secret.Key) (primary : String) (kind : Kind)
+    (validSecs : Nat) : Run ByteArray := do
+  let some random ← Node.Secret.randomBytes 32 | throw "no randomness for the nonce"
+  let nonce := hexEncode random
+  let expiry := (← unixNow) + validSecs
+  let version := vault.manifest.policyVersion.toNat
+  let framed := fun (text : String) => Encoding.framed text.toUTF8
+  let (code, name, middle) : UInt8 × String × List ByteArray := match kind with
+    | .spend escape pin => (1, "spend", [framed escape, Encoding.le 4 pin.size, pin])
+    | .refresh => (2, "refresh", [])
+  let message := Node.Secret.joined ([vault.vault.walletId, Encoding.le 4 Encoding.wireRevision, ⟨#[code]⟩,
+    framed primary] ++ middle ++ [framed nonce, Encoding.le 8 expiry, Encoding.le 4 version])
+  -- The message holds the PIN. It is hashed, signed over and wiped in this order, in IO.
+  let signed ← attempt (Node.Secret.withBytes message fun message =>
+    Node.TaggedHash.withTaggedHash "btc-policy/coord-request/v0" message fun digest =>
+      Node.Secret.signDigest key digest) "the request digest could not be computed"
+  let some signature := signed | throw "the coordinator key did not sign"
+  let head := s!"\{\"{name}\":\{\"{name}\":{Json.quote primary}"
+  let tail := s!",\"nonce\":\"{nonce}\",\"expiry\":{expiry},\"policy_version\":{version}," ++
+    s!"\"coord_sig\":\"{hexEncode signature}\"}}"
+  match kind with
+  | .spend escape pin =>
+    attempt (Node.Secret.withBytes (Node.Secret.quoteJson pin) fun quoted => pure (Node.Secret.joined
+      [head.toUTF8, s!",\"escape\":{Json.quote escape},\"pin\":".toUTF8, quoted, tail.toUTF8]))
+      "the request could not be written"
+  | .refresh => return (head ++ tail).toUTF8
+
+/-- API-16: the same signed body, nonce included, goes to the members in turn until one
+    gives a policy answer. A member that is down, cut off or poisoned is passed over. -/
+def submit (net : Net) (body : ByteArray) (first : Nat) (journal : Option String) : Run String := do
+  let count := net.vault.nodes.length
+  let mut silent : List Nat := []
+  for offset in [:count] do
+    let index := (first + offset) % count
+    let some (200, reply) ← net.exchange index "POST" "/sign" body
+      | silent := silent ++ [index]
+    let value ← Json.parse ((String.fromUTF8? reply).getD "") s!"the reply of node {index}"
+    let passed := if silent.isEmpty then "" else s!" after no answer from {silent}"
+    if let some row := Json.field value "accepted" then
+      let id ← Json.str row "commitment_id"
+      -- The acceptance stands whatever happens to the journal, so it is always reported.
+      let noted ← match journal with
+        | some path => do
+          let known := (← (IO.FS.readFile path).toBaseIO).toOption.getD ""
+          match ← (IO.FS.writeFile path (known ++ id ++ "\n")).toBaseIO with
+          | .ok _ => pure ""
+          | .error _ => pure s!"\nWARNING: the commitment is not in {path}; add its id by hand"
+        | none => pure ""
+      return s!"node {index} accepted{passed}\ncommitment_id {id}\n" ++
+        s!"first_seen {← Json.num row "first_seen"}\nremaining_secs {← Json.num row "remaining_secs"}{noted}"
+    let row ← need (Json.field value "refusal") s!"node {index} gave neither an acceptance nor a refusal"
+    let part := fun name => ((Json.field row name).bind Json.text).getD "-"
+    throw s!"node {index} refused{passed}: {part "code"} check {part "check"} detail {part "detail"}"
+  throw s!"no guardian answered: {silent}"
+
+/-- The PIN is one line of standard input, read with the terminal echo off. -/
+private def withPin (use : ByteArray → Run α) : Run α := do
+  let some pin ← Node.Secret.readSecretLine | throw "the PIN must be one line of 1 to 63 bytes"
+  try
+    unless pin.validateUTF8 do throw "the PIN must be text"
+    use pin
+  finally Node.Secret.wipe pin
+
+/-- Where a submitting command starts, how long its request lives, and the journal that
+    records each commitment this coordinator had accepted. -/
+structure Route where
+  first : Nat := 0
+  validSecs : Option Nat := none
+  journal : Option String := none
+
+private def send (vault : Sealed) (key : Node.Secret.Key) (primary : String) (kind : Kind)
+    (route : Route) : Run String := do
+  let ⟨first, validSecs, journal⟩ := route
+  let validSecs ← match validSecs with
+    | some secs => pure secs
+    | none => pure ((← vault.localNumber "max_commitment_age_secs") - 30)
+  let net ← Net.open vault (some key)
+  let body ← requestBody vault key primary kind validSecs
+  try submit net body first journal
+  finally Node.Secret.wipe body
+
+def submitSpend (vault : Sealed) (key : Node.Secret.Key) (hotPath escapePath : String) (save : Option String)
+    (route : Route) : Run String := do
+  let hot ← Packet.read hotPath
+  let escape ← Packet.read escapePath
+  userSigned vault hot hotPath
+  userSigned vault escape escapePath
+  if let some path := save then
+    writeText path (requestFile vault "spend" [("spend", hot.text), ("escape", escape.text)])
+  withPin fun pin => send vault key hot.text (.spend escape.text pin) route
+
+def submitRefresh (vault : Sealed) (key : Node.Secret.Key) (path : String) (route : Route) : Run String := do
+  let refresh ← Packet.read path
+  userSigned vault refresh path
+  send vault key refresh.text .refresh route
+
+/-- The saved pair again, with a fresh nonce, under the PIN now typed. Under the Duress PIN
+    the guardians arm, and their answer is the one a Normal PIN gets. -/
+def freeze (vault : Sealed) (key : Node.Secret.Key) (saved : String) (route : Route) : Run String := do
+  let value ← Json.parse (← readText saved) saved
+  let pair ← need (Json.field value "spend") s!"{saved} is not a saved spend request"
+  unless (Json.field pair "wallet_id").bind Json.text == some (hexEncode vault.vault.walletId) do
+    throw s!"{saved} is a request of another vault"
+  let hot ← Json.str pair "spend"
+  let escape ← Json.str pair "escape"
+  withPin fun pin => send vault key hot (.spend escape pin) route
+
+end Operator.Coordinator

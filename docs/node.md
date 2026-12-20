@@ -1,0 +1,415 @@
+# Revision-5 live node
+
+`btc-policy-node` serves one configuration generation of one member of a revision-5
+(Protocol v2) vault federation. The sealed manifest pins the members' endpoints in one of two
+forms. With loopback endpoints the federation runs on a single machine in plaintext. With
+routable endpoints (IPv4 or IPv6 literals, or static host names) every connection to a node
+runs TLS 1.3 with both ends authenticated. The Bitcoin Core backend is numeric loopback under both forms. The node holds
+one `S25Core` state and steps it through thin adapters for
+HTTP, the authenticated channel, its clocks and Bitcoin Core. The conformance record maps
+each specification requirement to the runtime assertions, planted controls and theorems that
+check it. [Node conformance record](../conformance/minimal-node.yml)
+
+**Pending specification sync.** The node no longer derives its key from a preimage: the
+guardian draws it in memory at its ceremony and keeps it and its PIN slots there. The
+specification's MAN-15, MAN-16, MAN-36 and MAN-38 and ADR-0007 still describe the node key and
+its PIN slots as they were before. Until the next specification sync, this page, the README
+and the conformance record describe the node as built.
+
+## Build and run
+
+Use x86-64 Linux, the pinned flake and a detached checkout of the revision under test. The
+build is self-contained Lean 4 plus the `secp-shim` package under `c/`. The node also links
+the pinned OpenSSL.
+
+```sh
+nix develop --no-update-lock-file --command lake build btc-policy-node btc-policy-verify
+```
+
+Install `btc-policy-node` with mode 0755. A guardian is one process: start it from an
+unrelated directory with `env -i /path/to/btc-policy-node --ceremony /path/to/ram/guardian`,
+an owner-only folder on a RAM disk, and type the Normal and the Duress PIN. It draws its key
+in memory, prints its public bundle and waits on `ceremony.sock` in that folder. Endorse with
+`btc-policy-node --endorse DIR FILE`, then place the completed configuration with mode 0600 on
+the RAM disk and start with `btc-policy-node --start DIR FILE`. The start validates the sealed
+revision-5 manifest first, then the local settings and the guardian's keys, then contacts its
+Bitcoin Core backend, binds the listener, claims the generation, removes the ceremony socket and
+starts its drivers, all in the guardian's process. See the configuration keys, defaults and exit table.
+[Configuration and keys](../README.md#node-configuration-and-keys) ·
+[Startup refusals](../README.md#startup-refusals)
+
+## HTTP routes
+
+All five routes share one HTTP listener. The coordinator signs `/sign` requests, and the
+peer envelope authenticates `/channel`. Bodies use `application/json`. An unknown path gives
+an empty 404 and a wrong method an empty 405. The listener admits 128 connections, reads at
+most 16 KiB of headers and closes a header read or a `/sign` or `/channel` body read after
+five seconds. Each connection carries one request.
+
+Under the loopback form the listener is plaintext on `127.0.0.1`, and the three read routes
+answer any local caller. Under the routable form it is TLS 1.3 only, and the caller's
+certificate decides what is served. [Routable listener](#routable-listener)
+
+| Method | Path | Behavior |
+| --- | --- | --- |
+| POST | `/sign` | Submit a tagged Spend (`spend`, `escape`, `pin`, `nonce`, `expiry`, `policy_version`, `coord_sig`) or a PIN-less Refresh (`refresh`, `nonce`, `expiry`, `policy_version`, `coord_sig`). The coordinator signs the revision-5 digest of the canonical fields. HTTP 200 carries `accepted` (`commitment_id`, `first_seen`, `remaining_secs`) or `refusal` (`code`, `check`, `detail`). Oversize returns 413 before the body is read, malformed input 400 and an unfinished body 408. Two signing permits govern jobs; saturation returns 429. A 408 can leave its job running and holding its permit. |
+| POST | `/channel` | Receive a padded revision-5 envelope from a peer: a relayed coordinator request or one partial signature. A poisoned node answers 500 before parsing. The receiver checks the envelope, freshness, replay and quota, then the canonical inner payload. Replies carry `ACCEPTED`, `REJECTED` with a reason, `UNKNOWN_CANDIDATE`, or `RATE_LIMITED` with a retry interval. |
+| GET | `/events` | Pull the retained alerts after `since=<u64>`. The response carries `alerts` and the highest assigned `cursor`. |
+| GET | `/healthz` | Read `serving`, `locked_down`, `last_deadline_tick`, `generation_claimed` and `vault_wallet_serving`. The heartbeat is a nondecreasing Unix-time bucket of ten seconds. Under the routable form the reply also carries `peers`. |
+| GET | `/pending` | Read the unsettled Spend commitments still before their expiry, as sorted lowercase IDs. A concurrent snapshot receives 429; a poisoned node 500. |
+
+With matched inputs and delivery, the core gives equal public observations for the Normal
+and Duress PIN before the first cutoff. The live journey compares the three read routes and
+`/sign` before `T`.
+
+## Routable listener
+
+A routable manifest gets no plaintext listener. The listener binds the host of the node's own
+first endpoint, or `listen_addr` when the configuration sets it, and serves a connection only
+if it arrived at one of the node's pinned endpoints: a pinned literal's address, or an
+address a pinned host name resolved to at startup. Every process holds a fresh Ed25519 TLS
+key in a self-signed certificate that its sealed channel key has signed. No certificate
+authority, trust store or name is involved: a certificate counts for what a sealed key signed
+and for nothing else. The parameters, the certificate fields and the vectors are in the wire
+profiles. [F74 wire profiles](f74-wire-profiles.md)
+
+The handshake has five seconds. After it the node knows the caller as one member, as the
+coordinator, or as neither.
+
+- **`/channel`** serves a caller whose certificate is bound to a member's channel key. The
+  envelope's `sender` must be that member, or the reply is `REJECTED` with `UNKNOWN_SENDER`.
+  The envelope signature, freshness, replay and quota checks follow as on loopback.
+- **`/sign`** serves a caller whose certificate is bound to the coordinator auth key. The
+  request's `coord_sig` is checked as on loopback.
+- Any other caller of those two routes is dropped: the node closes the connection without a
+  response once the request line names the path, before the method check and before any
+  header or body byte after that line is read.
+- **`/pending`, `/events` and `/healthz`** answer the coordinator's certificate, or any caller
+  whose request carries exactly one `Authorization: Bearer <bearer_hex>` header matching the
+  node's `[read_auth]`. Every other read gets HTTP 401 with an empty body. The check runs
+  before the read handler, so the answer does not depend on PIN class, arm state, Lockdown or
+  poison, and it takes neither the sign lock nor the `/pending` snapshot permit. A member's
+  certificate alone does not authorize a read.
+
+The read credential opens the three read routes only. A caller that presents it on `/sign`
+or `/channel` without the right certificate is dropped like any other. The node wipes its
+copy of the credential when its serving loop returns.
+
+When the node dials a peer, the handshake completes only if the peer's certificate is bound
+to the channel key the manifest seals for that peer, so a Carrier or a partial is written to
+no one else. Every outbound TLS link is registered with the poison guard before its first
+packet.
+
+### Peer-delivery report
+
+Under the routable form `/healthz` carries `peers`, one row for every other member in node
+order: `{"member": 4, "ok": true, "failing_since": null}`. A delivery attempt to a peer that
+ends with a channel reply of any kind clears that peer's row. An attempt that ends without
+one marks the row unanswered. When a relayed request to the peer is given up at its deadline
+while the row is unanswered, `failing_since` takes that Unix second and keeps it until the
+peer next replies. `ok` is `true` exactly while `failing_since` is `null`.
+
+The report is fed by transport outcomes only. It carries no request content, and the node
+makes no signing, arming, release or refusal decision from it. An operator's poll of
+`/healthz` sets the alert threshold.
+
+## Release and timing
+
+A Spend registers its Hot and Escape pair closed, places one Hot reservation and enters
+`/pending`. The node answers, then relays the padded Carrier to every peer. Each peer has one
+sending worker, which sends that peer's Carriers in order, so no reply waits for a relay and a
+silent peer delays only its own rows. The first write that starts enables holder counting, in
+the same critical section. A peer that receives the Carrier rules on it and answers once its
+own relay has begun. A copy that arrives while that ruling runs is held until then, so every
+exchange ends `ACCEPTED` however long the PIN hashes take. The hold lasts at most four fifths
+of `per_send_deadline_secs` and covers one copy for each sender. A copy whose wait runs out,
+or a second one from the same sender, is answered `RATE_LIMITED`. Each attempt tries the
+peer's endpoints in manifest order, with a fresh envelope for each and every send bounded by
+`per_send_deadline_secs` and the time left. The worker waits the interval a busy peer asked for,
+or 1, 2, 5, 10 and then 30 seconds after an unknown candidate or no reply, never past the
+deadline plus one second. The release pass sends each queued partial on the same schedule, a
+peer's later partials waiting behind its first. Every send checks the
+reservation and deadlines before dialing and again at the write fence. The payload stays
+charged to the outbox until the last worker wipes the bytes and releases the reservation.
+When `t` holders agree, each node makes one holder decision. It opens a pair it accepted
+itself, and a Duress PIN arms it.
+
+- **Hot.** After the Hold (`hold_secs` on the monotonic clock) and inside
+  `[fire time, min(expiry, fire time + combine_slack_secs)]`, each opened node journals one
+  partial per input for every peer and sends it. A node holding `t` valid witnesses in
+  descriptor order finalizes, rechecks under its locks and hands the transaction to Core. The
+  handoff marks the Hot reservation exposed.
+- **Refresh.** PIN-less and born open, with no Hold and no Hot charge. It is refused
+  `REFRESH_SUBORDINATED` while any pending Spend is live or a Spend is in flight. Each input's
+  confirming block needs a median time at least `refresh_min_interval_secs` before the tip's.
+- **Duress.** An armed node releases no new Hot authority. `T` is the earliest Duress
+  first-seen time plus `duress_delay_secs`, capped at `fire time − epsilon_secs` for every
+  unbroadcast Hot still inside its window, and never before now. At `T` the deadline thread
+  latches Lockdown and new `/sign` requests answer `FRAUD_SUSPECTED`. A selected Escape may be
+  released inside `[T, T + combine_slack_secs]` under fire-time coverage of the whole vault.
+  Core's standalone acceptance authorizes a broadcast; a fee shortfall alone can authorize an
+  export to the escape operator.
+- **Settlement.** A transaction checked present in the mempool or the active chain clears the
+  matching `/pending` entries and ends its candidates.
+
+| Driver | First pass | Later passes |
+| --- | --- | --- |
+| Deadline | Immediate | Every second from the start, with no backend I/O |
+| Release | After one second | One second after completion |
+| Watch | Immediate | Ten seconds after completion |
+
+The raw wall clock times refunds and the heartbeat. The effective time, the later of the raw
+wall and the coordinator nonce high-water, times ingress, windows and `T`. The monotonic
+clock times the Hold. The channel freshness high-water is separate and forward-only.
+
+### Hot caps
+
+`hot_max_per_tx` and `hot_max_per_window` count what a Hot spend takes out of the vault: its
+destination outputs plus its miner fee. Vault change is not counted. A spend over the
+per-transaction cap is refused `HOT_BUDGET_EXCEEDED`, and a spend that would take the trailing
+`hot_window_secs` over the window cap is refused `HOT_VELOCITY_EXCEEDED`. A dust payment with
+the largest fee the fee cap allows is charged like any other spend, so fees cannot drain the
+vault past the caps.
+
+Each node keeps its own window. The federation as a whole can pass more than one window,
+because different spends can be signed by different nodes, but no more than `h / q` windows:
+`h` is the number of honest nodes and `q` the number of honest signatures each spend still
+needs. With no key extracted a 3-of-5 passes at most 5/3 of `hot_max_per_window` in one
+window. With two keys extracted each spend needs one honest signature, and the bound is three
+windows. `S25.federationSpendBound` proves it for destination outputs plus fees.
+
+## Escape operator export
+
+A node configured with `[escape_operator]` may hand a finalized Escape to its escape wallet
+when Core refuses it only for its fee. The Escape's signed fee must meet
+`escape_feerate_floor` at its finalized size and fall below Core's standalone relay rate. The
+export happens inside `[T, T + combine_slack_secs]` and strictly after
+`T + delivery_horizon_secs`, so the horizon must sit below the slack. With the defaults the
+window is `(T + 60, T + 180]`. The federation never submits a below-floor parent itself.
+
+The node and the escape wallet prove to each other that they hold the 32-byte credential of
+`credential_hex`, which never crosses the socket. Both JSON POSTs use the same HTTP/1.1
+connection to the configured `endpoint`. The wallet keeps that connection open after its
+session reply and accepts the export only on that connection.
+
+A `127.0.0.1` endpoint is dialed in plaintext. A routable endpoint is dialed over TLS 1.3,
+and the handshake completes only if the wallet's certificate carries the Ed25519 key pinned
+as `tls_pubkey_hex`. The two-second session deadline then covers the connect and the
+handshake as well.
+
+1. `POST /session` carries `wallet_id`, `recipient`, the parent `txid` and a fresh 32-byte
+   `challenge`. The wallet answers HTTP 200 with its own fresh 32-byte `answer` and its
+   `proof`, within two seconds.
+2. `POST /export` repeats those values and the `answer`, and adds the node's `proof`, `vsize`,
+   `fee`, `outputs` (index and amount of each spendable escape output) and the exact signed
+   parent in `hex`. The wallet checks the proof, then answers HTTP 200 with its `receipt`,
+   within five seconds.
+
+Each `proof` and `receipt` is the lowercase hex HMAC-SHA-512, keyed by the credential, of
+seven values joined by line feeds: `btc-policy-node escape operator v1`, the
+role (`listener`, `node` or `receipt`), `wallet_id`, `recipient` in decimal, `txid`,
+`challenge` and `answer`. A wallet should accept each `answer` once.
+
+A listener that returns anything but a valid proof over the fresh challenge is never sent the
+parent, and no export is recorded. After the parent is sent, only HTTP 200 with a valid
+receipt counts as delivered. Every release pass inside the window tries again with a new
+session. `recipient` names the wallet to the node and is covered by every proof.
+
+On a loopback endpoint the exchange authenticates the wallet and does not encrypt, so a
+process that can read loopback traffic sees the parent, and one that can reach the real
+wallet could relay a session to it. On a routable endpoint TLS encrypts the link and proves
+the pinned key before the first request byte, so the parent and the proofs are readable only
+by the holder of that key. The exchange still does what TLS does not: it proves both ends
+hold the credential, binds the session to this wallet ID, recipient and parent, and makes
+each session fresh. Use a random credential: each proof lets its receiver test guesses.
+
+The escape wallet builds one child that spends a parent output and pays its own non-dust
+output, submits parent then child in one Bitcoin Core `submitpackage` call, and checks both
+per-transaction results.
+
+`btc-policy-operator escape-wallet serve` is that wallet. It reads the endpoint, the
+recipient and the pinned key from the sealed templates, serves plaintext on a loopback
+endpoint and TLS 1.3 under its seeded key on a routable one, and signs the child with a
+Bitcoin Core wallet that holds the escape descriptor's keys. It prints one JSON line per
+event: `serving`, `session`, `package` or `refused`.
+[Operator guide](operator-guide.md#6-the-escape-wallet)
+
+## PIN slots
+
+A guardian holds the Normal and the Duress PIN as exactly two slots in its memory. It builds
+them at its ceremony and never writes them anywhere. Each slot has the Argon2id parameters, a
+16-byte salt, a 32-byte verifier and a one-byte role mask; nothing in it names a role. The
+ceremony draws each salt and the order of the two slots from the system CSPRNG.
+[Configuration keys](../README.md#node-configuration-and-keys)
+
+Let `raw` be the 32-byte Argon2id output of a PIN under a slot's parameters and 16-byte
+`salt`. A tagged hash is SHA-256 over two copies of the SHA-256 of its tag, then the message.
+
+- `verifier` is the tagged hash `btc-policy/pin-verifier/v0` of `salt ‖ raw`.
+- `role_mask` is one byte: the first byte of the tagged hash `btc-policy/pin-role/v0` of
+  `salt ‖ raw`, XOR the role. The role is 0 for the Normal PIN and 1 for the Duress PIN.
+
+`raw` is never stored. Without it the mask byte is as good as random under either role.
+
+**Ruling on a PIN.** For every `/sign` PIN the node reads both slots in their order, whatever
+the first one says. For each slot it runs Argon2id once, compares the verifier hash with a
+fold over all 32 bytes, and unmasks the role byte; it does both whether or not the verifier
+matched. An empty PIN is invalid, and so is a PIN that matches both slots or neither.
+Otherwise the matching slot's unmasked role decides: 0 is Normal, 1 is Duress and any other
+value is invalid. A ruling therefore runs Argon2id twice for the slots and once for the
+Carrier under either PIN, as the labelled format did. The Argon2id output, the joined hash
+input and both hash outputs are wiped before the next slot is read, on a match, on a mismatch
+and on an error.
+
+**Ceremony.** The guardian reads the two PIN lines once, refuses two equal ones, hashes each
+into its slot and wipes the lines. It builds the slots itself, so they hold the two roles by
+construction, and two equal salts are refused (exit 69). A configuration holds no slot: a file
+with a `[[pin_slots]]` table, or the earlier `pin_normal_hash` and `pin_duress_hash` keys,
+exits 138.
+
+### What a guardian's memory gives away
+
+The configuration file says nothing about the PINs. The slots live in the guardian's process,
+which allows no core dump; its keys are in locked pages, but the slots are in its ordinary
+heap. Before a correct guess the two slots are indistinguishable: both carry the same
+parameters, and every other value is random or a hash keyed by an unknown `raw`.
+
+The format removes the label. It does not stop offline guessing. Whoever reads a guardian's
+memory, through its swap, a hibernation image, a snapshot of its virtual machine or a
+privileged process on its host, can test PIN guesses against a slot with no attempt budget,
+at one Argon2id run and one SHA-256 pass for each guess. A correct guess gives the PIN and,
+through the role mask, its role, and with it the role of the other slot. Such a reader also
+holds the guardian's key.
+
+A guardian hashes both slots with Argon2id v19, 3 passes, 65,536 KiB and 4 lanes;
+`--allow-weak-kdf` lowers that for throwaway regtest guardians only. Each guess in flight holds 64 MiB. Measured with `argon2-cffi`
+25.1.0 (the reference C implementation) on an Intel Core i9-14900HX, over 30 seconds a row:
+
+| Arrangement | Guesses per second | Memory |
+| --- | ---: | ---: |
+| One guess at a time on one thread | 9.8 | 64 MiB |
+| One guess at a time on four threads | 22.5 | 64 MiB |
+| Eight guesses at a time, one thread each | 54.2 in all, 6.8 a thread | 512 MiB |
+
+The machine carried other work during the measurement, and an earlier run under heavier load
+gave 6.3, 17.2 and 38.8. An idle machine is somewhat faster than either.
+The protocol fixes no PIN length or alphabet: `/sign` takes a PIN of up to 64 bytes. The
+time to try every PIN of a given shape against one slot, at those rates, is:
+
+| PIN shape | PINs | One thread | Eight guesses at a time |
+| --- | ---: | ---: | ---: |
+| 4 decimal digits | 10⁴ | 17 minutes | 3.1 minutes |
+| 6 decimal digits | 10⁶ | 28 hours | 5.1 hours |
+| 8 decimal digits | 10⁸ | 118 days | 21 days |
+| 12 characters of `a`–`z` and `0`–`9` | 4.7 × 10¹⁸ | 1.5 × 10¹⁰ years | 2.8 × 10⁹ years |
+
+A uniformly drawn PIN falls after half that time on average, and breaking either slot is
+enough to learn which one is the Duress PIN. These are figures for one laptop processor.
+An attacker with more cores, graphics cards or rented machines is faster, and none of that
+is measured here. A short numeric PIN does not survive a read of one guardian's memory. Only
+a PIN with enough entropy does, and the format cannot supply that.
+
+Whoever can write a guardian's memory can also swap its two roles without knowing a PIN, by
+flipping the low bit of both masks.
+
+## One-shot state and poison
+
+The configuration inode holds the Lockdown latch and the generation marker. A second start on
+the same inode, including through a hard link, exits 123. A copy of the file is a new inode,
+but its start by any other guardian exits 113: the sealed signing key is the one the first
+guardian's process held, and no other process holds it. Lockdown publishes the volatile
+latch before it writes and syncs the attribute. Candidates, journals, relays and alerts live
+in process memory and die with it.
+
+An internal fault inside a locked section poisons the node. Poison sets the latch without
+taking a lock, aborts every connection whose write has started, and freezes the heartbeat
+beside `locked_down: true`. `/pending` and `/channel` then answer 500, and no further bytes
+reach a peer, Core or the escape operator after `poisonLatch` returns. The public routes
+expose no poison trigger.
+[Trust boundary](trust-boundary.md#revision-5-node)
+
+## Cumulative regtest journey
+
+`tests/node/journey.sh` builds and installs `btc-policy-node`, `btc-policy-verify` and
+`btc-policy-operator`, then drives three fresh 5-node vaults against one Bitcoin Core regtest. It enters the pinned
+development shell when needed and needs unprivileged user namespaces. Every vault,
+configuration and chain lives on a private tmpfs that disappears with the run, and the run
+takes about two minutes.
+
+```sh
+tests/node/journey.sh
+```
+
+1. The verifier accepts the sealed set, and the node refuses a revision-4 configuration with
+   status 17.
+2. A Normal Hot spend waits out its Hold while a Refresh is refused as subordinated, then is
+   mined with a 3-of-5 witness and leaves `/pending`.
+3. A mature Refresh consolidates the vault through the same quorum.
+4. A Duress pair matches the Normal prefix across all five nodes' read routes and `/sign`
+   before `T`, accounting for request-specific IDs, per-node alert histories and the heartbeat.
+   Every node then locks down, refuses new requests, and the standalone Escape is mined.
+5. In a second vault a below-floor Escape reaches `btc-policy-operator escape-wallet serve` on
+   loopback, which proves its credential after `T + delivery_horizon_secs`, builds the child
+   and submits both in one `submitpackage`. The test checks the wallet's events, the parent's
+   and the child's mempool entries and the package's confirmation.
+6. In a third vault a Hot-budget refusal under the Duress PIN still stages, arms and freezes
+   a due Hot spend. Nothing leaves the vault, the Lockdown latch is persisted, and a restart on
+   the same inode exits 123.
+
+Each step prints one line, and the run ends with `journey: PASS` and exit 0.
+
+The journey runs the loopback form. The routable form is exercised by two other runs.
+`tests/regtest/multihost.sh` drives five nodes on five routable addresses through the same
+operations, the route admission rules, a remote escape wallet inside the default export
+window, the peer-delivery report across an unplugged signer, and a packet capture of every
+link. [Multi-host regtest](regtest-federation.md#multi-host-regtest)
+`tests/node/tls_checks.py` checks the certificate vectors against the test binary and against
+its own reading of the profile. It then puts one signer behind a TLS listener, checks who each
+route serves, and checks that the empty 401 is the same before and after an injected fault
+poisons the signer.
+
+## Conformance record
+
+`tools/check_node_record.py` checks the record in the `node-record` gate stage. Every
+requirement row cites runtime assertions and relevant executable exhibits or theorems. A pass
+applies to the stated profile and the cited evidence. Partial rows give the remaining
+scope. The checker validates registered runs, failure expressions, declared theorem names,
+and the diagnostic each cited plant actually checks. Its controls cover broken or missing
+citations, including commented-out assertions and unused diagnostic strings.
+
+## What the tests do not cover
+
+- Timing, size, allocation and lock observables between Normal and Duress runs (F22) are
+  outside the Lean theorem. `tests/regtest/f22.sh` measures wire bytes and latency, over
+  TLS 1.3 between network namespaces by default and over loopback on request.
+  [F22 empirical report](f22-empirical-report.md)
+- The routable form was exercised between network namespaces and in five KVM guests on one
+  physical host. The [VM drills](../deploy/pilot/README.md) include simulated delay and loss.
+  Separate physical machines, public links between guardians and address translation are untested.
+  Host names are resolved from a hosts file only: no name server is exercised, and a name
+  whose resolution stalls delays that dial by the resolver's own timeouts.
+- The certificate, read-credential, escape-operator, listen-address and peer-report
+  encodings are this implementation's choices for the open `F74` items. No interoperation
+  with another implementation is claimed.
+- The node conformance evidence covers regtest. The pilot kit also supports public signet.
+  Mainnet and real funds are outside the test profile.
+- The journey runs every node against one Bitcoin Core. The five-backend federation adds the
+  2-of-3 Recovery after its timelock and the crash, outage, partition and unavailable-signer
+  faults. [Regtest federation](regtest-federation.md) The `s25-state` and lifecycle fixtures
+  check injected poison on the same guard and server code.
+- Memory wiping is checked by scanning backed writable pages at sampled points. A clean scan
+  does not exclude every transient copy.
+- The PIN slot rules are checked on the test binary at test cost, on slots the test builds:
+  both slot orders, a corrupt role mask and one Argon2id run for each slot on every ruling. No
+  test shows that a guardian's slots are indistinguishable; that rests on the format and on the
+  ceremony giving both slots the same parameters. The guess rates are one measurement on one
+  processor. [PIN slots](#pin-slots)
+- The memory scan checks that the ceremony wipes the drawn key bytes, the PIN lines and their
+  Argon2id states. The PIN slots themselves stay in the guardian's ordinary heap for its life,
+  and nothing here keeps that heap out of swap, a hibernation image or a snapshot: the host
+  must.
+- Under the loopback form, loopback is the perimeter. Writing a response to a local client
+  that never reads has no deadline of its own. A response on a TLS connection has five
+  seconds.
+- The node wipes the read credential when its serving loop returns. A process killed by a
+  signal does not run that pass.

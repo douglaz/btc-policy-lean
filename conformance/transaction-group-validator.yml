@@ -1,0 +1,2357 @@
+# Group-validator record for the revision-5 validator: one Escape per Spend, no fee rungs and no
+# claw-back arm. Clause names follow the pinned baseline; revision-5 manifest and wire vectors run
+# separately under the revision-five gate stage.
+schema_version: 1
+specification_commit: 57496524aed020856dd517da7754845c59649a9f
+implementation_commit: null
+profile: transaction-group-validator
+related_profiles:
+- offline-ceremony-verifier.yml
+status_vocabulary:
+  verified_within_scope: The recorded checks support the clause within the stated scope.
+  partial: The record covers only part of the clause.
+  unassessed: The clause has no conformance assessment in this record.
+  not_implemented: The implementation does not provide the required capability.
+  reserved: The specification intentionally leaves this step vacant.
+  documented: This property is documented and has no executable claim.
+  local_choice: The implementation specifies a convention the pinned clause leaves open.
+case_inventory: tests/validator_cases/cases.json
+gate: tools/gate.py
+requirements:
+- id: CHN-2
+  status: verified_within_scope
+  owning_clause: 02-onchain-contract.md#CHN-2
+  property: The sealed template supplies t and n and larger shapes are admitted
+  source_paths:
+  - Verifier/Reader.lean
+  - Verifier/Validate.lean
+  - tests/generate_reader_sets.py
+  proof_refs: []
+  test_refs:
+  - reader:good-bitcoin
+  - reader:template-threshold-too-small
+  - reader:template-wrong-node-count
+  - reader:template-too-many-nodes
+  - reader:vault-3-of-5-bitcoin
+  - validator:vault-3-of-5-bitcoin-refresh
+  - validator:vault-3-of-5-bitcoin-spend
+  - reader:vault-3-of-5-signet
+  - validator:vault-3-of-5-signet-refresh
+  - validator:vault-3-of-5-signet-spend
+  - reader:vault-3-of-5-regtest
+  - validator:vault-3-of-5-regtest-refresh
+  - validator:vault-3-of-5-regtest-spend
+  - reader:vault-8-of-15-regtest
+  - validator:vault-8-of-15-regtest-refresh
+  - validator:vault-8-of-15-regtest-spend
+  - stage:reader-cases
+  - stage:validator-cases
+  published_vectors: []
+  negative_controls:
+  - condition-2
+  evidence_refs: []
+  independence: independent
+  oracle: Clause-derived fixtures encoded by the Python generator
+  library_families:
+  - Lean
+  - Python
+  detects: Wrong shape validation and failure to read supported fixture sizes
+  limits: The production ceremony and ingress use their own readers
+  premises: []
+  excluded_cases: []
+  findings: []
+- id: CHN-11
+  status: partial
+  owning_clause: 02-onchain-contract.md#CHN-11
+  property: BIP143 SIGHASH_ALL digests bind each input amount and the complete witness script
+  source_paths:
+  - Verifier/Sighash.lean
+  - Verifier/Validate.lean
+  proof_refs: []
+  test_refs:
+  - validator:refresh-one-input
+  - validator:refresh-two-inputs
+  - validator:refresh-wide-sums
+  - validator:fee-cap-equality
+  - validator:spend-hot-wpkh
+  - validator:spend-escape-several-outputs
+  - validator:spend-one-input
+  - validator:spend-two-inputs
+  - validator:spend-reordered-inputs
+  - vector:bip143.json
+  - stage:validator-cases
+  published_vectors:
+  - published:BIP143
+  negative_controls:
+  - wrong-sighash-amount
+  - short-sighash-script
+  evidence_refs: []
+  independence: independent
+  oracle: Independent Python BIP143 preimage serialization and published P2SH-P2WSH SIGHASH_ALL digest
+  library_families:
+  - Lean SHA-256 and BIP143 serialization
+  - Python hashlib and struct-free byte serialization
+  detects: Wrong amount, output ordering, byte order, sequence, locktime or truncated scriptCode
+  limits: Signature production and node verification
+  premises: []
+  excluded_cases: []
+  findings: []
+- id: CHN-14
+  status: verified_within_scope
+  owning_clause: 02-onchain-contract.md#CHN-14
+  property: The Escape spends vault outputs, pays only escape-class destinations, has zero locktime and version
+    2
+  source_paths:
+  - Verifier/Validate.lean
+  proof_refs: []
+  test_refs:
+  - validator:spend-one-input
+  - validator:spend-two-inputs
+  - validator:spend-escape-foreign-input
+  - validator:spend-escape-hot-class
+  - validator:spend-escape-refresh-class
+  - validator:spend-escape-locktime
+  - validator:spend-sequence-before-locktime
+  - validator:spend-escape-version
+  - stage:validator-cases
+  published_vectors: []
+  negative_controls:
+  - escape-locktime-admitted
+  - foreign-input-owned
+  evidence_refs: []
+  independence: independent
+  oracle: Clause-derived class, ownership and locktime outcomes with independent Python PSBT and transaction encoding
+  library_families:
+  - Lean Verifier.Validate classification and locktime check
+  - Python integers and OpenSSL-derived scripts
+  detects: Wrong-class or foreign-input Escape, missing Escape locktime or version check or reordered locktime refusal
+  limits: Node ingress and relay of the Escape are outside the validator.
+  premises: []
+  excluded_cases: []
+  findings: []
+- id: CHN-15
+  status: verified_within_scope
+  owning_clause: 02-onchain-contract.md#CHN-15
+  property: Every input of the single Escape uses the escape sequence
+  source_paths:
+  - Verifier/Validate.lean
+  proof_refs: []
+  test_refs:
+  - validator:spend-two-inputs
+  - validator:spend-escape-sequence-0
+  - validator:spend-escape-sequence-1
+  - validator:spend-class-before-sequence
+  - validator:spend-sequence-before-locktime
+  - validator:vault-8-of-15-regtest-spend-escape-sequence
+  - stage:validator-cases
+  published_vectors: []
+  negative_controls:
+  - escape-sequence-admitted
+  evidence_refs: []
+  independence: independent
+  oracle: Clause-derived exact sequence and one-off mutations at each input position in independently serialized
+    Python transactions
+  library_families:
+  - Lean Verifier.Validate
+  - Python bytes
+  detects: Ignoring an Escape input's sequence, testing only one position or reporting sequence before class
+  limits: Relay and confirmation policy
+  premises: []
+  excluded_cases: []
+  findings: []
+- id: CHN-18
+  status: partial
+  owning_clause: 02-onchain-contract.md#CHN-18
+  property: Composer shape requirements and the signer-side Refresh gap
+  source_paths:
+  - Verifier/Psbt.lean
+  - Verifier/Transaction.lean
+  - Verifier/Validate.lean
+  proof_refs: []
+  test_refs:
+  - validator:script-sig
+  - validator:unsigned-witness
+  - validator:duplicate-outpoint
+  - validator:spend-escape-locktime
+  - validator:spend-primary-locktime
+  - validator:spend-primary-version
+  - validator:refresh-two-inputs
+  - validator:spend-reordered-inputs
+  - stage:validator-cases
+  published_vectors: []
+  negative_controls:
+  - duplicate-outpoint-accepted
+  - escape-locktime-admitted
+  - spend-locktime-admitted
+  - spend-version-admitted
+  evidence_refs: []
+  independence: independent
+  oracle: Independent Python transactions with isolated scriptSig, witness, duplicate outpoint and Escape locktime
+    faults
+  library_families:
+  - Lean
+  - Python
+  detects: Acceptance of a scriptSig, unsigned witness, repeated outpoint, or a Spend or Escape with nonzero
+    locktime or a version other than 2
+  limits: The validator enforces this subset. The accepted Refresh and reordered Spend fixtures record the boundary;
+    they do not prove composer behavior.
+  premises: []
+  excluded_cases:
+  - Composer version, canonical input ordering, arm-specific output construction, and Refresh locktime and sequence
+    rules
+  findings: []
+- id: CHN-22
+  status: verified_within_scope
+  owning_clause: 02-onchain-contract.md#CHN-22
+  property: 'S25-CHN-7: an input carrying its full parent (non_witness_utxo) refuses, and every input carries a
+    witness UTXO that is a vault output'
+  source_paths:
+  - Verifier/Psbt.lean
+  - Verifier/Transaction.lean
+  - Verifier/Validate.lean
+  proof_refs: []
+  test_refs:
+  - validator:refresh-one-input
+  - validator:refresh-two-inputs
+  - validator:witness-utxo-missing
+  - validator:witness-utxo-trailing
+  - validator:witness-script
+  - validator:sighash-missing
+  - validator:sighash-wrong
+  - validator:foreign-input
+  - validator:spend-escape-missing-witness-utxo
+  - validator:spend-spend-missing-witness-utxo
+  - validator:vault-3-of-5-signet-refresh-sighash
+  - validator:non-witness-utxo
+  - validator:non-witness-utxo-before-witness-utxo
+  - validator:spend-spend-non-witness-utxo
+  - validator:spend-escape-non-witness-utxo
+  - stage:validator-cases
+  published_vectors: []
+  negative_controls:
+  - implicit-sighash
+  - unsealed-witness-script
+  - foreign-input-owned
+  - non-witness-utxo-admitted
+  evidence_refs: []
+  independence: independent
+  oracle: Independent serialization with Python hashlib over the legacy form and full witness form
+  library_families:
+  - Lean parser and SHA-256
+  - Python serialization and hashlib
+  detects: Admitting a full parent, a missing or misframed witness UTXO, an unsealed input witness script or a
+    missing or wrong sighash type
+  limits: Node-side chain view and wire stripping
+  premises: []
+  excluded_cases: []
+  findings: []
+- id: CHN-23
+  status: partial
+  owning_clause: 02-onchain-contract.md#CHN-23
+  property: Offline validation of a Spend pair over the same non-empty set, with all input digests returned only
+    on success
+  source_paths:
+  - Verifier/Validate.lean
+  proof_refs: []
+  test_refs:
+  - validator:spend-one-input
+  - validator:spend-two-inputs
+  - validator:spend-reordered-inputs
+  - validator:spend-spend-before-escape
+  - validator:spend-self-pair
+  - validator:spend-escape-pair
+  - validator:spend-disjoint-inputs
+  - validator:spend-overlapping-inputs
+  - validator:spend-escape-sequence-1
+  - validator:spend-escape-locktime
+  - vector:bip143.json
+  - stage:validator-cases
+  published_vectors: []
+  negative_controls:
+  - escape-before-spend
+  - ordered-pair-outpoints
+  - self-pair-admitted
+  - escape-sequence-admitted
+  - escape-locktime-admitted
+  - wrong-sighash-amount
+  - short-sighash-script
+  evidence_refs: []
+  independence: independent
+  oracle: Clause-derived group results, independent Python BIP143 serialization with hashlib and a published BIP143
+    digest
+  library_families:
+  - Lean validation and BIP143 serialization and SHA-256
+  - Python bytes and hashlib
+  - published BIP143
+  detects: Wrong member, missing digest, ordered-list matching, shape failure bypass or wrong script and amount
+    bound into a digest
+  limits: Signature production
+  premises: []
+  excluded_cases: []
+  findings: []
+- id: CHN-30
+  status: partial
+  owning_clause: 02-onchain-contract.md#CHN-30
+  property: Sealed output classes with escape precedence, mixed-class refusal and the vault-output count bound
+  source_paths:
+  - Verifier/Validate.lean
+  proof_refs: []
+  test_refs:
+  - validator:spend-hot-wpkh
+  - validator:spend-escape-mixed
+  - validator:vault-output-count
+  - validator:refresh-escape-class
+  - validator:refresh-hot-class
+  - validator:refresh-one-input
+  - validator:spend-spend-mixed
+  - validator:spend-spend-vault-output-count
+  - validator:spend-escape-vault-output-count
+  - stage:validator-cases
+  - validator:non-vault-output
+  - validator:refresh-stranger-hint
+  published_vectors: []
+  negative_controls:
+  - vault-output-count-dropped
+  - mixed-class-admitted
+  - escape-check-unprefixed
+  evidence_refs: []
+  independence: independent
+  oracle: Clause-derived classes and counts using independently derived scripts
+  library_families:
+  - Lean Verifier.Validate
+  - Python scripts and OpenSSL points
+  detects: Escape misclassified as hot, mixed classes accepted, or more vault outputs than inputs; the earlier destination
+    refusal also keeps its own hint-dependent code
+  limits: The fixtures cover the tested output combinations. No proof covers classification or its precedence.
+  premises: []
+  excluded_cases: []
+  findings:
+  - 02-onchain-contract.md:272–274 names PSBT_INCONSISTENT / transaction_class for an output deriving from nothing.
+    Verifier/Validate.lean:192–195 instead returns the earlier POL-10 destination verdict. The non-vault-output
+    and refresh-stranger-hint fixtures exercise both codes.
+- id: CHN-31
+  status: partial
+  owning_clause: 02-onchain-contract.md#CHN-31
+  property: The validator checks the submitted arm against the member's class
+  source_paths:
+  - Verifier/Validate.lean
+  proof_refs: []
+  test_refs:
+  - validator:refresh-hot-class
+  - validator:removed-clawback
+  - validator:spend-primary-refresh-class
+  - stage:validator-cases
+  published_vectors: []
+  negative_controls: []
+  evidence_refs: []
+  independence: independent
+  oracle: Clause-derived fixtures encoded by the Python generator
+  library_families:
+  - Lean
+  - Python
+  detects: Acceptance of a Hot Refresh, a request in the removed Clawback arm or a Refresh primary in a Spend request
+  limits: The local class/arm verdict does not exercise Hold, freezing, node ingress or fire-time transitions.
+  premises: []
+  excluded_cases:
+  - Node ingress, Hold, freezing and fire-time behavior
+  findings: []
+- id: CHN-32
+  status: verified_within_scope
+  owning_clause: 02-onchain-contract.md#CHN-32
+  property: Refresh requires refresh class and Spend requires hot for the primary and escape for the single Escape
+  source_paths:
+  - Verifier/Validate.lean
+  proof_refs: []
+  test_refs:
+  - validator:refresh-one-input
+  - validator:refresh-escape-class
+  - validator:refresh-hot-class
+  - validator:spend-hot-wpkh
+  - validator:removed-clawback
+  - validator:spend-one-input
+  - validator:spend-primary-refresh-class
+  - validator:spend-primary-escape-class
+  - validator:spend-escape-hot-class
+  - validator:spend-escape-refresh-class
+  - validator:spend-class-before-sequence
+  - stage:validator-cases
+  published_vectors: []
+  negative_controls:
+  - wrong-refresh-class
+  evidence_refs: []
+  independence: independent
+  oracle: Clause-derived arm and class outcomes with independent Python destination scripts
+  library_families:
+  - Lean Verifier.Validate
+  - Python scripts with OpenSSL points
+  detects: Accepting a correctly classified member in the wrong arm
+  limits: Offline class checks
+  premises: []
+  excluded_cases: []
+  findings: []
+- id: CNF-98
+  status: not_implemented
+  owning_clause: 15-conformance-checklist.md#CNF-98
+  property: Release reproducibility, signing and live audit
+  source_paths: []
+  proof_refs: []
+  test_refs: []
+  published_vectors: []
+  negative_controls: []
+  evidence_refs: []
+  independence: none
+  oracle: No executable evidence
+  library_families: []
+  detects: None at runtime
+  limits: All three OPS-47 release checks are outstanding.
+  premises: []
+  excluded_cases:
+  - All three OPS-47 release checks are outstanding.
+  findings: []
+- id: CNF-118/base-empty
+  status: verified_within_scope
+  owning_clause: 15-conformance-checklist.md#CNF-118
+  property: The Escape sequence is checked on every input
+  source_paths:
+  - Verifier/Validate.lean
+  proof_refs: []
+  test_refs:
+  - validator:spend-two-inputs
+  - validator:spend-escape-sequence-0
+  - validator:spend-escape-sequence-1
+  - stage:validator-cases
+  published_vectors: []
+  negative_controls:
+  - escape-sequence-admitted
+  evidence_refs: []
+  independence: independent
+  oracle: Clause-derived fixtures encoded by the Python generator
+  library_families:
+  - Lean
+  - Python
+  detects: Acceptance of a bad sequence on either of the two Escape inputs
+  limits: Each fixture mutates one Escape input. The primary has no sequence rule.
+  premises: []
+  excluded_cases: []
+  findings: []
+- id: CNF-118/cross-vault
+  status: verified_within_scope
+  owning_clause: 15-conformance-checklist.md#CNF-118
+  property: A matching hint cannot admit a different vault's inputs
+  source_paths:
+  - Verifier/Validate.lean
+  proof_refs: []
+  test_refs:
+  - validator:spend-spend-foreign-input
+  - validator:spend-escape-foreign-input
+  - stage:validator-cases
+  published_vectors: []
+  negative_controls:
+  - foreign-input-owned
+  evidence_refs: []
+  independence: independent
+  oracle: Clause-derived fixtures encoded by the Python generator
+  library_families:
+  - Lean
+  - Python
+  detects: A matching wallet ID hint allowing a foreign input in either the primary or the Escape
+  limits: Each case supplies the foreign witness UTXO. It does not authenticate the caller or the source of the sealed
+    files.
+  premises: []
+  excluded_cases: []
+  findings: []
+- id: CNF-118/escape-pair
+  status: verified_within_scope
+  owning_clause: 15-conformance-checklist.md#CNF-118
+  property: Refuse two escape-class members
+  source_paths:
+  - Verifier/Validate.lean
+  proof_refs: []
+  test_refs:
+  - validator:spend-escape-pair
+  - stage:validator-cases
+  published_vectors: []
+  negative_controls: []
+  evidence_refs: []
+  independence: independent
+  oracle: Clause-derived fixtures encoded by the Python generator
+  library_families:
+  - Lean
+  - Python
+  detects: Admitting two distinct Escape members, or confusing them with a self-pair
+  limits: The fixture does not isolate an unequal input set.
+  premises: []
+  excluded_cases: []
+  findings: []
+- id: CNF-118/foreign-input
+  status: verified_within_scope
+  owning_clause: 15-conformance-checklist.md#CNF-118
+  property: A foreign input refuses the request
+  source_paths:
+  - Verifier/Validate.lean
+  proof_refs: []
+  test_refs:
+  - validator:foreign-input
+  - validator:ownership-before-destination
+  - validator:spend-spend-foreign-input
+  - stage:validator-cases
+  published_vectors: []
+  negative_controls:
+  - foreign-input-owned
+  evidence_refs: []
+  independence: independent
+  oracle: Clause-derived fixtures encoded by the Python generator
+  library_families:
+  - Lean
+  - Python
+  detects: Skipping an input from a foreign vault or placing a destination error before ownership
+  limits: This admission check has no signer and cannot exercise partial signing.
+  premises: []
+  excluded_cases: []
+  findings: []
+- id: CNF-118/no-partial-signatures
+  status: not_implemented
+  owning_clause: 15-conformance-checklist.md#CNF-118
+  property: No partially signed group is returned on an error
+  source_paths: []
+  proof_refs: []
+  test_refs: []
+  published_vectors: []
+  negative_controls: []
+  evidence_refs: []
+  independence: none
+  oracle: No executable evidence
+  library_families: []
+  detects: None at runtime
+  limits: The signing stage and signed group type are outside this validator.
+  premises: []
+  excluded_cases:
+  - The signing stage and signed group type are outside this validator.
+  findings: []
+- id: CNF-118/no-pin
+  status: partial
+  owning_clause: 15-conformance-checklist.md#CNF-118
+  property: The offline request rejects an extra PIN field
+  source_paths:
+  - Verifier/Validate.lean
+  proof_refs: []
+  test_refs:
+  - validator:closed-schema
+  - stage:validator-cases
+  published_vectors: []
+  negative_controls: []
+  evidence_refs: []
+  independence: independent
+  oracle: Clause-derived fixtures encoded by the Python generator
+  library_families:
+  - Lean
+  - Python
+  detects: Permitting the extra PIN field in the closed Refresh request
+  limits: The offline schema fixture does not inspect a signer interface or key lifecycle.
+  premises: []
+  excluded_cases:
+  - The separate signing seam is outside the validator.
+  findings: []
+- id: CNF-118/pair-signs
+  status: partial
+  owning_clause: 15-conformance-checklist.md#CNF-118
+  property: A valid Hot and Escape pair is accepted for validation
+  source_paths:
+  - Verifier/Validate.lean
+  proof_refs: []
+  test_refs:
+  - validator:spend-one-input
+  - validator:spend-reordered-inputs
+  - stage:validator-cases
+  published_vectors: []
+  negative_controls: []
+  evidence_refs: []
+  independence: independent
+  oracle: Clause-derived fixtures encoded by the Python generator
+  library_families:
+  - Lean
+  - Python
+  detects: Refusing the admitted Hot and Escape pairs, including reordered inputs, or changing their display or
+    digests
+  limits: A successful validation supplies display and digests only. Signature generation and verification are outside
+    this oracle.
+  premises: []
+  excluded_cases:
+  - The validator produces no signatures.
+  findings: []
+- id: CNF-118/self-pair
+  status: verified_within_scope
+  owning_clause: 15-conformance-checklist.md#CNF-118
+  property: Refuse the same unsigned member in both positions
+  source_paths:
+  - Verifier/Validate.lean
+  proof_refs: []
+  test_refs:
+  - validator:spend-self-pair
+  - validator:spend-self-pair-before-escape-pair
+  - stage:validator-cases
+  published_vectors: []
+  negative_controls:
+  - self-pair-admitted
+  evidence_refs: []
+  independence: independent
+  oracle: Clause-derived fixtures encoded by the Python generator
+  library_families:
+  - Lean
+  - Python
+  detects: Admitting the same unsigned transaction twice or preferring the two-Escape diagnostic for a self-paired
+    Escape
+  limits: The equality fixtures do not establish input-set equality for two different unsigned transactions.
+  premises: []
+  excluded_cases: []
+  findings: []
+- id: CNF-118/whole-group
+  status: partial
+  owning_clause: 15-conformance-checklist.md#CNF-118
+  property: A sequence failure refuses the whole group without a display or digests
+  source_paths:
+  - Verifier/Validate.lean
+  proof_refs: []
+  test_refs:
+  - validator:spend-escape-sequence-1
+  - validator:vault-8-of-15-regtest-spend-escape-sequence
+  - stage:validator-cases
+  published_vectors: []
+  negative_controls: []
+  evidence_refs: []
+  independence: independent
+  oracle: Clause-derived fixtures encoded by the Python generator
+  library_families:
+  - Lean
+  - Python
+  detects: Returning a partial display, digests or acceptance after an Escape sequence fault
+  limits: A refusal has no result through either entry point. The fixtures cannot observe intermediates in a separate
+    signer.
+  premises: []
+  excluded_cases:
+  - The signer stage is outside the executable.
+  findings: []
+- id: CNF-119/binding
+  status: not_implemented
+  owning_clause: 15-conformance-checklist.md#CNF-119
+  property: Preview substitution aborts before PIN
+  source_paths: []
+  proof_refs: []
+  test_refs: []
+  published_vectors: []
+  negative_controls: []
+  evidence_refs: []
+  independence: none
+  oracle: No executable evidence
+  library_families: []
+  detects: None at runtime
+  limits: There is no preview-to-authorization binding or PIN path.
+  premises: []
+  excluded_cases:
+  - There is no preview-to-authorization binding or PIN path.
+  findings: []
+- id: CNF-119/confirmation-eof
+  status: not_implemented
+  owning_clause: 15-conformance-checklist.md#CNF-119
+  property: End of input cannot confirm
+  source_paths: []
+  proof_refs: []
+  test_refs: []
+  published_vectors: []
+  negative_controls: []
+  evidence_refs: []
+  independence: none
+  oracle: No executable evidence
+  library_families: []
+  detects: None at runtime
+  limits: The validator has no interactive confirmation.
+  premises: []
+  excluded_cases:
+  - The validator has no interactive confirmation.
+  findings: []
+- id: CNF-119/confirmation-exact
+  status: not_implemented
+  owning_clause: 15-conformance-checklist.md#CNF-119
+  property: Only SPEND followed by LF confirms
+  source_paths: []
+  proof_refs: []
+  test_refs: []
+  published_vectors: []
+  negative_controls: []
+  evidence_refs: []
+  independence: none
+  oracle: No executable evidence
+  library_families: []
+  detects: None at runtime
+  limits: The validator has no interactive confirmation.
+  premises: []
+  excluded_cases:
+  - The validator has no interactive confirmation.
+  findings: []
+- id: CNF-119/execution-order
+  status: not_implemented
+  owning_clause: 15-conformance-checklist.md#CNF-119
+  property: Composition refusal precedes the user key
+  source_paths: []
+  proof_refs: []
+  test_refs: []
+  published_vectors: []
+  negative_controls: []
+  evidence_refs: []
+  independence: none
+  oracle: No executable evidence
+  library_families: []
+  detects: None at runtime
+  limits: No composition workflow or user key path exists in the offline command.
+  premises: []
+  excluded_cases:
+  - No composition workflow or user key path exists in the offline command.
+  findings: []
+- id: CNF-119/no-key-file
+  status: verified_within_scope
+  owning_clause: 15-conformance-checklist.md#CNF-119
+  property: The installed command displays using only the public files and request
+  source_paths:
+  - Main.lean
+  - Verifier/Validate.lean
+  proof_refs: []
+  test_refs:
+  - validator:refresh-one-input
+  - validator:spend-hot-wpkh
+  - stage:validator-cases
+  published_vectors: []
+  negative_controls: []
+  evidence_refs:
+  - Installed-binary syscall trace | Artifact and request access
+  independence: separate binary
+  oracle: Linux strace file and network syscall observation with malformed decoys
+  library_families:
+  - Linux ptrace
+  - strace
+  - installed Lean binary
+  detects: Access to key or unrelated file paths on the tested invocations
+  limits: Runtime startup reads are allowlisted. Traces cover the tested inputs.
+  premises: []
+  excluded_cases: []
+  findings: []
+- id: CNF-119/outflow
+  status: verified_within_scope
+  owning_clause: 15-conformance-checklist.md#CNF-119
+  property: Vault change is excluded from displayed outflow
+  source_paths:
+  - Verifier/Validate.lean
+  proof_refs: []
+  test_refs:
+  - validator:refresh-two-inputs
+  - validator:spend-one-input
+  - validator:spend-two-inputs
+  - stage:validator-cases
+  published_vectors: []
+  negative_controls:
+  - vault-change-in-outflow
+  evidence_refs: []
+  independence: independent
+  oracle: Clause-derived fixtures encoded by the Python generator
+  library_families:
+  - Lean
+  - Python
+  detects: Adding vault change to outflow on the tested Refresh, primary or Escape, or dropping a non-vault output
+    from the total
+  limits: The fixtures check the rendered sum. They do not establish what an interactive user authorizes.
+  premises: []
+  excluded_cases: []
+  findings: []
+- id: CNF-119/output-word
+  status: verified_within_scope
+  owning_clause: 15-conformance-checklist.md#CNF-119
+  property: No output line contains the member marker transaction
+  source_paths:
+  - Verifier/Validate.lean
+  - tools/check_validator_record.py
+  proof_refs: []
+  test_refs:
+  - check:display-output-word
+  - stage:validator-cases
+  published_vectors: []
+  negative_controls:
+  - display-output-word
+  evidence_refs: []
+  independence: independent
+  oracle: Clause-derived fixtures encoded by the Python generator
+  library_families:
+  - Lean
+  - Python
+  detects: A generated output line containing transaction or an observed display differing from the approved fixture
+    bytes
+  limits: All committed accepted displays are checked. Arbitrary future payee formats require their own evidence.
+  premises: []
+  excluded_cases: []
+  findings: []
+- id: DUR-22
+  status: not_implemented
+  owning_clause: 05-duress-and-lockdown.md#DUR-22
+  property: Fire-time coverage guard
+  source_paths: []
+  proof_refs: []
+  test_refs: []
+  published_vectors: []
+  negative_controls: []
+  evidence_refs: []
+  independence: none
+  oracle: No executable evidence
+  library_families: []
+  detects: None at runtime
+  limits: The validator has no chain backend, accounting history or firing operation.
+  premises: []
+  excluded_cases:
+  - The validator has no chain backend, accounting history or firing operation.
+  findings: []
+- id: MAN-13
+  status: partial
+  owning_clause: 09-manifest-config-ceremony.md#MAN-13
+  property: The validator reads the sealed Escape coverage percentage and applies it inclusively
+  source_paths:
+  - Verifier/Reader.lean
+  - Verifier/Validate.lean
+  proof_refs: []
+  test_refs:
+  - validator:spend-escape-coverage-floor
+  - validator:spend-escape-below-coverage
+  - stage:validator-cases
+  published_vectors: []
+  negative_controls:
+  - escape-coverage-unchecked
+  - escape-coverage-strict
+  evidence_refs: []
+  independence: independent
+  oracle: Clause-derived fixtures encoded by the Python generator
+  library_families:
+  - Lean
+  - Python
+  detects: Ignoring the sealed coverage percentage or refusing an Escape that meets the floor exactly
+  limits: The shared revision-5 reader checks the sealed 51–100 range and requires a zero fee floor at 100 percent. Composition and live coverage remain outside this profile.
+  premises: []
+  excluded_cases:
+  - Ceremony validation of percentage bounds and composer capabilities
+  findings: []
+- id: OPR-9
+  status: verified_within_scope
+  owning_clause: 17-operator-program.md#OPR-9
+  property: Refusals use exact locally authored lines
+  source_paths:
+  - Main.lean
+  - Verifier/Validate.lean
+  - docs/validator.md
+  proof_refs: []
+  test_refs:
+  - cli:stdout-full
+  - stage:validator-record
+  - stage:validator-cases
+  published_vectors: []
+  negative_controls:
+  - record-refusal-word
+  - unchecked-stdout
+  evidence_refs: []
+  independence: independent
+  oracle: Python generator sentences and the stream outcomes in the case inventory
+  library_families:
+  - Lean
+  - Python
+  detects: Wrong refusal sentence or an ignored stdout failure
+  limits: Remote messages, peer diagnostic retention and stderr failures
+  premises: []
+  excluded_cases: []
+  findings: []
+- id: OPR-20
+  status: partial
+  owning_clause: 17-operator-program.md#OPR-20
+  property: Closed two-arm revision-5 request (Spend with one Escape, Refresh) with typed member fields and canonical
+    base64 at member decoding; the removed escape_bumps field and clawback arm refuse
+  source_paths:
+  - Verifier/Request.lean
+  - Verifier/StrictJson.lean
+  proof_refs: []
+  test_refs:
+  - validator:refresh-one-input
+  - validator:spend-one-input
+  - validator:spend-spend-base64
+  - validator:spend-escape-base64
+  - validator:spend-hot-wpkh
+  - validator:removed-clawback
+  - validator:removed-escape-bumps
+  - validator:unknown-arm
+  - validator:member-type
+  - validator:invalid-json
+  - validator:duplicate-member
+  - validator:base64-alphabet
+  - validator:base64-missing-padding
+  - validator:base64-space
+  - validator:base64-interior-padding
+  - validator:base64-trailing-bits
+  - validator:deep-json
+  - validator:trailing-json
+  - validator:spend-member-type
+  - stage:validator-cases
+  published_vectors: []
+  negative_controls:
+  - base64-trailing-bits-accepted
+  evidence_refs: []
+  independence: independent
+  oracle: OPR-20 field list and Python standard-library JSON and base64 examples
+  library_families:
+  - Lean UTF-8 request reader
+  - Python json and base64
+  detects: Extra, missing or mistyped fields and alternate encodings of the same PSBT bytes
+  limits: Signer interface and wire encoding
+  premises: []
+  excluded_cases: []
+  findings: []
+- id: OPR-20/utf8
+  status: verified_within_scope
+  owning_clause: 17-operator-program.md#OPR-20
+  property: Request bytes must be valid UTF-8
+  source_paths:
+  - Verifier/Request.lean
+  proof_refs: []
+  test_refs:
+  - validator:invalid-utf8
+  published_vectors: []
+  negative_controls: []
+  evidence_refs: []
+  independence: independent
+  oracle: Clause-derived fixtures encoded by the Python generator
+  library_families:
+  - Lean
+  - Python
+  detects: Accepting the malformed byte or mapping it to a JSON syntax error instead of invalid-utf8
+  limits: The malformed file does not exercise escape handling in otherwise valid UTF-8 JSON.
+  premises: []
+  excluded_cases: []
+  findings: []
+- id: OPR-21
+  status: verified_within_scope
+  owning_clause: 17-operator-program.md#OPR-21
+  property: The request carries only public wallet and transaction fields
+  source_paths:
+  - Verifier/Request.lean
+  proof_refs: []
+  test_refs:
+  - validator:closed-schema
+  - validator:removed-escape-bumps
+  - validator:unknown-arm
+  - stage:validator-cases
+  published_vectors: []
+  negative_controls: []
+  evidence_refs: []
+  independence: independent
+  oracle: OPR-20 and OPR-21 closed field set with hand-authored refusals
+  library_families:
+  - Lean request schema
+  - Python case generator
+  detects: Admission of a PIN field, the removed escape_bumps field or an unknown arm
+  limits: The separate signer interface
+  premises: []
+  excluded_cases: []
+  findings: []
+- id: OPR-22
+  status: verified_within_scope
+  owning_clause: 17-operator-program.md#OPR-22
+  property: Sealed wallet identity and script determine member ownership
+  source_paths:
+  - Verifier/Reader.lean
+  - Verifier/Request.lean
+  - Verifier/Validate.lean
+  proof_refs: []
+  test_refs:
+  - validator:vault-before-request
+  - validator:wallet-id-form
+  - validator:wallet-id-hint
+  - validator:foreign-input
+  - validator:ownership-before-destination
+  - validator:spend-spend-foreign-input
+  - validator:spend-escape-foreign-input
+  - stage:validator-cases
+  published_vectors: []
+  negative_controls:
+  - wallet-hint-ignored
+  - foreign-input-owned
+  evidence_refs: []
+  independence: independent
+  oracle: Independently serialized foreign and sealed outputs with clause-derived expected refusals
+  library_families:
+  - Lean policy evaluation and libsecp256k1
+  - Python serialization and OpenSSL
+  detects: Ignoring a caller hint mismatch or trusting a matching hint over input ownership
+  limits: The sealed witness script checks each input's claimed witness UTXO against the supplied vault. Chain state
+    and signing are outside the validator.
+  premises: []
+  excluded_cases: []
+  findings: []
+- id: OPR-22/mismatched-hint
+  status: local_choice
+  owning_clause: 17-operator-program.md#OPR-22
+  property: Reject a mismatched hint before stage 1
+  source_paths:
+  - Verifier/Validate.lean
+  proof_refs: []
+  test_refs:
+  - validator:wallet-id-hint
+  - validator:vault-3-of-5-bitcoin-refresh-hint
+  - stage:validator-cases
+  published_vectors: []
+  negative_controls: []
+  evidence_refs: []
+  independence: independent
+  oracle: Clause-derived fixtures encoded by the Python generator
+  library_families:
+  - Lean
+  - Python
+  detects: Accepting a mismatched wallet ID
+  limits: The wallet ID fixtures do not authenticate a transaction input. Input membership has separate checks.
+  premises: []
+  excluded_cases: []
+  findings: []
+- id: OPR-23
+  status: partial
+  owning_clause: 17-operator-program.md#OPR-23
+  property: Vault, request and hint, complete members in order, group shape and sequences, then locktime and version
+  source_paths:
+  - Verifier/Validate.lean
+  - Verifier/Sighash.lean
+  proof_refs: []
+  test_refs:
+  - validator:ownership-before-destination
+  - validator:vault-output-count
+  - validator:refresh-two-inputs
+  - validator:refresh-escape-class
+  - validator:spend-escape-several-outputs
+  - validator:spend-spend-before-escape
+  - validator:spend-self-pair-before-escape-pair
+  - validator:spend-class-before-sequence
+  - validator:spend-sequence-before-locktime
+  - vector:bip143.json
+  - validator:vault-revision-four
+  - validator:spend-locktime-before-version
+  - stage:validator-cases
+  published_vectors: []
+  negative_controls:
+  - wrong-refresh-class
+  - escape-before-spend
+  evidence_refs: []
+  independence: independent
+  oracle: Clause-derived first failures and exact streams with independent Python PSBT framing, formatting and BIP143
+    serialization
+  library_families:
+  - Lean validation and SHA-256
+  - Python binary serialization and hashlib
+  - published BIP143
+  detects: Decoding before the count, wrong member or rule precedence, missing display or digest
+  limits: Stage 4 is reserved and stage 8 signatures are outside the offline validator
+  premises: []
+  excluded_cases: []
+  findings: []
+- id: OPR-24
+  status: verified_within_scope
+  owning_clause: 17-operator-program.md#OPR-24
+  property: Strict PSBT v0, exact Bitcoin framing and canonical member checks
+  source_paths:
+  - Verifier/Psbt.lean
+  - Verifier/Transaction.lean
+  - Verifier/Validate.lean
+  proof_refs: []
+  test_refs:
+  - validator:map-nonminimal
+  - validator:map-truncated
+  - validator:map-trailing-data
+  - validator:map-missing
+  - validator:map-extra
+  - validator:duplicate-key
+  - validator:key-data
+  - validator:key-type-input
+  - validator:key-type-global
+  - validator:key-type-output
+  - validator:psbt-version
+  - validator:missing-transaction
+  - validator:transaction-trailing
+  - validator:transaction-nonminimal
+  - validator:huge-count
+  - validator:script-sig
+  - validator:unsigned-witness
+  - validator:unsigned-witness-ambiguous
+  - validator:duplicate-outpoint
+  - validator:sighash-missing
+  - validator:sighash-wrong
+  - validator:sighash-width
+  - validator:derivation-point
+  - validator:derivation-width
+  - validator:output-witness-script
+  - validator:output-witness-script-p2sh
+  - validator:overspend
+  - validator:overspend-wide
+  - validator:empty-inputs
+  - validator:empty-outputs
+  - validator:fee-cap
+  - validator:fee-cap-equality
+  - validator:dust-output
+  - validator:zero-output
+  - validator:spend-spend-dust-output
+  - validator:spend-escape-dust-output
+  - validator:spend-spend-zero-output
+  - validator:spend-escape-zero-output
+  - validator:vault-output-count
+  - validator:refresh-wide-sums
+  - validator:magic
+  - validator:spend-escape-container
+  - validator:spend-escape-transaction
+  - validator:spend-spend-container
+  - validator:spend-spend-transaction
+  - stage:validator-cases
+  published_vectors:
+  - validator:bip174-invalid-01
+  - validator:bip174-invalid-02
+  - validator:bip174-invalid-03
+  - validator:bip174-invalid-04
+  - validator:bip174-invalid-05
+  - validator:bip174-invalid-06
+  - validator:bip174-invalid-07
+  - validator:bip174-invalid-08
+  - validator:bip174-invalid-09
+  - validator:bip174-invalid-10
+  - validator:bip174-invalid-11
+  - validator:bip174-invalid-12
+  - validator:bip174-invalid-13
+  - validator:bip174-invalid-14
+  - validator:bip174-invalid-15
+  - validator:bip174-invalid-16
+  - validator:bip174-invalid-17
+  - validator:bip174-invalid-18
+  - validator:bip174-invalid-19
+  - validator:bip174-invalid-20
+  negative_controls:
+  - duplicate-outpoint-accepted
+  - overspend-wrap
+  - implicit-sighash
+  - unsealed-witness-script
+  evidence_refs: []
+  independence: independent
+  oracle: Published BIP174 invalid vectors and independent Python PSBT and transaction serialization with clause-derived
+    refusals
+  library_families:
+  - Lean byte parsers and policy evaluation
+  - Python integers and bytes
+  detects: Accepting an invalid container, signed input, duplicate outpoint, incorrect input map or overspend
+  limits: Signing and chain state
+  premises: []
+  excluded_cases: []
+  findings:
+  - Verifier/Psbt.lean:118–129 checks an output witness script against its own P2WSH program. The sealed script
+    comparison in Verifier/Validate.lean:154 applies to input maps.
+- id: OPR-25/refresh
+  status: verified_within_scope
+  owning_clause: 17-operator-program.md#OPR-25
+  property: The single Refresh member must have refresh class, 1 to 24 inputs, version 2, zero locktime and the
+    escape sequence on every input
+  source_paths:
+  - Verifier/Validate.lean
+  proof_refs: []
+  test_refs:
+  - validator:refresh-one-input
+  - validator:refresh-escape-class
+  - validator:refresh-hot-class
+  - validator:refresh-max-inputs
+  - validator:refresh-too-many-inputs
+  - validator:refresh-version
+  - validator:refresh-locktime
+  - validator:refresh-sequence
+  - validator:refresh-two-inputs
+  - validator:vault-3-of-5-regtest-refresh-sequence
+  - stage:validator-cases
+  published_vectors: []
+  negative_controls:
+  - wrong-refresh-class
+  - refresh-input-bound
+  - refresh-version-unchecked
+  evidence_refs: []
+  independence: independent
+  oracle: Clause-derived fixtures encoded by the Python generator
+  library_families:
+  - Lean
+  - Python
+  detects: Wrong Refresh label, refusal of the admitted refresh-class member, or acceptance of a Hot or Escape member
+    in the Refresh arm
+  limits: Composer and node Refresh sequence conditions belong to CHN-18 and SPN-44
+  premises: []
+  excluded_cases: []
+  findings: []
+- id: OPR-25/spend
+  status: verified_within_scope
+  owning_clause: 17-operator-program.md#OPR-25
+  property: Spend refuses self-pairs and escape pairs, requires hot for the primary and escape for the single Escape
+    and the same input set
+  source_paths:
+  - Verifier/Validate.lean
+  proof_refs: []
+  test_refs:
+  - validator:spend-one-input
+  - validator:spend-two-inputs
+  - validator:spend-reordered-inputs
+  - validator:spend-unsupported
+  - validator:spend-self-pair
+  - validator:spend-self-pair-before-escape-pair
+  - validator:spend-escape-pair
+  - validator:spend-primary-refresh-class
+  - validator:spend-primary-escape-class
+  - validator:spend-escape-hot-class
+  - validator:spend-escape-refresh-class
+  - validator:spend-disjoint-inputs
+  - validator:spend-overlapping-inputs
+  - validator:spend-escape-sequence-0
+  - validator:spend-escape-sequence-1
+  - validator:spend-class-before-sequence
+  - validator:spend-sequence-before-locktime
+  - stage:validator-cases
+  published_vectors: []
+  negative_controls:
+  - self-pair-admitted
+  - ordered-pair-outpoints
+  - escape-sequence-admitted
+  evidence_refs: []
+  independence: independent
+  oracle: Clause-derived refusals with independent Python encoding
+  library_families:
+  - Lean Verifier.Validate classification and hash sets
+  - Python byte serialization
+  detects: Self-pair even across differing PSBT metadata, role and precedence mistakes, unequal sets, wrongly rejecting
+    reordered inputs, or a sequence fault at either position
+  limits: The Spend primary has no signer-side sequence rule.
+  premises: []
+  excluded_cases: []
+  findings: []
+- id: OPR-26
+  status: reserved
+  owning_clause: 17-operator-program.md#OPR-26
+  property: The fourth step is withdrawn and reserved
+  source_paths:
+  - Verifier/Validate.lean
+  proof_refs: []
+  test_refs: []
+  published_vectors: []
+  negative_controls: []
+  evidence_refs: []
+  independence: document comparison
+  oracle: OPR-23 stage order and validator dispatch
+  library_families:
+  - Lean
+  - Markdown
+  detects: A claim of conformance to a withdrawn step
+  limits: No stage-four behavior is specified
+  premises: []
+  excluded_cases: []
+  findings: []
+- id: OPR-27
+  status: verified_within_scope
+  owning_clause: 17-operator-program.md#OPR-27
+  property: The single Escape has zero locktime and version 2; revision 5 has no fee rungs
+  source_paths:
+  - Verifier/Validate.lean
+  proof_refs: []
+  test_refs:
+  - validator:spend-escape-locktime
+  - validator:spend-one-input
+  - validator:spend-escape-version
+  - validator:spend-locktime-before-version
+  - stage:validator-cases
+  published_vectors: []
+  negative_controls:
+  - escape-locktime-admitted
+  - escape-version-admitted
+  evidence_refs: []
+  independence: independent
+  oracle: Clause-derived refusal precedence and independent Python serialization and integer boundaries
+  library_families:
+  - Lean Verifier.Validate
+  - Python integers and bytes
+  detects: Accepting a nonzero Escape locktime or a version other than 2, or reporting version before locktime
+  limits: Relay and fire-time handling of the Escape are outside the validator.
+  premises: []
+  excluded_cases: []
+  findings: []
+- id: OPR-28
+  status: documented
+  owning_clause: 17-operator-program.md#OPR-28
+  property: Revision 5 removes the fee ladder. The sealed coverage floor disciplines honest Escape composition.
+    The hostile-coordinator bounds are node-side POL-12 and DUR-22 at fire time.
+  source_paths:
+  - docs/trust-boundary.md
+  - README.md
+  proof_refs: []
+  test_refs: []
+  published_vectors: []
+  negative_controls: []
+  evidence_refs:
+  - docs/trust-boundary.md | Coordinator trust
+  independence: document comparison
+  oracle: Documentation review against OPR-28 in README.md and docs/trust-boundary.md
+  library_families: []
+  detects: A documentation claim that an offline fee ceiling binds the coordinator or the nodes
+  limits: Documented discipline. Nodes have no sealed fee ceiling and this validator produces no authorization proof.
+  premises: []
+  excluded_cases:
+  - Node enforcement and a node-verified authorization proof
+  findings: []
+- id: OPR-29
+  status: verified_within_scope
+  owning_clause: 17-operator-program.md#OPR-29
+  property: Exact ordered display with network-specific payees and vault change excluded from outflow
+  source_paths:
+  - Verifier/Validate.lean
+  - Verifier/Payee.lean
+  - Main.lean
+  proof_refs: []
+  test_refs:
+  - validator:refresh-one-input
+  - validator:refresh-two-inputs
+  - validator:refresh-wide-sums
+  - validator:refresh-lock-alternatives
+  - validator:fee-cap-equality
+  - validator:request-cap
+  - validator:request-symlink
+  - validator:spend-hot-wpkh
+  - validator:spend-escape-several-outputs
+  - validator:spend-hot-bare-pk
+  - validator:spend-hot-bare-pkh
+  - validator:spend-hot-sh-wpkh
+  - validator:spend-one-input
+  - validator:spend-two-inputs
+  - validator:spend-reordered-inputs
+  - validator:spend-hot-budget-equality
+  - validator:spend-fee-cap-equality
+  - vector:payees.json
+  - stage:validator-cases
+  published_vectors:
+  - published:BIP173
+  - published:BIP350
+  negative_controls:
+  - vault-change-in-outflow
+  - missing-display-output
+  evidence_refs:
+  - docs/validator.md | Display
+  independence: independent
+  oracle: Independent Python formatting and address encoders
+  library_families:
+  - Lean renderers and SHA-256
+  - Python Bech32 and Base58Check and hashlib
+  detects: Incorrect fee, address, vault-change marker, output order, output line or aggregate outflow
+  limits: Chain identity and address forms absent from the fixtures
+  premises: []
+  excluded_cases: []
+  findings: []
+- id: OPR-29/output-index
+  status: local_choice
+  owning_clause: 17-operator-program.md#OPR-29
+  property: Zero-based output index in transaction order
+  source_paths:
+  - Verifier/Validate.lean
+  proof_refs: []
+  test_refs:
+  - validator:refresh-two-inputs
+  - stage:validator-cases
+  published_vectors: []
+  negative_controls: []
+  evidence_refs: []
+  independence: independent
+  oracle: Clause-derived fixtures encoded by the Python generator
+  library_families:
+  - Lean
+  - Python
+  detects: Starting at one or changing the output order in the multi-output Refresh display
+  limits: The fixture checks a local index convention. It does not establish a specification-defined base or verify
+    payee encoding in isolation.
+  premises: []
+  excluded_cases: []
+  findings: []
+- id: OPR-30
+  status: not_implemented
+  owning_clause: 17-operator-program.md#OPR-30
+  property: User scalar file and signer lifecycle
+  source_paths: []
+  proof_refs: []
+  test_refs: []
+  published_vectors: []
+  negative_controls: []
+  evidence_refs: []
+  independence: none
+  oracle: No executable evidence
+  library_families: []
+  detects: None at runtime
+  limits: The validator accepts public files and has no signing key path.
+  premises: []
+  excluded_cases:
+  - The validator accepts public files and has no signing key path.
+  findings: []
+- id: OPR-35
+  status: partial
+  owning_clause: 17-operator-program.md#OPR-35
+  property: The 64 MiB request cap counts the encoded JSON and its base64 PSBTs
+  source_paths:
+  - Verifier/Request.lean
+  proof_refs: []
+  test_refs:
+  - validator:request-cap
+  - validator:request-cap-plus-one
+  - validator:huge-count
+  - validator:request-directory
+  - validator:request-inaccessible
+  - validator:request-missing
+  - stage:validator-cases
+  published_vectors: []
+  negative_controls: []
+  evidence_refs: []
+  independence: independent
+  oracle: Clause-derived fixtures encoded by the Python generator
+  library_families:
+  - Lean
+  - Python
+  detects: Rejecting a file at 64 MiB before parsing, admitting one extra byte, or mixing up the tested file-type
+    and access refusals
+  limits: The cap fixtures do not bound the composer's own allocation.
+  premises: []
+  excluded_cases:
+  - Composer-side preallocation and finalized-size preflight
+  findings: []
+- id: OPR-42
+  status: not_implemented
+  owning_clause: 17-operator-program.md#OPR-42
+  property: Interactive Spend command grammar
+  source_paths: []
+  proof_refs: []
+  test_refs: []
+  published_vectors: []
+  negative_controls: []
+  evidence_refs: []
+  independence: none
+  oracle: No executable evidence
+  library_families: []
+  detects: None at runtime
+  limits: The validator has its own offline file grammar and no backend or signing flags.
+  premises: []
+  excluded_cases:
+  - The validator has its own offline file grammar and no backend or signing flags.
+  findings: []
+- id: OPR-43
+  status: not_implemented
+  owning_clause: 17-operator-program.md#OPR-43
+  property: Interactive Spend execution order
+  source_paths: []
+  proof_refs: []
+  test_refs: []
+  published_vectors: []
+  negative_controls: []
+  evidence_refs: []
+  independence: none
+  oracle: No executable evidence
+  library_families: []
+  detects: None at runtime
+  limits: Chain snapshot, composition, confirmation, key, PIN and ingress are outside this validator.
+  premises: []
+  excluded_cases:
+  - Chain snapshot, composition, confirmation, key, PIN and ingress are outside this validator.
+  findings: []
+- id: OPR-44
+  status: not_implemented
+  owning_clause: 17-operator-program.md#OPR-44
+  property: Typed confirmation and PIN prompt
+  source_paths: []
+  proof_refs: []
+  test_refs: []
+  published_vectors: []
+  negative_controls: []
+  evidence_refs: []
+  independence: none
+  oracle: No executable evidence
+  library_families: []
+  detects: None at runtime
+  limits: No interactive input or PIN path exists.
+  premises: []
+  excluded_cases:
+  - No interactive input or PIN path exists.
+  findings: []
+- id: OPR-45
+  status: not_implemented
+  owning_clause: 17-operator-program.md#OPR-45
+  property: Bind approved preview and ordered txids
+  source_paths: []
+  proof_refs: []
+  test_refs: []
+  published_vectors: []
+  negative_controls: []
+  evidence_refs: []
+  independence: none
+  oracle: No executable evidence
+  library_families: []
+  detects: None at runtime
+  limits: There is no interactive preview or subsequent authorization.
+  premises: []
+  excluded_cases:
+  - There is no interactive preview or subsequent authorization.
+  findings: []
+- id: OPR-46
+  status: not_implemented
+  owning_clause: 17-operator-program.md#OPR-46
+  property: Wire parent stripping and preflight
+  source_paths: []
+  proof_refs: []
+  test_refs: []
+  published_vectors: []
+  negative_controls: []
+  evidence_refs: []
+  independence: none
+  oracle: No executable evidence
+  library_families: []
+  detects: None at runtime
+  limits: Full parents are refused under S25-CHN-7 and no wire PSBT is output.
+  premises: []
+  excluded_cases:
+  - Full parents are refused under S25-CHN-7 and no wire PSBT is output.
+  findings: []
+- id: OPR-57
+  status: partial
+  owning_clause: 17-operator-program.md#OPR-57
+  property: Describe the oracle and implementation family per property
+  source_paths:
+  - docs/libraries.md
+  proof_refs: []
+  test_refs: []
+  published_vectors: []
+  negative_controls: []
+  evidence_refs: []
+  independence: document comparison
+  oracle: Pinned OPR-57 and the validator evidence table
+  library_families:
+  - Markdown
+  detects: A missing oracle, family, independence label or declared coverage limit in the documented inventory
+  limits: Document comparison does not run the Bitcoin Core predeposit cross-check or establish independence of
+    code sharing a library.
+  premises: []
+  excluded_cases:
+  - Bitcoin Core cross-check before a mainnet deposit
+  findings: []
+- id: OPR-81
+  status: verified_within_scope
+  owning_clause: 17-operator-program.md#OPR-81
+  property: Reserve independent for implementation-diverse evidence
+  source_paths:
+  - docs/libraries.md
+  proof_refs: []
+  test_refs: []
+  published_vectors: []
+  negative_controls: []
+  evidence_refs: []
+  independence: document comparison
+  oracle: Pinned OPR-81 and per-property evidence labels
+  library_families:
+  - Markdown
+  detects: A same-family comparison or separate executable presented as independent
+  limits: This labels evidence and provides no extra runtime oracle
+  premises: []
+  excluded_cases: []
+  findings: []
+- id: OPS-47
+  status: not_implemented
+  owning_clause: 13-operations-and-rollout.md#OPS-47
+  property: Independent release rebuild, signature and vulnerability gate
+  source_paths: []
+  proof_refs: []
+  test_refs: []
+  published_vectors: []
+  negative_controls: []
+  evidence_refs: []
+  independence: none
+  oracle: No executable evidence
+  library_families: []
+  detects: None at runtime
+  limits: The project supplies a pinned build recipe. It has no byte-identical second-machine result, release signature
+    or live CI vulnerability gate.
+  premises: []
+  excluded_cases:
+  - The project supplies a pinned build recipe. It has no byte-identical second-machine result, release signature
+    or live CI vulnerability gate.
+  findings: []
+- id: OVR-17
+  status: verified_within_scope
+  owning_clause: 00-overview.md#OVR-17
+  property: Publish validator status, evidence, gaps and defects
+  source_paths:
+  - conformance/transaction-group-validator.yml
+  - tools/check_validator_record.py
+  proof_refs: []
+  test_refs:
+  - stage:validator-record
+  published_vectors: []
+  negative_controls:
+  - record-unknown-case
+  - record-orphan-case
+  - record-refusal-word
+  evidence_refs: []
+  independence: document comparison
+  oracle: Pinned clauses and committed gate inventories
+  library_families:
+  - Markdown
+  - YAML
+  - Python
+  detects: Missing clause, stale evidence reference, unreferenced case or control, or refusal table drift
+  limits: The checker validates references and wording. Assessment of scope and evidence remains a review of the
+    clauses and tests.
+  premises: []
+  excluded_cases: []
+  findings: []
+- id: POL-1
+  status: partial
+  owning_clause: 03-policy-checks.md#POL-1
+  property: Local policy evaluation uses only decoded members and the sealed vault
+  source_paths:
+  - Verifier/Validate.lean
+  proof_refs: []
+  test_refs:
+  - validator:refresh-one-input
+  - validator:spend-hot-wpkh
+  - validator:spend-one-input
+  - stage:validator-cases
+  published_vectors: []
+  negative_controls: []
+  evidence_refs: []
+  independence: independent
+  oracle: Clause-derived fixtures encoded by the Python generator
+  library_families:
+  - Lean
+  - Python
+  detects: A verdict, display or digest regression on accepted Refresh and Spend requests with public inputs alone
+  limits: Pure policy applies to decoded members and their claimed witness UTXOs, rather than arbitrary node state
+  premises: []
+  excluded_cases:
+  - Node policy and execution outside the local evaluator
+  findings: []
+- id: POL-2
+  status: partial
+  owning_clause: 03-policy-checks.md#POL-2
+  property: Policy uses the claimed witness UTXO data; full parents are refused under S25-CHN-7
+  source_paths:
+  - Verifier/Validate.lean
+  proof_refs: []
+  test_refs:
+  - validator:witness-utxo-missing
+  - validator:refresh-two-inputs
+  - validator:non-witness-utxo
+  - stage:validator-cases
+  published_vectors: []
+  negative_controls: []
+  evidence_refs: []
+  independence: independent
+  oracle: Clause-derived fixtures encoded by the Python generator
+  library_families:
+  - Lean
+  - Python
+  detects: Accepting an absent witness UTXO or an input carrying its full parent
+  limits: The validator does not check a claimed witness UTXO against chain data, so it cannot establish that the
+    output exists or is unspent on the current chain.
+  premises: []
+  excluded_cases:
+  - The backend check against chain data is a node responsibility
+  findings: []
+- id: POL-3
+  status: partial
+  owning_clause: 03-policy-checks.md#POL-3
+  property: Policy evaluation derives scripts; envelope decoding and BIP143 digests are separate stages
+  source_paths:
+  - Verifier/Validate.lean
+  proof_refs: []
+  test_refs:
+  - stage:validator-cases
+  published_vectors: []
+  negative_controls: []
+  evidence_refs: []
+  independence: same family
+  oracle: Lean executable call structure
+  library_families:
+  - Lean
+  detects: Policy evaluation that reads envelope or digest data, on review of the call structure
+  limits: Review of the Lean call structure does not independently verify envelope decoding, digest generation or
+    signing.
+  premises: []
+  excluded_cases:
+  - Node signature checks, HTTP errors and node ingress
+  findings: []
+- id: POL-4
+  status: verified_within_scope
+  owning_clause: 03-policy-checks.md#POL-4
+  property: Exact script membership over the admitted descriptor subset and inclusive sealed bound
+  source_paths:
+  - Verifier/DestinationScan.lean
+  - Verifier/DestinationScript.lean
+  - Verifier/BIP32.lean
+  proof_refs: []
+  test_refs:
+  - validator:spend-hot-wpkh
+  - validator:spend-escape-several-outputs
+  - validator:spend-hot-multipath-two
+  - validator:spend-hot-multipath-three
+  - validator:spend-hot-wsh-pk
+  - validator:spend-hot-wsh-pkh
+  - validator:spend-hot-wsh-sortedmulti
+  - validator:spend-hot-wsh-older
+  - validator:spend-hot-wsh-after
+  - validator:spend-hot-wsh-and-v
+  - validator:spend-hot-wsh-or-i
+  - validator:spend-hot-sh-wpkh
+  - validator:spend-hot-sh-wsh
+  - validator:spend-hot-sh-sortedmulti
+  - validator:spend-hot-bare-pk
+  - validator:spend-hot-bare-pkh
+  - validator:spend-hot-bare-multi
+  - validator:spend-hot-bare-sortedmulti
+  - validator:spend-escape-beyond-bound
+  - vector:descriptors.json
+  - stage:validator-cases
+  published_vectors:
+  - published:BIP380
+  - published:BIP381
+  - published:BIP382
+  - published:BIP383
+  - published:BIP389
+  negative_controls:
+  - exclusive-destination-bound
+  - first-multipath-only
+  - abort-underivable-index
+  - unsorted-sortedmulti
+  evidence_refs: []
+  independence: independent
+  oracle: Published descriptors and scripts, and independent Python script construction and private-side BIP32 with
+    OpenSSL
+  library_families:
+  - Lean script construction and libsecp256k1
+  - Python integers and bytes with hmac and hashlib
+  - PyCryptodome RIPEMD-160
+  - OpenSSL
+  - published BIPs
+  detects: Wrong script or key order, missed tuple alternatives, excluded final index, or premature termination
+    after an unusable index
+  limits: The fixtures cover the admitted descriptor forms at the tested indices. No proof covers the destination
+    scan.
+  premises: []
+  excluded_cases: []
+  findings: []
+- id: POL-4/hash160
+  status: verified_within_scope
+  owning_clause: 03-policy-checks.md#POL-4
+  property: HASH160 supplies the BIP32 parent fingerprint
+  source_paths:
+  - Verifier/SHA256.lean
+  - Verifier/RIPEMD160.lean
+  proof_refs: []
+  test_refs:
+  - derivation:ripemd160-1
+  - derivation:ripemd160-2
+  - derivation:ripemd160-3
+  - derivation:ripemd160-4
+  - derivation:ripemd160-5
+  - derivation:ripemd160-6
+  - derivation:ripemd160-7
+  - derivation:ripemd160-8
+  - derivation:ripemd160-million-a
+  - derivation:hash160-point-1
+  - derivation:hash160-point-2
+  - derivation:hash160-point-3
+  - derivation:hash160-point-4
+  - derivation:hash160-point-5
+  - stage:derivation-vectors
+  published_vectors: []
+  negative_controls:
+  - ripemd160-round
+  evidence_refs: []
+  independence: independent
+  oracle: Published RIPEMD-160 reference vectors and independent PyCryptodome RIPEMD-160 of hashlib SHA-256 over
+    OpenSSL points
+  library_families:
+  - Lean RIPEMD-160 and SHA-256
+  - PyCryptodome RIPEMD-160
+  - Python hashlib
+  - OpenSSL
+  detects: Wrong round constants, byte order, padding or hash composition
+  limits: Hash security and script construction under POL-5
+  premises: []
+  excluded_cases: []
+  findings: []
+- id: POL-4/sha512-hmac
+  status: verified_within_scope
+  owning_clause: 03-policy-checks.md#POL-4
+  property: SHA-512 and HMAC-SHA512 supply BIP32 child material
+  source_paths:
+  - Verifier/SHA512.lean
+  - Verifier/HMAC.lean
+  proof_refs: []
+  test_refs:
+  - derivation:sha512-abc
+  - derivation:sha512-two-block
+  - derivation:sha512-million-a
+  - derivation:sha512-padding-0
+  - derivation:sha512-padding-111
+  - derivation:sha512-padding-112
+  - derivation:sha512-padding-127
+  - derivation:sha512-padding-128
+  - derivation:sha512-padding-239
+  - derivation:sha512-padding-240
+  - derivation:rfc4231-1
+  - derivation:rfc4231-2
+  - derivation:rfc4231-3
+  - derivation:rfc4231-4
+  - derivation:rfc4231-5
+  - derivation:rfc4231-6
+  - derivation:rfc4231-7
+  - stage:derivation-vectors
+  published_vectors: []
+  negative_controls:
+  - sha512-round
+  - hmac-swapped-inputs
+  evidence_refs: []
+  independence: independent
+  oracle: Published FIPS SHA-512 and RFC 4231 examples with independent Python hashlib padding expectations
+  library_families:
+  - Lean SHA-512 and HMAC
+  - Python hashlib and hmac
+  - published vectors
+  detects: Wrong round constants, block padding, HMAC argument order or key sizing
+  limits: Hash security and use in descriptor scans
+  premises: []
+  excluded_cases: []
+  findings: []
+- id: POL-4/tweak-add
+  status: verified_within_scope
+  owning_clause: 03-policy-checks.md#POL-4
+  property: Compressed public point tweak-add distinguishes an unusable index from bad input
+  source_paths:
+  - Verifier/Secp.lean
+  - c/secp.c
+  proof_refs: []
+  test_refs:
+  - derivation:tweak-zero
+  - derivation:tweak-order
+  - derivation:tweak-infinity
+  - derivation:tweak-above-order
+  - derivation:tweak-length
+  - derivation:tweak-short
+  - derivation:tweak-point-length
+  - derivation:tweak-point-prefix
+  - derivation:tweak-off-curve
+  - stage:derivation-vectors
+  published_vectors: []
+  negative_controls:
+  - failed-tweak-unchanged
+  - unchecked-tweak-length
+  - unlisted-secp-extern
+  evidence_refs: []
+  independence: independent
+  oracle: Independent OpenSSL generation of public points with Python scalar arithmetic for identity and infinity
+    and explicit invalid encodings
+  library_families:
+  - libsecp256k1 tweak-add and point encoding
+  - OpenSSL point generation
+  - Python integers and bytes
+  detects: Bad input accepted, incorrect identity or infinity outcomes, or an unlisted foreign binding
+  limits: Exhaustive curve arithmetic and forced context or serializer failure
+  premises: []
+  excluded_cases: []
+  findings: []
+- id: POL-5
+  status: partial
+  owning_clause: 03-policy-checks.md#POL-5
+  property: Allowlist membership uses the admitted descriptor subset
+  source_paths:
+  - Verifier/DescriptorGrammar.lean
+  - Verifier/DestinationScript.lean
+  - Verifier/BIP32.lean
+  - tests/destination_fixtures.py
+  - tests/destination_vectors.py
+  proof_refs: []
+  test_refs:
+  - vector:descriptors.json
+  - validator:spend-hot-wsh-sortedmulti
+  - validator:spend-hot-multipath-three
+  - stage:validator-cases
+  published_vectors:
+  - published:BIP380
+  - published:BIP381
+  - published:BIP382
+  - published:BIP383
+  negative_controls: []
+  evidence_refs: []
+  independence: independent
+  oracle: BIP380 supplies checksum verdicts. BIP381, BIP382 and BIP383 supply script bytes for supported examples.
+    The independent Python vector generator constructs expected scripts for BIP380 key expressions and BIP389 branch
+    expansions, using public-side BIP32 where needed. The generated membership cases use Python script construction
+    and private-side BIP32.
+  library_families:
+  - Lean descriptor analysis and script construction
+  - libsecp256k1 public derivation
+  - Python script construction and public-side and private-side BIP32 with hashlib and hmac
+  - OpenSSL point generation through cryptography
+  - PyCryptodome RIPEMD-160
+  detects: Divergent descriptor parsing or destination membership on the cited BIP vectors and the sortedmulti and
+    multipath requests
+  limits: The named forms exercise the admitted subset. They do not cover general miniscript or Taproot descriptors.
+  premises: []
+  excluded_cases:
+  - Descriptor grammar beyond the forms listed in docs/trust-boundary.md
+  findings: []
+- id: POL-5/extended-public-derivation
+  status: verified_within_scope
+  owning_clause: 03-policy-checks.md#POL-5
+  property: Public extended-key metadata and non-hardened child derivation for a fixed path and variable index
+  source_paths:
+  - Verifier/BIP32.lean
+  - Verifier/Base58.lean
+  proof_refs: []
+  test_refs:
+  - derivation:bip32-1-1
+  - derivation:bip32-1-2
+  - derivation:bip32-1-3
+  - derivation:bip32-1-4
+  - derivation:bip32-1-5
+  - derivation:bip32-2-1
+  - derivation:bip32-2-2
+  - derivation:bip32-2-3
+  - derivation:bip32-2-4
+  - derivation:bip32-2-5
+  - derivation:bip32-3-1
+  - derivation:bip32-4-1
+  - derivation:bip32-4-2
+  - derivation:bip32-5-1
+  - derivation:bip32-5-2
+  - derivation:bip32-5-3
+  - derivation:bip32-5-4
+  - derivation:bip32-5-5
+  - derivation:bip32-5-6
+  - derivation:bip32-5-7
+  - derivation:path-fixed
+  - derivation:path-long
+  - derivation:child-depth-overflow
+  - derivation:child-hardened-at-max-depth
+  - stage:derivation-vectors
+  published_vectors: []
+  negative_controls:
+  - stale-chain-code
+  evidence_refs: []
+  independence: independent
+  oracle: Pinned published BIP32 vectors and independent Python private-side BIP32 arithmetic with OpenSSL compressed
+    points and Python HMAC and Base58Check
+  library_families:
+  - Lean derivation and libsecp256k1 point operations
+  - Python integers and hmac
+  - OpenSSL point generation
+  - published vectors
+  detects: Lost extended-key metadata, stale chain code, incorrect child, acceptance of hardened derivation or acceptance
+    of invalid public extended keys
+  limits: General curve arithmetic and BIP32 private derivation
+  premises: []
+  excluded_cases: []
+  findings: []
+- id: POL-6
+  status: verified_within_scope
+  owning_clause: 03-policy-checks.md#POL-6
+  property: First failing policy check on each member with the Escape check names prefixed
+  source_paths:
+  - Verifier/Validate.lean
+  proof_refs: []
+  test_refs:
+  - validator:ownership-before-destination
+  - validator:spend-spend-before-escape
+  - validator:spend-spend-destination-before-budget
+  - validator:spend-escape-destination-before-budget
+  - validator:spend-spend-budget-before-fee
+  - validator:spend-escape-budget-before-fee
+  - validator:spend-spend-dust-before-budget
+  - validator:spend-escape-dust-before-budget
+  - validator:spend-spend-stranger
+  - validator:spend-escape-stranger
+  - validator:spend-spend-empty-outputs
+  - validator:spend-escape-empty-outputs
+  - stage:validator-cases
+  published_vectors: []
+  negative_controls:
+  - budget-before-destination
+  - dust-output-admitted
+  - budget-before-dust
+  - fee-before-budget
+  - escape-check-unprefixed
+  - escape-before-spend
+  evidence_refs: []
+  independence: independent
+  oracle: Clause-derived precedence with independent Python member and conflicting-fault construction
+  library_families:
+  - Lean Verifier.Validate policy checks
+  - Python integers and transaction encoding
+  detects: Wrong check priority, missing Escape prefix or wrong member processing order
+  limits: Node-side policy after individual evaluation
+  premises: []
+  excluded_cases: []
+  findings: []
+- id: POL-7
+  status: partial
+  owning_clause: 03-policy-checks.md#POL-7
+  property: Empty members, map counts and missing witness UTXOs refuse
+  source_paths:
+  - Verifier/Psbt.lean
+  - Verifier/Validate.lean
+  proof_refs: []
+  test_refs:
+  - validator:empty-inputs
+  - validator:empty-outputs
+  - validator:map-missing
+  - validator:map-extra
+  - validator:witness-utxo-missing
+  - validator:spend-escape-map-count
+  - validator:spend-spend-map-count
+  - stage:validator-cases
+  published_vectors: []
+  negative_controls: []
+  evidence_refs: []
+  independence: independent
+  oracle: Clause-derived fixtures encoded by the Python generator
+  library_families:
+  - Lean
+  - Python
+  detects: Accepting an empty member, surplus or missing maps, or an input with no witness UTXO
+  limits: Parsing and full-parent refusals can fail earlier than the equivalent node policy condition.
+  premises: []
+  excluded_cases: []
+  findings: []
+- id: POL-8
+  status: verified_within_scope
+  owning_clause: 03-policy-checks.md#POL-8
+  property: Network key flavour is checked by the sealed vault reader
+  source_paths:
+  - Verifier/Reader.lean
+  proof_refs: []
+  test_refs:
+  - reader:network-escape-flavor
+  - reader:network-hot-flavor
+  - reader:good-bitcoin
+  - reader:good-signet
+  - reader:good-regtest
+  - stage:reader-cases
+  published_vectors: []
+  negative_controls:
+  - condition-5
+  evidence_refs: []
+  independence: independent
+  oracle: Clause-derived fixtures encoded by the Python generator
+  library_families:
+  - Lean
+  - Python
+  detects: Accepting a cross-network key flavor in an escape or hot descriptor, or refusing the known network fixtures
+  limits: Backend chain identity is outside the reader.
+  premises: []
+  excluded_cases: []
+  findings: []
+- id: POL-9
+  status: verified_within_scope
+  owning_clause: 03-policy-checks.md#POL-9
+  property: Input ownership derives from the sealed vault script and the claimed witness UTXO
+  source_paths:
+  - Verifier/Validate.lean
+  proof_refs: []
+  test_refs:
+  - validator:refresh-one-input
+  - validator:refresh-two-inputs
+  - validator:spend-escape-several-outputs
+  - validator:foreign-input
+  - validator:ownership-before-destination
+  - validator:spend-spend-foreign-input
+  - validator:spend-escape-foreign-input
+  - stage:validator-cases
+  published_vectors: []
+  negative_controls:
+  - foreign-input-owned
+  evidence_refs: []
+  independence: independent
+  oracle: Independent Python transaction and vault-script serialization
+  library_families:
+  - Lean Verifier.Validate and SHA-256
+  - Python serialization and hashlib
+  detects: A matching wallet ID or a claimed output substituting for a canonical vault prevout
+  limits: Fixed vault template and claimed witness UTXOs
+  premises: []
+  excluded_cases: []
+  findings: []
+- id: POL-10
+  status: verified_within_scope
+  owning_clause: 03-policy-checks.md#POL-10
+  property: Output membership determines admission and the first unrecognized output's own hint determines the refusal
+  source_paths:
+  - Verifier/Validate.lean
+  proof_refs: []
+  test_refs:
+  - validator:non-vault-output
+  - validator:refresh-stranger-hint
+  - validator:refresh-escape-class
+  - validator:refresh-hot-class
+  - validator:spend-escape-stranger
+  - validator:spend-escape-stranger-hint
+  - validator:spend-escape-first-plain
+  - validator:spend-escape-first-hint
+  - validator:spend-escape-hint-only-change
+  - validator:spend-escape-beyond-bound
+  - validator:spend-spend-stranger
+  - validator:spend-spend-stranger-hint
+  - stage:validator-cases
+  published_vectors: []
+  negative_controls:
+  - output-hint-admits
+  - last-output-hint
+  - exclusive-destination-bound
+  evidence_refs: []
+  independence: independent
+  oracle: Clause-derived refusal codes and independent Python PSBT maps and scripts
+  library_families:
+  - Lean policy evaluation and PSBT reader
+  - Python bytes and serialization
+  detects: Hints admitting a foreign output, selecting the wrong refusal, or overriding an earlier failure
+  limits: Supported descriptor subset and tested output combinations
+  premises: []
+  excluded_cases: []
+  findings: []
+- id: POL-11
+  status: verified_within_scope
+  owning_clause: 03-policy-checks.md#POL-11
+  property: The sealed per-member hot budget sums hot outputs and excludes the vault, escape and miner fees
+  source_paths:
+  - Verifier/Validate.lean
+  proof_refs: []
+  test_refs:
+  - validator:spend-hot-budget-equality
+  - validator:spend-spend-budget-over
+  - validator:spend-escape-budget-over
+  - validator:spend-spend-destination-before-budget
+  - validator:spend-escape-destination-before-budget
+  - validator:spend-spend-budget-before-fee
+  - validator:spend-escape-budget-before-fee
+  - stage:validator-cases
+  published_vectors: []
+  negative_controls:
+  - budget-before-destination
+  - fee-before-budget
+  evidence_refs: []
+  independence: independent
+  oracle: Independent Python integer boundary and fault construction with the hot limit from the generated sealed
+    fixture
+  library_families:
+  - Lean Verifier.Validate policy checks
+  - Python integers and independently derived scripts
+  detects: Threshold exclusivity, ignored aggregate budget or wrong precedence on either member
+  limits: Per-window velocity
+  premises: []
+  excluded_cases: []
+  findings: []
+- id: POL-12
+  status: verified_within_scope
+  owning_clause: 03-policy-checks.md#POL-12
+  property: Fixed ten-percent fee cap with inclusive equality, and overspend refused during local member checks
+  source_paths:
+  - Verifier/Validate.lean
+  proof_refs: []
+  test_refs:
+  - validator:fee-cap-equality
+  - validator:fee-cap
+  - validator:overspend
+  - validator:overspend-wide
+  - validator:refresh-wide-sums
+  - validator:spend-fee-cap-equality
+  - validator:spend-spend-fee-over
+  - validator:spend-escape-fee-over
+  - validator:spend-spend-overspend
+  - validator:spend-escape-overspend
+  - validator:spend-spend-budget-before-fee
+  - validator:spend-escape-budget-before-fee
+  - stage:validator-cases
+  published_vectors: []
+  negative_controls:
+  - overspend-wrap
+  - fee-before-budget
+  evidence_refs: []
+  independence: independent
+  oracle: Clause-derived amount boundaries with independent Python integers and transaction serialization
+  library_families:
+  - Lean Nat and Verifier.Validate
+  - Python integers and bytes
+  detects: Incorrect equality, one-satoshi overshoot, wrapped sums or fee refusal superseding a hot-budget refusal
+  limits: The Escape coverage floor is a separate check under MAN-13.
+  premises: []
+  excluded_cases: []
+  findings:
+  - Local overspend refusal occurs before policy evaluation, so the policy's fee_cap overspend verdict is shadowed
+    on this CLI.
+- id: POL-13
+  status: partial
+  owning_clause: 03-policy-checks.md#POL-13
+  property: Local verdicts retain stage, member, policy code and check where applicable
+  source_paths:
+  - Verifier/Validate.lean
+  proof_refs: []
+  test_refs:
+  - stage:validator-record
+  - validator:spend-escape-stranger
+  - stage:validator-cases
+  published_vectors: []
+  negative_controls:
+  - escape-check-unprefixed
+  evidence_refs: []
+  independence: independent
+  oracle: Clause-derived fixtures encoded by the Python generator
+  library_families:
+  - Lean
+  - Python
+  detects: Losing the stage, member, policy code or escape check prefix on the named Escape refusal, or drifting
+    from the documented explanation
+  limits: The local stderr contract does not test a node's wire fault payload or fault list.
+  premises: []
+  excluded_cases:
+  - Node wire details and fault lists
+  findings: []
+- id: POL-14
+  status: partial
+  owning_clause: 03-policy-checks.md#POL-14
+  property: Pure policy uses closed local verdicts and the local code renderer
+  source_paths:
+  - Verifier/Validate.lean
+  - Main.lean
+  proof_refs: []
+  test_refs:
+  - validator:empty-outputs
+  - validator:foreign-input
+  - validator:non-vault-output
+  - validator:refresh-stranger-hint
+  - validator:spend-spend-budget-over
+  - validator:fee-cap
+  - validator:spend-escape-stranger
+  - stage:validator-cases
+  published_vectors: []
+  negative_controls:
+  - escape-check-unprefixed
+  evidence_refs: []
+  independence: same family
+  oracle: The closed Lean PolicyCode type bounds the evaluator's verdict set. Clause-derived expected codes in the
+    independent Python fixtures check the local renderer.
+  library_families:
+  - Lean PolicyCode and verdict rendering
+  - Python request encoding and exact refusal expectations
+  detects: The type excludes WRONG_DESCRIPTOR and FRAUD_SUSPECTED from pure evaluation. The cases catch wrong rendered
+    policy codes, check names and member prefixes for the cited requests.
+  limits: The type bound applies to the local pure evaluator. The byte comparisons cover local rendering for the
+    named requests and do not exercise the node protocol.
+  premises: []
+  excluded_cases: []
+  findings: []
+- id: POL-15
+  status: partial
+  owning_clause: 03-policy-checks.md#POL-15
+  property: Pure local policy excludes stateful node and signing operations
+  source_paths:
+  - Verifier/Validate.lean
+  proof_refs: []
+  test_refs: []
+  published_vectors: []
+  negative_controls: []
+  evidence_refs: []
+  independence: same family
+  oracle: Pure Lean evaluator type
+  library_families:
+  - Lean
+  detects: A node or signing effect in policy evaluation, which the pure Lean type rules out
+  limits: The pure evaluator has no persistent node state. Its type cannot establish node reservations or signer
+    behavior.
+  premises: []
+  excluded_cases:
+  - All stateful node boundary checks
+  findings: []
+- id: SPN-8
+  status: not_implemented
+  owning_clause: 04-spend-lifecycle.md#SPN-8
+  property: Node request body and channel-envelope decode
+  source_paths: []
+  proof_refs: []
+  test_refs: []
+  published_vectors: []
+  negative_controls: []
+  evidence_refs: []
+  independence: none
+  oracle: No executable evidence
+  library_families: []
+  detects: None at runtime
+  limits: The offline command does not implement node HTTP ingress.
+  premises: []
+  excluded_cases:
+  - The offline command does not implement node HTTP ingress.
+  findings: []
+- id: SPN-27
+  status: partial
+  owning_clause: 04-spend-lifecycle.md#SPN-27
+  property: The Escape runs the same policy as the primary with escape-prefixed check names, before class and sequence
+    validation
+  source_paths:
+  - Verifier/Validate.lean
+  proof_refs: []
+  test_refs:
+  - stage:validator-cases
+  published_vectors: []
+  negative_controls: []
+  evidence_refs: []
+  independence: independent
+  oracle: Independently encoded Python requests with clause-derived refusal lines
+  library_families:
+  - Lean Verifier.Validate policy checks
+  - libsecp256k1
+  - Python serialization and OpenSSL points
+  detects: Missing prefix, wrong member priority, or a skipped Escape policy, class or sequence check
+  limits: Node gate-25 order, staging and fault-list behavior belong to node ingress.
+  premises: []
+  excluded_cases: []
+  findings: []
+- id: SPN-44
+  status: not_implemented
+  owning_clause: 04-spend-lifecycle.md#SPN-44
+  property: Refresh sequence and ingress rules
+  source_paths:
+  - Verifier/Validate.lean
+  proof_refs: []
+  test_refs:
+  - validator:refresh-two-inputs
+  - stage:validator-cases
+  published_vectors: []
+  negative_controls: []
+  evidence_refs: []
+  independence: none
+  oracle: No conformance oracle. The named Refresh fixture records acceptance under the local D-V2-1 sequence and
+    locktime check.
+  library_families: []
+  detects: No runtime conformance check for this requirement
+  limits: The acceptance does not exercise node Refresh sequence, batch size, locktime or witness verification.
+  premises: []
+  excluded_cases:
+  - Node ingress, Refresh batch size and witness verification
+  findings: []
+specification_findings:
+- 02-onchain-contract.md:184–189 requires explicit sighash_type. 17-operator-program.md:212–213 specifies the value
+  of a declared type. The validator follows CHN-22's explicit presence rule.
+- 17-operator-program.md:259–261 leaves the output index base unstated. The header mentions the caller hint while
+  line 253 requires validated canonical data. A mismatched hint's outcome is unspecified.
+- 02-onchain-contract.md:187–189 and 17-operator-program.md:214–215 require a supplied witness_script to be the
+  sealed one without explicitly limiting the rule to input maps.
+- 09-manifest-config-ceremony.md:32 gives max_derivation_index type u32. 03-policy-checks.md:33–38 specifies an
+  inclusive range, so a wildcard path can span 2^32 indices before derivation failures or an early match.
+- 17-operator-program.md:216–217 and 03-policy-checks.md:124–126 require checked sums and fee comparisons without
+  specifying a money-range bound for those values.
+- 00-overview.md:178–179 calls for adding missing rules to the specification first. The output index base is a
+  local choice.
+- 02-onchain-contract.md:266 points to POL-5 for the vault-output derivation bound. 03-policy-checks.md:27–38 assigns
+  the bound to POL-4.
+- 02-onchain-contract.md:272–274 names PSBT_INCONSISTENT / transaction_class for an underivable output. The validator
+  returns its earlier POL-10 destination verdict at Verifier/Validate.lean:192–195, before classification.

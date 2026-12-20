@@ -1,0 +1,204 @@
+"""F74 checks over the test binary: the certificate vectors of tests/vectors/f74_tls.json, then
+the lifecycle fault worker behind a TLS 1.3 listener, before and after it poisons itself.
+
+`--write` regenerates the vector file from its fixed test keys.
+"""
+import argparse
+import json
+import os
+from pathlib import Path
+import subprocess
+import sys
+
+from cryptography import x509
+from cryptography.hazmat.primitives.asymmetric import ed25519
+
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+import ceremony as c
+import lifecycle as l
+import tls as t
+from ceremony import insist
+
+VECTORS = Path(__file__).resolve().parents[1] / "vectors/f74_tls.json"
+DER = t.serialization.Encoding.DER
+
+
+def scalar(label):
+    return c.sha256(f"f74 vector {label}".encode())
+
+
+def build():
+    """Fixed test keys, and certificates with the class a node gives each: 0 for one it cannot
+    use, 1 for one bound to no sealed key, 2 for the coordinator's, 4 + i for member i's."""
+    manifest = c.sha256(b"f74 vector manifest").hex()
+    keys = {name: scalar(name) for name in ("coordinator", "stranger", "member 0", "member 1", "member 2")}
+    cases = []
+
+    def case(name, kind, signer=None, tag=None, over=manifest, **signing):
+        made = t.Identity(manifest=over, tag=tag, scalar=signer and keys[signer], seed=scalar(f"tls {name}"),
+                          **signing)
+        bound = {"signer": signer, "tag": tag, "signed_manifest_hash": over, "proof": made.proof.hex()} if tag else {}
+        cases.append({"name": name, "class": kind, "tls_public_key": made.public.hex()} | bound |
+                     {"certificate": made.der.hex()})
+        return made
+
+    member = case("member-0", 4, "member 0", t.CHANNEL)
+    case("member-2", 6, "member 2", t.CHANNEL)
+    case("coordinator", 2, "coordinator", t.COORDINATOR)
+    case("unbound", 1)
+    case("stranger", 1, "stranger", t.CHANNEL)
+    case("member-under-coordinator-tag", 1, "member 1", t.COORDINATOR)
+    case("coordinator-under-channel-tag", 1, "coordinator", t.CHANNEL)
+    case("other-manifest", 1, "member 0", t.CHANNEL, over=c.sha256(b"f74 vector other manifest").hex())
+    case("high-s", 1, "member 0", t.CHANNEL, high=True)
+    # A proof made for another TLS key, and one left in DER instead of 64 bytes.
+    other = ed25519.Ed25519PrivateKey.from_private_bytes(scalar("tls other-tls-key"))
+    r, s = (int.from_bytes(half, "big") for half in (member.proof[:32], member.proof[32:]))
+    again = ed25519.Ed25519PrivateKey.from_private_bytes(scalar("tls member-0"))
+    for name, kind, der in (
+            ("other-tls-key", 1, t.certificate(other, member.proof).public_bytes(DER)),
+            ("der-proof", 1, t.certificate(again, c.utils.encode_dss_signature(r, s)).public_bytes(DER)),
+            ("p256-key", 0, t.certificate(c.ec.derive_private_key(int.from_bytes(scalar("tls p256"), "big"),
+                                                                  c.ec.SECP256R1()), None, c.hashes.SHA256(),
+                                          ecdsa_deterministic=True).public_bytes(DER)),
+            ("truncated", 0, member.der[:-1]), ("trailing-byte", 0, member.der + b"\0")):
+        cases.append({"name": name, "class": kind, "certificate": der.hex()})
+    party = lambda name: {"scalar": keys[name].hex(), "pubkey": c.public(keys[name]).hex()}
+    return {"binding_oid": t.BINDING.dotted_string, "channel_tag": t.CHANNEL, "coordinator_tag": t.COORDINATOR,
+            "manifest_hash": manifest, "coordinator": party("coordinator"),
+            "members": [party(f"member {index}") for index in range(3)],
+            "bearer": scalar("bearer").hex(), "cases": cases}
+
+
+def classed(der, data):
+    """The class the profile gives a certificate, by this harness's own reading of it."""
+    try:
+        usable = isinstance(x509.load_der_x509_certificate(der).public_key(), ed25519.Ed25519PublicKey)
+    except ValueError:
+        usable = False
+    if not usable:
+        return 0
+    manifest = data["manifest_hash"]
+    for index, member in enumerate(data["members"]):
+        if t.bound(der, manifest, t.CHANNEL, bytes.fromhex(member["pubkey"])):
+            return 4 + index
+    return 2 if t.bound(der, manifest, t.COORDINATOR, bytes.fromhex(data["coordinator"]["pubkey"])) else 1
+
+
+def vectors():
+    data = json.loads(VECTORS.read_text())
+    insist(data == build(), "F74 vector regeneration drift")
+    for case in data["cases"]:
+        insist(classed(bytes.fromhex(case["certificate"]), data) == case["class"],
+               f"F74 vector {case['name']}: the harness reads another class")
+    result = subprocess.run([l.BIN / "node-test", "tls-vectors", VECTORS], capture_output=True, text=True, timeout=60)
+    insist(result.returncode == 0, f"node-test tls-vectors failed: {result.stderr.strip()}")
+    print(result.stdout.strip() + f"; the harness reads the same {len(data['cases'])} classes")
+    return data
+
+
+def listener(root, data, host=l.HOST, wrap=list):
+    """One signer behind TLS: who it serves, and that poison changes nothing a caller without
+    a credential sees. `wrap` turns the worker's command into one that runs where `host` is."""
+    path, port = root / "tls", l.port()
+    path.write_bytes(b"test fixture\n")
+    address = (host, port)
+    scalars = [bytes.fromhex(member["scalar"]) for member in data["members"]]
+    contexts = t.callers(root, data["manifest_hash"], bytes.fromhex(data["coordinator"]["scalar"]), scalars[1])
+    def issued_certificate(der):
+        insist(len(der) == 324, f"native certificate DER is {len(der)} bytes, expected 324")
+        return classed(der, data) == 4
+
+    connect = lambda who: t.Pinned(*address, contexts[who], issued_certificate)
+    bearer = {"Authorization": f"Bearer {data['bearer']}"}
+    readers = (("coordinator", {}), (None, bearer))
+    sign = (b'{"spend":{"spend":"cHNidP8=","escape":"cHNidP8=","pin":"1' + os.urandom(8).hex().encode() +
+            b'","nonce":"00","expiry":1,"policy_version":1,"coord_sig":"00"}}')
+    worker = [l.BIN / "node-test", "lifecycle", path, f"{host}:{port}", "sign", VECTORS]
+    with l.Node(wrap(worker), root) as child:
+        insist(child.line() == b"adopted clear\n" and child.line() == b"ready\n", "TLS fault worker readiness")
+        idle = t.unauthenticated(connect)
+        t.admission(address, contexts, data["bearer"])
+        for who, headers in readers:
+            insist(t.exchange(connect(who), "GET", "/pending", headers=headers) == (200, b'{"pending":[]}'),
+                   "authenticated read before the fault")
+        insist(t.exchange(connect("member"), "GET", "/pending", headers=bearer)[0] == 200,
+               "the read credential was refused beside a member certificate")
+        insist(t.exchange(connect("coordinator"), "POST", "/sign", sign)[0] == 500, "fault HTTP status")
+        child.fixture_line(b"fault verdict passed\n")
+        insist(t.unauthenticated(connect) == idle, "unauthenticated reads changed under poison")
+        for who, headers in readers:
+            insist(t.exchange(connect(who), "GET", "/pending", headers=headers) ==
+                   (500, b'{"error":"pending snapshot failed"}'), "pending poison response over TLS")
+            l.check_health(json.loads(t.exchange(connect(who), "GET", "/healthz", headers=headers)[1]), True)
+        insist(t.dropped(contexts[None], address, t.POST.format("/sign", f"Authorization: Bearer {data['bearer']}\r\n")
+                         .encode()), "the read credential reached /sign under poison")
+    print("TLS listener: admission by certificate, one empty 401 for every other reader, the same under poison")
+
+
+def forms(root, data):
+    """The listener at the other routable forms of MAN-4, an IPv6 literal and a host name,
+    beside the IPv4 literal above. A connection is served where its pinned endpoint is, or
+    where that endpoint's name resolved to at startup, and nowhere else the socket listens. A
+    name that resolves to nothing stops the start. The fixture stands on loopback addresses,
+    which the test binary's worker takes and an installed node refuses to pin."""
+    folder = root / "forms"
+    folder.mkdir()
+    t.static_hosts(folder, {"node0.vault.test": "127.0.0.1", "node1.vault.test": "::1"})
+    made = t.Identity(folder, "coordinator", data["manifest_hash"], t.COORDINATOR,
+                      bytes.fromhex(data["coordinator"]["scalar"])).context()
+
+    def worker(name, pinned, listen=None):
+        path, port = folder / name, l.port()
+        path.write_bytes(b"test fixture\n")
+        return port, [l.BIN / "node-test", "lifecycle", path, f"{pinned}:{port}", "sign", VECTORS,
+                      *([f"{listen}:{port}"] if listen else [])]
+
+    cases = (("ipv6", "[::1]", None, "::1", ()), ("ipv4-on-both-stacks", "127.0.0.1", "[::]", "127.0.0.1", ("::1",)),
+             ("ipv6-on-both-stacks", "[::1]", "[::]", "::1", ("127.0.0.1",)),
+             ("ipv4-mapped", "[::ffff:127.0.0.1]", None, "127.0.0.1", ()),
+             ("name-ipv4", "node0.vault.test", "0.0.0.0", "127.0.0.1", ("127.0.0.2",)),
+             ("name-ipv6", "node1.vault.test", None, "::1", ()))
+    for name, pinned, listen, served, others in cases:
+        port, command = worker(name, pinned, listen)
+        with l.Node(command, root) as child:
+            insist(child.line() == b"adopted clear\n" and child.line() == b"ready\n",
+                   f"TLS fault worker readiness at {pinned}")
+            answer = t.exchange(t.Pinned(served, port, made, lambda der: classed(der, data) == 4), "GET", "/pending")
+            insist(answer == (200, b'{"pending":[]}'), f"not served at its pinned endpoint: {pinned} at {served}")
+            for other in others:
+                insist(t.dropped(made, (other, port), b"GET /pending HTTP/1.1\r\n\r\n"),
+                       f"served at an address its endpoint does not pin: {pinned} at {other}")
+    _, command = worker("name-unknown", "node9.vault.test")
+    lost = subprocess.run(command, cwd=root, env={}, capture_output=True, timeout=60)
+    insist((lost.returncode, lost.stderr) == (130, b"fixture endpoint does not resolve\n"),
+           f"a pinned host name that resolves to nothing started: {lost.returncode} {lost.stderr[:80]}")
+    print(f"TLS listener forms: {len(cases)} served at an IPv6 literal or a host name's address only; "
+          "an unresolved name stops the start")
+
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--write", action="store_true", help="regenerate the vector file")
+    parser.add_argument("--ram-worker", action="store_true", help=argparse.SUPPRESS)
+    args = parser.parse_args()
+    if args.write:
+        VECTORS.write_text(json.dumps(build(), indent=1) + "\n")
+        return
+    if not args.ram_worker:
+        script = Path(__file__).resolve()
+        os.execvp("sh", ["sh", script.with_name("live-ram.sh"), sys.executable, "-I", script, "--ram-worker"])
+    insist(os.getpid() == 1, "TLS checks require their own PID namespace")
+    with c.ram_folder("policy-tls-") as root:
+        data = vectors()
+        listener(root, data)
+        forms(root, data)
+    print("TLS: PASS")
+
+
+if __name__ == "__main__":
+    try:
+        main()
+    except (ValueError, OSError, subprocess.SubprocessError) as error:
+        print(f"tls: {error}", file=sys.stderr)
+        raise SystemExit(1)

@@ -1,0 +1,246 @@
+# Conformance record for the installed revision-5 node (Protocol v2, numeric
+# schema revision 5) on regtest, in both manifest forms: plaintext loopback on
+# one machine, and routable endpoints over TLS 1.3 on five network-separated
+# hosts. Rows use the specification's S25 requirement ids, its six system laws
+# (L1-L6), its five positive witnesses (W1-W5) and the conformance items of the
+# routable form (CNF-169 to CNF-173). tools/check_node_record.py checks it in
+# the node-record gate stage.
+schema_version: 2
+specification: "Protocol v2 clean architecture specification, numeric schema revision 5, draft v2.3"
+profile: loopback-and-routable-regtest
+
+# Each entry names a failure message, the file that raises it, the run that
+# executes that file, and the planted controls that this assertion catches.
+# journey is tests/node/journey.sh and multihost is tests/regtest/multihost.sh;
+# every other run is a full-gate stage.
+evidence:
+  verify-sealed: {run: journey, source: tests/node/journey.py, assertion: "btc-policy-verify refused the sealed revision-5 set", plants: []}
+  refuse-revision-four: {run: journey, source: tests/node/journey.py, assertion: "revision-4 configuration was not refused", plants: []}
+  hot-silent-in-hold: {run: journey, source: tests/node/journey.py, assertion: "Hot spend left before its Hold", plants: []}
+  hot-after-hold: {run: journey, source: tests/node/journey.py, assertion: "Hot broadcast before Hold maturity", plants: []}
+  hot-pending-clears: {run: journey, source: tests/node/journey.py, assertion: "/pending to clear", plants: []}
+  quorum-witness: {run: journey, source: tests/node/journey.py, assertion: "finalized witness is not a 3-of-5 normal branch", plants: []}
+  refresh-subordinated: {run: journey, source: tests/node/journey.py, assertion: "REFRESH_SUBORDINATED", plants: []}
+  refresh-mined: {run: journey, source: tests/node/journey.py, assertion: "Refresh not confirmed", plants: []}
+  refresh-no-hold: {run: journey, source: tests/node/journey.py, assertion: "Refresh entered /pending", plants: []}
+  duress-prefix: {run: journey, source: tests/node/journey.py, assertion: "Duress surfaces differ from the Normal prefix", plants: []}
+  duress-pending: {run: journey, source: tests/node/journey.py, assertion: "pending surface differs", plants: []}
+  duress-events: {run: journey, source: tests/node/journey.py, assertion: "events surface differs", plants: []}
+  duress-no-egress: {run: journey, source: tests/node/journey.py, assertion: "egress before T", plants: []}
+  lockdown-every-node: {run: journey, source: tests/node/journey.py, assertion: "Lockdown on every node", plants: []}
+  lockdown-refuses: {run: journey, source: tests/node/journey.py, assertion: "FRAUD_SUSPECTED", plants: []}
+  escape-window: {run: journey, source: tests/node/journey.py, assertion: "Escape outside its window", plants: []}
+  escape-mined: {run: journey, source: tests/node/journey.py, assertion: "Escape not confirmed alone", plants: []}
+  export-past-horizon: {run: journey, source: tests/node/journey.py, assertion: "the escape wallet took the parent outside its delivery window", plants: []}
+  export-below-relay: {run: journey, source: tests/node/journey.py, assertion: "the packaged parent was not below standalone relay", plants: []}
+  export-package: {run: journey, source: tests/node/journey.py, assertion: "the escape wallet's package was not accepted per transaction", plants: []}
+  staged-refusal: {run: journey, source: tests/node/journey.py, assertion: "HOT_BUDGET_EXCEEDED", plants: []}
+  staged-arms-before-fire: {run: journey, source: tests/node/journey.py, assertion: "Lockdown came after the Hot fire time", plants: []}
+  frozen-stays-home: {run: journey, source: tests/node/journey.py, assertion: "left the federation: ", plants: []}
+  latch-persisted: {run: journey, source: tests/node/journey.py, assertion: "Lockdown latch not persisted", plants: []}
+  generation-refused: {run: journey, source: tests/node/journey.py, assertion: "restart on the claimed inode was not refused", plants: []}
+
+  route-refusals: {run: node-lifecycle, source: tests/node/lifecycle.py, assertion: "route or method refusal", plants: []}
+  oversize-before-body: {run: node-lifecycle, source: tests/node/lifecycle.py, assertion: "oversize gate did not precede body read", plants: []}
+  envelope-fit: {run: node-lifecycle, source: tests/node/lifecycle.py, assertion: "envelope size refusal", plants: []}
+  coordinator-digest: {run: node-lifecycle, source: tests/node/lifecycle.py, assertion: "coordinator signature over another request was admitted", plants: [coordinator-signature-unverified]}
+  listen-loopback: {run: node-lifecycle, source: tests/node/lifecycle.py, assertion: "non-loopback listener was accepted", plants: [lifecycle-non-loopback]}
+  bind-before-claim: {run: node-lifecycle, source: tests/node/lifecycle.py, assertion: "marker created before bind succeeded", plants: [lifecycle-marker-before-bind]}
+  no-durable-state: {run: node-lifecycle, source: tests/node/lifecycle.py, assertion: "persisted extra state", plants: [lifecycle-replay-file]}
+  latch-after-kill: {run: node-lifecycle, source: tests/node/lifecycle.py, assertion: "wrong latch after kill", plants: []}
+  generation-hardlink: {run: node-lifecycle, source: tests/node/lifecycle.py, assertion: "generation refusal across hardlink", plants: []}
+  shed-uniform: {run: node-lifecycle, source: tests/node/lifecycle.py, assertion: "shed reply differs by PIN or permit released before job finished", plants: [lifecycle-shed-pin]}
+  fault-latch: {run: node-lifecycle, source: tests/node/lifecycle.py, assertion: "fault latch bytes", plants: []}
+  outer-failure-unpoisoned: {run: node-lifecycle, source: Tests/NodeTest/Lifecycle.lean, assertion: "outside failure poisoned state", plants: [lifecycle-outer-poison]}
+  connection-cap: {run: node-connection-limits, source: tests/node/lifecycle.py, assertion: "connection 129 was admitted", plants: [connection-cap-exceeded]}
+  header-cap: {run: node-connection-limits, source: tests/node/lifecycle.py, assertion: "header larger than 16 KiB was accepted", plants: []}
+  header-deadline: {run: node-connection-limits, source: tests/node/lifecycle.py, assertion: "timeout deadline: ", plants: []}
+  sign-body-deadline: {run: node-connection-limits, source: tests/node/lifecycle.py, assertion: "no timeout on a stalled ", plants: [sign-body-unbounded]}
+
+  heartbeat-frozen: {run: s25-state, source: Tests/NodeTest/S25State.lean, assertion: "S25 poisoned health heartbeat advanced", plants: [s25-poison-unfreezes-heartbeat, surfaces-health-arm]}
+  volatile-latch-first: {run: s25-state, source: Tests/NodeTest/S25State.lean, assertion: "S25 volatile latch was absent during persistence", plants: [s25-tick-skips-volatile-latch]}
+  pending-one-snapshot: {run: s25-state, source: Tests/NodeTest/S25State.lean, assertion: "S25 pending admitted a second snapshot", plants: [surfaces-pending-queue]}
+  pending-poisoned: {run: s25-state, source: Tests/NodeTest/S25State.lean, assertion: "S25 pending disclosed state after poison", plants: []}
+  heartbeat-bucket: {run: s25-state, source: Tests/NodeTest/S25State.lean, assertion: "S25 heartbeat bucket differs from the core tick", plants: [s25-native-heartbeat-bucket]}
+  typed-clocks: {run: s25-state, source: Tests/NodeTest/S25State.lean, assertion: "S25 typed clocks", plants: []}
+  detached-permit: {run: s25-state, source: Tests/NodeTest/S25State.lean, assertion: "S25 detached Spend permit leaked on error", plants: [s25-detached-permit-leak]}
+  pin-budget-correct: {run: s25-state, source: Tests/NodeTest/S25State.lean, assertion: "S25 correct PIN reset the PIN attempt budget", plants: [pin-budget-correct-resets]}
+  pin-budget-lockout: {run: s25-state, source: Tests/NodeTest/S25State.lean, assertion: "S25 PIN budget did not lock out at the attempt limit", plants: [pin-budget-forgets-failures]}
+
+  relay-retry-interval: {run: s25-ingress, source: tests/s25_ingress.py, assertion: "S25 relay retried before the interval its peer asked for", plants: [s25-relay-ignores-retry-interval]}
+  relay-busy-resend: {run: s25-ingress, source: tests/s25_ingress.py, assertion: "S25 relay did not send again to a busy peer", plants: [s25-relay-drops-busy-peer]}
+  relay-silent-peer: {run: s25-ingress, source: tests/s25_ingress.py, assertion: "S25 silent peer delayed another peer's Carrier", plants: [s25-relay-delays-unreached-peer]}
+  relay-reply-deadline: {run: s25-ingress, source: Tests/NodeTest/S25Ingress.lean, assertion: "S25 silent peer outlasted the /sign response deadline", plants: [s25-relay-ignores-reply-deadline]}
+  relay-resend-workers: {run: s25-ingress, source: Tests/NodeTest/S25Ingress.lean, assertion: "S25 Carrier re-sends used more than one worker per peer", plants: [s25-relay-worker-per-carrier]}
+  carrier-held-during-ruling: {run: s25-ingress, source: Tests/NodeTest/S25Ingress.lean, assertion: "S25 Carrier was answered while its owner ruled", plants: [s25-carrier-answers-during-ruling]}
+  carrier-one-held-copy: {run: s25-ingress, source: Tests/NodeTest/S25Ingress.lean, assertion: "S25 second copy from one peer was held as well", plants: [s25-carrier-holds-every-copy]}
+  carrier-counted-at-first-write: {run: s25-ingress, source: Tests/NodeTest/S25Ingress.lean, assertion: "S25 held Carrier was not counted once the relay began", plants: [s25-relay-unmarked-at-first-write]}
+  relay-unreachable-resend: {run: s25-ingress, source: tests/s25_ingress.py, assertion: "S25 relay did not retry an unavailable initial connection", plants: [s25-relay-drops-unreachable]}
+  relay-expiry-release: {run: s25-ingress, source: Tests/NodeTest/S25Ingress.lean, assertion: "S25 unreachable relay retained its expired reservation", plants: [s25-relay-retry-skips-expiry]}
+  relay-prune-charge: {run: s25-ingress, source: Tests/NodeTest/S25Ingress.lean, assertion: "S25 prune recycled outbox space before the relay worker wiped it", plants: []}
+  relay-copy-wiped: {run: s25-ingress, source: tests/s25_ingress.py, assertion: "S25 relay kept its re-send copy after delivery", plants: [s25-relay-resend-unwiped]}
+  relay-poison-silent: {run: s25-ingress, source: tests/s25_ingress.py, assertion: "S25 poisoned relay wrote socket bytes", plants: [s25-relay-outside-fence]}
+  relay-padding: {run: s25-ingress, source: tests/s25_ingress.py, assertion: "S25 relay sent a different padded request", plants: []}
+  partial-padding: {run: s25-ingress, source: tests/s25_ingress.py, assertion: "S25 partial did not use exact outer padding", plants: []}
+  partial-poison-race: {run: s25-ingress, source: tests/s25_ingress.py, assertion: "S25 poison race wrote socket bytes", plants: [s25-partial-poison-unordered]}
+  partial-endpoint-failover: {run: s25-ingress, source: tests/s25_ingress.py, assertion: "S25 partial did not fail over to its next pinned endpoint", plants: [s25-partial-first-endpoint-only]}
+  partial-send-deadline: {run: s25-ingress, source: tests/s25_ingress.py, assertion: "S25 partial send outlasted the time left before its deadline", plants: [s25-partial-send-past-deadline]}
+  partial-retry-interval: {run: s25-ingress, source: tests/s25_ingress.py, assertion: "S25 partial retried before the interval its peer asked for", plants: [s25-partial-ignores-retry-interval]}
+  partial-unknown-backoff: {run: s25-ingress, source: tests/s25_ingress.py, assertion: "S25 partial retried an unknown candidate without backing off", plants: []}
+  partial-wait-deadline: {run: s25-ingress, source: tests/s25_ingress.py, assertion: "S25 partial waited past the time left before its deadline", plants: []}
+  partial-expired-retry: {run: s25-ingress, source: tests/s25_ingress.py, assertion: "S25 expired retry wrote socket bytes", plants: [s25-partial-retry-ignores-deadline, s25-partial-dispatch-outside-fence]}
+  poison-severs: {run: s25-ingress, source: tests/s25_ingress.py, assertion: "S25 severed write sent bytes after poison", plants: [s25-poison-skips-sever, s25-poison-sever-keeps-queue]}
+  channel-header-precedence: {run: s25-ingress, source: tests/s25_ingress.py, assertion: "S25 channel header refusal precedence", plants: []}
+  handoff-exact-bytes: {run: s25-ingress, source: tests/s25_ingress.py, assertion: "S25 preflight changed the finalized bytes", plants: []}
+  channel-poison-precedence: {run: s25-ingress, source: Tests/NodeTest/S25Ingress.lean, assertion: "S25 channel poison lost to saturation or body read", plants: [s25-channel-poison-precedence]}
+  channel-envelope-wiped: {run: s25-ingress, source: Tests/NodeTest/S25Ingress.lean, assertion: "S25 channel raw envelope was not wiped", plants: [s25-channel-envelope-unwiped]}
+  ruling-owner-kept: {run: s25-ingress, source: Tests/NodeTest/S25Ingress.lean, assertion: "S25 Carrier changed a live ruling owner", plants: [s25-carrier-ignores-ruling-owner]}
+  carrier-after-handoff: {run: s25-ingress, source: Tests/NodeTest/S25Ingress.lean, assertion: "S25 Carrier counted a peer before relay handoff", plants: []}
+  duress-decision: {run: s25-ingress, source: Tests/NodeTest/S25Ingress.lean, assertion: "S25 Duress holder decision did not open, arm, and retire atomically", plants: []}
+  staged-intent: {run: s25-ingress, source: Tests/NodeTest/S25Ingress.lean, assertion: "S25 budget-exhaustion intent was not staged", plants: []}
+  hold-early: {run: s25-ingress, source: Tests/NodeTest/S25Ingress.lean, assertion: "S25 Hold released early", plants: []}
+  armed-hot: {run: s25-ingress, source: Tests/NodeTest/S25Ingress.lean, assertion: "S25 armed Lockdown authorized Hot", plants: []}
+  closed-hot: {run: s25-ingress, source: Tests/NodeTest/S25Ingress.lean, assertion: "S25 closed Hot gained authority", plants: []}
+  watched-only-hot: {run: s25-ingress, source: Tests/NodeTest/S25Ingress.lean, assertion: "S25 Hot used watched-only evidence", plants: []}
+  raw-wall-refund: {run: s25-ingress, source: Tests/NodeTest/S25Ingress.lean, assertion: "S25 effective expiry refunded before raw expiry", plants: []}
+  partial-expiry-first: {run: s25-ingress, source: Tests/NodeTest/S25Ingress.lean, assertion: "S25 partial expiry did not precede txid and atomically refund", plants: [s25-partial-txid-before-expiry]}
+  journal-fault: {run: s25-ingress, source: Tests/NodeTest/S25Ingress.lean, assertion: "S25 journal integrity fault granted authority", plants: [s25-partial-ignores-journal-fault]}
+  outbox-cap: {run: s25-ingress, source: Tests/NodeTest/S25Ingress.lean, assertion: "S25 outbox cap applied to the wrong authority", plants: [s25-partial-ignores-outbox-cap]}
+  partial-retry-kept: {run: s25-ingress, source: Tests/NodeTest/S25Ingress.lean, assertion: "S25 first partial dispatch did not keep a retry", plants: []}
+  pre-witness-generation: {run: s25-ingress, source: Tests/NodeTest/S25Ingress.lean, assertion: "S25 Escape accepted stale-generation pre-witness evidence", plants: [s25-escape-pre-witness-ignores-generation]}
+  pre-witness-fee: {run: s25-ingress, source: Tests/NodeTest/S25Ingress.lean, assertion: "S25 Escape authorized without pre-witness fee evidence", plants: []}
+  below-floor-authority: {run: s25-ingress, source: Tests/NodeTest/S25Ingress.lean, assertion: "S25 below-floor Escape authority was refused", plants: []}
+  escape-coverage: {run: s25-ingress, source: Tests/NodeTest/S25Assembly.lean, assertion: "S25 Escape coverage ", plants: [s25-watched-counts-mempool-spends, s25-watched-omits-authorized-outputs]}
+  escape-lineage: {run: s25-ingress, source: Tests/NodeTest/S25Assembly.lean, assertion: "S25 Escape lineage bound differs from the normative walk", plants: [s25-lineage-ignores-edge-cap]}
+  escape-walk-stops: {run: s25-ingress, source: Tests/NodeTest/S25Assembly.lean, assertion: "S25 stopped target walk still walked the other records", plants: [s25-lineage-walks-after-stop]}
+  settlement-bounded: {run: s25-ingress, source: Tests/NodeTest/S25Assembly.lean, assertion: "S25 repeated settlements grew the presence record", plants: [s25-settlement-unbounded]}
+  export-horizon: {run: s25-ingress, source: Tests/NodeTest/S25Assembly.lean, assertion: "S25 Escape exported at the local horizon", plants: [s25-export-pre-horizon]}
+  export-session: {run: s25-ingress, source: Tests/NodeTest/S25Assembly.lean, assertion: "S25 Escape exported with ", plants: [s25-export-ignores-session]}
+  export-impostor: {run: s25-ingress, source: tests/s25_ingress.py, assertion: "S25 unproven escape operator was sent the parent: ", plants: [s25-operator-proof-unchecked]}
+  export-receipt: {run: s25-ingress, source: Tests/NodeTest/S25Assembly.lean, assertion: "S25 escape operator reply recorded wrongly: ", plants: [s25-operator-receipt-unchecked]}
+  export-early-contact: {run: s25-ingress, source: Tests/NodeTest/S25Assembly.lean, assertion: "S25 escape operator was contacted without a due fee shortfall", plants: [s25-operator-contacted-early]}
+  export-fee-only: {run: s25-ingress, source: Tests/NodeTest/S25Assembly.lean, assertion: "S25 Escape rejected for another reason became a CPFP export", plants: [s25-export-any-rejection]}
+  standalone-escape: {run: s25-ingress, source: Tests/NodeTest/S25Assembly.lean, assertion: "S25 standalone Escape did not broadcast", plants: []}
+  escape-retry: {run: s25-ingress, source: Tests/NodeTest/S25Assembly.lean, assertion: "S25 Escape retry was suppressed", plants: []}
+  hot-retry: {run: s25-ingress, source: Tests/NodeTest/S25Assembly.lean, assertion: "S25 unknown Hot answer blocked a retry", plants: []}
+  handoff-race: {run: s25-ingress, source: Tests/NodeTest/S25Assembly.lean, assertion: "S25 handoff raced by ", plants: [s25-handoff-skips-recheck]}
+  remote-only-exposed: {run: s25-ingress, source: Tests/NodeTest/S25Assembly.lean, assertion: "S25 remote-only Hot handoff left the charge unexposed or marked a refusal broadcast", plants: []}
+  settlement-checked: {run: s25-ingress, source: Tests/NodeTest/S25Assembly.lean, assertion: "S25 unverified presence settled a Hold", plants: []}
+  settlement-mempool: {run: s25-ingress, source: Tests/NodeTest/S25Assembly.lean, assertion: "S25 release pass missed a checked mempool conflict without a proposal", plants: [s25-settlement-needs-proposal]}
+  terminal-kept: {run: s25-ingress, source: Tests/NodeTest/S25Assembly.lean, assertion: "S25 terminal Hot or its Hold revived after eviction", plants: [s25-settlement-unmarks-terminal]}
+  watch-stepback: {run: s25-ingress, source: Tests/NodeTest/S25Assembly.lean, assertion: "S25 vault watch skipped an active block below a reorganized cursor", plants: [s25-watch-active-stepback]}
+  watch-linked: {run: s25-ingress, source: Tests/NodeTest/S25Assembly.lean, assertion: "S25 vault watch accepted a disconnected block range", plants: [s25-watch-unlinked-range]}
+
+  manifest-refusals: {run: revision-five, source: tests/revision_five.py, assertion: "revision-5 manifest expected ", plants: []}
+  manifest-hash: {run: revision-five, source: tests/revision_five.py, assertion: "independent manifest hash vector drift", plants: []}
+  unsigned-assembly: {run: revision-five, source: Tests/NodeTest/RevisionFive.lean, assertion: "revision-5 unsigned assembly refused", plants: []}
+  endorsed-startup: {run: revision-five, source: Tests/NodeTest/RevisionFive.lean, assertion: "revision-5 endorsed startup inputs refused", plants: []}
+  request-schema: {run: revision-five, source: Tests/NodeTest/RevisionFive.lean, assertion: "revision-5 request schema", plants: []}
+  coordinator-vector: {run: revision-five, source: Tests/NodeTest/RevisionFive.lean, assertion: "revision-5 coordinator digest differs", plants: []}
+  padded-vector: {run: revision-five, source: Tests/NodeTest/RevisionFive.lean, assertion: "revision-5 padded bytes differ", plants: []}
+  envelope-length: {run: revision-five, source: Tests/NodeTest/RevisionFive.lean, assertion: "revision-5 envelope length differs", plants: []}
+  relay-bound: {run: revision-five, source: Tests/NodeTest/RevisionFive.lean, assertion: "revision-5 Relay can exceed the sealed bound", plants: []}
+  relay-decode: {run: revision-five, source: Tests/NodeTest/RevisionFive.lean, assertion: "exact revision-5 Relay did not decode", plants: [revision-five-relay-compared-after-wipe]}
+  config-suite: {run: node-config, source: tests/node/ceremony.py, assertion: "configuration suite failed", plants: []}
+  pin-slot-roles: {run: node-config, source: Tests/NodeTest/Config.lean, assertion: "PIN slot class differs: ", plants: [config-pin-role-unchecked]}
+  pin-slots-both-read: {run: node-config, source: Tests/NodeTest/Config.lean, assertion: "PIN check did not run Argon2id on both slots: ", plants: [config-pin-first-match-returns]}
+  pin-slots-unlabelled: {run: node-config, source: tests/node/ceremony.py, assertion: "node configuration names a PIN role", plants: []}
+  pin-slots-enrolled: {run: node-config, source: tests/node/ceremony.py, assertion: "PIN slots do not hold the two distinct roles", plants: []}
+  pin-input-wiped: {run: node-config, source: Tests/NodeTest/Config.lean, assertion: "buffer was not wiped for ", plants: [config-pin-input-unwiped]}
+  pin-argon2-output-wiped: {run: node-config, source: Tests/NodeTest/Config.lean, assertion: "buffer was not wiped for ", plants: [config-argon2-output-unwiped]}
+  pin-tagged-output-wiped: {run: node-config, source: Tests/NodeTest/Config.lean, assertion: "buffer was not wiped for ", plants: [config-tagged-output-unwiped]}
+  read-credential-reuse: {run: journey, source: tests/node/journey.py, assertion: "a read credential that repeats the coordinator key was not refused", plants: []}
+  key-vector: {run: node-kdf-vectors, source: tests/node/kdf_vectors.py, assertion: "WIR-33 independent key vector differs", plants: []}
+  key-heap: {run: node-key-heap, source: tests/node/scan_key_heap.py, assertion: "key heap: the drawn key or its channel key remains", plants: [key-draw-unwiped]}
+  pin-heap: {run: node-key-heap, source: tests/node/scan_key_heap.py, assertion: "key heap: a PIN remains", plants: [ceremony-pins-unwiped]}
+  ceremony-socket-closed: {run: node-lifecycle, source: tests/node/lifecycle.py, assertion: "the ceremony socket outlived the start", plants: [ceremony-socket-outlives-start]}
+  guardian-clone-refused: {run: node-lifecycle, source: tests/node/lifecycle.py, assertion: "a guardian started on a copy of another guardian's configuration", plants: [guardian-clone-accepted]}
+  panic-free: {run: node-walk, source: tools/Walk.lean, assertion: "panic-free walk: ", plants: [node-panic-accessor, node-reached-hook]}
+
+  f74-vectors: {run: node-tls, source: Tests/NodeTest/Tls.lean, assertion: "F74 vector ", plants: [tls-binding-unverified, tls-shared-binding-tag]}
+  f74-vector-drift: {run: node-tls, source: tests/node/tls_checks.py, assertion: "F74 vector regeneration drift", plants: []}
+  tls-admission: {run: node-tls, source: tests/node/tls.py, assertion: "not dropped before its body: ", plants: [tls-drop-skipped]}
+  tls-own-caller: {run: node-tls, source: tests/node/tls.py, assertion: "dropped though its own caller sent it: ", plants: []}
+  tls-read-401: {run: node-tls, source: tests/node/tls.py, assertion: "unauthenticated reads differ: ", plants: [read-unauthenticated, read-member-certificate]}
+  tls-read-empty: {run: node-tls, source: tests/node/tls.py, assertion: "unauthenticated read was not an empty 401: ", plants: []}
+  tls-read-credentialed: {run: node-tls, source: tests/node/tls_checks.py, assertion: "authenticated read before the fault", plants: []}
+  tls-poison-401: {run: node-tls, source: tests/node/tls_checks.py, assertion: "unauthenticated reads changed under poison", plants: []}
+  tls-poison-read: {run: node-tls, source: tests/node/tls_checks.py, assertion: "pending poison response over TLS", plants: []}
+  tls-credential-sign: {run: node-tls, source: tests/node/tls_checks.py, assertion: "the read credential reached /sign under poison", plants: []}
+  tls-form-served: {run: node-tls, source: tests/node/tls_checks.py, assertion: "not served at its pinned endpoint: ", plants: []}
+  tls-form-unpinned: {run: node-tls, source: tests/node/tls_checks.py, assertion: "served at an address its endpoint does not pin: ", plants: [tls-arrival-unpinned]}
+  tls-name-unresolved: {run: node-tls, source: tests/node/tls_checks.py, assertion: "a pinned host name that resolves to nothing started: ", plants: []}
+  sender-bound: {run: revision-five, source: Tests/NodeTest/RevisionFive.lean, assertion: "another member's certificate carried a signed envelope", plants: [envelope-sender-unbound]}
+  peers-give-up: {run: s25-state, source: Tests/NodeTest/S25State.lean, assertion: "S25 peer report rose with the last attempt answered", plants: [health-peers-any-give-up]}
+  peers-first-second: {run: s25-state, source: Tests/NodeTest/S25State.lean, assertion: "S25 peer report lost the second it first failed", plants: []}
+  peers-reply-clears: {run: s25-state, source: Tests/NodeTest/S25State.lean, assertion: "S25 peer report outlived a reply", plants: []}
+
+  routable-verify: {run: multihost, source: tests/regtest/multihost.py, assertion: "btc-policy-verify refused a routable sealed set", plants: []}
+  routable-arrival: {run: multihost, source: tests/regtest/multihost.py, assertion: "a connection to an address the manifest does not pin was served", plants: []}
+  routable-wrong-sender: {run: multihost, source: tests/regtest/multihost.py, assertion: "another member's signed envelope was taken on a member's certificate", plants: []}
+  routable-own-sender: {run: multihost, source: tests/regtest/multihost.py, assertion: "a member's own envelope did not pass the sender check", plants: []}
+  routable-plaintext: {run: multihost, source: tests/regtest/multihost.py, assertion: "a routable listener answered a plaintext request", plants: []}
+  routable-read-401: {run: multihost, source: tests/regtest/multihost.py, assertion: "unauthenticated reads differ between signers", plants: []}
+  routable-read-credential: {run: multihost, source: tests/regtest/multihost.py, assertion: "read credential refused on ", plants: []}
+  routable-read-lockdown: {run: multihost, source: tests/regtest/multihost.py, assertion: "unauthenticated reads changed under Lockdown", plants: []}
+  routable-read-pin: {run: multihost, source: tests/regtest/multihost.py, assertion: "unauthenticated reads changed under the ", plants: []}
+  routable-forms-read: {run: multihost, source: tests/regtest/multihost.py, assertion: "unauthenticated reads differ between the endpoint forms", plants: []}
+  routable-forms-arrival: {run: multihost, source: tests/regtest/multihost.py, assertion: "served at an address no endpoint form pins: ", plants: []}
+  routable-forms-spend: {run: multihost, source: tests/regtest/multihost.py, assertion: "the Spend on the signers of every endpoint form", plants: []}
+  routable-forms-links: {run: multihost, source: tests/regtest/multihost.py, assertion: "a signer gave up a delivery to a peer pinned by another endpoint form", plants: []}
+  wire-sealed: {run: multihost, source: tests/regtest/multihost.py, assertion: "plaintext on a captured link: ", plants: []}
+  wire-tls13: {run: multihost, source: tests/regtest/multihost.py, assertion: "a captured connection did not select TLS 1.3", plants: []}
+  wire-links: {run: multihost, source: tests/regtest/multihost.py, assertion: "the capture misses a signer-to-signer link or the export link", plants: []}
+  default-window: {run: multihost, source: tests/regtest/multihost.py, assertion: "vault B does not leave its export window to the defaults", plants: []}
+  operator-over-tls: {run: multihost, source: tests/regtest/multihost.py, assertion: "the escape wallet reported a failed request", plants: []}
+  peers-fresh: {run: multihost, source: tests/regtest/multihost.py, assertion: "a fresh signer reports a failing peer", plants: []}
+  peers-raised: {run: multihost, source: tests/regtest/multihost.py, assertion: "a failing report for the unplugged signer on its four peers", plants: []}
+  peers-cleared: {run: multihost, source: tests/regtest/multihost.py, assertion: "a clear report once the signer is plugged in again", plants: []}
+  peers-duress: {run: multihost, source: tests/regtest/multihost.py, assertion: "reads under the Duress PIN differ from the Normal outage, or the sample crossed T", plants: []}
+
+requirements:
+  S25-CHN-1: {status: pass, evidence: [quorum-witness, unsigned-assembly, endorsed-startup], theorems: [Node.S25Agreement.startup_valid]}
+  S25-CHN-2: {status: pass, evidence: [quorum-witness, manifest-refusals], theorems: []}
+  S25-CHN-3: {status: partial, evidence: [manifest-refusals, manifest-hash], theorems: [], limit: "The shared reader validates the sealed Recovery lock. The Recovery composer, historical artifacts and timed Recovery spend are outside this profile."}
+  S25-CHN-4: {status: pass, evidence: [quorum-witness, closed-hot], theorems: [S25.law6, S25.Exhibits.badUserWitnessDeniedPasses, S25.Exhibits.signFramingAndSighashPasses]}
+  S25-CHN-5: {status: partial, evidence: [hot-after-hold, refresh-mined, escape-mined, staged-refusal], theorems: [S25.law4, S25.Exhibits.refusalFaultPrecedencePasses], limit: "The journey exercises each accepted role and a Hot cap refusal. The full class and policy refusal matrix is split across the core and offline validator suites."}
+  S25-CHN-6: {status: partial, evidence: [relay-padding, handoff-exact-bytes], theorems: [S25.law6, S25.Exhibits.finalizedWitnessIdentityPasses], limit: "The handoff checks exact finalized bytes. The node record lacks an independent installed commitment and user-signature hash preimage vector."}
+  S25-CHN-7: {status: partial, evidence: [watched-only-hot, settlement-checked], theorems: [S25.Exhibits.uncheckedGroundingDeniedPasses], limit: "The core and adapter evidence covers grounding and checked presence. The offline validator record carries the PSBT full-parent refusal cases."}
+  S25-ESC-1: {status: pass, evidence: [escape-coverage, escape-lineage, escape-walk-stops, escape-mined], theorems: [S25.law4, S25.countableIsSweep, Node.S25Agreement.retirement_latches, S25.Exhibits.retirementAndFaultPasses, S25.Exhibits.exactAncestryCoveragePasses, S25.Exhibits.protectedValueBoundaryPasses]}
+  S25-ESC-2: {status: pass, evidence: [export-past-horizon, export-below-relay, export-package, export-horizon, export-session, export-impostor, export-receipt, export-early-contact, export-fee-only, pre-witness-generation, pre-witness-fee, below-floor-authority, standalone-escape], theorems: [Node.S25Agreement.export_guards, S25.Exhibits.cpfpExportPasses]}
+  S25-MAN-1: {status: pass, evidence: [manifest-hash, manifest-refusals, verify-sealed], theorems: []}
+  S25-MAN-2: {status: pass, evidence: [verify-sealed, refuse-revision-four, unsigned-assembly, endorsed-startup, config-suite], theorems: [Node.S25Agreement.startup_valid]}
+  S25-MAN-3: {status: partial, evidence: [config-suite, pin-slot-roles, pin-slots-both-read, pin-slots-unlabelled, pin-slots-enrolled], theorems: [], limit: "The guardian hashes the two PINs into unlabelled slots at its ceremony and holds them in its memory only, in a random order and with role masks that do not say which is the Duress PIN. No file holds a slot: a configuration that names a slot table, a labelled PIN hash or a node key-derivation field is refused. The node cannot check the roles, which the ceremony asserts. An attacker who reads the guardian's memory can test PIN guesses offline at the Argon2id cost: docs/node.md gives the measured rate. Never reusing PINs across vaults and choosing PINs that withstand offline guessing are ceremony procedures."}
+  S25-NCH-1: {status: pass, evidence: [request-schema, relay-padding], theorems: []}
+  S25-NCH-2: {status: pass, evidence: [coordinator-digest, coordinator-vector], theorems: []}
+  S25-NCH-3: {status: pass, evidence: [padded-vector, envelope-length, relay-bound, relay-decode, partial-padding, envelope-fit], theorems: []}
+  S25-STO-1: {status: pass, evidence: [latch-persisted, generation-refused, guardian-clone-refused, latch-after-kill, generation-hardlink, bind-before-claim, no-durable-state, volatile-latch-first, fault-latch, outer-failure-unpoisoned], theorems: [Node.S25Agreement.volatile_before_persistence, Node.S25Agreement.persistence_requires_publication]}
+  S25-STO-2: {status: pass, evidence: [relay-busy-resend, relay-retry-interval, relay-unreachable-resend, relay-expiry-release, relay-prune-charge, partial-retry-kept, partial-expired-retry, partial-endpoint-failover, partial-send-deadline, partial-retry-interval, partial-unknown-backoff, partial-wait-deadline, escape-retry, hot-retry, journal-fault, outbox-cap, settlement-bounded], theorems: [Node.S25Agreement.dispatch_partial_retry_agrees, Node.S25Agreement.backend_result_scope, S25.Exhibits.relayOutboxRetryPasses]}
+  S25-STO-3: {status: pass, evidence: [relay-copy-wiped, channel-envelope-wiped, key-heap, pin-heap, pin-input-wiped, pin-argon2-output-wiped, pin-tagged-output-wiped], theorems: []}
+  S25-STO-4: {status: pass, evidence: [key-vector, typed-clocks, heartbeat-bucket, detached-permit, ruling-owner-kept, panic-free], theorems: [Node.S25Agreement.typed_clocks, Node.S25Agreement.heartbeat_is_core_tick, Node.S25Agreement.lock_order_acyclic, Node.S25Agreement.health_agrees, Node.S25Agreement.pending_agrees, Node.S25Agreement.events_agree, Node.S25Agreement.deadline_agrees, Node.S25Agreement.poison_agrees, Node.S25Agreement.admitted_relay_uses_core_holder_transition]}
+  L1: {status: pass, evidence: [duress-prefix, duress-pending, duress-events, duress-no-egress, shed-uniform], theorems: [S25.law1, S25.markRelayedTwin, S25.Exhibits.silentPrefixPasses]}
+  L2: {status: pass, evidence: [lockdown-every-node, lockdown-refuses, armed-hot, heartbeat-frozen, relay-poison-silent, partial-poison-race, poison-severs, handoff-race], theorems: [S25.law2, S25.ratchetMonotone, S25.armedDeadlineNeverLater, S25.dueStaysDue, S25.dueTickLocks, S25.residentScheduleImmutable, S25.holdNeverShortened, S25.holderDecisionArmsOnDuress, S25.duressFreezeBlocksQuorum, S25.duressFreezeBlocksHandoff, S25.holderQuorumBlocks, S25.Exhibits.partitionFreezePasses, S25.Exhibits.exposedShareFinalizesPasses, S25.Exhibits.holderDecisionArmsOnDuressPasses, S25.Exhibits.armedDeadlineNeverLaterPasses, Node.S25Agreement.poisoned_heartbeat_frozen, Node.S25Agreement.poisoned_egress_halted, Node.S25Agreement.hot_handoff_needs_unarmed_live_node]}
+  L3: {status: pass, evidence: [quorum-witness, closed-hot, carrier-after-handoff, carrier-held-during-ruling, carrier-counted-at-first-write], theorems: [S25.law3]}
+  L4: {status: pass, evidence: [escape-window, escape-mined, escape-coverage, export-session], theorems: [S25.law4, S25.lockdownOnlyEscape, S25.lockdownEscapePaysSealed, S25.peerCannotCloseEscapeWindow, S25.Exhibits.lockdownOnlyEscapePasses, S25.Exhibits.closedWindowSlidesPasses, Node.S25Agreement.export_guards]}
+  L5: {status: pass, evidence: [hot-silent-in-hold, hot-after-hold, hold-early, remote-only-exposed, raw-wall-refund, pin-budget-correct, pin-budget-lockout], theorems: [S25.law5, S25.law5HotCharge, S25.federationSpendBound, S25.threeOfFiveSpendBound, S25.twoExtractedSpendBound, S25.Exhibits.hotFeeBurnRefusedPasses, S25.Exhibits.hotFeeBurnWindowPasses, Node.S25Agreement.remote_only_hot_handoff_exposes]}
+  L6: {status: pass, evidence: [handoff-exact-bytes, quorum-witness], theorems: [S25.law6, Node.S25Agreement.authorized_partial_has_eligible_origin, Node.S25Agreement.handoff_check_has_eligible_origin]}
+  W1: {status: pass, evidence: [hot-silent-in-hold, hot-after-hold, quorum-witness, hot-pending-clears], theorems: [S25.Exhibits.normalHotPasses]}
+  W2: {status: pass, evidence: [duress-prefix, duress-pending, duress-events, lockdown-every-node, lockdown-refuses, escape-mined, duress-decision], theorems: [S25.Exhibits.silentPrefixPasses, S25.Exhibits.standaloneEscapePasses]}
+  W3: {status: pass, evidence: [staged-refusal, staged-arms-before-fire, frozen-stays-home, staged-intent], theorems: [S25.Exhibits.refusedDecisionPasses]}
+  W4: {status: pass, evidence: [refresh-subordinated, refresh-mined, refresh-no-hold], theorems: [Node.S25Agreement.refresh_admission_subordination, S25.Exhibits.checkedSettlementRefreshPasses]}
+  W5: {status: pass, evidence: [export-past-horizon, export-below-relay, export-package], theorems: [S25.Exhibits.cpfpExportPasses]}
+  routes: {status: pass, evidence: [route-refusals, ceremony-socket-closed, oversize-before-body, channel-header-precedence, channel-poison-precedence, pending-poisoned, listen-loopback], theorems: []}
+  bounds: {status: pass, evidence: [connection-cap, header-cap, header-deadline, sign-body-deadline, relay-silent-peer, relay-reply-deadline, relay-resend-workers, carrier-one-held-copy, pending-one-snapshot, outbox-cap, partial-expiry-first, relay-bound, watch-stepback, watch-linked, settlement-mempool, terminal-kept, ruling-owner-kept], theorems: []}
+  CNF-169: {status: partial, evidence: [routable-verify, routable-arrival, routable-wrong-sender, routable-own-sender, routable-plaintext, routable-forms-read, routable-forms-arrival, routable-forms-spend, routable-forms-links, wire-sealed, wire-tls13, wire-links, f74-vectors, f74-vector-drift, tls-admission, tls-own-caller, tls-form-served, tls-form-unpinned, tls-name-unresolved, sender-bound, manifest-refusals, config-suite], theorems: [S25.admittedLinkPinned, S25.linkRefusedInert, S25.unboundEnvelopeRefused, S25.unadmittedChannelInert, S25.channelAdmissionBound], limit: "The five hosts are network namespaces of one machine. One vault mixes the endpoint forms: IPv6 literals, host names from the run's own hosts file and an IPv4 literal. The capture reads IPv4 frames only, so the IPv6 links are shown by what crossed them and not by their bytes, and no name service other than a hosts file is exercised. A dropped connection is not separately shown to leave permits, the replay log and quotas alone, the header bounds are not exercised on an admitted TLS connection, and a dialing node is not shown an endpoint bound to another key. The poisoned cases run on the test binary's fault worker, because no outside input poisons the installed node."}
+  CNF-170: {status: partial, evidence: [tls-read-401, tls-read-empty, tls-read-credentialed, tls-poison-401, tls-poison-read, tls-credential-sign, routable-read-401, routable-read-credential, routable-read-lockdown, routable-read-pin, read-credential-reuse], theorems: [], limit: "The 401 is not measured with the /pending snapshot permit or the sign lock held, and the read credential is not offered as a coordinator signature or as a PIN in a request. Startup refuses a read credential equal to the coordinator key, a PIN or a PIN slot verifier; the journey shows the coordinator key case on the installed node. A PIN line is at most 63 bytes, so a guardian's own PINs never equal a 64-character read credential; the configuration suite checks the PIN case on slots it builds."}
+  CNF-171: {status: partial, evidence: [config-suite, default-window, export-horizon, export-past-horizon], theorems: [S25.exportWindowOpen, S25.exportInstant, S25.defaultExportLive, S25.exportedInWindow], limit: "The four boundary seconds of the default interval are proved over the core and exercised at fixture timings. The live run exports once inside the default interval."}
+  CNF-172: {status: partial, evidence: [operator-over-tls, export-impostor, export-receipt, export-session], theorems: [S25.boundIff, S25.exportBound, S25.exportOffered], limit: "The live session over TLS is the accepted one. The refusals are exercised on loopback sessions; a TLS escape operator with another identity and a loopback connection where the link is TLS are not exercised."}
+  CNF-173: {status: partial, evidence: [peers-give-up, peers-first-second, peers-reply-clears, peers-fresh, peers-raised, peers-cleared, peers-duress], theorems: [], limit: "The outage unplugs one signer, which cuts its links in both directions. The Operator's alert is outside the node: btc-policy-operator watch raises it from these reads, tested in tests/node/watch.py and the pilot drills, outside this record."}
+
+# Outside this record. Each needs its own milestone or owner authorization.
+unsupported:
+  F22: "Paired Normal and Duress timing and byte measurements are empirical (tests/regtest/f22.sh, docs/f22-empirical-report.md), outside the Lean theorem and this record."
+  live-recovery: "The 2-of-3 Recovery spend after the recovery timelock is exercised on regtest in M2."
+  live-faults: "Crash, partition and unavailable-signer faults in a running federation are M2. The installed node poisons only on an internal fault, which no outside input can cause; the s25-state and lifecycle fixtures check poison on the same guard."
+  separate-backends: "The journey runs every node against one Bitcoin Core. One backend per node is M2."
+  public-networks: "Mainnet and real funds are non-goals. The public signet pilot kit (deploy/pilot) runs valueless coins under disposable keys, outside this record."

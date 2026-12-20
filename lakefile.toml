@@ -1,0 +1,70 @@
+name = "btc-policy-verifier"
+defaultTargets = ["Verifier", "Node"]
+
+[[require]]
+name = "secp-shim"
+path = "c"
+
+[[lean_lib]]
+name = "Verifier"
+needs = ["secp-shim/secpO"]
+moreLinkObjs = ["secp-shim/secpO"]
+moreLinkLibs = ["secp-shim/secpLibrary"]
+
+[[lean_exe]]
+name = "vectors"
+root = "Tests.Vectors"
+
+[[lean_exe]]
+name = "secpVectors"
+root = "Tests.SecpVectors"
+
+[[lean_exe]]
+name = "derivationVectors"
+root = "Tests.Derivation"
+
+[[lean_exe]]
+name = "readerCases"
+root = "Tests.Reader"
+
+[[lean_exe]]
+name = "validatorCases"
+root = "Tests.Validator"
+
+[[lean_exe]]
+name = "btc-policy-verify"
+root = "Main"
+
+[[lean_lib]]
+name = "Node"
+needs = ["secp-shim/nodeO"]
+moreLinkObjs = ["secp-shim/nodeO"]
+moreLinkLibs = ["secp-shim/sslLibrary", "secp-shim/cryptoLibrary"]
+
+[[lean_exe]]
+name = "btc-policy-node"
+root = "Node.Main"
+
+[[lean_lib]]
+name = "Operator"
+
+[[lean_exe]]
+name = "btc-policy-operator"
+root = "Operator.Main"
+
+[[lean_lib]]
+name = "NodeTestSupport"
+globs = ["Tests.NodeTest.+"]
+
+[[lean_exe]]
+name = "node-test"
+root = "Tests.NodeTest"
+
+[[lean_lib]]
+name = "S25Core"
+
+[[lean_lib]]
+name = "S25Proofs"
+
+[[lean_lib]]
+name = "S25Exhibits"

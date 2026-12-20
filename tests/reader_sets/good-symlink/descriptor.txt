@@ -1,0 +1,1 @@
+../good-bitcoin/descriptor.txt
