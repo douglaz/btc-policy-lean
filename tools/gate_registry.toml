@@ -1,5 +1,5 @@
 # Changes matching multiple patterns take the union of their entries.
-# See the Local gate section in the README for the pattern and case syntax.
+# See the Registry section of docs/local-gate.md for the pattern and case syntax.
 
 # A public export leaves the issue tracker out.
 [[entry]]
@@ -7,7 +7,8 @@ patterns = [".beads/**"]
 optional = true
 
 [[entry]]
-patterns = ["LICENSE-MIT", "LICENSE-APACHE", "SECURITY.md"]
+patterns = ["LICENSE-MIT", "LICENSE-APACHE", "SECURITY.md", "docs/cli-reference.md", "docs/formal-core.md",
+            "docs/local-gate.md"]
 
 [[entry]]
 patterns = [".gitignore"]

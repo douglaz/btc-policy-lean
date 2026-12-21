@@ -7,10 +7,11 @@ to 10 against a regtest chain: do it before anything else.
 
 The commands come from three installed programs: `btc-policy-node` (a guardian),
 `btc-policy-operator` (everything else) and `btc-policy-verify` (the offline check).
-[Build and install](../README.md#build-and-run)
+[Build and install](cli-reference.md#build-and-run)
 
-`btc-policy-operator` prints `refused: <reason>` and exits 1 when it will not do something,
-and prints its usage and exits 2 for an argument list it does not know. `status` exits 3 when
+`btc-policy-operator` prints `refused: <reason>` and exits 1 when a command refuses an
+option or operation. An unrecognized command or an argument list the parser cannot read
+prints usage and exits 2. `status` exits 3 when
 something needs attention. `watch` exits 3 when it raised an alert. `backup verify` exits 3
 when a check was not run.
 
@@ -81,7 +82,7 @@ keys or submit a start configuration. Run only trusted processes under that acco
 
 The user types the same two PINs on every guardian. If a step is refused, the exit status and
 message are in the startup refusal table.
-[Startup refusals](../README.md#startup-refusals)
+[Startup refusals](cli-reference.md#startup-refusals)
 
 ## 3. Assemble, endorse and seal
 
@@ -141,7 +142,7 @@ ceremony needs that wallet's public values.
    optional. Two more members are optional: `"read_auth": true` gives every guardian a read
    credential (routable endpoints only), and `"escape_operator"` names the escape wallet
    (section 6). A guardian entry may add `listen_addr`.
-   [Configuration keys](../README.md#node-configuration-and-keys)
+   [Configuration keys](cli-reference.md#node-configuration-and-keys)
 
 3. Assemble.
 
@@ -254,7 +255,7 @@ Each guardian does this on its own host.
    same guardian. Driver startup failure (exit 121) ends the guardian.
 
 A guardian that stops is gone with its key, and its file is gone after a reboot. Do not let
-guardian hosts reboot or update themselves. [Startup refusals](../README.md#startup-refusals)
+guardian hosts reboot or update themselves. [Startup refusals](cli-reference.md#startup-refusals)
 
 Before funding a vault, require `status` (section 7) to report all five guardians and `status: ok`.
 The current node uses full UTXO-set scans and reports `status: ATTENTION` for that fallback.

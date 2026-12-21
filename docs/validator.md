@@ -3,7 +3,7 @@
 Use `btc-policy-verify validate <artifact-dir> <request-file>` with a verified
 set of the five public ceremony files. The command loads the artifacts first and admits only revision-5 vaults
 (Protocol v2: one Escape per Spend, no fee rungs and no claw-back).
-See the [trust boundary](trust-boundary.md) and the [build and install recipe](../README.md#build-and-run).
+See the [trust boundary](trust-boundary.md) and the [build and install recipe](cli-reference.md#build-and-run).
 
 ## Request file
 

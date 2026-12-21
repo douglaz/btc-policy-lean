@@ -35,8 +35,8 @@ revision-5 manifest first, then the local settings and the guardian's keys, then
 Bitcoin Core backend, binds the listener, claims the generation, removes the ceremony socket and
 starts its drivers, all in the guardian's process. A start refused at any step up to the
 generation claim, the claim included, leaves the guardian waiting for a corrected start. See the configuration keys, defaults and exit table.
-[Configuration and keys](../README.md#node-configuration-and-keys) ·
-[Startup refusals](../README.md#startup-refusals)
+[Configuration and keys](cli-reference.md#node-configuration-and-keys) ·
+[Startup refusals](cli-reference.md#startup-refusals)
 
 ## HTTP routes
 
@@ -240,7 +240,7 @@ A guardian holds the Normal and the Duress PIN as exactly two slots in its memor
 them at its ceremony and never writes them anywhere. Each slot has the Argon2id parameters, a
 16-byte salt, a 32-byte verifier and a one-byte role mask; nothing in it names a role. The
 ceremony draws each salt and the order of the two slots from the system CSPRNG.
-[Configuration keys](../README.md#node-configuration-and-keys)
+[Configuration keys](cli-reference.md#node-configuration-and-keys)
 
 Let `raw` be the 32-byte Argon2id output of a PIN under a slot's parameters and 16-byte
 `salt`. A tagged hash is SHA-256 over two copies of the SHA-256 of its tag, then the message.
