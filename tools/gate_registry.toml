@@ -254,8 +254,24 @@ checks = ["node-config"]
 patterns = ["Node/Config.lean"]
 controls = ["config-short-combine-slack", "config-default-combine-slack",
             "config-retired-pin-table", "config-pin-role-unchecked", "config-pin-first-match-returns",
-            "config-pin-input-unwiped"]
+            "config-pin-input-unwiped", "config-double-match-normal", "config-omitted-default-required",
+            "endorse-credential-accepted"]
 full = "These controls rebuild the node configuration tests in isolation."
+
+[[entry]]
+patterns = ["c/node.c"]
+controls = ["config-mode-unchecked", "pin-slots-unlocked"]
+full = "These controls rebuild the node and its test binary in isolation."
+
+[[entry]]
+patterns = ["Node/Guardian.lean"]
+controls = ["ceremony-weak-cost-silent", "ceremony-start-fault-escapes", "wallet-probe-reported-serving"]
+full = "These controls rebuild the node and its test binary in isolation."
+
+[[entry]]
+patterns = ["Node/S25/Http.lean", "Node/S25/Runtime.lean", "Node/Wire.lean"]
+controls = ["events-wait-on-sign-lock", "reply-unknown-member-refused"]
+full = "These controls rebuild the node and its test binary in isolation."
 
 [[entry]]
 patterns = ["Node/Argon2.lean"]
@@ -301,6 +317,10 @@ checks = ["node-key-heap"]
 [[entry]]
 patterns = ["Node/Keys.lean", "tests/node/scan_key_heap.py"]
 controls = ["key-draw-unwiped"]
+
+[[entry]]
+patterns = ["Node/Keys.lean", "tests/node/ceremony.py"]
+controls = ["read-credential-scalar-wiped-early"]
 
 [[entry]]
 patterns = ["Node/Guardian.lean", "tests/node/scan_key_heap.py"]
@@ -547,7 +567,8 @@ controls = [
   "budget-before-destination",
   "dust-output-admitted",
   "budget-before-dust",
-  "fee-before-budget",
+  "budget-before-fee",
+  "hot-charge-omits-fee",
   "mixed-class-admitted",
   "ordered-pair-outpoints",
   "self-pair-admitted",

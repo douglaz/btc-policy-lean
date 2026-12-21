@@ -55,7 +55,21 @@ def proc_open(path):
         raise OSError(error.errno, f"open {path}: {error.strerror}") from error
 
 
-def scan(pid, patterns):
+def locked_mappings(smaps):
+    """The address ranges of the mappings with locked pages, from a smaps listing."""
+    ranges, current = set(), None
+    for line in smaps.splitlines():
+        head = line.split(maxsplit=1)[0] if line.strip() else ""
+        if "-" in head and not head.endswith(":"):
+            current = head
+        elif head == "Locked:" and int(line.split()[1]) > 0:
+            ranges.add(current)
+    return ranges
+
+
+def scan(pid, patterns, locked=None):
+    """The pattern names found in backed writable pages, and the count of writable mappings.
+    With a set `locked`, the names found in mappings with locked pages go there instead."""
     proc = Path("/proc") / str(pid)
     overlap = max(len(marker) for values in patterns.values() for marker in values) - 1
     found = set()
@@ -65,6 +79,7 @@ def scan(pid, patterns):
             proc_open(proc / "maps") as maps:
         try:
             mappings = maps.read().decode().splitlines()
+            pinned = set() if locked is None else locked_mappings((proc / "smaps").read_text())
         except OSError as error:
             raise OSError(error.errno, f"read {maps.name}: {error.strerror}") from error
         for mapping in mappings:
@@ -72,6 +87,7 @@ def scan(pid, patterns):
             if permissions[1] != "w":
                 continue
             count += 1
+            names = locked if addresses in pinned else found
             offset, end = (int(address, 16) for address in addresses.split("-"))
             tail = b""
             while offset < end:
@@ -86,7 +102,7 @@ def scan(pid, patterns):
                         data = tail + data
                         for name, values in patterns.items():
                             if any(marker in data for marker in values):
-                                found.add(name)
+                                names.add(name)
                         tail = data[-overlap:]
                     else:
                         tail = b""

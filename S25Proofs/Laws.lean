@@ -100,8 +100,16 @@ def Law3 (cfg : FederationConfig) : Prop :=
 def Law4 (cfg : Config) : Prop :=
   ∀ entry : Attempt, Reachable cfg entry.before →
     ∀ e ∈ (entry.result cfg).effects, ∀ tx ∈ e.escapeHandoff,
+      let checked := entry.before.retirementPass entry.env.preflight
+      let env := entry.env.effective entry.before
+      (∃ c ∈ entry.before.candidates,
+        c.checked = tx.member ∧ c.eligible cfg checked env = true ∧
+        match e with
+        | .handoff kind _ _ =>
+          ∃ ev, ev.exact = tx ∧ c.finalHandoff cfg checked env ev = some kind
+        | _ => False) ∧
       cfg.policy.classify tx.member.tx = some .escape ∧
-      (entry.before.retirementPass entry.env.preflight).escapeCoverageOk cfg tx.member entry.env.preflight = true ∧
+      checked.escapeCoverageOk cfg tx.member env.preflight = true ∧
       tx.quorumOk cfg = true ∧ tx.witnesses.length = tx.member.inputFacts.length ∧
       ∀ row ∈ tx.witnesses, (row.map Share.signer).Nodup ∧ row.length = cfg.policy.threshold
 

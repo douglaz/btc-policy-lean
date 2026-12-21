@@ -120,6 +120,7 @@ inductive Error where
   | ceremonySocket
   | guardianUnreachable
   | ceremonyRequest
+  | templateSecret
   deriving Repr, BEq
 
 def Error.diagnostic : Error → UInt32 × String
@@ -229,6 +230,7 @@ def Error.diagnostic : Error → UInt32 × String
   | .ceremonySocket => (140, "ceremony socket could not be opened")
   | .guardianUnreachable => (141, "no running guardian answered on the ceremony socket")
   | .ceremonyRequest => (142, "malformed ceremony request")
+  | .templateSecret => (144, "the endorsement template holds a credential: it must be the public unsigned template")
 
 private def check (test : Bool) (reason : Error) : Except Error Unit :=
   unless test do throw reason
@@ -267,6 +269,18 @@ private def str (table : Toml.Table) (key : String) : Except Error String :=
 private def uint (bits : Nat) (table : Toml.Table) (key : String)
     (default : Option Nat := none) : Except Error Nat :=
   field (integerValue (some (2 ^ bits))) table key default
+
+/-- The sealed fields a configuration may leave out (`MAN-7`, `MAN-8`). The local parse and the
+    stated manifest both read them here, so an omitted field is sealed at its default. -/
+private inductive SealedDefault
+  | refreshInterval | refreshMaxFeerate | escapeCoverage | escapeFloor | maxMsgBytes
+
+private def sealedUint (table : Toml.Table) : SealedDefault → Except Error Nat
+  | .refreshInterval => uint 64 table "refresh_min_interval_secs" (some 2592000)
+  | .refreshMaxFeerate => uint 64 table "refresh_max_feerate" (some 100)
+  | .escapeCoverage => uint 8 table "escape_coverage_pct" (some 95)
+  | .escapeFloor => uint 64 table "escape_feerate_floor" (some 1)
+  | .maxMsgBytes => uint 64 table "max_msg_bytes" (some 1048576)
 
 private def listValue (decode : Toml.Value → Except Error α) :
     Toml.Value → Except Error (List α)
@@ -336,14 +350,14 @@ private def vault (text : String) : Except Error Vault := do
   check (spellings == spellings.mergeSort (· ≤ ·)) .descriptorOrder
   return { descriptor := parsed, walletId := sha256 parsed.canonical.toUTF8, user, signingKeys, threshold }
 
-/-- One enrolled PIN. Nothing in a slot names its role: `roleMask` hides the role under a
-    byte that only this PIN's own Argon2id output yields, and the Argon2id output itself is
-    never stored. -/
+/-- One enrolled PIN: its Argon2id cost and its place in the guardian's locked slot store, which
+    holds its salt, its verifier and its role mask (`MAN-21`). Nothing in a slot names its role:
+    the mask hides the role under a byte that only this PIN's own Argon2id output yields, and the
+    Argon2id output itself is never stored. -/
 structure PinSlot where
   params : Argon2.Params
-  salt : ByteArray
-  verifier : ByteArray
-  roleMask : UInt8
+  store : Secret.SlotStore
+  index : UInt8
 
 /-- The two enrolled PINs in the order the ceremony drew. The order carries no meaning. -/
 structure PinSlots where
@@ -352,6 +366,17 @@ structure PinSlots where
 
 def PinSlots.list (slots : PinSlots) : List PinSlot := [slots.first, slots.second]
 
+/-- Two slots in a new locked store, from salts, verifiers and masks the caller holds and then
+    wipes. The configuration suites build their slots this way; a guardian enrolls its own. -/
+def PinSlots.load (first second : Argon2.Params × ByteArray × ByteArray × UInt8) : IO PinSlots := do
+  let some store ← Secret.createSlots | throw (IO.userError "PIN slot store could not be locked")
+  let put := fun (index : UInt8) (slot : Argon2.Params × ByteArray × ByteArray × UInt8) => do
+    let (params, salt, verifier, mask) := slot
+    unless ← Secret.putSlot store index salt verifier mask do
+      throw (IO.userError "a PIN slot needs a 16-byte salt and a 32-byte verifier")
+    return ({ params, store, index } : PinSlot)
+  return ⟨← put 0 first, ← put 1 second⟩
+
 /-- What one slot says about a candidate PIN. Both fields are computed for every slot. -/
 structure SlotReading where
   /-- `0xff` when the candidate gives the slot's verifier, otherwise 0. -/
@@ -359,56 +384,52 @@ structure SlotReading where
   /-- The slot's role byte unmasked with the candidate: 0 or 1 under the enrolled PIN. -/
   role : UInt8
 
-/-- This IO call reads the complete digest before the enclosing scope wipes it. It folds
-    every byte and turns the fold into a mask without a branch on the difference. -/
-@[noinline] private def compareVerifier (actual expected : @& ByteArray) : BaseIO UInt8 := do
-  let mut difference : UInt8 := 0
-  for i in [:expected.size] do
-    difference := difference ||| (Secret.byteAt actual i ^^^ Secret.byteAt expected i)
-  let equal := ((difference.toUInt16 - 1) >>> 8).toUInt8
-  return if actual.size == expected.size then equal else 0
-
-/-- This IO call reads the role byte before the enclosing scope wipes its digest. -/
-@[noinline] private def unmaskRole (digest : @& ByteArray) (mask : UInt8) : BaseIO UInt8 :=
-  return Secret.byteAt digest 0 ^^^ mask
-
-/-- Scope the joined input shared by the two PIN hashes. -/
-def PinSlot.withHashInput (slot : PinSlot) (output : @& ByteArray) (use : ByteArray → IO α) : IO α :=
-  let size := slot.salt.size
-  let joined := slot.salt.copySlice 0 (Secret.buffer (size + output.size)) 0 size
+/-- Scope the joined input `salt ‖ output` shared by the two PIN hashes. -/
+def PinSlot.withHashInput (salt output : @& ByteArray) (use : ByteArray → IO α) : IO α :=
+  let size := salt.size
+  let joined := salt.copySlice 0 (Secret.buffer (size + output.size)) 0 size
   Secret.withBytes (output.copySlice 0 joined size output.size) use
 
-/-- One Argon2id evaluation, then two tagged hashes of `salt ‖ output`: one is compared with
-    the verifier, the other unmasks the role. Both run whatever the comparison says. The
-    Argon2id output, the joined hash input and both digests are wiped on every path. -/
+/-- One Argon2id evaluation under a scoped copy of the slot's salt, then two tagged hashes of
+    `salt ‖ output`: the locked store compares one with the verifier and unmasks the role with
+    the other. Both run whatever the comparison says. The salt copy, the Argon2id output, the
+    joined hash input and both digests are wiped on every path. -/
 def PinSlot.read (slot : PinSlot) (pin : @& ByteArray)
-    (phase : String → IO Unit := fun _ => pure ()) : IO SlotReading :=
-  Argon2.withDigest slot.params pin slot.salt ByteArray.empty ByteArray.empty
-    (fun output => slot.withHashInput output fun message => do
-      let matched ← TaggedHash.withTaggedHash "btc-policy/pin-verifier/v0" message
-        fun digest => compareVerifier digest slot.verifier
-      let role ← TaggedHash.withTaggedHash "btc-policy/pin-role/v0" message
-        fun digest => unmaskRole digest slot.roleMask
-      return { matched, role })
-    phase
+    (phase : String → IO Unit := fun _ => pure ()) : IO SlotReading := do
+  Secret.withBytes (← Secret.slotSalt slot.store slot.index) fun salt =>
+    Argon2.withDigest slot.params pin salt ByteArray.empty ByteArray.empty
+      (fun output => PinSlot.withHashInput salt output fun message =>
+        TaggedHash.withTaggedHash "btc-policy/pin-verifier/v0" message fun verifier =>
+          TaggedHash.withTaggedHash "btc-policy/pin-role/v0" message fun roleDigest => do
+            let reading ← Secret.readSlot slot.store slot.index verifier roleDigest
+            return { matched := (reading >>> 8).toUInt8, role := reading.toUInt8 })
+      phase
 
 inductive PinClass where
   | invalid | normal | duress
 
-/-- Reads both slots in their order, whatever the first one says. A PIN is valid when exactly
-    one slot matches it and that slot's unmasked role is 0 (Normal) or 1 (Duress). -/
+/-- Reads both slots in their order, whatever the first one says (`SPN-16`). An empty PIN is
+    invalid after both readings, and so is a PIN that matches neither slot. A PIN that matches
+    both fails closed to Duress. Otherwise the matching slot's unmasked role decides: 0 is
+    Normal, 1 is Duress and any other value is invalid. The verdict is selected from the two
+    folded masks without a branch on which slot matched. -/
 def PinSlots.classify (slots : PinSlots) (pin : @& ByteArray)
     (phase : String → IO Unit := fun _ => pure ()) : IO PinClass := do
-  let mut matched : UInt8 := 0
+  let mut any : UInt8 := 0
+  let mut both : UInt8 := 0xff
   let mut role : UInt8 := 0
   for slot in slots.list do
     let reading ← slot.read pin phase
-    matched := matched ^^^ reading.matched
+    any := any ||| reading.matched
+    both := both &&& reading.matched
     role := role ||| (reading.role &&& reading.matched)
-  if pin.isEmpty || matched != 0xff then return .invalid
-  return match role with
-    | 0 => .normal
-    | 1 => .duress
+  -- 0 wrong, 1 normal, 2 duress: a double match forces 2, a role outside {0, 1} forces 0.
+  let single := (role.toUInt16 + 1).toUInt8 &&& ((((role >>> 1).toUInt16 - 1) >>> 8).toUInt8)
+  let verdict := ((single &&& ~~~both) ||| (2 &&& both)) &&& any
+  if pin.isEmpty then return .invalid
+  return match verdict with
+    | 1 => .normal
+    | 2 => .duress
     | _ => .invalid
 
 /-- The Carrier cost is symmetric in the two slots, so it does not depend on their order. -/
@@ -551,7 +572,7 @@ private def readChannel (table : Toml.Table) (nodes : List Toml.Table) : Except 
     id := ← uint 16 table "node_id"
     nodes := ← nodes.mapM readPeer
     expectedManifestHash
-    maxMsgBytes := ← usize "max_msg_bytes" 1048576
+    maxMsgBytes := ← sealedUint table .maxMsgBytes
     maxActiveCandidates := ← usize "max_active_candidates" 1024
     maxCandidateStoreBytes := ← usize "max_candidate_store_bytes" (64 * 1024 * 1024)
     perPeerQuotaPerMin := ← uint 64 table "per_peer_quota_per_min" (some 600)
@@ -585,6 +606,19 @@ private def checkRetired (doc : Toml.Document) : Except Error Unit := do
     throw (.retiredKey name)
   unless doc.pinSlots.isEmpty do throw (.retiredKey "pin_slots")
 
+/-- A template to endorse holds no secret, neither a retired one nor a live credential. -/
+private def checkPublic (doc : Toml.Document) : Except Error Unit := do
+  checkRetired doc
+  check doc.isPublic .templateSecret
+
+/-- `MAN-43`: the requester sends only parsed, credential-free templates. -/
+def templateFault (input : ByteArray) : Option Error :=
+  match Toml.parse input with
+  | .error error => some (tomlError error)
+  | .ok doc => match checkPublic doc with
+    | .error error => some error
+    | .ok () => none
+
 private def parseDocument (doc : Toml.Document) (pinSlots : PinSlots) (expected : Nat) : Except Error Loaded := do
   let top := doc.top
   let version ← (uint 32 top "protocol_version").mapError (fun _ => .version)
@@ -610,13 +644,13 @@ private def parseDocument (doc : Toml.Document) (pinSlots : PinSlots) (expected 
   let hotWindowSecs ← uint 64 top "hot_window_secs"
   let combineSlack ← uint 64 top "combine_slack_secs" (some S25.Figures.defaultCombineSlack)
   let maxAge ← uint 64 top "max_commitment_age_secs"
-  let refreshInterval ← uint 64 top "refresh_min_interval_secs" (some 2592000)
-  let refreshMaxFeerate ← uint 64 top "refresh_max_feerate" (some 100)
+  let refreshInterval ← sealedUint top .refreshInterval
+  let refreshMaxFeerate ← sealedUint top .refreshMaxFeerate
   let duressDelay ← uint 64 top "duress_delay_secs" (some 0)
   let epsilon ← uint 64 top "epsilon_secs" (some 60)
   let deliveryHorizon ← uint 64 top "delivery_horizon_secs" (some S25.Figures.defaultDeliveryHorizon)
-  let coverage ← uint 8 top "escape_coverage_pct" (some 95)
-  let escapeFeerateFloor ← uint 64 top "escape_feerate_floor" (some 1)
+  let coverage ← sealedUint top .escapeCoverage
+  let escapeFeerateFloor ← sealedUint top .escapeFloor
   let policyVersion ← uint 32 top "policy_version"
   check (holdSecs < maxAge) .holdAge
   check (hotWindowSecs ≥ maxAge) .windowAge
@@ -645,10 +679,11 @@ private def parseDocument (doc : Toml.Document) (pinSlots : PinSlots) (expected 
   check (escapeOperator.isNone || deliveryHorizon < combineSlack) .operatorHorizon
   let listenAddr ← (entry top "listen_addr").mapM stringValue
   let readAuth ← doc.readAuth.mapM readAuth
-  -- The read credential authorizes reads only, so it repeats no other secret or digest.
+  -- The read credential authorizes reads only, so it repeats no other secret or digest. The
+  -- PIN slot verifiers stay in locked memory: `Keys.checkReadCredential` compares them there.
   if let some (secret, _) := readAuth then
-    check (!([coordinator.extract 1 33, pinSlots.first.verifier, pinSlots.second.verifier] ++
-      escapeOperator.toList.map (·.credential)).contains secret) .readAuthReuse
+    check (!([coordinator.extract 1 33] ++ escapeOperator.toList.map (·.credential)).contains secret)
+      .readAuthReuse
   check (doc.channel.isNone || chainBackend.isSome) .backendMissing
   check (coordinator != vault.user) .coordinatorUser
   check (!vault.signingKeys.contains coordinator) .coordinatorNode
@@ -696,16 +731,16 @@ private def statedManifest (doc : Toml.Document) :
     t := parsed.threshold
     n := parsed.signingKeys.length
     recoveryTimelock := lock
-    maxMsgBytes := Int.ofNat (← uint 64 channel "max_msg_bytes")
+    maxMsgBytes := Int.ofNat (← sealedUint channel .maxMsgBytes)
     hotMaxPerTx := ← uintField 64 "hot_max_per_tx"
     hotMaxPerWindow := ← uintField 64 "hot_max_per_window"
     hotWindowSecs := ← uintField 64 "hot_window_secs"
     maxDerivationIndex := ← uintField 32 "max_derivation_index"
-    escapeFeerateFloor := ← uintField 64 "escape_feerate_floor"
-    escapeCoveragePct := ← uintField 8 "escape_coverage_pct"
+    escapeFeerateFloor := Int.ofNat (← sealedUint top .escapeFloor)
+    escapeCoveragePct := Int.ofNat (← sealedUint top .escapeCoverage)
     policyVersion := ← uintField 32 "policy_version"
-    refreshMinIntervalSecs := ← uintField 64 "refresh_min_interval_secs"
-    refreshMaxFeerate := ← uintField 64 "refresh_max_feerate"
+    refreshMinIntervalSecs := Int.ofNat (← sealedUint top .refreshInterval)
+    refreshMaxFeerate := Int.ofNat (← sealedUint top .refreshMaxFeerate)
     nodes := peers.toArray.map fun peer =>
       ⟨peer.id, peer.signing, peer.channelKey, peer.endpoints.toArray, peer.endorsement⟩
   }
@@ -728,7 +763,7 @@ structure Unsigned where
     The stated manifest hash must be the one the template's own fields give. -/
 def parseUnsigned (input : ByteArray) : Except Error Unsigned := do
   let doc ← (Toml.parse input).mapError tomlError
-  checkRetired doc
+  checkPublic doc
   let (manifest, descriptor, walletId, coordinator, expected) ← statedManifest doc
   let shared := Error.sharedManifest ∘ Verifier.Refusal.code
   let checked ← (validateAssembly manifest descriptor walletId coordinator).mapError shared

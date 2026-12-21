@@ -177,59 +177,48 @@ private def skipValue : Nat → Parser Unit
           expect 44
           whitespace
     | _ =>
-      let negative ← take 45
-      let amount ← uint (2 ^ 53)
-      if negative && amount == 0 then malformed
-
-private def quotedArray : Parser (Array Span) := do
-  expect 91
-  whitespace
-  let mut entries := #[]
-  unless ← take 93 do
-    repeat
-      entries := entries.push (← quoted)
-      whitespace
-      if ← take 93 then break
-      expect 44
-      whitespace
-  return entries
+      let digits : Parser Unit := do
+        unless 48 ≤ (← peek) && (← peek) ≤ 57 do malformed
+        while 48 ≤ (← peek) && (← peek) ≤ 57 do discard next
+      discard <| take 45
+      if (← peek) == 48 then discard next else digits
+      if ← take 46 then digits
+      if (← take 101) || (← take 69) then
+        unless ← take 43 do discard <| take 45
+        digits
 
 inductive Kind where
-  | spend | refresh | clawback
+  | spend | refresh
   deriving DecidableEq
 
 def Kind.label : Kind → String
   | .spend => "spend"
   | .refresh => "refresh"
-  | .clawback => "clawback"
 
 def Kind.tag : Kind → UInt8
   | .spend => 1
   | .refresh => 2
-  | .clawback => 3
 
 private structure Layout where
   kind : Kind
   primary : Option Span := none
   escape : Option Span := none
-  rungs : Array Span := #[]
   pin : Span := {}
   nonce : Span := {}
   signature : Span := {}
   expiry : Nat := 0
   policyVersion : Nat := 0
 
-private def layout (revisionFive := false) : Parser Layout := do
+/-- A signing request's member spans. Every member is known: an unknown one is malformed. -/
+private def layout : Parser Layout := do
   let bytes ← read
   whitespace
   expect 123
   whitespace
   let tagged ← quoted
-  let some kind := ([Kind.spend, .refresh, .clawback].find? fun kind =>
-    equalsName bytes tagged kind.label) | malformed
-  if revisionFive && kind == .clawback then malformed
+  let some kind := ([Kind.spend, .refresh].find? fun kind => equalsName bytes tagged kind.label) | malformed
   let names := #[kind.label, "nonce", "expiry", "policy_version", "coord_sig"] ++
-    (if kind == .spend then #["escape", "escape_bumps", "pin"] else #[])
+    (if kind == .spend then #["escape", "pin"] else #[])
   whitespace
   expect 58
   whitespace
@@ -247,13 +236,12 @@ private def layout (revisionFive := false) : Parser Layout := do
     match names.findIdx? (equalsName bytes key) with
     | some 0 => result := { result with primary := some (← quoted) }
     | some 1 => result := { result with nonce := ← quoted }
-    | some 2 => result := { result with expiry := ← uint (if revisionFive then 2 ^ 64 else 2 ^ 53) }
+    | some 2 => result := { result with expiry := ← uint (2 ^ 64) }
     | some 3 => result := { result with policyVersion := ← uint (2 ^ 32) }
     | some 4 => result := { result with signature := ← quoted }
     | some 5 => result := { result with escape := some (← quoted) }
-    | some 6 => if revisionFive then malformed else result := { result with rungs := ← quotedArray }
     | some _ => result := { result with pin := ← quoted }
-    | none => if revisionFive then malformed else skipValue 63
+    | none => malformed
     whitespace
     if ← take 125 then break
     expect 44
@@ -264,10 +252,6 @@ private def layout (revisionFive := false) : Parser Layout := do
   unless (← get) == bytes.size && result.primary.isSome &&
       (kind != .spend || result.escape.isSome) do malformed
   return result
-
-/-- The authenticated channel already bounds the padded request by its envelope limit. -/
-def taggedRequest (bytes : ByteArray) : Bool :=
-  (((layout false) bytes).run' 0).isOk
 
 private def writeChar (out : ByteArray) (offset : Nat) (scalar : Char) : ByteArray :=
   let n := scalar.toNat
@@ -318,6 +302,46 @@ private def Field.width : Field → Nat
   | .string _ _ size => size
   | .uint _ => 0
 
+/-- A value of its kind. A plain string holds no escape. -/
+private def fieldValue (kind : FieldKind) (plain : Bool) : Parser Field := do
+  match kind with
+  | .string bound =>
+    let span ← quoted
+    if span.size > bound || (plain && span.stop - span.start != span.size) then malformed
+    else pure (.string span.start span.stop span.size)
+  | .uint bound => Field.uint <$> uint bound
+
+/-- The members `schema` names in a response object, each at most once. A member it does not
+    name is skipped, whatever its value (`WIR-4`). -/
+def replyFields (body : ByteArray) (schema : List (String × FieldKind)) :
+    Except BodyError (Array (Option Field)) := do
+  let parse : Parser (Array (Option Field)) := do
+    whitespace
+    expect 123
+    whitespace
+    let mut values : Array (Option Field) := Array.replicate schema.length none
+    let slots := schema.zipIdx
+    unless ← take 125 do
+      repeat
+        let name ← quoted
+        whitespace
+        expect 58
+        whitespace
+        match slots.find? (fun ((key, _), _) => equalsName body name key) with
+        | some ((_, kind), slot) =>
+          if (values[slot]?.join).isSome then malformed
+          let value ← fieldValue kind false
+          values := values.setIfInBounds slot (some value)
+        | none => skipValue 63
+        whitespace
+        if ← take 125 then break
+        expect 44
+        whitespace
+    whitespace
+    unless (← get) == body.size do malformed
+    return values
+  return (← (parse body).run 0).1
+
 /-- Read an exact schema without turning an opaque string field into a Lean String. -/
 def fields (body : ByteArray) (schema : List (String × FieldKind))
     (padding : Option (Nat × Option Nat) := none) :
@@ -343,12 +367,7 @@ def fields (body : ByteArray) (schema : List (String × FieldKind))
         space
         expect 58
         space
-        let value ← match kind with
-          | .string bound => do
-            let span ← quoted
-            if span.size > bound || (padding.isSome && span.stop - span.start != span.size) then malformed
-            else pure (.string span.start span.stop span.size)
-          | .uint bound => Field.uint <$> uint bound
+        let value ← fieldValue kind padding.isSome
         values := current.set slot (some value) h
       else malformed
       space
@@ -367,44 +386,18 @@ structure Body where
   kind : Kind
   primary : ByteArray
   escape : ByteArray
-  rungs : Array ByteArray
   pin : ByteArray
   nonce : ByteArray
   signature : ByteArray
   expiry : Nat
   policyVersion : Nat
-  padded : ByteArray := .empty
-  revision : Nat := 4
 
 def Body.wipe (body : Body) : BaseIO Unit := do
   Secret.wipe body.primary
   Secret.wipe body.escape
-  for rung in body.rungs do Secret.wipe rung
   Secret.wipe body.pin
   Secret.wipe body.nonce
   Secret.wipe body.signature
-  Secret.wipe body.padded
-
-private def paddedBody (bytes : @& ByteArray) (shape : Layout) : ByteArray := Id.run do
-  let fields := [shape.pin, shape.nonce, shape.signature]
-  let cleared := bytes.size - (fields.map (fun span => span.stop - span.start)).sum
-  let allowance := if shape.kind == .spend then 6 * (64 + 64) + 144 else 6 * 64 + 144
-  let size := cleared + allowance
-  if bytes.size > size then return .empty
-  let mut padded := ByteArray.emptyWithCapacity size
-  for _ in [:size] do padded := padded.push 32
-  return bytes.copySlice 0 padded 0 bytes.size
-
-private def decode (bytes : ByteArray) (keepRelay : Bool) : Except BodyError Body := do
-  let parsed ← ((layout false) bytes).run' 0
-  let copy := materialize bytes
-  return ⟨parsed.kind, copy (parsed.primary.getD {}), copy (parsed.escape.getD {}),
-    parsed.rungs.map copy, copy parsed.pin, copy parsed.nonce, copy parsed.signature,
-    parsed.expiry, parsed.policyVersion, if keepRelay then paddedBody bytes parsed else .empty, 4⟩
-
-/-- The envelope already bounds this payload. Keep its original padding when relaying it again. -/
-def decodeRelay (bytes : ByteArray) : Except BodyError Body :=
-  (decode bytes false).map fun body => { body with padded := bytes }
 
 def Body.revisionFive (body : Body) : Framing.Request :=
   { primary := body.primary
@@ -439,15 +432,15 @@ def canonicalBase64 (bytes : @& ByteArray) : Bool :=
 private def decodeRevisionFive (bytes : ByteArray) (bound : Option Nat) : Except BodyError Body := do
   if let some max := bound then
     unless bytes.size ≤ Framing.maxPayload max do throw .tooLarge
-  let parsed ← ((layout true) bytes).run' 0
+  let parsed ← (layout bytes).run' 0
   let primary := parsed.primary.getD {}
   let escape := parsed.escape.getD {}
   unless canonicalBase64Span bytes primary.start primary.stop primary.size &&
       canonicalBase64Span bytes escape.start escape.stop escape.size do throw .malformed
   unless parsed.pin.size ≤ 64 && parsed.nonce.size ≤ 64 && parsed.signature.size ≤ 144 do throw .malformed
   let copy := materialize bytes
-  return ⟨parsed.kind, copy primary, copy escape, #[], copy parsed.pin, copy parsed.nonce,
-    copy parsed.signature, parsed.expiry, parsed.policyVersion, .empty, 5⟩
+  return ⟨parsed.kind, copy primary, copy escape, copy parsed.pin, copy parsed.nonce,
+    copy parsed.signature, parsed.expiry, parsed.policyVersion⟩
 
 /-- Parse before allocating the canonical Relay. Its fit check belongs to admission gate 9. -/
 def withRevisionFive (bytes : ByteArray) (use : Body → IO α) : IO (Except BodyError α) :=
@@ -473,14 +466,13 @@ def withRevisionFiveRelay (bytes : ByteArray) (bound : Nat) (use : Body → IO �
 
 /-- The reader transfers a final-capacity allocation to the decoder.
     A successful caller owns the parsed fields and must wipe them. -/
-def readBody (size : Nat) (receive : USize → IO ByteArray) (keepRelay := false)
-    (revision := 4) : IO (Except BodyError Body) := do
+def readBody (size : Nat) (receive : USize → IO ByteArray) : IO (Except BodyError Body) := do
   if size > maxBodyBytes then return .error .tooLarge
   let some bytes ← (try some <$> receive size.toUSize catch _ => pure none)
     | return .error .unreadable
   Secret.withBytes bytes fun body => pure do
     if body.size != size then throw .unreadable
-    if revision == 5 then decodeRevisionFive body none else decode body keepRelay
+    decodeRevisionFive body none
 
 def withBody (size : Nat) (receive : USize → IO ByteArray) (use : Body → IO α) :
     IO (Except BodyError α) := do

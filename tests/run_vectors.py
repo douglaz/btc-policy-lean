@@ -61,6 +61,7 @@ def specification_vectors():
         yield case(row["source"], row["digest"], "tagged", row["tag"], row["preimage"])
     data = json.loads((VECTORS / "protocol-vectors.json").read_text())["descriptor_manifest"]
     vault = data["manifest"]["vault_descriptor"]
+    yield case("WIR-34 manifest digest", data["manifest_hash"], "tagged", "btc-policy/manifest/v0", data["preimage"])
     yield case("WIR-34 wallet id", data["manifest"]["wallet_id"], "sha", vault.encode().hex())
     descriptors = [vault]
     for group in data["descriptors"]:

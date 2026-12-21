@@ -103,7 +103,7 @@ inductive Kind where
   | spend (escape : String) (pin : ByteArray)
   | refresh
 
-/-- S25-NCH-2: the request in canonical member order, signed by the coordinator key over the
+/-- WIR-21: the request in canonical member order, signed by the coordinator key over the
     tagged digest of its fields. The body holds the PIN and is wiped by the caller. The PIN is
     only ever copied into exact-size byte arrays that are wiped, never into a string. -/
 def requestBody (vault : Sealed) (key : Node.Secret.Key) (primary : String) (kind : Kind)

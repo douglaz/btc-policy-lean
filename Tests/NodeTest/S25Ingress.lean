@@ -43,11 +43,11 @@ def fixture (dir : System.FilePath) (limits : S25.Limits := {}) (fail := false)
   -- Each file is a slot's 32-byte verifier and its role mask. The Duress slot comes first.
   let slot := fun file byte => do
     let enrolled ← IO.FS.readBinFile (dir / file)
-    return (⟨⟨19, 1, 32, 1, 32⟩, ⟨Array.replicate 16 byte⟩, enrolled.extract 0 32, Secret.byteAt enrolled 32⟩ :
-      Configuration.PinSlot)
+    return ((⟨19, 1, 32, 1, 32⟩ : Argon2.Params), ByteArray.mk (Array.replicate 16 byte),
+      enrolled.extract 0 32, Secret.byteAt enrolled 32)
   let localConfig : S25Ingress.Local := {
     wallet, coordinator, keys := ⟨coordinator, user, ⟨#[0x51]⟩⟩
-    pinSlots := ⟨← slot "first.slot" 2, ← slot "second.slot" 1⟩
+    pinSlots := ← Configuration.PinSlots.load (← slot "first.slot" 2) (← slot "second.slot" 1)
     pinBudget := { maxAttempts := 1 }
     carrierSalt := ByteArray.mk (Array.replicate 16 0x90)
     preflight := fun _ groups => do
@@ -721,8 +721,30 @@ private def heldBody (dir : System.FilePath) : IO Unit := do
   ready
   check (body.pin.size > 0) "S25 held body had no PIN"
 
+/-- A peer's reply is read by its status and the members that status defines. A member it does
+    not define is ignored whatever its value, and a malformed or duplicate member is not. -/
+private def replyReading : IO Unit := do
+  let read := fun status (text : String) => Sender.Reply.classify status text.toUTF8
+  for (status, text, expected) in ([
+      (200, "{\"status\":\"ACCEPTED\"}", .accepted),
+      (200, "{ \"note\" : {\"a\":[1,-2.5e3,0.1,true,null,\"\\u0041\"]}, \"status\":\"ACCEPTED\" }", .accepted),
+      (200, "{\"status\":\"ACCEPTED\",\"reason\":7}", .accepted),
+      (400, "{\"status\":\"REJECTED\",\"detail\":{},\"reason\":\"WRONG_TXID\"}", .rejected "WRONG_TXID"),
+      (409, "{\"candidate\":[],\"status\":\"UNKNOWN_CANDIDATE\"}", .unknown),
+      (429, "{\"status\":\"RATE_LIMITED\",\"retry_after_secs\":7,\"queue\":3}", .limited 7),
+      (429, "{\"status\":\"RATE_LIMITED\",\"queue\":3}", .limited 1),
+      (200, "{\"status\":\"ACCEPTED\",\"status\":\"ACCEPTED\"}", .transport),
+      (200, "{\"status\":\"ACCEPTED\",\"note\":}", .transport),
+      (200, "{\"status\":\"ACCEPTED\",\"note\":01}", .transport),
+      (200, "{\"status\":\"ACCEPTED\"} x", .transport),
+      (200, "{\"note\":\"ACCEPTED\"}", .transport),
+      (429, "{\"status\":\"RATE_LIMITED\",\"retry_after_secs\":\"7\"}", .transport),
+      (400, "{\"status\":\"REJECTED\"}", .transport)] : List (Nat × String × Sender.Reply)) do
+    check (read status text == expected) s!"S25 peer reply read differently: {status} {text}"
+
 def run (directory : String) (hold := false) : IO UInt32 := do
   let dir := System.FilePath.mk directory
+  replyReading
   routing dir
   heldReceipt dir
   spend dir

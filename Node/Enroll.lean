@@ -16,36 +16,41 @@ private def random (count : UInt32) : ExceptT Error IO ByteArray := do
   let some bytes ← Secret.randomBytes count | throw .keyLock
   return bytes
 
-/-- This IO call copies the complete digest before the enclosing scope wipes it. -/
-@[noinline] private def copyDigest (digest : @& ByteArray) : BaseIO ByteArray := do
-  let mut copy := ByteArray.emptyWithCapacity digest.size
-  for i in [:digest.size] do
-    copy := copy.push (Secret.byteAt digest i)
-  return copy
-
 /-- This IO call reads the role byte before the enclosing scope wipes its digest. -/
 @[noinline] private def maskRole (digest : @& ByteArray) (role : UInt8) : BaseIO UInt8 :=
   return Secret.byteAt digest 0 ^^^ role
 
-/-- One unlabelled slot. The Argon2id output is hashed twice inside its scope and never stored. -/
-def slot (params : Argon2.Params) (salt : ByteArray) (pin : @& ByteArray) (role : UInt8) :
-    IO Configuration.PinSlot := do
-  let blank : Configuration.PinSlot := { params, salt, verifier := .empty, roleMask := 0 }
-  Argon2.withDigest params pin salt .empty .empty fun output =>
-    blank.withHashInput output fun message => do
-      let verifier ← TaggedHash.withTaggedHash "btc-policy/pin-verifier/v0" message (copyDigest ·)
-      let mask ← TaggedHash.withTaggedHash "btc-policy/pin-role/v0" message (maskRole · role)
-      return { blank with verifier, roleMask := mask }
+/-- One unlabelled slot, written into slot `index` of the locked store. The Argon2id output is
+    hashed twice inside its scope and never stored, and the verifier goes from its wiped digest
+    straight into locked memory. -/
+def slot (store : Secret.SlotStore) (index : UInt8) (params : Argon2.Params) (salt : @& ByteArray)
+    (pin : @& ByteArray) (role : UInt8) : ExceptT Error IO Configuration.PinSlot := do
+  let stored : Bool ← (Argon2.withDigest params pin salt .empty .empty fun output =>
+    Configuration.PinSlot.withHashInput salt output fun message =>
+      TaggedHash.withTaggedHash "btc-policy/pin-verifier/v0" message fun verifier =>
+        TaggedHash.withTaggedHash "btc-policy/pin-role/v0" message fun digest => do
+          Secret.putSlot store index salt verifier (← maskRole digest role) : IO Bool)
+  unless stored do throw Error.keyLock
+  return ({ params, store, index } : Configuration.PinSlot)
 
-/-- The two slots in an order drawn from the system generator for this process alone. -/
+/-- The two slots in one locked store, in an order drawn from the system generator for this
+    process alone. The salts are compared in place and wiped once stored. -/
 def slots (cost : Argon2.Params) (normal duress : @& ByteArray) : ExceptT Error IO Configuration.PinSlots := do
   let first ← random 16
   let second ← random 16
-  if first == second then throw .equalSalts
   let coin ← random 1
-  let a ← slot cost first normal 0
-  let b ← slot cost second duress 1
-  return if Secret.byteAt coin 0 &&& 1 == 0 then ⟨a, b⟩ else ⟨b, a⟩
+  try
+    if Secret.equalBytes first second then throw .equalSalts
+    let some store ← Secret.createSlots | throw .keyLock
+    -- The coin's low bit is the Normal PIN's slot.
+    let normalAt := Secret.byteAt coin 0 &&& 1
+    let a ← slot store normalAt cost first normal 0
+    let b ← slot store (1 - normalAt) cost second duress 1
+    return if normalAt == 0 then ⟨a, b⟩ else ⟨b, a⟩
+  finally
+    Secret.wipe first
+    Secret.wipe second
+    Secret.wipe coin
 
 def readPins : ExceptT Error IO (ByteArray × ByteArray) := do
   let some (normal, duress) ← Secret.readPinLines | throw .pinInput

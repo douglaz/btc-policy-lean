@@ -11,6 +11,9 @@ structure Shared where
   private mk ::
   private gates : Locks.Gates
   private state : IO.Ref S25.NodeState
+  /-- The alert queue behind its own lock, republished by every state write, so that `/events`
+      never waits on the sign lock (`API-18`). -/
+  private alertQueue : Std.Mutex (List S25.AlertEntry × Nat)
   private owners : Std.Mutex (Nat × List S25.SpendToken)
   private pinBudget : IO.Ref Budget.State
   private channelCharges : IO.Ref (List (S25.NodeId × List Nat))
@@ -30,7 +33,8 @@ def create (config : S25.Config) (clock : Clock.Source) (persist : BaseIO Bool)
     (locked := false) (serving := true) (generationClaimed := false) (tls : Option Http.Tls := none) :
     BaseIO Shared := do
   let gates ← Locks.Gates.create (← Poison.create locked false persist)
-  return ⟨gates, ← IO.mkRef (S25Config.initial config), ← Std.Mutex.new (0, []), ← IO.mkRef {}, ← IO.mkRef [], ← IO.mkRef [], ← IO.mkRef [],
+  let initial := S25Config.initial config
+  return ⟨gates, ← IO.mkRef initial, ← Std.Mutex.new (initial.alerts, initial.alertCursor), ← Std.Mutex.new (0, []), ← IO.mkRef {}, ← IO.mkRef [], ← IO.mkRef [], ← IO.mkRef [],
     clock, config, serving, generationClaimed, tls⟩
 
 def start (config : S25.Config) (clock : Clock.Source) (lifecycle : Lifecycle.Loaded)
@@ -55,6 +59,16 @@ private def Shared.withStore (shared : Shared) (worker : Locks.Section)
   shared.gates.critical worker .sign shared.clock (retiring := true) do
     shared.gates.critical worker .store shared.clock (retiring := true) do
       run ((← shared.latches).applyTo (← shared.state.get))
+
+/-- Every state write, under the sign and store locks. The alert queue is republished under its
+    own lock, which is held only for this copy. -/
+private def Shared.write (shared : Shared) (state : S25.NodeState) : BaseIO Unit := do
+  shared.state.set state
+  shared.alertQueue.atomically do set (state.alerts, state.alertCursor)
+
+/-- The retained alerts and the cursor, from the alert queue's own lock alone. -/
+def Shared.alerts (shared : Shared) : BaseIO (List S25.AlertEntry × Nat) :=
+  shared.alertQueue.atomically get
 
 def Shared.snapshot (shared : Shared) (worker : Locks.Section) : IO S25.NodeState :=
   shared.withStore worker pure
@@ -106,7 +120,7 @@ private def Shared.update (shared : Shared) (worker : Locks.Section) (preflight 
   shared.withStore worker fun state => do
     let env ← S25Clock.sample shared.clock state { S25Clock.noInput with preflight }
     let result := step state env
-    shared.state.set result.state
+    shared.write result.state
     return result.obs
 
 def Shared.prunePass (shared : Shared) (worker : Locks.Section)
@@ -134,7 +148,7 @@ def Owner.transactWith (owner : Owner) (step : S25.NodeState → IO (α × S25.S
     IO (α × S25.StepResult) :=
   owner.shared.withStore owner.worker fun state => do
     let (value, result) ← step state
-    owner.shared.state.set result.state
+    owner.shared.write result.state
     return (value, result)
 
 def Owner.transactIO (owner : Owner)
@@ -148,7 +162,7 @@ def Owner.transact (owner : Owner)
   owner.transactIO fun state env => pure (step state env)
 
 def Shared.finish (shared : Shared) (worker : Locks.Section) (step : S25.NodeState → S25.StepResult) : IO Unit :=
-  shared.withStore worker fun state => shared.state.set (step state).state
+  shared.withStore worker fun state => shared.write (step state).state
 
 def Owner.finalize (owner : Owner) (step : S25.NodeState → S25.StepResult) : IO Unit :=
   owner.shared.finish owner.worker step
@@ -159,7 +173,7 @@ def Shared.writeFence (shared : Shared) (worker : Locks.Section)
     (do
       let env ← S25Clock.sample shared.clock state S25Clock.noInput
       let (valid, refused) := validate state env
-      if let some next := refused then shared.state.set next
+      if let some next := refused then shared.write next
       Locks.gatedWrite (m := IO) shared.latches valid write).toBaseIO
   IO.ofExcept started
 
@@ -188,7 +202,7 @@ def Shared.relayWriteFence (shared : Shared) (worker : Locks.Section) (row : S25
     (do
       let env ← S25Clock.sample shared.clock state S25Clock.noInput
       let submitted ← Locks.gatedWrite (m := IO) shared.latches (relayLive row state env) write
-      if submitted.isSome then shared.state.set (markRelayedStep shared.config row state).state
+      if submitted.isSome then shared.write (markRelayedStep shared.config row state).state
       return submitted).toBaseIO
   IO.ofExcept started
 
@@ -206,7 +220,7 @@ def Shared.authorizePartial (shared : Shared) (worker : Locks.Section) (member :
     let latches ← shared.latches
     let result := if latches.poisoned then authorizeStep shared.config member mode (latches.applyTo state) env
       else result
-    shared.state.set result.state
+    shared.write result.state
     return result.obs
 
 def dispatchStep (config : S25.Config) (id : Nat) (state : S25.NodeState) (env : S25.StepEnv) :
@@ -232,7 +246,7 @@ def Shared.dispatchPartial (shared : Shared) (worker : Locks.Section) (id : Nat)
       let env ← S25Clock.sample shared.clock state { S25Clock.noInput with transport := .retry }
       let result := dispatchStep shared.config id state env
       if result.effects.isEmpty then
-        shared.state.set result.state
+        shared.write result.state
         return none
       let entry := state.effectJournal.queue.find? (fun row => S25.QueueEntry.id row == id)
       if entry.isSome then shared.dispatchingPartials.modify (id :: ·)
@@ -253,7 +267,7 @@ def Shared.dispatchPartial (shared : Shared) (worker : Locks.Section) (id : Nat)
   finally
     shared.withStore worker fun state => do
       if ← attempted.get then
-        shared.state.set (state.recordPartialDispatch entry (← outcome.get))
+        shared.write (state.recordPartialDispatch entry (← outcome.get))
       shared.dispatchingPartials.modify (·.filter (· != id))
 
 def proposeStep (config : S25.Config) (member : S25.Digest) (state : S25.NodeState) (env : S25.StepEnv) :
@@ -275,7 +289,7 @@ def Shared.proposeAssemble (shared : Shared) (worker : Locks.Section) (member : 
     unless valid state do return none
     let env ← S25Clock.sample shared.clock state { S25Clock.noInput with preflight := view }
     let result := proposeStep shared.config member state env
-    shared.state.set result.state
+    shared.write result.state
     return if result.obs.body == .reply .ok then some result.state.effectJournal.cursor else none
 
 def Shared.observeSettlement (shared : Shared) (worker : Locks.Section) (view : S25.ChainView)
@@ -304,7 +318,7 @@ def Shared.handoffFence (shared : Shared) (worker : Locks.Section) (id : Nat) (v
       if ← started.get then return none
       let submitted ← Locks.gatedWrite (m := IO) shared.latches checked.isSome write
       if let (some (next, _), some _) := (checked, submitted) then
-        shared.state.set next
+        shared.write next
         started.set true
       return submitted).toBaseIO
   IO.ofExcept attempt
@@ -335,7 +349,7 @@ def Shared.handoffEffect (shared : Shared) (worker : Locks.Section) (id : Nat) (
   finally
     shared.withStore worker fun state => do
       if ← started.get then
-        shared.state.set (state.recordBackendResult id (← answer.get))
+        shared.write (state.recordBackendResult id (← answer.get))
       shared.handingOff.modify (·.filter (· != id))
 
 def Owner.chargePin (owner : Owner) (config : Budget.Config) (pin : S25.PinVerdict) (expiry : Nat)
@@ -347,7 +361,7 @@ def Owner.chargePin (owner : Owner) (config : Budget.Config) (pin : S25.PinVerdi
       | .normal => Budget.Verdict.normal
       | .duress => Budget.Verdict.duress
       | .invalid => Budget.Verdict.wrong
-    owner.shared.state.set (bindIntent state)
+    owner.shared.write (bindIntent state)
     if (S25.spendClockGate owner.shared.config env expiry).isSome then return some (env, none)
     let charge := Budget.charge config (← owner.shared.pinBudget.get) env.nowMono verdict
     owner.shared.pinBudget.set charge.next
@@ -367,7 +381,7 @@ def Owner.admitChannel (owner : Owner) (quota : Nat) (header : S25.ChannelHeader
       owner.shared.channelCharges.set ((header.peer, if limited then live else live ++ [water]) ::
         rows.filter (·.1 != header.peer))
     let result := step { header with quotaRetry := retry } state env
-    owner.shared.state.set result.state
+    owner.shared.write result.state
     return result
 
 def acquireSpendStep (config : S25.Config) (state : S25.NodeState) (token : S25.SpendToken) : S25.StepResult :=
@@ -379,7 +393,7 @@ def releaseSpendStep (config : S25.Config) (state : S25.NodeState) (token : S25.
 def Owner.acquireSpend (owner : Owner) : IO Bool :=
   owner.shared.withStore owner.worker fun state => do
     let result := acquireSpendStep owner.shared.config state owner.token
-    owner.shared.state.set result.state
+    owner.shared.write result.state
     return result.obs.body == .reply .ok
 
 private def Shared.releasePermit (shared : Shared) (token : S25.SpendToken) : BaseIO Unit :=
@@ -389,7 +403,7 @@ private def Shared.releasePermit (shared : Shared) (token : S25.SpendToken) : Ba
 private def Owner.release (owner : Owner) : IO Unit :=
   owner.shared.withStore owner.worker fun state => do
     let result := releaseSpendStep owner.shared.config state owner.token
-    owner.shared.state.set result.state
+    owner.shared.write result.state
 
 /-- The job owns its permit through finalization. Waiters can time out or
     disconnect simply by ceasing to wait for the task. Refresh need not acquire a Spend token. -/

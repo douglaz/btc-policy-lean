@@ -1,9 +1,9 @@
 # The verifier reads revision-5 artifacts only; revision 4 is refused as an unsupported
-# revision. Clause names follow the pinned baseline. The reader sets and tests/revision_five.py
-# exercise the revision-5 seal, endorsements, public ranges, independence and recovery sequence.
-# Lean proof references to the retired formal package were removed with that package.
+# revision. Clause names and texts are those of the pinned specification commit. The reader sets and
+# tests/revision_five.py exercise the revision-5 seal, endorsements, public ranges, independence and
+# recovery sequence. Lean proof references to the retired formal package were removed with that package.
 schema_version: 1
-specification_commit: 57496524aed020856dd517da7754845c59649a9f
+specification_commit: 7bde18b1fb3eb570a71e9f44cdec53b663323082
 implementation_commit: null
 profile: offline-ceremony-verifier
 related_profiles: [transaction-group-validator.yml]
@@ -34,7 +34,7 @@ requirements:
     evidence_refs: ["README.md | Build and run","Installed binary trace | Usage and stream outcomes"]
     premises: []
     excluded_cases: ["Chain observation, refresh no-op, delivery attribution and watch outcomes"]
-    findings: ["17-operator-program.md:32–36 gives no success case for offline verification. The executable's exit 0 for a successful offline report is its own contract."]
+    findings: ["OPR-4 gives no success case for offline verification. The executable's exit 0 for a successful offline report is its own contract."]
   - id: OPR-5
     status: verified_within_scope
     owning_clause: 17-operator-program.md#OPR-5
@@ -183,12 +183,12 @@ requirements:
     owning_clause: 02-onchain-contract.md#CHN-4
     source_paths: ["Verifier/Reader.lean"]
     proof_refs: []
-    test_refs: ["tests/reader_sets/cases.json | template-height-lock, template-lock-too-large, template-zero-lock and good-max-units"]
+    test_refs: ["tests/reader_sets/cases.json | template-height-lock, template-lock-too-large, template-zero-lock and good-max-units","tests/revision_five.py | recovery lock boundaries 0x400000, 0x410001, 1 and 0x40ffff"]
     negative_controls: []
     evidence_refs: []
     premises: []
-    excluded_cases: []
-    findings: ["02-onchain-contract.md:48–53 gives no hard floor and leaves explicit treatment of zero units unstated. The reader admits 0x400000 through 0x40ffff inclusive."]
+    excluded_cases: ["The same rule at assemble, finalize and node load"]
+    findings: ["The reader admits 0x400001 through 0x40ffff inclusive, the CHN-4 form of bit 22 and 1 to 65535 units. A height lock, zero units (0x400000) and any value above the field, which any other set bit gives, each refuse with their own code."]
   - id: CHN-5
     status: verified_within_scope
     owning_clause: 02-onchain-contract.md#CHN-5
@@ -232,18 +232,18 @@ requirements:
     evidence_refs: []
     premises: []
     excluded_cases: ["Derivation-path refusal is shadowed during public artifact construction."]
-    findings: ["17-operator-program.md:118–119 requires a definite descriptor first. 02-onchain-contract.md:36–40 states that a key expression with any derivation path is refused, wildcard or not. A suffix path therefore fails condition (1) before CHN-8. MAN-39 context and type validity also excludes malformed script expressions before template recognition."]
+    findings: ["OPR-13 condition (1) requires a definite descriptor first. CHN-3 states that a key expression with any derivation path is refused, wildcard or not. A suffix path therefore fails condition (1) before CHN-8. MAN-39 context and type validity also excludes malformed script expressions before template recognition."]
   - id: MAN-2
     status: verified_within_scope
     owning_clause: 09-manifest-config-ceremony.md#MAN-2
     source_paths: ["Verifier/Reader.lean","Verifier/Seal.lean"]
     proof_refs: []
-    test_refs: ["tests/reader_sets/cases.json | hash, allowlist and width cases","tests/run_vectors.py | WIR-27 and WIR-34 preimages"]
+    test_refs: ["tests/reader_sets/cases.json | hash, allowlist and width cases","tests/revision_five.py | revision-5 manifest hash from an independent Python preimage"]
     negative_controls: ["single-tag","condition-8"]
     evidence_refs: ["README.md | Local gate"]
     premises: ["The specification and published vector sources resolve to the locked revisions"]
     excluded_cases: ["Node-load checks"]
-    findings: []
+    findings: ["The encoder is compared with the published WIR-34 manifest; the descriptors of the WIR-27 vectors are placeholders it refuses. See WIR-27."]
   - id: MAN-3
     status: verified_within_scope
     owning_clause: 09-manifest-config-ceremony.md#MAN-3
@@ -270,13 +270,13 @@ requirements:
     status: verified_within_scope
     owning_clause: 09-manifest-config-ceremony.md#MAN-6
     source_paths: ["Verifier/Seal.lean","Verifier/Reader.lean","Verifier/Secp.lean"]
-    proof_refs: ["Verifier.endorsementPreimage_wir28"]
-    test_refs: ["tests/run_vectors.py | WIR-28 endorsement preimage, digest and field widths","tests/reader_sets/cases.json | Signed sets, wrong key, wrong digest and each node corrupted in turn"]
+    proof_refs: []
+    test_refs: ["tests/reader_sets/cases.json | Signed sets, wrong key, wrong digest and each node corrupted in turn","tests/revision_five.py | endorsement length, hex, DER and verification refusals"]
     negative_controls: ["single-tag","endorsements-accepted","first-endorsement-only"]
     evidence_refs: ["README.md | Local gate"]
     premises: ["The specification and published vector sources resolve to the locked revisions"]
     excluded_cases: ["Ceremony signing and node startup"]
-    findings: []
+    findings: ["The published WIR-28 digest is checked for its published preimage; see WIR-28."]
   - id: MAN-12
     status: verified_within_scope
     owning_clause: 09-manifest-config-ceremony.md#MAN-12
@@ -297,8 +297,19 @@ requirements:
     negative_controls: ["prefix-only","condition-5"]
     evidence_refs: ["README.md | Local gate"]
     premises: ["The specification and published vector sources resolve to the locked revisions"]
-    excluded_cases: ["Backend chain identity"]
+    excluded_cases: ["Backend chain identity","The guardian's pilot setting for a bitcoin manifest at endorsement and start"]
     findings: []
+  - id: MAN-41
+    status: partial
+    owning_clause: 09-manifest-config-ceremony.md#MAN-41
+    source_paths: ["Verifier/Reader.lean","Verifier/ArtifactSchema.lean","Verifier/Seal.lean","Verifier/ManifestIndependence.lean"]
+    proof_refs: []
+    test_refs: ["tests/revision_five.py | sealed policy ranges, including policy-range:escape_coverage_pct at 50 and policy-range:escape_feerate_floor for coverage 100 with a positive floor","tests/revision_five.py | template, network, identity, endpoint, coordinator, hash and endorsement refusals of the endorsed phase","tests/reader_sets/cases.json | destination-coverage-floor, a sealed coverage of 51"]
+    negative_controls: []
+    evidence_refs: ["README.md | Local gate"]
+    premises: ["The specification and published vector sources resolve to the locked revisions"]
+    excluded_cases: ["The unsigned assemble phase, finalize and node startup","A node's local startup checks"]
+    findings: ["Offline verification runs the endorsed phase of the shared validator over the public files. The sealed escape_coverage_pct of MAN-7 is range-checked here and applied to the Escape in the transaction-group-validator record."]
   - id: MAN-39
     status: partial
     owning_clause: 09-manifest-config-ceremony.md#MAN-39
@@ -364,13 +375,13 @@ requirements:
     evidence_refs: []
     premises: []
     excluded_cases: []
-    findings: ["08-wire-contract.md:174 uses transport_endpoints and a network string. The hash vector at tools/protocol-vectors.json:52–58 uses a numeric network and endpoints. The artifact reader uses WIR-12. The distinct input representations need explicit documentation.","08-wire-contract.md:189 describes the endorsement placeholders as shape-valid DER, but the sequence length in the example at line 174 exceeds the payload."]
+    findings: ["The WIR-12 example uses transport_endpoints and a network string. The descriptor_manifest hash vector of the specification's tools/protocol-vectors.json uses a numeric network and endpoints. The artifact reader uses WIR-12. The distinct input representations need explicit documentation.","WIR-12 describes the endorsement placeholders as shape-valid DER, but their DER sequence length in the example exceeds the payload by one byte."]
   - id: WIR-18
     status: verified_within_scope
     owning_clause: 08-wire-contract.md#WIR-18
     source_paths: ["Verifier/Seal.lean"]
-    proof_refs: ["Verifier.endorsementPreimage_wir28","Verifier.checkedBytes_preserves"]
-    test_refs: ["tests/run_vectors.py | WIR-27 manifest network 1–3","tests/run_vectors.py | WIR-28 endorsement preimage and digest","tests/run_vectors.py | WIR-34 JSON manifest"]
+    proof_refs: ["Verifier.checkedBytes_preserves"]
+    test_refs: ["tests/reader_sets/cases.json | manifest hash and endorsement cases against an independent Python encoder","tests/revision_five.py | revision-5 manifest hash and endorsements"]
     negative_controls: []
     evidence_refs: ["README.md | Local gate"]
     premises: ["The specification and published vector sources resolve to the locked revisions"]
@@ -381,7 +392,7 @@ requirements:
     owning_clause: 08-wire-contract.md#WIR-19
     source_paths: ["Verifier/SHA256.lean","Verifier/Reader.lean"]
     proof_refs: []
-    test_refs: ["tests/run_vectors.py | SHA-256 published examples and padding edges","tests/run_vectors.py | WIR-26 through WIR-31 and WIR-34 digests","tests/reader_sets/cases.json | Signed good sets and endorsement-wrong-digest"]
+    test_refs: ["tests/run_vectors.py | SHA-256 published examples and padding edges","tests/run_vectors.py | tagged hashes of the WIR-26 to WIR-31 preimages in tests/vectors/wire-tagged-vectors.json and the WIR-34 wallet id","tests/reader_sets/cases.json | Signed good sets and endorsement-wrong-digest"]
     negative_controls: ["sha-round","single-tag"]
     evidence_refs: ["README.md | Local gate"]
     premises: ["The specification and published vector sources resolve to the locked revisions"]
@@ -392,45 +403,45 @@ requirements:
     owning_clause: 08-wire-contract.md#WIR-20
     source_paths: ["Verifier/SHA256.lean","Verifier/Reader.lean"]
     proof_refs: []
-    test_refs: ["tests/run_vectors.py | WIR-26 through WIR-31 digests","tests/reader_sets/cases.json | Signed good sets and endorsement-wrong-digest"]
+    test_refs: ["tests/run_vectors.py | tagged hashes of the WIR-26 to WIR-31 preimages in tests/vectors/wire-tagged-vectors.json","tests/reader_sets/cases.json | Signed good sets and endorsement-wrong-digest"]
     negative_controls: ["single-tag"]
     evidence_refs: ["README.md | Local gate"]
     premises: ["The specification and published vector sources resolve to the locked revisions"]
     excluded_cases: ["Production callers for domains other than manifest and channel endorsement"]
     findings: []
   - id: WIR-27
-    status: verified_within_scope
+    status: partial
     owning_clause: 08-wire-contract.md#WIR-27
     source_paths: ["Verifier/Seal.lean"]
     proof_refs: []
-    test_refs: ["tests/run_vectors.py | WIR-27 manifest network 1–3"]
+    test_refs: ["tests/run_vectors.py | tagged hashes of the three WIR-27 vectors in tests/vectors/wire-tagged-vectors.json","tests/revision_five.py | published_manifest"]
     negative_controls: ["sha-round","single-tag"]
     evidence_refs: ["README.md | Local gate"]
-    premises: ["The specification and published vector sources resolve to the locked revisions"]
-    excluded_cases: []
-    findings: []
+    premises: []
+    excluded_cases: ["The verifier's own encoding of the three WIR-27 vectors: their descriptors are placeholders the reader refuses"]
+    findings: ["The verifier hashes the three published revision-5 preimages to the published digests. Its encoder is compared with a published manifest only through WIR-34."]
   - id: WIR-28
-    status: verified_within_scope
+    status: partial
     owning_clause: 08-wire-contract.md#WIR-28
     source_paths: ["Verifier/Seal.lean","Verifier/SHA256.lean"]
-    proof_refs: ["Verifier.endorsementPreimage_wir28"]
-    test_refs: ["tests/run_vectors.py | WIR-28 endorsement preimage and digest"]
+    proof_refs: []
+    test_refs: ["tests/run_vectors.py | tagged hash of the WIR-28 block in tests/vectors/wire-tagged-vectors.json"]
     negative_controls: ["sha-round","single-tag"]
     evidence_refs: ["README.md | Local gate"]
-    premises: ["The specification and published vector sources resolve to the locked revisions"]
-    excluded_cases: []
-    findings: []
+    premises: []
+    excluded_cases: ["The verifier's own encoding of the WIR-28 endorsement"]
+    findings: ["The verifier hashes the published revision-5 preimage to the published digest. No test compares its endorsement encoder with that preimage; the encoder is compared with an independent Python one."]
   - id: WIR-34
     status: partial
     owning_clause: 08-wire-contract.md#WIR-34
     source_paths: ["Verifier/Seal.lean","Verifier/Descriptor.lean","Verifier/SHA256.lean"]
     proof_refs: []
-    test_refs: ["tests/run_vectors.py | WIR-34 JSON manifest, wallet id and descriptor checksums"]
+    test_refs: ["tests/run_vectors.py | WIR-34 manifest digest, wallet id and descriptor checksums","tests/revision_five.py | published_manifest"]
     negative_controls: ["sha-round","single-tag"]
     evidence_refs: ["README.md | Local gate"]
-    premises: ["The specification and published vector sources resolve to the locked revisions"]
+    premises: []
     excluded_cases: ["Parsing fixture input spellings and demonstrating full descriptor equivalence"]
-    findings: []
+    findings: ["The published fields reproduce the published preimage in an independent encoder, and the verifier reports the published digest and wallet id for a set sealed over them."]
   - id: OPS-46
     status: partial
     owning_clause: 13-operations-and-rollout.md#OPS-46

@@ -598,6 +598,177 @@ LEAN_EXPORT lean_obj_res btc_policy_node_key_channel(b_lean_obj_arg handle)
     return lean_box(0);
 }
 
+/* MAN-21: a guardian's two PIN slots, each a salt, a verifier and a role mask, held in one
+ * locked allocation. The finalizer wipes it, a call wipes it at shutdown, and an exit handler
+ * wipes every live store, so no slot outlives the process's own exit path.
+ */
+enum { SLOT_SALT = 16, SLOT_VERIFIER = 32 };
+
+struct pin_slot {
+    unsigned char salt[SLOT_SALT];
+    unsigned char verifier[SLOT_VERIFIER];
+    unsigned char mask;
+    unsigned char filled;
+};
+
+struct pin_slots {
+    struct pin_slot slot[2];
+    struct pin_slots *next;
+    struct pin_slots **back;
+};
+
+/* The exit and explicit wipe paths can run while a request still holds a Lean reference. */
+static pthread_mutex_t pin_slots_lock = PTHREAD_MUTEX_INITIALIZER;
+static struct pin_slots *pin_slots_live;
+static bool pin_slots_hooked;
+
+static void pin_slots_wipe_all(void)
+{
+    pthread_mutex_lock(&pin_slots_lock);
+    for (struct pin_slots *slots = pin_slots_live; slots != NULL; slots = slots->next)
+        WIPE(slots->slot, sizeof(slots->slot));
+    pthread_mutex_unlock(&pin_slots_lock);
+}
+
+static void pin_slots_destroy(void *data)
+{
+    struct pin_slots *slots = data;
+    pthread_mutex_lock(&pin_slots_lock);
+    *slots->back = slots->next;
+    if (slots->next != NULL)
+        slots->next->back = slots->back;
+    pthread_mutex_unlock(&pin_slots_lock);
+    WIPE(slots, sizeof(*slots));
+    munlock(slots, sizeof(*slots));
+    munmap(slots, sizeof(*slots));
+}
+
+static lean_external_class pin_slots_class = {pin_slots_destroy, node_key_foreach};
+
+LEAN_EXPORT lean_obj_res btc_policy_node_slots_create(void)
+{
+    struct pin_slots *slots = mmap(NULL, sizeof(*slots), PROT_READ | PROT_WRITE,
+                                   MAP_PRIVATE | MAP_ANONYMOUS, -1, 0);
+    if (slots == MAP_FAILED)
+        return lean_box(0);
+    if (madvise(slots, sizeof(*slots), MADV_DONTDUMP) != 0) {
+        munmap(slots, sizeof(*slots));
+        return lean_box(0);
+    }
+    if (mlock(slots, sizeof(*slots)) != 0) {
+        munmap(slots, sizeof(*slots));
+        return lean_box(0);
+    }
+    pthread_mutex_lock(&pin_slots_lock);
+    bool hooked = pin_slots_hooked || atexit(pin_slots_wipe_all) == 0;
+    if (hooked) {
+        pin_slots_hooked = true;
+        slots->next = pin_slots_live;
+        slots->back = &pin_slots_live;
+        if (pin_slots_live != NULL)
+            pin_slots_live->back = &slots->next;
+        pin_slots_live = slots;
+    }
+    pthread_mutex_unlock(&pin_slots_lock);
+    if (!hooked) {
+        munlock(slots, sizeof(*slots));
+        munmap(slots, sizeof(*slots));
+        return lean_box(0);
+    }
+    RESULT(some, 1, lean_alloc_external(&pin_slots_class, slots));
+    return some;
+}
+
+static struct pin_slot *pin_slot_at(b_lean_obj_arg store, uint8_t index)
+{
+    struct pin_slots *slots = lean_get_external_data(store);
+    return index < 2 ? &slots->slot[index] : NULL;
+}
+
+/* Copies a 16-byte salt and a 32-byte verifier into an empty slot. The caller wipes its copies. */
+LEAN_EXPORT uint8_t btc_policy_node_slots_put(b_lean_obj_arg store, uint8_t index, b_lean_obj_arg salt,
+                                              b_lean_obj_arg verifier, uint8_t mask)
+{
+    struct pin_slot *slot = pin_slot_at(store, index);
+    if (slot == NULL || lean_sarray_size(salt) != SLOT_SALT ||
+        lean_sarray_size(verifier) != SLOT_VERIFIER)
+        return 0;
+    pthread_mutex_lock(&pin_slots_lock);
+    if (slot->filled) {
+        pthread_mutex_unlock(&pin_slots_lock);
+        return 0;
+    }
+    memcpy(slot->salt, lean_sarray_cptr(salt), SLOT_SALT);
+    memcpy(slot->verifier, lean_sarray_cptr(verifier), SLOT_VERIFIER);
+    slot->mask = mask;
+    slot->filled = 1;
+    pthread_mutex_unlock(&pin_slots_lock);
+    return 1;
+}
+
+/* A new array holding the slot's salt, which the caller wipes. Empty for an empty slot. */
+LEAN_EXPORT lean_obj_res btc_policy_node_slots_salt(b_lean_obj_arg store, uint8_t index)
+{
+    const struct pin_slot *slot = pin_slot_at(store, index);
+    if (slot == NULL)
+        return lean_alloc_sarray(1, 0, 0);
+    lean_object *bytes = lean_alloc_sarray(1, SLOT_SALT, SLOT_SALT);
+    pthread_mutex_lock(&pin_slots_lock);
+    bool filled = slot->filled;
+    if (filled)
+        memcpy(lean_sarray_cptr(bytes), slot->salt, SLOT_SALT);
+    pthread_mutex_unlock(&pin_slots_lock);
+    if (filled)
+        return bytes;
+    lean_dec(bytes);
+    return lean_alloc_sarray(1, 0, 0);
+}
+
+/* 0xff when `digest` is the slot's verifier, otherwise 0, folded over every byte. */
+static uint8_t pin_slot_equal(const struct pin_slot *slot, b_lean_obj_arg digest)
+{
+    if (slot == NULL || lean_sarray_size(digest) != SLOT_VERIFIER)
+        return 0;
+    const unsigned char *bytes = lean_sarray_cptr(digest);
+    volatile unsigned char difference = slot->filled ^ 1;
+    for (size_t i = 0; i < SLOT_VERIFIER; ++i)
+        difference |= bytes[i] ^ slot->verifier[i];
+    return (uint8_t)(((unsigned)difference - 1) >> 8);
+}
+
+/* Read the match mask and unmasked role together, so a wipe cannot split the result. */
+LEAN_EXPORT uint16_t btc_policy_node_slots_read(b_lean_obj_arg store, uint8_t index,
+                                               b_lean_obj_arg verifier, b_lean_obj_arg role_digest)
+{
+    const struct pin_slot *slot = pin_slot_at(store, index);
+    if (slot == NULL || lean_sarray_size(role_digest) != SLOT_VERIFIER)
+        return 0;
+    pthread_mutex_lock(&pin_slots_lock);
+    uint8_t matched = pin_slot_equal(slot, verifier);
+    uint8_t role = lean_sarray_cptr(role_digest)[0] ^ slot->mask;
+    pthread_mutex_unlock(&pin_slots_lock);
+    return ((uint16_t)matched << 8) | role;
+}
+
+/* Whether `bytes` repeats either verifier. Both are compared. */
+LEAN_EXPORT uint8_t btc_policy_node_slots_holds(b_lean_obj_arg store, b_lean_obj_arg bytes)
+{
+    pthread_mutex_lock(&pin_slots_lock);
+    uint8_t matched = pin_slot_equal(pin_slot_at(store, 0), bytes) | pin_slot_equal(pin_slot_at(store, 1), bytes);
+    pthread_mutex_unlock(&pin_slots_lock);
+    return matched != 0;
+}
+
+/* Empties both slots now. The store stays locked until its finalizer runs. */
+LEAN_EXPORT lean_obj_res btc_policy_node_slots_wipe(b_lean_obj_arg store)
+{
+    struct pin_slots *slots = lean_get_external_data(store);
+    pthread_mutex_lock(&pin_slots_lock);
+    WIPE(slots->slot, sizeof(slots->slot));
+    pthread_mutex_unlock(&pin_slots_lock);
+    return lean_box(0);
+}
+
 /* Keep this definition visible to the executable's symbol check. */
 __attribute__((retain)) LEAN_EXPORT lean_obj_res btc_policy_node_wipe_bytes(b_lean_obj_arg bytes)
 {
@@ -1830,9 +2001,12 @@ LEAN_EXPORT lean_obj_res btc_policy_node_open_config(b_lean_obj_arg path, uint8_
         goto fail;
     }
 
+    /* MAN-33: the file carries the backend credential, so it must be owner-only and this user's. */
     struct stat info;
     if (fstat(fd, &info) != 0 || !S_ISREG(info.st_mode) ||
         info.st_size < 0 || info.st_size > 4 * 1024 * 1024)
+        goto fail;
+    if ((info.st_mode & 077) != 0 || info.st_uid != geteuid())
         goto fail;
     size_t size = (size_t)info.st_size;
     bytes = lean_alloc_sarray(1, size, size);
@@ -1851,6 +2025,7 @@ LEAN_EXPORT lean_obj_res btc_policy_node_open_config(b_lean_obj_arg path, uint8_
     do {
         count = read(fd, &extra, 1);
     } while (count < 0 && errno == EINTR);
+    WIPE(&extra, sizeof(extra));
     if (count != 0)
         goto fail;
 
@@ -1867,8 +2042,10 @@ LEAN_EXPORT lean_obj_res btc_policy_node_open_config(b_lean_obj_arg path, uint8_
 fail:
     if (fd >= 0)
         close(fd);
-    if (bytes != NULL)
+    if (bytes != NULL) {
+        WIPE(lean_sarray_cptr(bytes), lean_sarray_size(bytes));
         lean_dec(bytes);
+    }
     RESULT(error, 0, lean_box(status));
     return error;
 }

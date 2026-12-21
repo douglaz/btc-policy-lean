@@ -518,11 +518,15 @@ def peers(nodes):
              "endpoints": node["transport_endpoints"]} for node in nodes]
 
 
+RPC_PLACEHOLDER = "REPLACE-ON-THE-GUARDIAN:base64-of-rpcuser:rpcpassword"
+
+
 def endorse(members, manifest, nodes, configs):
-    """Each member endorses its own entry of `manifest`, given its unsigned template."""
+    """Each member endorses its own entry of `manifest`, given its public unsigned template."""
     unsigned = peers([{key: value for key, value in node.items() if key != "channel_endorsement"} for node in nodes])
     for member, node, (top, local, _, backend) in zip(members, nodes, configs, strict=True):
-        template = config_text(top, local | {"expected_manifest_hash": manifest["manifest_hash"]}, unsigned, backend)
+        template = config_text(top, local | {"expected_manifest_hash": manifest["manifest_hash"]}, unsigned,
+                               backend and backend | {"auth": RPC_PLACEHOLDER})
         node["channel_endorsement"] = member.endorse(manifest, node, template)
         verify_endorsement(manifest, node)
 
@@ -660,10 +664,11 @@ def reseal_local(vault, node_changes, endpoints=(), **manifest_changes):
         row["transport_endpoints"] = pinned
     manifest = vault.manifest | manifest_changes | {"nodes": nodes}
     manifest["manifest_hash"] = manifest_hash(manifest)
-    configs = [(top | manifest_changes, local, None, backend) for top, local, _, backend in vault.configs]
+    message = {key: manifest_changes.pop(key) for key in ("max_msg_bytes",) if key in manifest_changes}
+    configs = [(top | manifest_changes, local | message, None, backend) for top, local, _, backend in vault.configs]
     endorse(vault.members, manifest, nodes, configs)
     top, local, _, backend = vault.configs[0]
-    return (top | manifest_changes, local | {"expected_manifest_hash": manifest["manifest_hash"]},
+    return (top | manifest_changes, local | message | {"expected_manifest_hash": manifest["manifest_hash"]},
             peers(nodes), backend)
 
 
@@ -697,6 +702,22 @@ def config_cases(dirpath, vault, inventory):
         (normal, "normal"), (duress, "duress"), (normal + b"0", "invalid"), (b"", "invalid"))]
     add("accepted", 0, "", horizon=60, slack=180, listenHost=nodes[0]["endpoints"][0].partition(":")[0], pins=probes)
     valid = config_text(top, local, nodes, backend)
+    # MAN-7 and MAN-8: a sealed field with a default may be left out. It then counts as the
+    # default, so a manifest that seals another value is refused.
+    defaults = {"refresh_min_interval_secs": 2592000, "refresh_max_feerate": 100, "escape_coverage_pct": 95,
+                "escape_feerate_floor": 1, "max_msg_bytes": 1048576}
+    for name, value in defaults.items():
+        for kind, sealed in (("default", {}), ("override", {name: 80 if name == "escape_coverage_pct" else value + 1})):
+            stated, own, rows, _ = reseal_local(vault, {}, **defaults | sealed)
+            omitted = ({key: v for key, v in stated.items() if key != name},
+                       {key: v for key, v in own.items() if key != name}, rows, backend)
+            add(f"sealed-{kind}-{name.replace('_', '-')}", 0, "", full=config_text(stated, own, rows, backend))
+            add(f"omitted-{kind}-{name.replace('_', '-')}", *((0, "") if kind == "default" else
+                (115, "sealed public manifest refused: manifest-hash-mismatch")), full=config_text(*omitted))
+    stated, own, rows, _ = reseal_local(vault, {}, **defaults)
+    add("omitted-every-default", 0, "", full=config_text(
+        {key: v for key, v in stated.items() if key not in defaults},
+        {key: v for key, v in own.items() if key not in defaults}, rows, backend))
     spaced = valid.replace("[chain_backend]", "[ chain_backend ]").replace(
         "[channel]", "[ channel ]").replace("[[channel.nodes]]", "[[ channel . nodes ]]").replace(
         "[pin_attempt_budget]", "[ pin_attempt_budget ]")
@@ -760,6 +781,7 @@ def config_cases(dirpath, vault, inventory):
     add("read-auth-duplicate", 11, "duplicate TOML key or table", full=routable + read_auth + read_auth)
     reuse = "read credential repeats a key, a PIN, a PIN digest or another credential"
     for name, value, extra in (("coordinator", top["coordinator_auth_pubkey"][2:], ""),
+                               ("coordinator-scalar", vault.coordinator.hex(), ""),
                                *((f"pin-verifier-{index}", slot["verifier"], "") for index, slot in enumerate(slots)),
                                ("operator", credential, remote + pinned)):
         add(f"read-auth-{name}", 127, reuse, full=routable + extra + read_auth.replace(bearer, value))
@@ -919,6 +941,12 @@ def config_cases(dirpath, vault, inventory):
     corrupt = [slot | {"role_mask": f"{int(slot['role_mask'], 16) ^ flip:02x}"} for slot, flip in zip(slots, flips)]
     add("pin-role-mask", 0, "", held=corrupt,
         pins=[{"pin": normal.hex(), "verdict": "invalid"}, {"pin": duress.hex(), "verdict": "invalid"}])
+    # A PIN that matches both slots fails closed to Duress, whatever the two roles unmask to.
+    # A ceremony refuses two equal PINs, so only slots built here can hold one PIN twice.
+    for name, roles in (("pin-double-match", (0, 1)), ("pin-double-normal", (0, 0))):
+        twin = [pin_slot(normal, role, cost, inventory) for role, cost in zip(roles, WEAK_PIN_COSTS, strict=True)]
+        add(name, 0, "", held=twin,
+            pins=[{"pin": normal.hex(), "verdict": "duress"}, {"pin": duress.hex(), "verdict": "invalid"}])
     main_destination = destination(inventory, FIXTURES["max_derivation_index"], testnet=False).descriptor
     add("escape-wrong-network", 58, "escape descriptor requires tpub, found xpub", top_values=top | {"escape_descriptor": main_destination})
     add("allowlist-wrong-network", 60, "allowlist descriptor requires tpub, found xpub", top_values=top | {"allowlist": [main_destination]})
@@ -1055,8 +1083,16 @@ def native_input_checks(node_test, root, evidence):
         durable, volatile = durable_base / "storage-fixture.toml", root / "storage-fixture.toml"
         payload = "protocol_version = 4\n"
         for path in [durable, volatile]:
-            path.write_text(payload)
+            write_private(path, payload)
         expected = f"configuration file read ({len(payload)} bytes)\n".encode()
+        # The file carries the backend credential: one that its group or others may read or write
+        # is refused before it is read, and the same file is read again once it is owner-only.
+        for mode in (0o640, 0o604, 0o620, 0o602, 0o600):
+            volatile.chmod(mode)
+            run = subprocess.run([node_test, "storage-check", volatile], capture_output=True, timeout=10)
+            refused = (101, b"", b"configuration file open or read failed\n")
+            insist((run.returncode, run.stdout, run.stderr) == ((0, expected, b"") if mode == 0o600 else refused),
+                   f"a configuration file with mode {mode:o} was not refused")
         for path, extra, code, out, warning in (
             (volatile, [], 0, expected, b""),
             (durable, [], 102, b"", b"configuration filesystem must be tmpfs or ramfs\n"),

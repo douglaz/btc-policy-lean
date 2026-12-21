@@ -29,7 +29,7 @@ private def invalidMember : RawMember :=
     sizeLower := 0, sizeUpper := 0, retainedBytes := 0 }
 
 def authFields (body : Wire.Body) : AuthFields :=
-  { revision := body.revision, nonce := body.nonce.data.toList, expiry := body.expiry,
+  { revision := Verifier.Encoding.wireRevision, nonce := body.nonce.data.toList, expiry := body.expiry,
     policyVersion := body.policyVersion, coordSig := [], shapeBytes := body.revisionFive.shapeLength }
 
 def spendShape (body : Wire.Body) : SpendRequest :=
@@ -510,7 +510,6 @@ private def Service.signJob (service : Service) (owner : S25State.Owner) (body :
   match body.kind with
   | .spend => service.signSpend owner body responded
   | .refresh => service.signRefresh owner body responded
-  | .clawback => return .error 400 "invalid signing request"
 
 /-- The `/sign` admission: one owned permit, a response deadline, and a job that
     keeps its permit through its own finalizer after the deadline passes. -/
@@ -534,7 +533,7 @@ def Service.signBody (service : Service) (body : Wire.Body) (responded : Option 
 
 def Service.sign (service : Service) (length : Nat) (receive : USize → IO ByteArray)
     (responded : Option (IO.Promise Unit) := none) : IO Routes.Reply := do
-  match ← Routes.readSign length receive false 5 with
+  match ← Routes.readSign length receive with
   | .error reply => return reply
   | .ok body => service.signBody body responded
 
@@ -667,7 +666,7 @@ private def Service.channelJob (service : Service) (owner : S25State.Owner) (arr
         S25Partial.onLink link (channelAdmissionStep cfg owner.token header)
       match channelAdmission checked.obs with
       | none => return S25Reply.encode cfg.policy .channel checked.obs
-      | some admission => service.receivePayload owner link header kind payload admission holdBy) 5
+      | some admission => service.receivePayload owner link header kind payload admission holdBy)
       (boundSender service.identity arrival.caller)
     return match result with
       | .error reason => Channel.rejected reason

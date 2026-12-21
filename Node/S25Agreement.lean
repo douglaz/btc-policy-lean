@@ -129,7 +129,7 @@ theorem poisoned_heartbeat_frozen (view : Poison.Snapshot) (due : Bool) (raw : U
     (view.deadline due raw).heartbeat = view.heartbeat := by
   simp [Poison.Snapshot.deadline, NodeState.deadlineTick, Poison.Snapshot.applyTo, poison]
 
-/-- S25-STO-4: the heartbeat a published deadline tick carries is the core tick's, and off
+/-- API-19: the heartbeat a published deadline tick carries is the core tick's, and off
     poison that is the ten-second bucket of the raw wall clock, never below the one before. -/
 theorem heartbeat_is_core_tick (view : Poison.Snapshot) (due : Bool) (raw : UInt64) :
     (view.deadline due raw).heartbeat =
@@ -541,7 +541,7 @@ theorem stale_handoff_writes_nothing (cfg : S25.Config) (id : Nat) (view : Chain
   rw [stale]
   rfl
 
-/-- `S25-STO-2`: the backend answer never changes exposure, authority, history or arm,
+/-- `DUR-31`: the backend answer never changes exposure, authority, history or arm,
     and only a successful broadcast changes any candidate. -/
 theorem backend_result_scope (s : NodeState) (id : Nat) (result : BackendResult) :
     let t := s.recordBackendResult id result
@@ -556,7 +556,7 @@ theorem backend_result_scope (s : NodeState) (id : Nat) (result : BackendResult)
   have unknown : (BackendResult.unknown == BackendResult.broadcast) = false := rfl
   cases result <;> (repeat' split) <;> simp_all [EffectJournal.setResult, NodeState.updateCandidate]
 
-/-- `S25-ESC-2`: an export needs an authenticated, authorized session for this vault and parent,
+/-- `DUR-38`: an export needs an authenticated, authorized session for this vault and parent,
     current pre-witness evidence and an effective time strictly past the local horizon. -/
 theorem export_guards (cfg : S25.Config) (s : NodeState) (env : StepEnv) (c : Candidate) (final : FinalEvidence)
     (recipient : Nat) (exported : c.finalHandoff cfg s env final = some (.exportParent recipient)) :

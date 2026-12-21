@@ -39,6 +39,10 @@ BUILD_TARGETS = ("Verifier", "btc-policy-verify", "derivationVectors", "vectors"
 NODE_CONTROLS = {
     "backend-order", "backend-redirect", "backend-rounding", "backend-txid", "backend-wallet-timeout",
     "ceremony-evidence-copy", "ceremony-pins-unwiped", "ceremony-socket-outlives-start",
+    "ceremony-start-fault-escapes", "ceremony-weak-cost-silent", "config-double-match-normal",
+    "config-mode-unchecked", "config-omitted-default-required", "endorse-credential-accepted",
+    "read-credential-scalar-wiped-early",
+    "events-wait-on-sign-lock", "pin-slots-unlocked", "reply-unknown-member-refused", "wallet-probe-reported-serving",
     "config-accepts-revision-four", "config-operator-horizon",
     "config-default-combine-slack", "config-retired-pin-table", "config-pin-first-match-returns",
     "config-pin-role-unchecked", "config-short-combine-slack",
@@ -592,17 +596,21 @@ def spend_controls(plant):
         "    throw (.policy .DEST_NOT_ALLOWED .destinations)\n"
     )
     dust = (
-        "  -- `S25-CHN-5`: every node refuses a member with an output below the P2WSH dust limit.\n"
+        "  -- `CHN-19`: every node refuses a member with an output below the P2WSH dust limit.\n"
         "  if tx.outputs.any (·.amount < 330) then throw (.policy .PSBT_INCONSISTENT .psbtConsistency)\n"
     )
-    budget = (
-        "  let valued := kinds.zip (tx.outputs.toList.map (·.amount))\n"
-        "  if hotOutflow valued > vault.hotMaxPerTx then throw (.policy .HOT_BUDGET_EXCEEDED .hotBudget)\n"
-    )
-    fee = (
+    totals = (
         "  let totalIn := claimed.foldl (fun sum output => sum + output.amount) 0\n"
         "  let totalOut := tx.outputs.foldl (fun sum output => sum + output.amount) 0\n"
-        "  if totalIn < totalOut then throw (.policy .PSBT_INCONSISTENT .feeCap)\n"
+    )
+    budget = (
+        "  -- `POL-11`: a Hot member is charged its fee too. Refresh and the Escape are not charged.\n"
+        "  let outflow := hotOutflow (kinds.zip (tx.outputs.toList.map (·.amount)))\n"
+        "  if kinds.contains .hot && !kinds.contains .escape && outflow + (totalIn - totalOut) > vault.hotMaxPerTx then\n"
+        "    throw (.policy .HOT_BUDGET_EXCEEDED .hotBudget)\n"
+    )
+    fee = (
+        "  if totalIn < totalOut then throw (.policy .PSBT_INCONSISTENT .psbtConsistency)\n"
         "  if (totalIn - totalOut) * 100 > 10 * totalIn then throw (.policy .FEE_EXCEEDS_CAP .feeCap)\n"
     )
     outpoints = (
@@ -614,17 +622,20 @@ def spend_controls(plant):
     escape_second = "  let escape ← (readMember vault recovery).mapError ValidationRefusal.escape\n"
     escape_class = escape + "PSBT_INCONSISTENT:escape:transaction_class"
     mutations = (
-        ("budget-before-destination", destinations + dust + budget, budget + destinations + dust,
+        ("budget-before-destination", destinations + dust + totals + fee + budget,
+         totals + budget + destinations + dust + fee,
          "spend-spend-destination-before-budget", spend + "DEST_NOT_ALLOWED:destination_allowlist",
          spend + "HOT_BUDGET_EXCEEDED:hot_budget"),
         ("dust-output-admitted", dust, "", "spend-spend-dust-output",
          spend + "PSBT_INCONSISTENT:psbt_consistency", "accepted"),
-        ("budget-before-dust", dust + budget, budget + dust,
+        ("budget-before-dust", dust + totals + fee + budget, totals + budget + dust + fee,
          "spend-spend-dust-before-budget", spend + "PSBT_INCONSISTENT:psbt_consistency",
          spend + "HOT_BUDGET_EXCEEDED:hot_budget"),
-        ("fee-before-budget", budget + fee, fee + budget,
-         "spend-escape-budget-before-fee", escape + "HOT_BUDGET_EXCEEDED:escape:hot_budget",
-         escape + "FEE_EXCEEDS_CAP:escape:fee_cap"),
+        ("budget-before-fee", fee + budget, budget + fee,
+         "spend-escape-fee-before-budget", escape + "FEE_EXCEEDS_CAP:escape:fee_cap",
+         escape + "HOT_BUDGET_EXCEEDED:escape:hot_budget"),
+        ("hot-charge-omits-fee", "outflow + (totalIn - totalOut) > vault.hotMaxPerTx", "outflow > vault.hotMaxPerTx",
+         "spend-spend-budget-over", spend + "HOT_BUDGET_EXCEEDED:hot_budget", "accepted"),
         ("mixed-class-admitted", "  else if targets.all (· == .hot) then some .hot\n  else none",
          "  else some .hot", "spend-spend-mixed", spend + "PSBT_INCONSISTENT:transaction_class", "accepted"),
         ("ordered-pair-outpoints", outpoints,
@@ -1370,8 +1381,8 @@ def node_controls(plant):
     @plant("s25-relay-unmarked-at-first-write")
     def run(scratch):
         replace_once(scratch / "Node/S25State.lean",
-                     "if submitted.isSome then shared.state.set (markRelayedStep shared.config row state).state",
-                     "if false then shared.state.set (markRelayedStep shared.config row state).state")
+                     "if submitted.isSome then shared.write (markRelayedStep shared.config row state).state",
+                     "if false then shared.write (markRelayedStep shared.config row state).state")
         s25_partial_failure(scratch, "--unit", "node-test: S25 held Carrier was not counted once the relay began")
 
     @plant("pin-budget-correct-resets")
@@ -1445,7 +1456,8 @@ def node_controls(plant):
 
     @plant("config-pin-role-unchecked")
     def run(scratch):
-        replace_once(scratch / "Node/Config.lean", "  return match role with\n", "  return match role &&& 1 with\n")
+        replace_once(scratch / "Node/Config.lean", "  let single := (role.toUInt16 + 1).toUInt8 &&& ((((role >>> 1).toUInt16 - 1) >>> 8).toUInt8)\n",
+                     "  let single := ((role &&& 1).toUInt16 + 1).toUInt8\n")
         command(("lake", "build", "node-test"), scratch)
         expect_failure(node_config_command(scratch / ".lake/config-evidence"), scratch,
                        "node-test: PIN slot class differs: pin-role-mask expected invalid, got normal", exact=True)
@@ -1453,10 +1465,54 @@ def node_controls(plant):
     @plant("config-pin-first-match-returns")
     def run(scratch):
         replace_once(scratch / "Node/Config.lean", "    let reading ← slot.read pin phase\n",
-                     "    if matched != 0 then break\n    let reading ← slot.read pin phase\n")
+                     "    if any != 0 then break\n    let reading ← slot.read pin phase\n")
         command(("lake", "build", "node-test"), scratch)
         expect_failure(node_config_command(scratch / ".lake/config-evidence"), scratch,
                        "node-test: PIN check did not run Argon2id on both slots: accepted", exact=True)
+
+    config = lambda scratch: node_config_command(scratch / ".lake/config-evidence")
+    installed = lambda _: (sys.executable, "-I", "tests/node/lifecycle.py", "--only", "installed")
+    for name, path, before, after, test, diagnostic in (
+        ("config-mode-unchecked", "c/node.c", "if ((info.st_mode & 077) != 0 || info.st_uid != geteuid())",
+         "if (info.st_uid != geteuid())", config, "a configuration file with mode 640 was not refused"),
+        ("config-double-match-normal", "Node/Config.lean", "((single &&& ~~~both) ||| (2 &&& both)) &&& any",
+         "(single ||| (both &&& 0)) &&& any", config,
+         "PIN slot class differs: pin-double-normal expected duress, got normal"),
+        ("read-credential-scalar-wiped-early", "Node/Keys.lean", "      match ← Secret.loadKey secret with",
+         "      Secret.wipe secret\n      match ← Secret.loadKey secret with", config,
+         "config read-auth-coordinator-scalar: expected 127"),
+        ("config-omitted-default-required", "Node/Config.lean", 'uint 8 table "escape_coverage_pct" (some 95)',
+         'uint 8 table "escape_coverage_pct"', config,
+         "config omitted-default-escape-coverage-pct: expected 0"),
+        ("pin-slots-unlocked", "c/node.c", "    if (mlock(slots, sizeof(*slots)) != 0) {", "    if (false) {",
+         lambda _: key_heap_command(), "key heap: a PIN slot verifier is outside locked memory"),
+        ("ceremony-weak-cost-silent", "Node/Guardian.lean", "    if weak then IO.eprintln weakCostWarning\n", "",
+         installed, "lifecycle: the weak PIN cost flag was not announced once"),
+        ("ceremony-start-fault-escapes", "Node/Guardian.lean", "    match ← (prepareStart held path pilot).run.toBaseIO with",
+         "    let checked ← (prepareStart held path pilot).run\n"
+         "    match (.ok checked : Except IO.Error (Except StartupError _)) with",
+         installed, "lifecycle: --start exited 141, not 143"),
+        ("endorse-credential-accepted", "Node/Config.lean", "  check doc.isPublic .templateSecret\n", "",
+         installed, "lifecycle: --endorse exited 94, not 144"),
+        ("events-wait-on-sign-lock", "Node/S25/Http.lean", "  let (alerts, alertCursor) ← reads.shared.alerts\n",
+         "  discard <| (do IO.wait (← Locks.spawn fun worker => reads.shared.snapshot worker) : IO _).toBaseIO\n"
+         "  let (alerts, alertCursor) ← reads.shared.alerts\n",
+         lambda _: (".lake/build/bin/node-test", "s25-state"),
+         "node-test: S25 events waited on the sign lock while it was held"),
+        ("wallet-probe-reported-serving", "Node/Guardian.lean",
+         "  let shared ← S25State.start ready.s25 (← Clock.system) ready.lifecycle ready.tls\n",
+         "  let shared ← S25State.start ready.s25 (← Clock.system) ready.lifecycle ready.tls\n"
+         "  shared.setWalletServing true\n",
+         installed, "lifecycle: the node advertised a vault wallet after only a write probe"),
+        ("reply-unknown-member-refused", "Node/Wire.lean", "        | none => skipValue 63\n", "        | none => malformed\n",
+         lambda _: (sys.executable, "-IB", "tests/s25_ingress.py", "--unit"),
+         "node-test: S25 peer reply read differently: 200"),
+    ):
+        @plant(name)
+        def run(scratch, path=path, before=before, after=after, test=test, diagnostic=diagnostic):
+            replace_once(scratch / path, before, after)
+            command(("lake", "build", "btc-policy-node", "node-test"), scratch)
+            expect_failure(test(scratch), scratch, diagnostic)
 
     for name, path, before, after, label in (
         ("config-pin-input-unwiped", "Node/Config.lean",

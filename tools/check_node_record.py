@@ -10,10 +10,19 @@ import yaml
 
 RECORD = "conformance/minimal-node.yml"
 REFERENCE = "docs/node.md"
-REQUIRED = ({f"S25-CHN-{i}" for i in range(1, 8)} | {"S25-ESC-1", "S25-ESC-2"} |
-            {f"S25-MAN-{i}" for i in range(1, 4)} | {f"S25-NCH-{i}" for i in range(1, 4)} |
-            {f"S25-STO-{i}" for i in range(1, 5)} | {f"L{i}" for i in range(1, 7)} |
-            {f"W{i}" for i in range(1, 6)} | {f"CNF-{i}" for i in range(169, 174)} | {"routes", "bounds"})
+SPECIFICATION_COMMIT = "7bde18b1fb3eb570a71e9f44cdec53b663323082"
+REQUIRED = ({f"L{i}" for i in range(1, 7)} | {"routes", "bounds"} |
+            {f"{area}-{number}" for area, numbers in {
+                "CHN": (2, 4, 9, 11, 12, 24, 29, 30, 31),
+                "SPN": (7, 16, 25, 33, 39, 45, 48),
+                "DUR": (9, 22, 24, 29, 31, 37, 38),
+                "NCH": (7, 8, 21, 22, 32, 41, 43),
+                "API": (4, 6, 17, 18, 19, 21),
+                "WIR": (4, 7, 21, 33, 34, 37),
+                "MAN": (2, 3, 7, 8, 9, 11, *range(14, 24), 30, 33, 36, 38, 41, 43, 44),
+                "STO": (3, 4, 9, 10, 11, 15, 16),
+                "CNF": (18, 30, 42, 84, 85, 102, *range(169, 178)),
+            }.items() for number in numbers})
 UNSUPPORTED = {"F22", "live-recovery", "live-faults", "separate-backends", "public-networks"}
 # The files each run executes. journey is tests/node/journey.sh and multihost is
 # tests/regtest/multihost.sh; the rest are gate stages.
@@ -27,6 +36,7 @@ RUNS = {
     "node-config": {"tests/node/ceremony.py", "Tests/NodeTest/Config.lean"},
     "node-kdf-vectors": {"tests/node/kdf_vectors.py", "Tests/NodeTest/Kdf.lean"},
     "node-key-heap": {"tests/node/scan_key_heap.py", "Tests/NodeTest/Kdf.lean"},
+    "node-kit": {"tests/node/kit.py"},
     "node-walk": {"tools/Walk.lean"},
     "node-tls": {"tests/node/tls.py", "tests/node/tls_checks.py", "Tests/NodeTest/Tls.lean"},
     "multihost": {"tests/regtest/multihost.py"},
@@ -34,9 +44,11 @@ RUNS = {
 DRIVERS = {
     "node-lifecycle": "tests/node/lifecycle.py", "node-connection-limits": "tests/node/lifecycle.py",
     "s25-state": "s25-state", "s25-ingress": "tests/s25_ingress.py", "revision-five": "tests/revision_five.py",
-    "node-config": "node_config", "node-kdf-vectors": "node_kdf_vectors",
+    "node-config": "node_config", "node-kdf-vectors": "node_kdf_vectors", "node-kit": "tests/node/kit.py",
     "node-key-heap": "key_heap_command", "node-walk": "node_walk", "node-tls": "tests/node/tls_checks.py",
 }
+# The prefix each program puts before the failure message it prints.
+PROGRAM = re.compile(r"^(?:node-test|lifecycle|kit): ")
 FAILURE = re.compile(r'\b(?:check|throw|logError)\b')
 LEAN_TOKEN = re.compile(r'"(?:\\.|[^"\\])*"|--|/-|-/')
 
@@ -221,10 +233,11 @@ def check_reference(root):
 def check(root):
     gate = ast.parse((root / "tools/gate.py").read_text())
     record = yaml.load((root / RECORD).read_text(), Loader=UniqueLoader)
-    fields(record, {"schema_version", "specification", "profile", "evidence", "requirements", "unsupported"},
-           "node record")
+    fields(record, {"schema_version", "specification", "specification_commit", "profile", "evidence", "requirements",
+                    "unsupported"}, "node record")
     require(record["schema_version"] == 2 and record["profile"] == "loopback-and-routable-regtest"
             and "revision 5" in record["specification"], "node profile or specification differs")
+    require(record["specification_commit"] == SPECIFICATION_COMMIT, "specification commit differs from the pin")
     plants, runs = plant_strings(gate), registered_runs(root, gate)
     corpus, rows, excluded = record["evidence"], record["requirements"], record["unsupported"]
     assertions = {}
@@ -241,7 +254,7 @@ def check(root):
         require(names(entry["plants"]), f"{name}: invalid planted controls")
         for plant in entry["plants"]:
             require(plant in plants, f"{name}: unknown planted control {plant}")
-            expected = {value.removeprefix("node-test: ").removeprefix("lifecycle: ") for value in plants[plant]}
+            expected = {PROGRAM.sub("", value) for value in plants[plant]}
             require(assertion in expected or
                     (assertion.endswith(" ") and any(value.startswith(assertion) for value in expected)),
                     f"{name}: planted control {plant} does not expect this assertion")

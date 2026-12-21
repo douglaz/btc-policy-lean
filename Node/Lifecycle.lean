@@ -37,8 +37,9 @@ def load (file : ConfigFile) : BaseIO (Except Error Loaded) := do
   unless latch == 1 || latch == 2 do return .error .attributes
   return .ok ⟨file, latch == 2, ← IO.mkRef false⟩
 
-/-- The early check avoids reading a preimage for an already used inode.
-    The create-only claim still decides the race between first starts. -/
+/-- Refuses an inode that has already started a guardian early, before the start contacts its
+    backend or binds its listener. It decides nothing: the create-only claim after the bind still
+    decides the race between first starts (`MAN-36`). -/
 def Loaded.checkFresh (loaded : Loaded) : BaseIO (Except Error Unit) := do
   match ← readAttribute loaded.file true with
   | 0 => return .ok ()

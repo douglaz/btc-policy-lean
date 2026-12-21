@@ -201,7 +201,7 @@ def psbt(tx, inputs, outputs, extra_globals=()):
 
 
 def parent(tx, vout, script):
-    """`S25-CHN-7`: the input map carries its witness_utxo and never the full parent."""
+    """`CHN-22` and `SPN-8`: the input map carries its witness_utxo and never the full parent."""
     txin = Input(double_sha(tx.encode()), vout)
     fields = [(b"\x01", tx.outputs[vout].encode()), (b"\x03", le(1))]
     if script is not None:
@@ -238,7 +238,7 @@ def vector_cases(record, bips):
 
 
 def destination_cases(pair, script_at, fixtures, coins, derivation):
-    """Hot destination forms and the Escape member's destination scan (`S25-CHN-5`)."""
+    """Hot destination forms and the Escape member's destination scan (`CHN-19`)."""
     one, two = coins
     escape = script_at(fixtures["RANGED"])
     hot = script_at(fixtures["HOT"])
@@ -375,9 +375,9 @@ def spend_cases(pair, script_at, fixtures, coins, sibling, foreign, derivation):
 
     funding = Tx((Input(bytes(range(32)), sequence=7),), (Output(2 * budget, vault_script),))
     large = ((*parent(funding, 0, pair.ws), 2 * budget),)
-    at_budget = (budget // 2, budget - budget // 2)
-    large_primary = tx(large, (at_budget[0], hot_script), (at_budget[1], hot_script),
-                       (budget - 5_000, vault_script))
+    # The two outputs and the 5,000 sat fee together charge the member exactly the budget.
+    at_budget = (budget // 2, budget - 5_000 - budget // 2)
+    large_primary = tx(large, (at_budget[0], hot_script), (at_budget[1], hot_script), (budget, vault_script))
     large_escape = tx(large, (2 * budget - 5_000, escape_script))
     pair.good("hot-budget-equality", large_primary, large_escape, large, large, "hot-budget-equality")
 
@@ -410,7 +410,7 @@ def spend_cases(pair, script_at, fixtures, coins, sibling, foreign, derivation):
             "input_ownership")
         bad("mixed", "PSBT_INCONSISTENT", encode(tx(one, (120_000, hot_script), (45_000, escape_script)), one),
             "transaction_class")
-        # S25-CHN-5: a node refuses a member with an output below the 330 sat dust limit.
+        # CHN-19: a node refuses a member with an output below the 330 sat dust limit.
         bad("dust-output", "PSBT_INCONSISTENT", encode(tx(one, (329, allowed), (164_671, vault_script)), one),
             "psbt_consistency")
         bad("zero-output", "PSBT_INCONSISTENT", encode(tx(one, (165_000, allowed), (0, vault_script)), one),
@@ -420,18 +420,21 @@ def spend_cases(pair, script_at, fixtures, coins, sibling, foreign, derivation):
 
         other = encode(large_escape if member == "spend" else large_primary, large)
         hot_over = at_budget[1] + 1
+        if member == "spend":
+            mixed = tx(large, (budget, hot_script), (budget - 5_000, escape_script))
+            bad("mixed-over-budget", "PSBT_INCONSISTENT", encode(mixed, large), "transaction_class", other=other)
         over = tx(large, (at_budget[0], hot_script), (hot_over, hot_script),
-                  (budget - 5_001, vault_script))
+                  (budget - 1, vault_script))
         bad("budget-over", "HOT_BUDGET_EXCEEDED", encode(over, large), "hot_budget", other=other)
         destination_and_budget = replace(over, outputs=(*over.outputs[:2], Output(1, b"\x51"),
-                                                         Output(budget - 5_002, vault_script)))
+                                                         Output(budget - 2, vault_script)))
         bad("destination-before-budget", "DEST_NOT_ALLOWED", encode(destination_and_budget, large),
             "destination_allowlist", other=other)
         dust_and_budget = replace(over, outputs=(*over.outputs[:2], Output(329, vault_script)))
         bad("dust-before-budget", "PSBT_INCONSISTENT", encode(dust_and_budget, large), "psbt_consistency",
             other=other)
         budget_and_fee = replace(over, outputs=over.outputs[:2])
-        bad("budget-before-fee", "HOT_BUDGET_EXCEEDED", encode(budget_and_fee, large), "hot_budget", other=other)
+        bad("fee-before-budget", "FEE_EXCEEDS_CAP", encode(budget_and_fee, large), "fee_cap", other=other)
 
     pair.pair("spend-before-escape", encode(tx(one, (165_000, b"\x51")), one), "!!!!",
               reason="stage-2:spend:" + DEST)

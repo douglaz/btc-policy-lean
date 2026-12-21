@@ -147,7 +147,7 @@ the request. These are its only input files. Validation opens no key or secret f
 and uses no network. Acceptance means that the Refresh or Spend group is consistent with
 that sealed vault and the display gives each member's exact fee, outflow and outputs. The
 result carries no signature or authorization and supplies no proof that the coordinator is
-honest (OPR-28). Each input's amount and script come from its witness UTXO; a full parent is
+honest. Each input's amount and script come from its witness UTXO; a full parent is
 refused. The validator checks neither chain state nor whether those outputs exist or are
 unspent. Relay, node policy after ingress, node decoding and envelope bounds, and prevout
 grounding against Bitcoin Core are outside the validator.
@@ -241,9 +241,9 @@ descriptor shape, the sealed bound, the queried scripts and machine load.
 
 The live node crosses the clock, socket, filesystem and chain-backend boundaries. A guardian
 is one process from its ceremony to its end. It draws its signing key from `getrandom` into
-locked memory and builds its two PIN slots in memory; neither is ever written out, so the
-guardian's memory is the only copy, and the host must keep it out of swap, hibernation images
-and snapshots. Before its start it answers only on an owner-only Unix socket in its folder.
+locked memory and keeps its two PIN slots in locked memory too; neither is ever written out, so
+the guardian's memory is the only copy. Locked pages stay out of swap, and the host must keep
+them out of hibernation images and snapshots. Before its start it answers only on an owner-only Unix socket in its folder.
 The guardian and the calling commands check that the socket peer has their own user ID.
 That OS account is a trust boundary during the ceremony. Any process it runs can request
 an endorsement for a template naming the guardian's keys or submit a start configuration.

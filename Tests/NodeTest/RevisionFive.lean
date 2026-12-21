@@ -13,15 +13,19 @@ private def check (condition : Bool) (diagnostic : String) : IO Unit :=
 private def read (root : System.FilePath) (file : String) :=
   IO.FS.readBinFile (root / file)
 
+/-- One sealed manifest, unsigned for its endorsement and then in a guardian's configuration,
+    against the digest the vectors state for it. -/
 private def manifest (root : System.FilePath) : IO Unit := do
   let hash := (← IO.FS.readFile (root / "manifest-hash.txt")).trimAscii.toString
   let .ok assembly := readAssembly (← IO.FS.readFile (root / "assembly.json"))
     | throw (IO.userError "revision-5 unsigned assembly refused")
   check (hexEncode assembly.manifestHash == hash) "assembly manifest hash"
-  let .ok (_, vault) := Configuration.parseRevisionFive (← read root "valid.toml") S25State.fixtureSlots
+  let .ok (_, vault) := Configuration.parseRevisionFive (← read root "valid.toml") (← S25State.fixtureSlots)
     | throw (IO.userError "revision-5 endorsed startup inputs refused")
   check (hexEncode vault.manifestHash == hash) "startup manifest hash"
-  match Configuration.parseRevisionFive (← read root "bad-local.toml") S25State.fixtureSlots with
+
+private def localCheck (root : System.FilePath) : IO Unit := do
+  match Configuration.parseRevisionFive (← read root "bad-local.toml") (← S25State.fixtureSlots) with
   | .error .holdAge => pure ()
   | _ => throw (IO.userError "shared-valid seal did not reach the local Hold check")
 
@@ -77,19 +81,19 @@ private def envelope (root : System.FilePath) : IO Unit := do
       Secret.withBytes wire fun bytes => do
         let result ← Envelope.receive identity bytes (fun h label data => do
           check (h.protocol == 5 && label == kind.toUTF8) "received envelope metadata differs"
-          check (data == encoded) "received envelope Base64 differs") 5
+          check (data == encoded) "received envelope Base64 differs")
         check result.isOk "signed revision-5 envelope refused"
-        let own ← Envelope.receive identity bytes (fun _ _ _ => pure ()) 5 (bound := some 0)
+        let own ← Envelope.receive identity bytes (fun _ _ _ => pure ()) (bound := some 0)
         check own.isOk "a member's certificate did not carry its own envelope"
-        let other ← Envelope.receive identity bytes (fun _ _ _ => pure ()) 5 (bound := some 2)
+        let other ← Envelope.receive identity bytes (fun _ _ _ => pure ()) (bound := some 2)
         check (other matches .error .UNKNOWN_SENDER) "another member's certificate carried a signed envelope"
       Secret.withBytes (← read root (label ++ ".envelope-short")) fun bytes => do
-        let result ← Envelope.receive identity bytes (fun _ _ _ => pure ()) 5
+        let result ← Envelope.receive identity bytes (fun _ _ _ => pure ())
         match result with
         | .error .MALFORMED_JSON => pure ()
         | _ => throw (IO.userError "revision-5 envelope accepted with a missing pad byte")
   Secret.withBytes (← read root "envelope.version") fun bytes => do
-    let result ← Envelope.receive identity bytes (fun _ _ _ => pure ()) 5
+    let result ← Envelope.receive identity bytes (fun _ _ _ => pure ())
     match result with
     | .error .BAD_PROTOCOL_VERSION => pure ()
     | _ => throw (IO.userError "revision refusal did not precede signature verification")
@@ -97,12 +101,15 @@ private def envelope (root : System.FilePath) : IO Unit := do
 def run (directory : String) : IO UInt32 := do
   let root := System.FilePath.mk directory
   manifest root
+  -- WIR-34: the manifest the specification publishes.
+  manifest (root / "published")
+  localCheck root
   Tests.NodeTest.S25State.startup (root / "valid.toml")
   relay root "spend"
   relay root "refresh"
   for file in ["removed-rungs.json", "removed-clawback.json", "duplicate.json", "unknown.json", "bad-base64.json"] do
     let bytes ← read root file
-    match ← Routes.readSign bytes.size (fun _ => pure bytes) false 5 with
+    match ← Routes.readSign bytes.size (fun _ => pure bytes) with
     | .error reply => check (reply.status == 400) "wrong revision-5 signing schema status"
     | .ok body =>
       body.wipe

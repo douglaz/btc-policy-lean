@@ -1,4 +1,5 @@
-"""Scan writable mappings after the ceremony's enrollment drops both native keys and both PINs."""
+"""Scan writable mappings after the ceremony's enrollment drops both native keys and both PINs.
+The two PIN slots stay held: their verifiers must be in locked pages and nowhere else."""
 
 import argparse
 from hashlib import blake2b
@@ -92,7 +93,7 @@ def argon_states(password, salt, expected):
     return sorted(markers)
 
 
-def scan_child(binary, typed, patterns, scan, positive, expected):
+def scan_child(binary, typed, patterns, scan, positive, expected, locked):
     args = [binary, "key-heap"] + (["--positive"] if positive else [])
     with subprocess.Popen(args, stdin=subprocess.PIPE, stdout=subprocess.PIPE, env={}) as child:
         try:
@@ -106,7 +107,7 @@ def scan_child(binary, typed, patterns, scan, positive, expected):
             if len(ready) != 5 or ready[0] != "READY" or ready[1:3] != expected:
                 raise ValueError("key heap: child did not report the expected public keys")
             salts = [bytes.fromhex(salt) for salt in ready[3:]]
-            return scan(child.pid, patterns(salts))
+            return scan(child.pid, patterns(salts), locked)
         finally:
             if child.poll() is None:
                 child.terminate()
@@ -146,22 +147,35 @@ def main():
             for salt in salts:
                 digest = hash_secret_raw(pin, salt, 1, 8, 1, 32, Type.ID, version=19)
                 states.update(argon_states(pin, salt, digest))
+        # A slot's verifier under whichever PIN it holds, for each slot.
+        verifiers = {
+            f"slot {index} verifier": [tools["tagged"](tools["PIN_VERIFIER_TAG"], salt + hash_secret_raw(
+                pin, salt, 1, 8, 1, 32, Type.ID, version=19)) for pin in pins]
+            for index, salt in enumerate(salts)
+        }
         return {
             "scalar bytes": [signing, hexed[:32], hexed[32:], channel],
             "PIN bytes": pins,
             "Argon2id or BLAKE2b state": sorted(states),
-        }
+        } | verifiers
 
+    slots = {"slot 0 verifier", "slot 1 verifier"}
     try:
-        found, mappings = scan_child(args.binary.resolve(), typed, patterns, scan, False, expected)
+        locked = set()
+        found, mappings = scan_child(args.binary.resolve(), typed, patterns, scan, False, expected, locked)
+        if found & slots:
+            raise ValueError("key heap: a PIN slot verifier is outside locked memory")
+        if locked != slots:
+            raise ValueError("key heap: the PIN slot verifiers are not both in locked memory")
         if "scalar bytes" in found:
             raise ValueError("key heap: the drawn key or its channel key remains")
         if "PIN bytes" in found:
             raise ValueError("key heap: a PIN remains")
         if found:
             raise ValueError("key heap: Argon2id or BLAKE2b state remains")
-        print(f"key heap: {mappings} writable mappings clear of the drawn key, its channel key and both PINs")
-        found, mappings = scan_child(args.binary.resolve(), typed, patterns, scan, True, expected)
+        print(f"key heap: {mappings} writable mappings clear of the drawn key, its channel key and both PINs; "
+              "both PIN slot verifiers in locked pages only")
+        found, mappings = scan_child(args.binary.resolve(), typed, patterns, scan, True, expected, set())
         if found != {"scalar bytes"}:
             raise ValueError("key heap: positive control did not isolate the retained draw")
         print(f"key heap positive control: retained draw detected across {mappings} writable mappings")

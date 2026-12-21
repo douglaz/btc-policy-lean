@@ -116,7 +116,7 @@ structure ValidatedGroup where
 
 private def push (payload : List Nat) : List Nat := payload.length :: payload
 
-/-- `S25-CHN-1`: the vault witness script, normal branch first. -/
+/-- `CHN-1`: the vault witness script, normal branch first. -/
 def witnessScript (user : List Nat) (t : Nat) (nodes : List (List Nat)) (lock : Nat)
     (recovery : List (List Nat)) : List Nat :=
   [0x63] ++ push user ++ [0xad, 0x50 + t] ++ nodes.flatMap push ++ [0x50 + nodes.length, 0xae] ++
@@ -130,7 +130,7 @@ def decodeTemplate (template : VaultTemplate) : Option ByteArray := do
   let recovery ← template.recoveryKeys.mapM key
   checkedBytes (witnessScript user template.threshold nodes template.recoveryTimelock recovery)
 
-/-- `S25-CHN-7`: every input carries its `witness_utxo` and none carries a full parent. -/
+/-- `SPN-8` node form: a `witness_utxo` on every input, no full parent. Not the signer's `CHN-22` check. -/
 def checkWitnessUtxos (psbt : Psbt.Decoded) : Except RefreshError (Array TxOutput) := do
   unless psbt.inputs.all (fun input => ParentPresence.admitsParent input.parent.isSome) do
     throw .nonWitnessUtxo
@@ -163,7 +163,7 @@ def destinationDescriptors (vault : LiveVault) :
   let hot ← (vault.allowlist.filter (· != vault.escapeDescriptor)).mapM DestinationScan.Descriptor.parse
   return (escape, hot)
 
-/-- `S25-CHN-5`: vault change is excluded from the class decision. -/
+/-- `CHN-30`: vault change is excluded from the class decision. -/
 def classify (kinds : List DestinationScan.Kind) : Option S25.Role :=
   let targets := kinds.filter (· != .vault)
   if targets.isEmpty then some .refresh
@@ -193,14 +193,16 @@ private def checkPolicy (vault : LiveVault) (vaultScript : ByteArray) (psbt : Ps
     if (psbt.outputs[index]?.map (·.hasDerivation)).getD false then
       throw (.policy .CHANGE_NOT_DERIVABLE .destinations)
     throw (.policy .DEST_NOT_ALLOWED .destinations)
-  -- `S25-CHN-5`: every node refuses a member with an output below the P2WSH dust limit.
+  -- `CHN-19`: every node refuses a member with an output below the P2WSH dust limit.
   if tx.outputs.any (·.amount < 330) then throw (.policy .PSBT_INCONSISTENT .psbtConsistency)
-  let valued := kinds.zip (tx.outputs.toList.map (·.amount))
-  if hotOutflow valued > vault.hotMaxPerTx then throw (.policy .HOT_BUDGET_EXCEEDED .hotBudget)
   let totalIn := claimed.foldl (fun sum output => sum + output.amount) 0
   let totalOut := tx.outputs.foldl (fun sum output => sum + output.amount) 0
-  if totalIn < totalOut then throw (.policy .PSBT_INCONSISTENT .feeCap)
+  if totalIn < totalOut then throw (.policy .PSBT_INCONSISTENT .psbtConsistency)
   if (totalIn - totalOut) * 100 > 10 * totalIn then throw (.policy .FEE_EXCEEDS_CAP .feeCap)
+  -- `POL-11`: a Hot member is charged its fee too. Refresh and the Escape are not charged.
+  let outflow := hotOutflow (kinds.zip (tx.outputs.toList.map (·.amount)))
+  if kinds.contains .hot && !kinds.contains .escape && outflow + (totalIn - totalOut) > vault.hotMaxPerTx then
+    throw (.policy .HOT_BUDGET_EXCEEDED .hotBudget)
   unless (kinds.filter (· == .vault)).length ≤ tx.inputs.size do throw .transactionClass
   let some role := classify kinds | throw .transactionClass
   return role

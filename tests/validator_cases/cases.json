@@ -533,9 +533,9 @@
   },
   "spend-hot-budget-equality": {
     "vault": "destination-wpkh",
-    "display": "vault 3349b55dafa5aea3bfad2bc42624d5d38f44ebf581bfaea0d28719d60ea337b7 authorization (caller hint; the sealed state is authority)\nprimary hot-destination transaction: 5000 sat fee, 286331153 sat leaving the vault, 1 input(s)\n  output 0: 143165576 sat to bc1qn596lhfeudhc4rxmlzf7w6a9nfrgc093guzmq2\n  output 1: 143165577 sat to bc1qn596lhfeudhc4rxmlzf7w6a9nfrgc093guzmq2\n  output 2: 286326153 sat to bc1qfg9u3ac3d4w5j9t54zmqu2agjkl7h0n0cpqh6rkxtc26am6gnaescjhpap (vault change)\nescape-destination transaction: 5000 sat fee, 572657306 sat leaving the vault, 1 input(s)\n  output 0: 572657306 sat to bc1qv8vfkfxys6wzw9rdkpkz9qk305d48u8ffdr7gm\n",
+    "display": "vault 3349b55dafa5aea3bfad2bc42624d5d38f44ebf581bfaea0d28719d60ea337b7 authorization (caller hint; the sealed state is authority)\nprimary hot-destination transaction: 5000 sat fee, 286326153 sat leaving the vault, 1 input(s)\n  output 0: 143165576 sat to bc1qn596lhfeudhc4rxmlzf7w6a9nfrgc093guzmq2\n  output 1: 143160577 sat to bc1qn596lhfeudhc4rxmlzf7w6a9nfrgc093guzmq2\n  output 2: 286331153 sat to bc1qfg9u3ac3d4w5j9t54zmqu2agjkl7h0n0cpqh6rkxtc26am6gnaescjhpap (vault change)\nescape-destination transaction: 5000 sat fee, 572657306 sat leaving the vault, 1 input(s)\n  output 0: 572657306 sat to bc1qv8vfkfxys6wzw9rdkpkz9qk305d48u8ffdr7gm\n",
     "digests": [
-      "4c99190acd0117ba5ada86f895c8ac897aa387d7cf214758c77adf43f7a4c3a9",
+      "7cb22f8a56f33c84d460c0dcd2234c9ccc75cb53cc3d6519bc0ccabda22338e3",
       "ca573cfc3c3f7fb98ac2328023a2fc39798fe9439f54b96ffc458899da144779"
     ],
     "coverage": [
@@ -622,6 +622,11 @@
     "refusal": "stage-2:spend:PSBT_INCONSISTENT:transaction_class",
     "explanation": "The transaction is inconsistent with the validation rules."
   },
+  "spend-spend-mixed-over-budget": {
+    "vault": "destination-wpkh",
+    "refusal": "stage-2:spend:PSBT_INCONSISTENT:transaction_class",
+    "explanation": "The transaction is inconsistent with the validation rules."
+  },
   "spend-spend-budget-over": {
     "vault": "destination-wpkh",
     "refusal": "stage-2:spend:HOT_BUDGET_EXCEEDED:hot_budget",
@@ -637,9 +642,9 @@
     "refusal": "stage-2:spend:PSBT_INCONSISTENT:psbt_consistency",
     "explanation": "The transaction is inconsistent with the validation rules."
   },
-  "spend-spend-budget-before-fee": {
+  "spend-spend-fee-before-budget": {
     "vault": "destination-wpkh",
-    "refusal": "stage-2:spend:HOT_BUDGET_EXCEEDED:hot_budget",
+    "refusal": "stage-2:spend:FEE_EXCEEDS_CAP:fee_cap",
     "explanation": "The spend transaction failed validation against the sealed vault."
   },
   "spend-escape-stranger": {
@@ -737,9 +742,9 @@
     "refusal": "stage-2:escape:PSBT_INCONSISTENT:escape:psbt_consistency",
     "explanation": "The transaction is inconsistent with the validation rules."
   },
-  "spend-escape-budget-before-fee": {
+  "spend-escape-fee-before-budget": {
     "vault": "destination-wpkh",
-    "refusal": "stage-2:escape:HOT_BUDGET_EXCEEDED:escape:hot_budget",
+    "refusal": "stage-2:escape:FEE_EXCEEDS_CAP:escape:fee_cap",
     "explanation": "The Escape transaction failed validation against the sealed vault."
   },
   "spend-spend-before-escape": {

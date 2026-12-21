@@ -302,12 +302,13 @@ theorem law4 (cfg : Config) : Law4 cfg := by
     cases role : sent.member.txClass <;> simp [Effect.escapeHandoff, role] at escape
     subst tx
     have member : sent.member ∈ (Effect.handoff kind sent result).authorizedMember := rfl
-    obtain ⟨c, _, exactMember, _, _, _, ev, permit, exactTx⟩ :=
+    obtain ⟨c, resident, exactMember, eligible, _, _, ev, permit, exactTx⟩ :=
       stepAuthorityHasOrigin cfg entry.before entry.env entry.action _ sent.member emitted member
     have escapeRole : c.role = .escape := by simpa [Candidate.role, exactMember] using role
     obtain ⟨dest, quorum, coverage⟩ := escapeFinalChecks _ _ _ c ev kind escapeRole permit
     rw [exactMember] at dest coverage
     rw [exactTx] at quorum
-    exact ⟨dest, coverage, quorum, quorumHasDistinctKeys cfg sent quorum⟩
+    exact ⟨⟨c, resident, exactMember, eligible, ev, exactTx, permit⟩, dest, coverage,
+      quorum, quorumHasDistinctKeys cfg sent quorum⟩
 
 end S25

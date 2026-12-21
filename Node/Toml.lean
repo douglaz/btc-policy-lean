@@ -183,4 +183,20 @@ def parse (bytes : ByteArray) : Except Error Document := do
   let chars := text.toList
   read (chars.length + 1) chars {} .top
 
+/-- Each credential a configuration can hold, by key, and what a template shows in its place. -/
+def placeholders : List (String × String) :=
+  [("auth", "REPLACE-ON-THE-GUARDIAN:base64-of-rpcuser:rpcpassword"),
+   ("bearer_hex", "REPLACE-ON-THE-GUARDIAN:64-hex-read-credential"),
+   ("credential_hex", "REPLACE-ON-THE-GUARDIAN:64-hex-shared-with-the-escape-wallet")]
+
+/-- `MAN-30`: every credential a template names still shows its placeholder. -/
+def Document.isPublic (doc : Document) : Bool :=
+  let tables := doc.top :: ([doc.chainBackend, doc.readAuth, doc.escapeOperator, doc.pinBudget,
+    doc.channel].filterMap id ++ doc.nodes)
+  tables.all fun table => table.all fun (name, value) =>
+    match placeholders.lookup name, value with
+    | none, _ => true
+    | some placeholder, .text actual => actual == placeholder
+    | some _, _ => false
+
 end Node.Toml

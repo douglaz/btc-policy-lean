@@ -101,7 +101,8 @@ def listener(root, data, host=l.HOST, wrap=list):
     """One signer behind TLS: who it serves, and that poison changes nothing a caller without
     a credential sees. `wrap` turns the worker's command into one that runs where `host` is."""
     path, port = root / "tls", l.port()
-    path.write_bytes(b"test fixture\n")
+    # The worker reads its fixture only from an owner-only file, as the node does (MAN-33).
+    c.write_private(path, "test fixture\n")
     address = (host, port)
     scalars = [bytes.fromhex(member["scalar"]) for member in data["members"]]
     contexts = t.callers(root, data["manifest_hash"], bytes.fromhex(data["coordinator"]["scalar"]), scalars[1])
@@ -150,7 +151,7 @@ def forms(root, data):
 
     def worker(name, pinned, listen=None):
         path, port = folder / name, l.port()
-        path.write_bytes(b"test fixture\n")
+        c.write_private(path, "test fixture\n")
         return port, [l.BIN / "node-test", "lifecycle", path, f"{pinned}:{port}", "sign", VECTORS,
                       *([f"{listen}:{port}"] if listen else [])]
 

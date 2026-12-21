@@ -56,18 +56,16 @@ private def health (reads : S25Http.Reads) (locked : Bool) (heartbeat : Option N
       ("generation_claimed", toJson true), ("vault_wallet_serving", toJson wallet)]
 
 /-- Public PIN slots for fixtures that parse a configuration and classify no PIN. -/
-private def fixtureSlot (byte : UInt8) : Configuration.PinSlot where
-  params := ⟨19, 1, 32, 1, 32⟩
-  salt := ⟨Array.replicate 16 byte⟩
-  verifier := ⟨Array.replicate 32 byte⟩
-  roleMask := byte
-
-def fixtureSlots : Configuration.PinSlots := ⟨fixtureSlot 1, fixtureSlot 2⟩
+def fixtureSlots : IO Configuration.PinSlots :=
+  let slot := fun (byte : UInt8) =>
+    ((⟨19, 1, 32, 1, 32⟩ : Argon2.Params), ByteArray.mk (Array.replicate 16 byte),
+      ByteArray.mk (Array.replicate 32 byte), byte)
+  Configuration.PinSlots.load (slot 1) (slot 2)
 
 def startup (path : System.FilePath) : IO Unit := do
   let .ok (file, input, _) ← Secret.openConfigFile path.toString true
     | throw (IO.userError "cannot open S25 startup fixture")
-  let .ok cfg := S25Config.parse input crypto fixtureSlots | throw (IO.userError "S25 startup projection refused")
+  let .ok cfg := S25Config.parse input crypto (← fixtureSlots) | throw (IO.userError "S25 startup projection refused")
   let initial := S25Config.initial cfg
   check (cfg.policy.valid && cfg.policy.threshold == 2 && cfg.member.node == 0 &&
     cfg.policy.hotMaxWindow == 200000 && cfg.policy.hotWindow == 600 && cfg.policy.hold == 120 &&
@@ -114,7 +112,7 @@ private def clockAndTick (cfg : S25.Config) : IO Unit := do
   check (← health reads true (some 120) true) "S25 poisoned health heartbeat advanced"
   check ((← request reads "/pending").status == 500) "S25 pending disclosed state after poison"
 
-/-- S25-STO-4: the heartbeat bucket of the guard word, as the native tick writes it and as a
+/-- API-19: the heartbeat bucket of the guard word, as the native tick writes it and as a
     published deadline tick encodes it, reads back as the core's `NodeState.deadlineTick`:
     across bucket edges, a rolled-back wall clock, the largest wall value and poison. -/
 private def heartbeatBucket : IO Unit := do
@@ -260,8 +258,17 @@ private def poisonedPending (cfg : S25.Config) : IO Unit := do
     let busy ← IO.waitAny [second.map (·.toOption.map (·.status == 429)) (sync := true),
       alarm.map (fun _ => none) (sync := true)]
     check (busy == some true) "S25 pending admitted a second snapshot"
+    -- API-18: the first snapshot holds the sign lock, and `/events` answers without it.
+    let events := fun (label : String) => do
+      let job ← IO.asTask (prio := .dedicated) (request reads "/events?since=0")
+      let alarm ← IO.asTask (prio := .dedicated) (IO.sleep 2000)
+      let status ← IO.waitAny [job.map (·.toOption.map (·.status)) (sync := true),
+        alarm.map (fun _ => none) (sync := true)]
+      check (status == some 200) s!"S25 events waited on the sign lock {label}"
+    events "while it was held"
     shared.poisonLatch
     check ((← request reads "/pending").status == 500) "S25 pending returned busy after poison"
+    events "after poison"
   finally
     resume.resolve ()
     discard <| join first

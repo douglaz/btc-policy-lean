@@ -98,10 +98,9 @@ def timing (file : System.FilePath) : IO UInt32 := do
   let values : List String ← IO.ofExcept (Json.parse (← IO.FS.readFile file) >>= fromJson?)
   let [n, d, c] := values | throw (IO.userError "KDF timing: expected three reference digests")
   let pin := "public timing pin".toUTF8
-  let slot := fun (byte : UInt8) (verifier : ByteArray) =>
-    ({ params := floorParams, salt := repeatByte 16 byte, verifier, roleMask := 0 } : Configuration.PinSlot)
-  let first := slot 1 (← bytes "first slot" n)
-  let second := slot 2 (← bytes "second slot" d)
+  let slots ← Configuration.PinSlots.load (floorParams, repeatByte 16 1, ← bytes "first slot" n, 0)
+    (floorParams, repeatByte 16 2, ← bytes "second slot" d, 0)
+  let (first, second) := (slots.first, slots.second)
   let firstSlot ← timed "first-slot" fun phase => return (← first.read pin phase).matched != 0
   let secondSlot ← timed "second-slot" fun phase => return (← second.read pin phase).matched != 0
   let carrier ← timedArgon "carrier" (repeatByte 32 3) (repeatByte 32 4) (← bytes "carrier" c)
@@ -167,11 +166,15 @@ def keyHeap (positive : Bool) : IO UInt32 := do
   let cost : Argon2.Params := { passes := 1, memoryKiB := 8, lanes := 1 }
   let .ok (_, _, signingPublic, channelPublic, slots) ← (Guardian.enroll (Keys.generateFrom draw) cost).run
     | throw (IO.userError "key heap enrollment failed")
+  let saltText := fun (slot : Configuration.PinSlot) => do
+    Secret.withBytes (← Secret.slotSalt slot.store slot.index) fun salt => pure (Verifier.hexEncode salt)
   let stdout ← IO.getStdout
-  stdout.putStrLn s!"READY {Verifier.hexEncode signingPublic} {Verifier.hexEncode channelPublic} {Verifier.hexEncode slots.first.salt} {Verifier.hexEncode slots.second.salt}"
+  stdout.putStrLn s!"READY {Verifier.hexEncode signingPublic} {Verifier.hexEncode channelPublic} {← saltText slots.first} {← saltText slots.second}"
   stdout.flush
-  -- The scanner terminates the child after reading its writable mappings.
+  -- The scanner terminates the child after reading its writable mappings. The slots stay held
+  -- until then, as a guardian holds them while it serves.
   IO.sleep 30000
+  Secret.wipeSlots slots.first.store
   if positive && (← retained.get).isEmpty then
     throw (IO.userError "key heap positive control lost its draw")
   return 0

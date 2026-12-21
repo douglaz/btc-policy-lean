@@ -58,6 +58,9 @@ theorem hotArmRacePasses : hotArmRace = true := by decide
 theorem separateBackendResultPasses : separateBackendResult = true := by decide
 
 set_option maxRecDepth 4096 in
+theorem repeatedSettlementKeepsOneEntryPasses : repeatedSettlementKeepsOneEntry = true := by decide
+
+set_option maxRecDepth 4096 in
 theorem retriesStayBoundedPasses : retriesStayBounded = true := by decide
 
 theorem dualSurfaceRefreshPasses : dualSurfaceRefresh = true := by decide

@@ -51,7 +51,7 @@ def Descriptor.matchScript (descriptor : Descriptor) (max : Nat) (target : ByteA
     if matched then return (true, descriptor)
   return (false, descriptor)
 
-/-- `S25-CHN-5`: what an output script derives from. -/
+/-- `CHN-19`: what an output script derives from. -/
 inductive Kind where
   | vault | escape | hot | unknown
   deriving BEq, Repr

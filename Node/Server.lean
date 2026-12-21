@@ -246,23 +246,37 @@ private def exchange (handlers : Handlers) (socket : Stream) (arrival : Routes.A
     socket.close
 
 private def serveEach (accept : IO α) (serve : α → IO Unit) : IO Unit := do
-  let active ← Std.Mutex.new 0
-  repeat
-    let peer ← accept
-    let admitted ← active.atomically do
-      let count ← get
-      if count ≥ maxConnections then return false
-      set (count + 1)
-      return true
-    if admitted then
-      let release := active.atomically (modify (· - 1))
-      try
-        let _ ← IO.asTask (prio := .dedicated) do
-          try serve peer
-          finally release
-      catch e =>
-        release
-        throw e
+  let active ← Std.Mutex.new (α := Nat × Bool) (0, false)
+  let drained ← IO.Promise.new (α := Unit)
+  let release : BaseIO Unit := active.atomically do
+    let (count, closing) ← get
+    set (count - 1, closing)
+    if closing && count == 1 then drained.resolve ()
+  let loop : IO Unit := do
+    repeat
+      let peer ← accept
+      let admitted ← active.atomically do
+        let (count, _) ← get
+        if count ≥ maxConnections then return false
+        set (count + 1, false)
+        return true
+      if admitted then
+        try
+          let _ ← IO.asTask (prio := .dedicated) do
+            try serve peer
+            finally release
+        catch e =>
+          release
+          throw e
+  try loop
+  finally
+    -- The guardian wipes its credentials when the listener returns. Let any admitted
+    -- connections finish using them first, including when accepting a connection raises.
+    let pending : Bool ← active.atomically do
+      let (count, _) ← get
+      set (count, true)
+      return count > 0
+    if pending then discard <| IO.wait drained.result?
 
 def serveWith (socket : TCP.Socket) (handlers : Handlers) : IO Unit :=
   serveEach (do await (← socket.accept)) fun peer => exchange handlers (.plain peer)

@@ -8,13 +8,9 @@ runs TLS 1.3 with both ends authenticated. The Bitcoin Core backend is numeric l
 one `S25Core` state and steps it through thin adapters for
 HTTP, the authenticated channel, its clocks and Bitcoin Core. The conformance record maps
 each specification requirement to the runtime assertions, planted controls and theorems that
-check it. [Node conformance record](../conformance/minimal-node.yml)
-
-**Pending specification sync.** The node no longer derives its key from a preimage: the
-guardian draws it in memory at its ceremony and keeps it and its PIN slots there. The
-specification's MAN-15, MAN-16, MAN-36 and MAN-38 and ADR-0007 still describe the node key and
-its PIN slots as they were before. Until the next specification sync, this page, the README
-and the conformance record describe the node as built.
+check it against specification commit
+[`7bde18b`](https://github.com/douglaz/btc-policy-spec/tree/7bde18b1fb3eb570a71e9f44cdec53b663323082).
+[Node conformance record](../conformance/minimal-node.yml)
 
 ## Build and run
 
@@ -29,12 +25,16 @@ nix develop --no-update-lock-file --command lake build btc-policy-node btc-polic
 Install `btc-policy-node` with mode 0755. A guardian is one process: start it from an
 unrelated directory with `env -i /path/to/btc-policy-node --ceremony /path/to/ram/guardian`,
 an owner-only folder on a RAM disk, and type the Normal and the Duress PIN. It draws its key
-in memory, prints its public bundle and waits on `ceremony.sock` in that folder. Endorse with
-`btc-policy-node --endorse DIR FILE`, then place the completed configuration with mode 0600 on
-the RAM disk and start with `btc-policy-node --start DIR FILE`. The start validates the sealed
+in memory, prints its public bundle and waits on `ceremony.sock` in that folder. Endorse the
+public template with `btc-policy-node --endorse DIR FILE`, then place the completed configuration
+with mode 0600 on the RAM disk and start with `btc-policy-node --start DIR FILE`. The endorsement
+takes the template with every `REPLACE-ON-THE-GUARDIAN` value still in place: a file that holds a
+credential exits 144 before anything is sent, and the guardian refuses one too. The start refuses a
+configuration that its group or others can read or write, or that another user owns (exit 101). The start validates the sealed
 revision-5 manifest first, then the local settings and the guardian's keys, then contacts its
 Bitcoin Core backend, binds the listener, claims the generation, removes the ceremony socket and
-starts its drivers, all in the guardian's process. See the configuration keys, defaults and exit table.
+starts its drivers, all in the guardian's process. A start refused at any step up to the
+generation claim, the claim included, leaves the guardian waiting for a corrected start. See the configuration keys, defaults and exit table.
 [Configuration and keys](../README.md#node-configuration-and-keys) ·
 [Startup refusals](../README.md#startup-refusals)
 
@@ -54,8 +54,8 @@ certificate decides what is served. [Routable listener](#routable-listener)
 | --- | --- | --- |
 | POST | `/sign` | Submit a tagged Spend (`spend`, `escape`, `pin`, `nonce`, `expiry`, `policy_version`, `coord_sig`) or a PIN-less Refresh (`refresh`, `nonce`, `expiry`, `policy_version`, `coord_sig`). The coordinator signs the revision-5 digest of the canonical fields. HTTP 200 carries `accepted` (`commitment_id`, `first_seen`, `remaining_secs`) or `refusal` (`code`, `check`, `detail`). Oversize returns 413 before the body is read, malformed input 400 and an unfinished body 408. Two signing permits govern jobs; saturation returns 429. A 408 can leave its job running and holding its permit. |
 | POST | `/channel` | Receive a padded revision-5 envelope from a peer: a relayed coordinator request or one partial signature. A poisoned node answers 500 before parsing. The receiver checks the envelope, freshness, replay and quota, then the canonical inner payload. Replies carry `ACCEPTED`, `REJECTED` with a reason, `UNKNOWN_CANDIDATE`, or `RATE_LIMITED` with a retry interval. |
-| GET | `/events` | Pull the retained alerts after `since=<u64>`. The response carries `alerts` and the highest assigned `cursor`. |
-| GET | `/healthz` | Read `serving`, `locked_down`, `last_deadline_tick`, `generation_claimed` and `vault_wallet_serving`. The heartbeat is a nondecreasing Unix-time bucket of ten seconds. Under the routable form the reply also carries `peers`. |
+| GET | `/events` | Pull the retained alerts after `since=<u64>`. The response carries `alerts` and the highest assigned `cursor`. The read takes the alert queue's own lock and never the sign lock, so a running signature does not delay it, and a poisoned node still answers. |
+| GET | `/healthz` | Read `serving`, `locked_down`, `last_deadline_tick`, `generation_claimed` and `vault_wallet_serving`. The heartbeat is a nondecreasing Unix-time bucket of ten seconds. `vault_wallet_serving` is `false` because the node uses full UTXO-set scans. Under the routable form the reply also carries `peers`. |
 | GET | `/pending` | Read the unsettled Spend commitments still before their expiry, as sorted lowercase IDs. A concurrent snapshot receives 429; a poisoned node 500. |
 
 With matched inputs and delivery, the core gives equal public observations for the Normal
@@ -254,9 +254,9 @@ Let `raw` be the 32-byte Argon2id output of a PIN under a slot's parameters and 
 **Ruling on a PIN.** For every `/sign` PIN the node reads both slots in their order, whatever
 the first one says. For each slot it runs Argon2id once, compares the verifier hash with a
 fold over all 32 bytes, and unmasks the role byte; it does both whether or not the verifier
-matched. An empty PIN is invalid, and so is a PIN that matches both slots or neither.
-Otherwise the matching slot's unmasked role decides: 0 is Normal, 1 is Duress and any other
-value is invalid. A ruling therefore runs Argon2id twice for the slots and once for the
+matched. An empty PIN is invalid, and so is a PIN that matches neither slot. A PIN that matches
+both slots is Duress. Otherwise the matching slot's unmasked role decides: 0 is Normal, 1 is
+Duress and any other value is invalid. A ruling therefore runs Argon2id twice for the slots and once for the
 Carrier under either PIN, as the labelled format did. The Argon2id output, the joined hash
 input and both hash outputs are wiped before the next slot is read, on a match, on a mismatch
 and on an error.
@@ -270,19 +270,23 @@ exits 138.
 ### What a guardian's memory gives away
 
 The configuration file says nothing about the PINs. The slots live in the guardian's process,
-which allows no core dump; its keys are in locked pages, but the slots are in its ordinary
-heap. Before a correct guess the two slots are indistinguishable: both carry the same
+which allows no core dump. Like its keys, the slots' salts, verifiers and role masks are in
+native memory locked against swap. A check copies a salt out for one Argon2id run and wipes the
+copy, and it compares verifiers and unmasks the role inside the locked store. The store is wiped
+when the guardian ends its ceremony or its serving loop, when it is released, and at process exit;
+a process killed by a signal runs none of these. Before a correct guess the two slots are indistinguishable: both carry the same
 parameters, and every other value is random or a hash keyed by an unknown `raw`.
 
 The format removes the label. It does not stop offline guessing. Whoever reads a guardian's
-memory, through its swap, a hibernation image, a snapshot of its virtual machine or a
-privileged process on its host, can test PIN guesses against a slot with no attempt budget,
+memory, through a hibernation image, a snapshot of its virtual machine or a privileged process on
+its host, can test PIN guesses against a slot with no attempt budget,
 at one Argon2id run and one SHA-256 pass for each guess. A correct guess gives the PIN and,
 through the role mask, its role, and with it the role of the other slot. Such a reader also
 holds the guardian's key.
 
 A guardian hashes both slots with Argon2id v19, 3 passes, 65,536 KiB and 4 lanes;
-`--allow-weak-kdf` lowers that for throwaway regtest guardians only. Each guess in flight holds 64 MiB. Measured with `argon2-cffi`
+`--allow-weak-kdf`, or `BTC_POLICY_ALLOW_WEAK_KDF=1`, lowers that for throwaway regtest guardians
+only, and every ceremony it lowers prints one warning on standard error. Each guess in flight holds 64 MiB. Measured with `argon2-cffi`
 25.1.0 (the reference C implementation) on an Intel Core i9-14900HX, over 30 seconds a row:
 
 | Arrangement | Guesses per second | Memory |
@@ -315,15 +319,16 @@ flipping the low bit of both masks.
 ## One-shot state and poison
 
 The configuration inode holds the Lockdown latch and the generation marker. A second start on
-the same inode, including through a hard link, exits 123. A copy of the file is a new inode,
-but its start by any other guardian exits 113: the sealed signing key is the one the first
-guardian's process held, and no other process holds it. Lockdown publishes the volatile
+the same inode, including through a hard link, exits 123. A copy of the file is a new inode, but
+no other guardian starts on it, because the sealed signing key is the one the first guardian's
+process held. A guardian outside the vault exits 113, and another member of the same vault exits 94. Lockdown publishes the volatile
 latch before it writes and syncs the attribute. Candidates, journals, relays and alerts live
 in process memory and die with it.
 
 An internal fault inside a locked section poisons the node. Poison sets the latch without
 taking a lock, aborts every connection whose write has started, and freezes the heartbeat
-beside `locked_down: true`. `/pending` and `/channel` then answer 500, and no further bytes
+beside `locked_down: true`. `/pending` and `/channel` then answer 500, `/events` and `/healthz`
+still answer, and no further bytes
 reach a peer, Core or the escape operator after `poisonLatch` returns. The public routes
 expose no poison trigger.
 [Trust boundary](trust-boundary.md#revision-5-node)
@@ -405,9 +410,9 @@ citations, including commented-out assertions and unused diagnostic strings.
   ceremony giving both slots the same parameters. The guess rates are one measurement on one
   processor. [PIN slots](#pin-slots)
 - The memory scan checks that the ceremony wipes the drawn key bytes, the PIN lines and their
-  Argon2id states. The PIN slots themselves stay in the guardian's ordinary heap for its life,
-  and nothing here keeps that heap out of swap, a hibernation image or a snapshot: the host
-  must.
+  Argon2id states, and that both PIN slot verifiers are in locked pages and in no other writable
+  page. Locked pages stay out of swap. Nothing here keeps them out of a hibernation image or a
+  snapshot: the host must.
 - Under the loopback form, loopback is the perimeter. Writing a response to a local client
   that never reads has no deadline of its own. A response on a TLS connection has five
   seconds.

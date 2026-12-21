@@ -78,9 +78,8 @@ def Reply.dropped : Reply := ⟨0, .empty⟩
 def commitmentHex (id : Nat) : String :=
   Verifier.hexEncode (Verifier.Encoding.be 32 id)
 
-def readSign (length : Nat) (readBody : USize → IO ByteArray) (keepRelay := false)
-    (revision := 5) : IO (Except Reply Wire.Body) := do
-  return (← Wire.readBody length readBody keepRelay revision).mapError fun
+def readSign (length : Nat) (readBody : USize → IO ByteArray) : IO (Except Reply Wire.Body) := do
+  return (← Wire.readBody length readBody).mapError fun
     | .tooLarge => .error 413 "request body exceeds 1048576 bytes"
     | .unreadable => .error 400 "request body could not be read"
     | .malformed => .error 400 "invalid signing request"

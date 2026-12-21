@@ -1,4 +1,7 @@
-"""Independent revision-5 manifest, recovery sequence and channel vectors."""
+"""Independent revision-5 manifest and recovery vectors, and the specification's published bytes.
+
+The model here rebuilds every published revision-5 byte string from its published fields. The
+verifier and the node then answer for the same bytes and digests."""
 
 import base64
 from copy import deepcopy
@@ -19,6 +22,8 @@ SCALARS = {c.public(i.to_bytes(32, "big")).hex(): i.to_bytes(32, "big") for i in
 POINTS = list(SCALARS)
 REVISION = 5
 UNITS_ONE = 0x400001
+NETWORKS = {"bitcoin": 1, "signet": 2, "regtest": 3}
+PUBLISHED = json.loads((ROOT / "tests/vectors/protocol-vectors.json").read_text())
 EXPECTED_HASH = "fb4a8d39d745e05964a409c8f38f45a623a59a6b7cc5de830630116717540b5b"
 
 
@@ -50,22 +55,25 @@ def low_s_sign(scalar, digest):
     return c.utils.encode_dss_signature(r, min(s, c.ORDER - s)).hex()
 
 
-def seal(m):
+def manifest_preimage(m):
     pack = struct.pack
-    m["wallet_id"] = c.sha256(m["vault_descriptor"].encode()).hex()
-    preimage = (
+    return (
         bytes.fromhex(m["wallet_id"]) + pack("<I", REVISION) +
         bytes.fromhex(m["coordinator_auth_pubkey"]) +
         pack("<QQQQ", *(m[k] for k in ("max_msg_bytes", "hot_max_per_tx", "hot_max_per_window",
                                        "hot_window_secs"))) +
         strings(m["hot_allowlist"]) + framed(m["escape_descriptor"].encode()) +
         pack("<IQBBIQQ", m["max_derivation_index"], m["escape_feerate_floor"], m["escape_coverage_pct"],
-             3, m["policy_version"], m["refresh_min_interval_secs"], m["refresh_max_feerate"]) +
+             NETWORKS[m["network"]], m["policy_version"], m["refresh_min_interval_secs"], m["refresh_max_feerate"]) +
         pack("<I", m["n"]) +
         b"".join(pack("<H", n["node_id"]) + bytes.fromhex(n["signing_pubkey"] + n["channel_pubkey"]) +
                  strings(n["transport_endpoints"]) for n in m["nodes"])
     )
-    m["manifest_hash"] = c.tagged("btc-policy/manifest/v0", preimage).hex()
+
+
+def seal(m):
+    m["wallet_id"] = c.sha256(m["vault_descriptor"].encode()).hex()
+    m["manifest_hash"] = c.tagged("btc-policy/manifest/v0", manifest_preimage(m)).hex()
     for node in m["nodes"]:
         node["channel_endorsement"] = low_s_sign(SCALARS[node["signing_pubkey"]],
                                                   c.endorsement_digest(m, node))
@@ -90,6 +98,54 @@ def verify(directory, expected=None):
              f"revision-5 manifest expected {expected}, got {outcome.stderr!r}")
 
 
+def assembled(root, m):
+    assembly = deepcopy(m)
+    for node in assembly["nodes"]:
+        del node["channel_endorsement"]
+    (root / "assembly.json").write_text(c.dump(assembly))
+    (root / "manifest-hash.txt").write_text(m["manifest_hash"] + "\n")
+
+
+def published_manifest(root):
+    """WIR-34's manifest vector: the published fields give the published preimage and digest, and
+    both the verifier and the node report that digest for the set sealed over them."""
+    vector = PUBLISHED["descriptor_manifest"]
+    *hot, escape = (group["canonical"] for group in vector["descriptors"])
+    stated = vector["manifest"]
+    m = {key: value for key, value in stated.items() if key not in ("network", "nodes")} | dict(
+        network={code: name for name, code in NETWORKS.items()}[stated["network"]], t=2, n=3,
+        recovery_timelock=int(stated["vault_descriptor"].split("older(")[1].split(")")[0]),
+        escape_descriptor=escape, hot_allowlist=sorted(hot),
+        nodes=[dict(node_id=n["node_id"], signing_pubkey=n["signing_pubkey"], channel_pubkey=n["channel_pubkey"],
+                    transport_endpoints=n["endpoints"]) for n in stated["nodes"]])
+    seal(m)
+    c.insist(manifest_preimage(m).hex() == vector["preimage"] and m["wallet_id"] == stated["wallet_id"] and
+             m["manifest_hash"] == vector["manifest_hash"], "published manifest vector does not reproduce")
+    folder = root / "published"
+    artifacts(folder, m)
+    c.insist(verify(folder)["manifest_hash"] == vector["manifest_hash"],
+             "the verifier reports another digest for the published manifest")
+    assembled(folder, m)
+    configs(folder, m, {"valid": {}})
+    return m
+
+
+def published_locks(root, m):
+    """CHN-4 over the template and locks WIR-34 publishes."""
+    vector = PUBLISHED["recovery_locks"]
+    # Bit 31 disables the lock and 0 is no lock, so neither is a definite descriptor.
+    reasons = {0x400000: "template:zero-lock", 0x410001: "template:lock-too-large", 1: "template:height-lock",
+               30375: "template:height-lock", 0x80400001: "descriptor:unsupported", 0: "descriptor:unsupported"}
+    c.insist(set(reasons) == set(vector["refused"]) and vector["accepted"], "the published refused locks changed")
+    for lock in vector["accepted"] + vector["refused"]:
+        case = deepcopy(m)
+        case.update(vault_descriptor=c.checksum(vector["template"].replace("{lock}", str(lock))), recovery_timelock=lock)
+        seal(case)
+        folder = root / f"published-lock-{lock}"
+        artifacts(folder, case)
+        verify(folder, reasons.get(lock))
+
+
 def manifest_cases(root):
     m = dict(protocol_version=5, vault_descriptor=vault(UNITS_ONE), coordinator_auth_pubkey=POINTS[7],
              network="regtest", t=2, n=3, recovery_timelock=UNITS_ONE, max_msg_bytes=1048576,
@@ -106,11 +162,7 @@ def manifest_cases(root):
     report = verify(root / "valid")
     c.insist(report["manifest_hash"] == EXPECTED_HASH and report["template"]["recovery_timelock"] == UNITS_ONE,
              "valid revision-5 report differs")
-    assembly = deepcopy(m)
-    for node in assembly["nodes"]:
-        del node["channel_endorsement"]
-    (root / "assembly.json").write_text(c.dump(assembly))
-    (root / "manifest-hash.txt").write_text(m["manifest_hash"] + "\n")
+    assembled(root, m)
     for i, (code, edit) in enumerate([
         ("revision:unsupported", lambda x: x.update(protocol_version=6)),
         ("schema:unknown-member", lambda x: x.update(escape_bump_max_fee_pct=0)),
@@ -177,52 +229,58 @@ def manifest_cases(root):
     return m
 
 
-def configs(root, m):
+def configs(root, m, variants):
     top = {k: m[k] for k in ("protocol_version", "network", "policy_version",
            "max_derivation_index", "escape_feerate_floor", "escape_coverage_pct", "hot_max_per_tx",
            "hot_max_per_window", "hot_window_secs", "refresh_min_interval_secs", "refresh_max_feerate",
            "escape_descriptor", "coordinator_auth_pubkey")}
     top.update(descriptor=m["vault_descriptor"], allowlist=m["hot_allowlist"] + [m["escape_descriptor"]],
-               listen_port=19001, hold_secs=120, max_commitment_age_secs=600)
+               listen_port=int(m["nodes"][0]["transport_endpoints"][0].rpartition(":")[2]), hold_secs=120, max_commitment_age_secs=600)
     channel = dict(node_id=0, expected_manifest_hash=m["manifest_hash"], max_msg_bytes=m["max_msg_bytes"],
                    max_concurrent_channel_requests=3)
     nodes = [{("endpoints" if k == "transport_endpoints" else k): v for k, v in node.items()}
              for node in m["nodes"]]
-    for name, values in (("valid", top), ("bad-local", dict(top, hold_secs=600))):
+    for name, changed in variants.items():
         backend = dict(rpc_addr="127.0.0.1:18443", auth=base64.b64encode(b"fixture:fixture").decode())
         path = root / f"{name}.toml"
-        path.write_text(c.config_text(values, channel, nodes, backend))
+        path.write_text(c.config_text(top | changed, channel, nodes, backend))
         path.chmod(0o600)
 
 
 def compact(value):
-    return json.dumps(value, separators=(",", ":"), ensure_ascii=False).encode().replace(b"\\t", b"\\u0009")
+    text = json.dumps(value, separators=(",", ":"), ensure_ascii=False)
+    return text.replace("\\t", "\\u0009").replace("\\n", "\\u000a").encode()
 
 
-def wires(root, m):
-    wallet = bytes.fromhex(m["wallet_id"])
+def wires(root):
+    """WIR-34's request, partial and envelope vectors, each rebuilt from its published fields and
+    then handed to the node as bytes."""
+    vector, link = PUBLISHED["wire"], PUBLISHED["wire"]["envelope"]
+    wallet, coordinator = bytes.fromhex(vector["wallet_id"]), vector["coordinator_auth_pubkey"]
     (root / "wallet.bin").write_bytes(wallet)
-    (root / "coordinator.bin").write_bytes(bytes.fromhex(m["coordinator_auth_pubkey"]))
-    (root / "manifest.bin").write_bytes(bytes.fromhex(m["manifest_hash"]))
-    for tag, kind in enumerate(("spend", "refresh"), 1):
-        psbt = "cHNidP8="
-        fields = {kind: psbt}
-        if tag == 1:
-            fields.update(escape=psbt, pin='π\t"\\')
-        fields.update(nonce="é\t", expiry=2**64-1, policy_version=2, coord_sig="")
-        prefix = wallet + struct.pack("<IB", REVISION, tag) + framed(psbt.encode())
-        if tag == 1:
-            prefix += framed(psbt.encode()) + framed(fields["pin"].encode())
-        preimage = prefix + framed(fields["nonce"].encode()) + struct.pack("<QI", fields["expiry"], 2)
+    (root / "coordinator.bin").write_bytes(bytes.fromhex(coordinator))
+    (root / "manifest.bin").write_bytes(bytes.fromhex(link["manifest_hash"]))
+    (root / "channel.bin").write_bytes(bytes.fromhex(link["channel_pubkey"]))
+    padded = {}
+    for row in vector["requests"]:
+        kind, fields = row["kind"], row["fields"]
+        blobs = [fields[key].encode() for key in ("spend", "escape", "pin", "refresh") if key in fields]
+        preimage = (wallet + struct.pack("<IB", REVISION, 1 if kind == "spend" else 2) +
+                    b"".join(framed(blob) for blob in [*blobs, fields["nonce"].encode()]) +
+                    struct.pack("<QI", fields["expiry"], fields["policy_version"]))
         digest = c.tagged("btc-policy/coord-request/v0", preimage)
-        shape = compact({kind: dict(fields, **{f: "" for f in fields if f in ("pin", "nonce", "coord_sig")})})
-        fields["coord_sig"] = low_s_sign(SCALARS[m["coordinator_auth_pubkey"]], digest)
         raw = compact({kind: fields})
-        padded = raw.ljust(len(shape) + (912 if tag == 1 else 528), b" ")
-        for suffix, data in ((".json", raw), (".padded", padded), (".digest", digest), (".short", padded[:-1]),
-                             (".dirty-pad", padded[:-1]+b"\t"),
-                             (".reordered", json.dumps({kind: dict(reversed(list(fields.items())))}).encode()),
-                             (".wrong-order", compact({kind: dict(reversed(list(fields.items())))}).ljust(len(padded), b" "))):
+        shape = compact({kind: {k: "" if k in ("pin", "nonce", "coord_sig") else v for k, v in fields.items()}})
+        padded[kind] = raw.ljust(len(shape) + (912 if kind == "spend" else 528), b" ")
+        c.insist(raw == row["canonical"].encode() and digest.hex() == row["digest"] and
+                 fields["coord_sig"] == low_s_sign(SCALARS[coordinator], digest) and
+                 (len(shape), len(padded[kind])) == (row["unpadded_bytes"], row["padded_bytes"]),
+                 f"published {kind} vector does not reproduce")
+        swapped = {kind: dict(reversed(list(fields.items())))}
+        for suffix, data in ((".json", raw), (".padded", padded[kind]), (".digest", digest),
+                             (".short", padded[kind][:-1]), (".dirty-pad", padded[kind][:-1] + b"\t"),
+                             (".reordered", json.dumps(swapped).encode()),
+                             (".wrong-order", compact(swapped).ljust(len(padded[kind]), b" "))):
             (root / (kind + suffix)).write_bytes(data)
     for name, data in {
         "removed-rungs": b'{"spend":{"spend":"", "escape":"", "escape_bumps":[]}}',
@@ -232,45 +290,41 @@ def wires(root, m):
         "bad-base64": b'{"refresh":{"refresh":"AB=="}}',
     }.items():
         (root / (name + ".json")).write_bytes(data)
-    signer = m["nodes"][0]["channel_pubkey"]
-    (root / "channel.bin").write_bytes(bytes.fromhex(signer))
-    der = low_s_sign(SCALARS[signer], bytes([1]) * 32)
-    partial = dict(commitment_id="11"*32, wallet_id=m["wallet_id"], txid="22"*32, input=0,
-                   signer_node_id=0, sighash_type=1, spend_purpose="escape", user_sig_hash="33"*32,
-                   partial_sig=der)
-    payload = compact(partial).ljust(562, b" ")
-    (root / "partial.padded").write_bytes(payload)
-    for label, kind, padded in (
-        ("partial", "partial", payload),
-        ("spend", "request", (root / "spend.padded").read_bytes()),
-        ("refresh", "request", (root / "refresh.padded").read_bytes()),
-    ):
-        wire = envelope(m, signer, kind, padded)
+    padded["partial"] = compact(vector["partial"]).ljust(562, b" ")
+    (root / "partial.padded").write_bytes(padded["partial"])
+    for case in link["cases"]:
+        label = case["payload"]
+        wire = envelope(vector, "partial" if label == "partial" else "request", padded[label])
+        c.insist((len(wire), c.sha256(wire).hex()) == (case["wire_bytes"], case["wire_sha256"]) and
+                 json.loads(wire)["channel_sig"] == case["channel_sig"],
+                 f"published {label} envelope does not reproduce")
         (root / (label + ".envelope")).write_bytes(wire)
         (root / (label + ".envelope-short")).write_bytes(wire[:-1])
     wire = (root / "partial.envelope").read_bytes()
-    c.insist(len(wire) == 1263, "revision-5 Partial envelope vector width")
     (root / "envelope.version").write_bytes(wire.replace(b'"protocol_version":5', b'"protocol_version":4'))
 
 
-def envelope(m, signer, kind, padded):
-    encoded = base64.b64encode(padded)
-    stamp = 2**64-1
-    outer = dict(msg_type=kind, protocol_version=REVISION, wallet_id=m["wallet_id"],
-                 manifest_hash=m["manifest_hash"], sender_node_id=0, recipient_node_id=1,
-                 payload_b64=encoded.decode(), nonce="44"*16, timestamp=stamp)
+def envelope(vector, kind, padded):
+    encoded, link = base64.b64encode(padded), vector["envelope"]
+    outer = dict(msg_type=kind, protocol_version=REVISION, wallet_id=vector["wallet_id"],
+                 manifest_hash=link["manifest_hash"], sender_node_id=link["sender_node_id"],
+                 recipient_node_id=link["recipient_node_id"], payload_b64=encoded.decode(),
+                 nonce=link["nonce"], timestamp=link["timestamp"])
     preimage = (framed(kind.encode()) + struct.pack("<I", REVISION) +
-                bytes.fromhex(m["wallet_id"] + m["manifest_hash"])
-                + struct.pack("<HH", 0, 1) + framed(encoded) + framed(bytes.fromhex(outer["nonce"]))
-                + struct.pack("<Q", stamp))
-    outer["channel_sig"] = low_s_sign(SCALARS[signer], c.tagged("btc-policy/channel-envelope/v0", preimage))
+                bytes.fromhex(vector["wallet_id"] + link["manifest_hash"])
+                + struct.pack("<HH", link["sender_node_id"], link["recipient_node_id"]) + framed(encoded)
+                + framed(bytes.fromhex(link["nonce"])) + struct.pack("<Q", link["timestamp"]))
+    outer["channel_sig"] = low_s_sign(SCALARS[link["channel_pubkey"]], c.tagged("btc-policy/channel-envelope/v0", preimage))
     return compact(outer).ljust(511 + len(encoded), b" ")
 
 
 if __name__ == "__main__":
+    # The node reads its configuration, and these fixtures, only from an owner-only file (MAN-33).
+    os.umask(0o077)
     with TemporaryDirectory(prefix="revision-five-", dir=os.environ.get("TMPDIR") or ROOT / ".lake") as directory:
         root = Path(directory)
         m = manifest_cases(root)
-        configs(root, m)
-        wires(root, m)
+        configs(root, m, {"valid": {}, "bad-local": {"hold_secs": 600}})
+        published_locks(root, published_manifest(root))
+        wires(root)
         subprocess.run([BIN / "node-test", "revision-five", root], check=True)

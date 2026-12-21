@@ -139,9 +139,9 @@ private def openListener (ready : Ready) (pins : List (String × String)) :
 /-- Startup after the listener claims the generation: the S25 holder, ingress,
     reads and drivers, all over the node's one poison guard. -/
 private def runtime (held : Held) (ready : Ready) (client : Rpc.Client)
-    (backend : Configuration.ChainBackend) (wallet : Bool) : IO (S25Runtime.Runtime × S25Runtime.Running) := do
+    (backend : Configuration.ChainBackend) : IO (S25Runtime.Runtime × S25Runtime.Running) := do
   let shared ← S25State.start ready.s25 (← Clock.system) ready.lifecycle ready.tls
-  shared.setWalletServing wallet
+  -- The release path still scans the UTXO set. A successful RPC probe is only a writability check.
   let identity := Envelope.Identity.ofConfig ready.config ready.prepared
   let limits := ready.prepared.channel
   let keys : Request.Keys := ⟨ready.config.coordinator, ready.config.vault.user, ready.witness⟩
@@ -167,7 +167,7 @@ private def runtime (held : Held) (ready : Ready) (client : Rpc.Client)
     the guardian waiting for a corrected start: the configuration, the chain backend, and the
     host names its pinned endpoints resolve to. -/
 private def prepareStart (held : Held) (path : String) (pilot : Bool) :
-    ExceptT StartupError IO (Ready × Configuration.ChainBackend × Rpc.Client × Bool ×
+    ExceptT StartupError IO (Ready × Configuration.ChainBackend × Rpc.Client ×
       (Server.Handlers → IO Unit)) := do
   let ready ← validate held path pilot
   onFailure (do
@@ -175,31 +175,34 @@ private def prepareStart (held : Held) (path : String) (pilot : Bool) :
     Secret.closeConfigFile ready.lifecycle.file) do
     let some backend := ready.config.chainBackend | throw Error.backendMissing.diagnostic
     let client := Rpc.localCore backend.rpcAddr backend.auth
-    let wallet ← match ← (Backend.startup client ready.config.network).run with
+    match ← (Backend.startup client ready.config.network).run with
       | .error failure => throw (120, s!"backend check failed {repr failure}")
       | .ok false =>
         IO.eprintln "WARNING: wallet RPC unavailable, using slow vault scans"
-        pure false
-      | .ok true => pure true
+      | .ok true => pure ()
     let pins ← if ready.prepared.routable then Http.arrivalPins ready.prepared.own.peer.endpoints
       else pure (.ok [])
     let .ok pins := pins | throw (130, "local endpoint host name does not resolve")
     let .ok opened ← (openListener ready pins).toBaseIO | throw (124, "listener bind failed")
     let serve ← liftExcept (opened.mapError Lifecycle.Error.diagnostic)
-    return (ready, backend, client, wallet, serve)
+    return (ready, backend, client, serve)
+
+/-- A fault raised during a start's checks, refused like any other step before the claim. -/
+def startFault (fault : IO.Error) : StartupError := (143, s!"start failed before the generation claim: {fault}")
 
 /-- Refuses before the socket closes: the operator sees the reason and the guardian waits. -/
 private def refuse (connection : Secret.CeremonyConnection) (failure : StartupError) : IO Unit := do
-  IO.eprintln failure.2
+  -- A closed error stream must not end the guardian: the requester still hears the refusal.
+  discard <| (IO.eprintln failure.2).toBaseIO
   discard <| Secret.ceremonyReply connection (replyBytes failure.1 failure.2)
 
 /-- Once the listener is bound and the generation claimed, remove the ceremony socket before
     serving requests on the network. The client that asked for the start hears the outcome. -/
 private def start (held : Held) (listener : Secret.CeremonyListener)
     (connection : Secret.CeremonyConnection) (ready : Ready) (backend : Configuration.ChainBackend)
-    (client : Rpc.Client) (wallet : Bool) (serve : Server.Handlers → IO Unit) : IO UInt32 := do
+    (client : Rpc.Client) (serve : Server.Handlers → IO Unit) : IO UInt32 := do
   Secret.ceremonyClose listener
-  let started ← try some <$> runtime held ready client backend wallet catch _ => pure none
+  let started ← try some <$> runtime held ready client backend catch _ => pure none
   let some (rt, running) := started
     | wipeCredentials ready.config
       refuse connection (121, "driver startup failed")
@@ -231,10 +234,13 @@ private partial def answer (held : Held) (listener : Secret.CeremonyListener) : 
     | .ok signature => discard <| Secret.ceremonyReply connection (replyBytes 0 signature)
     | .error error => refuse connection error.diagnostic
   | some (.start pilot path) =>
-    match ← (prepareStart held path pilot).run with
-    | .error failure => refuse connection failure
-    | .ok (ready, backend, client, wallet, serve) =>
-      return ← start held listener connection ready backend client wallet serve
+    -- `MAN-36`: a start refused at any step up to the generation claim, including a fault the
+    -- steps raise rather than return, leaves this guardian waiting for a corrected start.
+    match ← (prepareStart held path pilot).run.toBaseIO with
+    | .error fault => refuse connection (startFault fault)
+    | .ok (.error failure) => refuse connection failure
+    | .ok (.ok (ready, backend, client, serve)) =>
+      return ← start held listener connection ready backend client serve
   answer held listener
 
 /-- The public bundle the coordinator assembles. It names no secret. -/
@@ -269,6 +275,10 @@ def enroll (draw : ExceptT Error IO Secret.Key) (cost : Argon2.Params) :
       Secret.wipe duress
   return (signing, channel, signingPublic, channelPublic, slots)
 
+/-- `MAN-38`: the weak PIN digest cost announces itself on every ceremony it lowers. -/
+def weakCostWarning : String :=
+  "WARNING: weak PIN digest cost (--allow-weak-kdf or BTC_POLICY_ALLOW_WEAK_KDF=1): test guardians only"
+
 /-- `btc-policy-node --ceremony DIR`: the socket first, so that a folder another guardian uses
     is refused before any PIN is typed; then the keys and the PIN slots; then the public bundle
     on standard output and in `DIR/bundle.json`; then requests until the start. -/
@@ -286,6 +296,7 @@ def ceremony (folder : String) (draw : ExceptT Error IO Secret.Key) (weak allowD
     | .error _ => return ← fail .ceremonySocket
   try
     unless isVolatile do IO.eprintln "WARNING: ceremony filesystem is not tmpfs or ramfs"
+    if weak then IO.eprintln weakCostWarning
     let prepared : ExceptT Error IO Held := do
       let .ok secrets ← (enroll draw (Enroll.pinCost weak)).run.toBaseIO | throw .keyLock
       let (signing, channel, signingPublic, channelPublic, pinSlots) ← liftExcept secrets
@@ -298,7 +309,7 @@ def ceremony (folder : String) (draw : ExceptT Error IO Secret.Key) (weak allowD
       return { signing, channel, signingPublic, channelPublic, pinSlots, allowDurable }
     match ← prepared.run with
     | .error error => fail error
-    | .ok held => answer held listener
+    | .ok held => try answer held listener finally Secret.wipeSlots held.pinSlots.first.store
   finally Secret.ceremonyClose listener
 
 /-- `--endorse DIR FILE` and `--start DIR FILE`: one request to the guardian in `DIR`, whose

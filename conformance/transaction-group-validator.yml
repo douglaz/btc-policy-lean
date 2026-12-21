@@ -1,8 +1,8 @@
 # Group-validator record for the revision-5 validator: one Escape per Spend, no fee rungs and no
-# claw-back arm. Clause names follow the pinned baseline; revision-5 manifest and wire vectors run
-# separately under the revision-five gate stage.
+# claw-back arm. Clause names and texts are those of the pinned specification commit; revision-5
+# manifest and wire vectors run separately under the revision-five gate stage.
 schema_version: 1
-specification_commit: 57496524aed020856dd517da7754845c59649a9f
+specification_commit: 7bde18b1fb3eb570a71e9f44cdec53b663323082
 implementation_commit: null
 profile: transaction-group-validator
 related_profiles:
@@ -12,8 +12,6 @@ status_vocabulary:
   partial: The record covers only part of the clause.
   unassessed: The clause has no conformance assessment in this record.
   not_implemented: The implementation does not provide the required capability.
-  reserved: The specification intentionally leaves this step vacant.
-  documented: This property is documented and has no executable claim.
   local_choice: The implementation specifies a convention the pinned clause leaves open.
 case_inventory: tests/validator_cases/cases.json
 gate: tools/gate.py
@@ -99,9 +97,10 @@ requirements:
 - id: CHN-14
   status: verified_within_scope
   owning_clause: 02-onchain-contract.md#CHN-14
-  property: The Escape spends vault outputs, pays only escape-class destinations, has zero locktime and version
-    2
+  property: Each Spend carries exactly one Escape, which spends vault outputs, pays only escape-class destinations,
+    has zero locktime and version 2
   source_paths:
+  - Verifier/Request.lean
   - Verifier/Validate.lean
   proof_refs: []
   test_refs:
@@ -113,10 +112,13 @@ requirements:
   - validator:spend-escape-locktime
   - validator:spend-sequence-before-locktime
   - validator:spend-escape-version
+  - validator:spend-locktime-before-version
+  - validator:removed-escape-bumps
   - stage:validator-cases
   published_vectors: []
   negative_controls:
   - escape-locktime-admitted
+  - escape-version-admitted
   - foreign-input-owned
   evidence_refs: []
   independence: independent
@@ -162,7 +164,8 @@ requirements:
 - id: CHN-18
   status: partial
   owning_clause: 02-onchain-contract.md#CHN-18
-  property: Composer shape requirements and the signer-side Refresh gap
+  property: The signer-side subset of the composed shape (empty scriptSig and witness, no repeated outpoint, version
+    2 and zero locktime on every member, and the Refresh sequence)
   source_paths:
   - Verifier/Psbt.lean
   - Verifier/Transaction.lean
@@ -175,6 +178,9 @@ requirements:
   - validator:spend-escape-locktime
   - validator:spend-primary-locktime
   - validator:spend-primary-version
+  - validator:refresh-version
+  - validator:refresh-locktime
+  - validator:refresh-sequence
   - validator:refresh-two-inputs
   - validator:spend-reordered-inputs
   - stage:validator-cases
@@ -184,6 +190,7 @@ requirements:
   - escape-locktime-admitted
   - spend-locktime-admitted
   - spend-version-admitted
+  - refresh-version-unchecked
   evidence_refs: []
   independence: independent
   oracle: Independent Python transactions with isolated scriptSig, witness, duplicate outpoint and Escape locktime
@@ -197,14 +204,53 @@ requirements:
     they do not prove composer behavior.
   premises: []
   excluded_cases:
-  - Composer version, canonical input ordering, arm-specific output construction, and Refresh locktime and sequence
-    rules
+  - Canonical input ordering, the arm-specific output construction and the composer's own behavior
   findings: []
+- id: CHN-19
+  status: partial
+  owning_clause: 02-onchain-contract.md#CHN-19
+  property: Every member output is at or above a dust floor, checked after the destination check and before the
+    fee cap and the Hot budget
+  source_paths:
+  - Verifier/Validate.lean
+  proof_refs: []
+  test_refs:
+  - validator:dust-output
+  - validator:zero-output
+  - validator:spend-spend-dust-output
+  - validator:spend-escape-dust-output
+  - validator:spend-spend-zero-output
+  - validator:spend-escape-zero-output
+  - validator:spend-spend-dust-before-budget
+  - validator:spend-escape-dust-before-budget
+  - stage:validator-cases
+  published_vectors: []
+  negative_controls:
+  - dust-output-admitted
+  - budget-before-dust
+  evidence_refs: []
+  independence: independent
+  oracle: Clause-derived amount boundaries with independent Python transaction serialization
+  library_families:
+  - Lean Verifier.Validate policy checks
+  - Python integers and bytes
+  detects: Admitting an output below 330 sat or a zero-value output on either member, or reporting the Hot budget
+    before the dust refusal
+  limits: The floor is a flat 330 sat, the P2WSH dust limit, for every script type.
+  premises: []
+  excluded_cases:
+  - Bitcoin Core's per-script-type dust thresholds and a backend with a custom dust relay fee
+  findings:
+  - CHN-19 sets the threshold per script type as Bitcoin Core's minimal_non_dust computes it. The flat 330 sat floor
+    refuses a P2WPKH output from 294 to 329 sat that CHN-19 admits, and admits a P2PKH or P2SH output from 330 sat
+    up to its higher threshold that CHN-19 refuses. SPN-26 runs this shape check after policy evaluation, as
+    PSBT_INCONSISTENT / psbt_consistency; the validator runs it between the destination check and the fee cap.
 - id: CHN-22
-  status: verified_within_scope
+  status: partial
   owning_clause: 02-onchain-contract.md#CHN-22
-  property: 'S25-CHN-7: an input carrying its full parent (non_witness_utxo) refuses, and every input carries a
-    witness UTXO that is a vault output'
+  property: The witness_utxo half of the rule (explicit SIGHASH_ALL, a witness UTXO whose script is the vault's,
+    the sealed witness script when one is supplied, no scriptSig, witness or repeated outpoint) with every full
+    parent (non_witness_utxo) refused
   source_paths:
   - Verifier/Psbt.lean
   - Verifier/Transaction.lean
@@ -241,10 +287,21 @@ requirements:
   - Python serialization and hashlib
   detects: Admitting a full parent, a missing or misframed witness UTXO, an unsealed input witness script or a
     missing or wrong sighash type
-  limits: Node-side chain view and wire stripping
+  limits: The validator reads the node's wire form of a request (SPN-8, after OPR-46 strips the parents), not the
+    PSBT a user signs. checkWitnessUtxos refuses any input that carries a non_witness_utxo and takes each input's
+    amount and script from the claimed witness_utxo alone. It never checks that a full parent is present, hashes to
+    the input's txid, has an in-bounds vout or agrees exactly with the witness_utxo, so it is not the signer's
+    full-parent check and cannot detect a witness_utxo that misstates its parent output. Chain grounding of the
+    claimed output is the node's (POL-2).
   premises: []
-  excluded_cases: []
-  findings: []
+  excluded_cases:
+  - The signer-side full-parent check (presence, txid hash, vout bound and exact witness_utxo agreement)
+  findings:
+  - CHN-22 and OPR-24 require every input of every PSBT a user signs to carry its full previous transaction, and
+    OPR-46 strips it only from the wire PSBTs after that verification. This validator follows the node's side of
+    the boundary instead (SPN-8). A request in the signer form CHN-22 requires is refused with non-witness-utxo, and
+    a request it accepts lacks the evidence the signer must check. Acceptance here does not show CHN-22 conformance
+    for a user signer.
 - id: CHN-23
   status: partial
   owning_clause: 02-onchain-contract.md#CHN-23
@@ -304,6 +361,7 @@ requirements:
   - validator:refresh-hot-class
   - validator:refresh-one-input
   - validator:spend-spend-mixed
+  - validator:spend-spend-mixed-over-budget
   - validator:spend-spend-vault-output-count
   - validator:spend-escape-vault-output-count
   - stage:validator-cases
@@ -326,8 +384,8 @@ requirements:
   premises: []
   excluded_cases: []
   findings:
-  - 02-onchain-contract.md:272–274 names PSBT_INCONSISTENT / transaction_class for an output deriving from nothing.
-    Verifier/Validate.lean:192–195 instead returns the earlier POL-10 destination verdict. The non-vault-output
+  - CHN-30 names PSBT_INCONSISTENT / transaction_class for an output deriving from nothing. Verifier/Validate.lean:192–195
+    instead returns the earlier POL-10 destination verdict, which POL-6 and SPN-27 run first. The non-vault-output
     and refresh-stranger-hint fixtures exercise both codes.
 - id: CHN-31
   status: partial
@@ -408,7 +466,34 @@ requirements:
   excluded_cases:
   - All three OPS-47 release checks are outstanding.
   findings: []
-- id: CNF-118/base-empty
+- id: CNF-118/two-arms
+  status: verified_within_scope
+  owning_clause: 15-conformance-checklist.md#CNF-118
+  property: The request has exactly the Spend and Refresh arms; the removed claw-back arm and escape_bumps field
+    refuse
+  source_paths:
+  - Verifier/Request.lean
+  proof_refs: []
+  test_refs:
+  - validator:removed-clawback
+  - validator:removed-escape-bumps
+  - validator:refresh-one-input
+  - validator:spend-one-input
+  - stage:validator-cases
+  published_vectors: []
+  negative_controls: []
+  evidence_refs: []
+  independence: independent
+  oracle: Clause-derived fixtures encoded by the Python generator
+  library_families:
+  - Lean
+  - Python
+  detects: Admitting a third arm or the removed escape_bumps field, or refusing either remaining arm
+  limits: The arms are those of the offline request file. The signer seam's own type is outside the validator.
+  premises: []
+  excluded_cases: []
+  findings: []
+- id: CNF-118/escape-sequence
   status: verified_within_scope
   owning_clause: 15-conformance-checklist.md#CNF-118
   property: The Escape sequence is checked on every input
@@ -790,7 +875,7 @@ requirements:
 - id: DUR-22
   status: not_implemented
   owning_clause: 05-duress-and-lockdown.md#DUR-22
-  property: Fire-time coverage guard
+  property: Protected-value computation at partial authorization and final handoff
   source_paths: []
   proof_refs: []
   test_refs: []
@@ -806,10 +891,11 @@ requirements:
   excluded_cases:
   - The validator has no chain backend, accounting history or firing operation.
   findings: []
-- id: MAN-13
+- id: MAN-7/escape-coverage-pct
   status: partial
-  owning_clause: 09-manifest-config-ceremony.md#MAN-13
-  property: The validator reads the sealed Escape coverage percentage and applies it inclusively
+  owning_clause: 09-manifest-config-ceremony.md#MAN-7
+  property: The validator reads the sealed escape_coverage_pct from the live vault and applies it inclusively to
+    the Escape, delivered × 100 ≥ total_in × escape_coverage_pct, as CHN-21 and SPN-27 state
   source_paths:
   - Verifier/Reader.lean
   - Verifier/Validate.lean
@@ -829,10 +915,12 @@ requirements:
   - Lean
   - Python
   detects: Ignoring the sealed coverage percentage or refusing an Escape that meets the floor exactly
-  limits: The shared revision-5 reader checks the sealed 51–100 range and requires a zero fee floor at 100 percent. Composition and live coverage remain outside this profile.
+  limits: Only the sealed coverage value of MAN-7 is in scope; the rest of MAN-7 is node configuration. The shared
+    revision-5 reader applies MAN-9's 51–100 range and refuses 100 percent with a positive feerate floor, recorded
+    under MAN-41 in the offline-ceremony-verifier record. Composition and live coverage remain outside this profile.
   premises: []
   excluded_cases:
-  - Ceremony validation of percentage bounds and composer capabilities
+  - Node configuration loading and composer capabilities
   findings: []
 - id: OPR-9
   status: verified_within_scope
@@ -1014,7 +1102,9 @@ requirements:
 - id: OPR-23
   status: partial
   owning_clause: 17-operator-program.md#OPR-23
-  property: Vault, request and hint, complete members in order, group shape and sequences, then locktime and version
+  property: Vault, request and hint, then OPR-23's steps 1 to 4 in order (each member, the group shape with each
+    member's sequence, locktime and version, the display, then every sighash digest), with a display and digests
+    only on success
   source_paths:
   - Verifier/Validate.lean
   - Verifier/Sighash.lean
@@ -1046,14 +1136,19 @@ requirements:
   - Python binary serialization and hashlib
   - published BIP143
   detects: Decoding before the count, wrong member or rule precedence, missing display or digest
-  limits: Stage 4 is reserved and stage 8 signatures are outside the offline validator
+  limits: Step 5, the signatures, is outside the offline validator. Step 4, the sighash step, builds every BIP143
+    digest only after every check has passed, and a refusal returns neither display nor digests.
   premises: []
-  excluded_cases: []
-  findings: []
+  excluded_cases:
+  - Step 5 signatures and the caller's PSBT objects
+  findings:
+  - The refusal families keep an earlier stage numbering. stage-2 is OPR-23's step 1, each member; stage-3 (group
+    shape, the Refresh shape and the Escape sequence) and stage-5 (locktime and version) together are step 2; stage-1 and stage-4
+    name no refusal.
 - id: OPR-24
-  status: verified_within_scope
+  status: partial
   owning_clause: 17-operator-program.md#OPR-24
-  property: Strict PSBT v0, exact Bitcoin framing and canonical member checks
+  property: Strict PSBT v0, exact Bitcoin framing and the member checks that do not need the full previous transaction
   source_paths:
   - Verifier/Psbt.lean
   - Verifier/Transaction.lean
@@ -1140,9 +1235,12 @@ requirements:
   - Lean byte parsers and policy evaluation
   - Python integers and bytes
   detects: Accepting an invalid container, signed input, duplicate outpoint, incorrect input map or overspend
-  limits: Signing and chain state
+  limits: Signing and chain state. OPR-24 runs every member check against the full previous transaction; this
+    validator refuses a non_witness_utxo and derives the member's amounts from the witness UTXO, as recorded under
+    CHN-22.
   premises: []
-  excluded_cases: []
+  excluded_cases:
+  - The non_witness_utxo presence, txid hash, vout bound and exact witness_utxo agreement checks
   findings:
   - Verifier/Psbt.lean:118–129 checks an output witness script against its own P2WSH program. The sealed script
     comparison in Verifier/Validate.lean:154 applies to input maps.
@@ -1187,7 +1285,7 @@ requirements:
   status: verified_within_scope
   owning_clause: 17-operator-program.md#OPR-25
   property: Spend refuses self-pairs and escape pairs, requires hot for the primary and escape for the single Escape
-    and the same input set
+    and the same input set, and checks the Escape's sequence on every input, its version 2 and its zero locktime
   source_paths:
   - Verifier/Validate.lean
   proof_refs: []
@@ -1209,95 +1307,30 @@ requirements:
   - validator:spend-escape-sequence-1
   - validator:spend-class-before-sequence
   - validator:spend-sequence-before-locktime
+  - validator:spend-escape-locktime
+  - validator:spend-escape-version
+  - validator:spend-locktime-before-version
   - stage:validator-cases
   published_vectors: []
   negative_controls:
   - self-pair-admitted
   - ordered-pair-outpoints
   - escape-sequence-admitted
-  evidence_refs: []
-  independence: independent
-  oracle: Clause-derived refusals with independent Python encoding
-  library_families:
-  - Lean Verifier.Validate classification and hash sets
-  - Python byte serialization
-  detects: Self-pair even across differing PSBT metadata, role and precedence mistakes, unequal sets, wrongly rejecting
-    reordered inputs, or a sequence fault at either position
-  limits: The Spend primary has no signer-side sequence rule.
-  premises: []
-  excluded_cases: []
-  findings: []
-- id: OPR-26
-  status: reserved
-  owning_clause: 17-operator-program.md#OPR-26
-  property: The fourth step is withdrawn and reserved
-  source_paths:
-  - Verifier/Validate.lean
-  proof_refs: []
-  test_refs: []
-  published_vectors: []
-  negative_controls: []
-  evidence_refs: []
-  independence: document comparison
-  oracle: OPR-23 stage order and validator dispatch
-  library_families:
-  - Lean
-  - Markdown
-  detects: A claim of conformance to a withdrawn step
-  limits: No stage-four behavior is specified
-  premises: []
-  excluded_cases: []
-  findings: []
-- id: OPR-27
-  status: verified_within_scope
-  owning_clause: 17-operator-program.md#OPR-27
-  property: The single Escape has zero locktime and version 2; revision 5 has no fee rungs
-  source_paths:
-  - Verifier/Validate.lean
-  proof_refs: []
-  test_refs:
-  - validator:spend-escape-locktime
-  - validator:spend-one-input
-  - validator:spend-escape-version
-  - validator:spend-locktime-before-version
-  - stage:validator-cases
-  published_vectors: []
-  negative_controls:
   - escape-locktime-admitted
   - escape-version-admitted
   evidence_refs: []
   independence: independent
-  oracle: Clause-derived refusal precedence and independent Python serialization and integer boundaries
+  oracle: Clause-derived refusals and refusal precedence with independent Python encoding and integer boundaries
   library_families:
-  - Lean Verifier.Validate
-  - Python integers and bytes
-  detects: Accepting a nonzero Escape locktime or a version other than 2, or reporting version before locktime
-  limits: Relay and fire-time handling of the Escape are outside the validator.
+  - Lean Verifier.Validate classification and hash sets
+  - Python byte serialization
+  detects: Self-pair even across differing PSBT metadata, role and precedence mistakes, unequal sets, wrongly rejecting
+    reordered inputs, a sequence fault at either position, or a nonzero Escape locktime or Escape version other
+    than 2, including reporting version before locktime
+  limits: The Spend primary has no signer-side sequence rule. Relay and fire-time handling of the Escape are outside
+    the validator.
   premises: []
   excluded_cases: []
-  findings: []
-- id: OPR-28
-  status: documented
-  owning_clause: 17-operator-program.md#OPR-28
-  property: Revision 5 removes the fee ladder. The sealed coverage floor disciplines honest Escape composition.
-    The hostile-coordinator bounds are node-side POL-12 and DUR-22 at fire time.
-  source_paths:
-  - docs/trust-boundary.md
-  - README.md
-  proof_refs: []
-  test_refs: []
-  published_vectors: []
-  negative_controls: []
-  evidence_refs:
-  - docs/trust-boundary.md | Coordinator trust
-  independence: document comparison
-  oracle: Documentation review against OPR-28 in README.md and docs/trust-boundary.md
-  library_families: []
-  detects: A documentation claim that an offline fee ceiling binds the coordinator or the nodes
-  limits: Documented discipline. Nodes have no sealed fee ceiling and this validator produces no authorization proof.
-  premises: []
-  excluded_cases:
-  - Node enforcement and a node-verified authorization proof
   findings: []
 - id: OPR-29
   status: verified_within_scope
@@ -1509,10 +1542,11 @@ requirements:
   oracle: No executable evidence
   library_families: []
   detects: None at runtime
-  limits: Full parents are refused under S25-CHN-7 and no wire PSBT is output.
+  limits: The validator outputs no wire PSBT. It accepts only requests already in the stripped wire form and refuses
+    a full parent (see CHN-22), so it neither verifies parents nor strips them.
   premises: []
   excluded_cases:
-  - Full parents are refused under S25-CHN-7 and no wire PSBT is output.
+  - Stripping verified parents from wire PSBTs and the worst-case request preflight
   findings: []
 - id: OPR-57
   status: partial
@@ -1634,7 +1668,7 @@ requirements:
 - id: POL-2
   status: partial
   owning_clause: 03-policy-checks.md#POL-2
-  property: Policy uses the claimed witness UTXO data; full parents are refused under S25-CHN-7
+  property: Policy uses the claimed witness UTXO data; an input carrying its full parent is refused (see CHN-22)
   source_paths:
   - Verifier/Validate.lean
   proof_refs: []
@@ -1955,7 +1989,7 @@ requirements:
   excluded_cases: []
   findings: []
 - id: POL-6
-  status: verified_within_scope
+  status: partial
   owning_clause: 03-policy-checks.md#POL-6
   property: First failing policy check on each member with the Escape check names prefixed
   source_paths:
@@ -1966,8 +2000,8 @@ requirements:
   - validator:spend-spend-before-escape
   - validator:spend-spend-destination-before-budget
   - validator:spend-escape-destination-before-budget
-  - validator:spend-spend-budget-before-fee
-  - validator:spend-escape-budget-before-fee
+  - validator:spend-spend-fee-before-budget
+  - validator:spend-escape-fee-before-budget
   - validator:spend-spend-dust-before-budget
   - validator:spend-escape-dust-before-budget
   - validator:spend-spend-stranger
@@ -1980,7 +2014,7 @@ requirements:
   - budget-before-destination
   - dust-output-admitted
   - budget-before-dust
-  - fee-before-budget
+  - budget-before-fee
   - escape-check-unprefixed
   - escape-before-spend
   evidence_refs: []
@@ -1990,10 +2024,12 @@ requirements:
   - Lean Verifier.Validate policy checks
   - Python integers and transaction encoding
   detects: Wrong check priority, missing Escape prefix or wrong member processing order
-  limits: Node-side policy after individual evaluation
+  limits: The validator runs POL-6's five checks in its order, with the dust floor between destinations and the fee
+    cap. Node-side policy after individual evaluation is outside the validator.
   premises: []
   excluded_cases: []
-  findings: []
+  findings:
+  - The dust floor between destinations and the fee cap is not one of POL-6's checks (see CHN-19).
 - id: POL-7
   status: partial
   owning_clause: 03-policy-checks.md#POL-7
@@ -2122,7 +2158,8 @@ requirements:
 - id: POL-11
   status: verified_within_scope
   owning_clause: 03-policy-checks.md#POL-11
-  property: The sealed per-member hot budget sums hot outputs and excludes the vault, escape and miner fees
+  property: The sealed budget of a Hot member bounds its Hot outputs and its fee together, and excludes the vault
+    and escape outputs
   source_paths:
   - Verifier/Validate.lean
   proof_refs: []
@@ -2132,13 +2169,14 @@ requirements:
   - validator:spend-escape-budget-over
   - validator:spend-spend-destination-before-budget
   - validator:spend-escape-destination-before-budget
-  - validator:spend-spend-budget-before-fee
-  - validator:spend-escape-budget-before-fee
+  - validator:spend-spend-fee-before-budget
+  - validator:spend-escape-fee-before-budget
   - stage:validator-cases
   published_vectors: []
   negative_controls:
   - budget-before-destination
-  - fee-before-budget
+  - budget-before-fee
+  - hot-charge-omits-fee
   evidence_refs: []
   independence: independent
   oracle: Independent Python integer boundary and fault construction with the hot limit from the generated sealed
@@ -2146,7 +2184,7 @@ requirements:
   library_families:
   - Lean Verifier.Validate policy checks
   - Python integers and independently derived scripts
-  detects: Threshold exclusivity, ignored aggregate budget or wrong precedence on either member
+  detects: A fee left out of the charge, threshold exclusivity, ignored aggregate budget or wrong precedence on either member
   limits: Per-window velocity
   premises: []
   excluded_cases: []
@@ -2169,26 +2207,27 @@ requirements:
   - validator:spend-escape-fee-over
   - validator:spend-spend-overspend
   - validator:spend-escape-overspend
-  - validator:spend-spend-budget-before-fee
-  - validator:spend-escape-budget-before-fee
+  - validator:spend-spend-fee-before-budget
+  - validator:spend-escape-fee-before-budget
   - stage:validator-cases
   published_vectors: []
   negative_controls:
   - overspend-wrap
-  - fee-before-budget
+  - budget-before-fee
   evidence_refs: []
   independence: independent
   oracle: Clause-derived amount boundaries with independent Python integers and transaction serialization
   library_families:
   - Lean Nat and Verifier.Validate
   - Python integers and bytes
-  detects: Incorrect equality, one-satoshi overshoot, wrapped sums or fee refusal superseding a hot-budget refusal
-  limits: The Escape coverage floor is a separate check under MAN-13.
+  detects: Incorrect equality, one-satoshi overshoot or wrapped sums; the fee-before-budget cases pin the
+    precedence of POL-6
+  limits: The Escape coverage floor is a separate check under CHN-21 with the sealed escape_coverage_pct of MAN-7.
   premises: []
   excluded_cases: []
   findings:
-  - Local overspend refusal occurs before policy evaluation, so the policy's fee_cap overspend verdict is shadowed
-    on this CLI.
+  - Local overspend refusal occurs before policy evaluation, so the policy's overspend verdict is shadowed on this
+    CLI.
 - id: POL-13
   status: partial
   owning_clause: 03-policy-checks.md#POL-13
@@ -2294,8 +2333,8 @@ requirements:
 - id: SPN-27
   status: partial
   owning_clause: 04-spend-lifecycle.md#SPN-27
-  property: The Escape runs the same policy as the primary with escape-prefixed check names, before class and sequence
-    validation
+  property: The Escape runs the same policy as the primary with escape-prefixed check names, then class, sequence,
+    locktime and version, then the sealed coverage
   source_paths:
   - Verifier/Validate.lean
   proof_refs: []
@@ -2314,7 +2353,10 @@ requirements:
   limits: Node gate-25 order, staging and fault-list behavior belong to node ingress.
   premises: []
   excluded_cases: []
-  findings: []
+  findings:
+  - SPN-27 refuses an Escape shape fault as PSBT_INCONSISTENT / escape:psbt_consistency. The validator reports its
+    own local codes instead, stage-3:escape:sequence and stage-5:escape:locktime or stage-5:escape:version. A coverage
+    shortfall is refused PSBT_INCONSISTENT / escape:transaction_class, as SPN-27 states.
 - id: SPN-44
   status: not_implemented
   owning_clause: 04-spend-lifecycle.md#SPN-44
@@ -2337,21 +2379,23 @@ requirements:
   premises: []
   excluded_cases:
   - Node ingress, Refresh batch size and witness verification
-  findings: []
+  findings:
+  - SPN-44 refuses a Refresh sequence other than 0xfffffffd as PSBT_INCONSISTENT / psbt_consistency. The validator
+    reports any Refresh shape fault as stage-3:refresh:PSBT_INCONSISTENT:transaction_class.
 specification_findings:
-- 02-onchain-contract.md:184–189 requires explicit sighash_type. 17-operator-program.md:212–213 specifies the value
-  of a declared type. The validator follows CHN-22's explicit presence rule.
-- 17-operator-program.md:259–261 leaves the output index base unstated. The header mentions the caller hint while
-  line 253 requires validated canonical data. A mismatched hint's outcome is unspecified.
-- 02-onchain-contract.md:187–189 and 17-operator-program.md:214–215 require a supplied witness_script to be the
-  sealed one without explicitly limiting the rule to input maps.
-- 09-manifest-config-ceremony.md:32 gives max_derivation_index type u32. 03-policy-checks.md:33–38 specifies an
-  inclusive range, so a wildcard path can span 2^32 indices before derivation failures or an early match.
-- 17-operator-program.md:216–217 and 03-policy-checks.md:124–126 require checked sums and fee comparisons without
-  specifying a money-range bound for those values.
-- 00-overview.md:178–179 calls for adding missing rules to the specification first. The output index base is a
-  local choice.
-- 02-onchain-contract.md:266 points to POL-5 for the vault-output derivation bound. 03-policy-checks.md:27–38 assigns
-  the bound to POL-4.
-- 02-onchain-contract.md:272–274 names PSBT_INCONSISTENT / transaction_class for an underivable output. The validator
-  returns its earlier POL-10 destination verdict at Verifier/Validate.lean:192–195, before classification.
+- CHN-22 requires an explicit sighash_type. OPR-24 specifies the value of a declared type. The validator follows
+  CHN-22's explicit presence rule.
+- OPR-29 leaves the output index base unstated. Its header mentions the caller hint while it requires validated
+  canonical data. A mismatched hint's outcome is unspecified.
+- CHN-22 and OPR-24 require a supplied witness_script to be the sealed one without explicitly limiting the rule to
+  input maps.
+- MAN-2 and MAN-7 give max_derivation_index type u32. POL-4 specifies an inclusive range, so a wildcard path can
+  span 2^32 indices before derivation failures or an early match.
+- OPR-24 and POL-12 require checked sums and fee comparisons without specifying a money-range bound for those values.
+- OVR-17 calls for adding missing rules to the specification first. The output index base is a local choice.
+- CHN-30 points to POL-5 for the vault-output derivation bound. POL-4 assigns the bound.
+- CHN-30 names PSBT_INCONSISTENT / transaction_class for an underivable output. The validator returns its earlier
+  POL-10 destination verdict at Verifier/Validate.lean:192–195, before classification, the order POL-6 and SPN-27
+  give.
+- CHN-22 and OPR-24 require the full previous transaction on every input a user signs; SPN-8 refuses it at a node
+  and OPR-46 strips it in between. This validator implements the node side and refuses it (see CHN-22).

@@ -25,7 +25,7 @@ def Rejection.codes : List String :=
     : List Rejection).map Rejection.code
 
 structure Header where
-  protocol : Nat := 4
+  protocol : Nat
   wallet : ByteArray
   manifest : ByteArray
   sender : Nat
@@ -33,12 +33,12 @@ structure Header where
   nonce : ByteArray
   timestamp : Nat
 
-private def schema (bound : Nat) (revision : Nat) : List (String × Wire.FieldKind) :=
+private def schema (bound : Nat) : List (String × Wire.FieldKind) :=
   [("msg_type", .string bound), ("protocol_version", .uint (2^32)),
    ("wallet_id", .string 64), ("manifest_hash", .string 64),
    ("sender_node_id", .uint (2^16)), ("recipient_node_id", .uint (2^16)),
    ("payload_b64", .string bound), ("nonce", .string 32),
-   ("timestamp", .uint (if revision == 5 then 2^64 else 2^53)),
+   ("timestamp", .uint (2^64)),
    ("channel_sig", .string bound)]
 
 def lowerHex (bytes : @& ByteArray) : Bool :=
@@ -98,11 +98,11 @@ def Identity.proof (identity : Identity) (peer : Nat) : Http.Proof :=
     `bound` is the member the connection's certificate is bound to: an envelope that names
     another sender is refused before its signature is read. -/
 def receive (identity : Identity) (raw : ByteArray)
-    (use : Header → ByteArray → ByteArray → IO α) (revision := 4) (bound : Option Nat := none) :
+    (use : Header → ByteArray → ByteArray → IO α) (bound : Option Nat := none) :
     IO (Except Rejection α) := do
-  let padding := if revision == 5 then some (Framing.outerOverhead, some 6) else none
   let .ok #[kind, .uint protocol, wallet, manifest, .uint senderId, .uint recipient,
-         payload, nonce, .uint timestamp, signature] := Wire.fields raw (schema raw.size revision) padding
+         payload, nonce, .uint timestamp, signature] :=
+      Wire.fields raw (schema raw.size) (some (Framing.outerOverhead, some 6))
     | return .error .MALFORMED_JSON
   withHex raw wallet 32 fun wallet =>
   withHex raw manifest 32 fun manifest =>
@@ -110,7 +110,7 @@ def receive (identity : Identity) (raw : ByteArray)
     Secret.withBytes (signature.bytes raw) fun signature => do
       unless lowerHex signature do return .error .MALFORMED_JSON
       let h : Header := ⟨protocol, wallet, manifest, senderId, recipient, nonce, timestamp⟩
-      if h.protocol != revision then return .error .BAD_PROTOCOL_VERSION
+      if h.protocol != Verifier.Encoding.wireRevision then return .error .BAD_PROTOCOL_VERSION
       if !Secret.equalBytes h.wallet identity.wallet then return .error .WRONG_WALLET
       if !Secret.equalBytes h.manifest identity.manifest then return .error .WRONG_MANIFEST
       if h.recipient != identity.id then return .error .WRONG_RECIPIENT
@@ -133,16 +133,11 @@ private def jsonPrefix (h : Header) (kind : String) : ByteArray :=
 private def jsonTail (h : Header) : ByteArray :=
   (s!"\",\"nonce\":\"{hexEncode h.nonce}\",\"timestamp\":{h.timestamp},\"channel_sig\":\"").toUTF8
 
-def relayBound (size : Nat) : Nat :=
-  let worst : Header :=
-    ⟨4, Secret.buffer 32, Secret.buffer 32, 65535, 65535, Secret.buffer 16, 2^53 - 1⟩
-  (jsonPrefix worst "request").size + 4 * ((size + 2) / 3) + (jsonTail worst).size + 146
-
 private def serialize (h : Header) (kind : String) (payload der : @& ByteArray) : Option ByteArray := do
   let head := jsonPrefix h kind
   let tail := jsonTail h
   let atSig := head.size + payload.size + tail.size
-  let size := if h.protocol == 5 then Framing.outerOverhead + payload.size else atSig + 146
+  let size := Framing.outerOverhead + payload.size
   let ending := atSig + 2*der.size
   guard (ending + 2 ≤ size)
   return Id.run do

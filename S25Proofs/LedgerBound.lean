@@ -175,6 +175,28 @@ theorem law5 (cfg : FederationConfig) : Law5 cfg := by
     apply Nat.le_trans _ bound
     simpa [found, includedCharge] using accounted
 
+/-- The coefficient of L5 for a federation of `2t − 1` nodes of which `compromised < t` are not
+honest, when every cohort member is charged at `t − compromised` honest nodes. -/
+theorem hotCoefficient (cfg : FederationConfig) (trace : List FederationAction) (honest : List NodeId)
+    (cohort : List (Digest × Nat)) (clock : NodeId → Nat) (t compromised : Nat)
+    (tolerated : compromised < t) (size : honest.length = Figures.nOf t - compromised)
+    (nodes : honest.Nodup) (distinct : (cohort.map Prod.fst).Nodup)
+    (members : ∀ id ∈ honest, cfg.policy.members.any (fun m => m.node == id) = true)
+    (charged : ∀ id ∈ cohort, t - compromised ≤ (honest.filter (fun node =>
+      chargedAt (Federation.run cfg trace) cfg.policy.hotWindow clock node id)).length) :
+    (t - compromised) * (cohort.map Prod.snd).sum ≤ (Figures.nOf t - compromised) * cfg.policy.hotMaxWindow :=
+  size ▸ law5 cfg trace honest cohort clock (t - compromised) nodes distinct (by omega) members charged
+
+/-- With no compromised node the cohort's outflow is at most `(2 − 1/t) × cap`, cleared of the division. -/
+theorem hotCoefficientC0 (cfg : FederationConfig) (trace : List FederationAction) (honest : List NodeId)
+    (cohort : List (Digest × Nat)) (clock : NodeId → Nat) (t : Nat) (positive : 0 < t)
+    (size : honest.length = Figures.nOf t) (nodes : honest.Nodup) (distinct : (cohort.map Prod.fst).Nodup)
+    (members : ∀ id ∈ honest, cfg.policy.members.any (fun m => m.node == id) = true)
+    (charged : ∀ id ∈ cohort, t ≤ (honest.filter (fun node =>
+      chargedAt (Federation.run cfg trace) cfg.policy.hotWindow clock node id)).length) :
+    t * (cohort.map Prod.snd).sum ≤ (Figures.upperMultiple * t - Figures.c0Numerator) * cfg.policy.hotMaxWindow :=
+  hotCoefficient cfg trace honest cohort clock t 0 positive size nodes distinct members charged
+
 theorem ifErrorOk (p : Prop) [Decidable p] (e : ε) (rest : Except ε α) (a : α) :
     (if p then Except.error e else rest) = .ok a ↔ ¬p ∧ rest = .ok a := by
   by_cases h : p <;> simp [h]

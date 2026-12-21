@@ -25,6 +25,8 @@ sys.path.insert(0, str(Path(__file__).resolve().parent))
 import ceremony as c
 
 HOST = "127.0.0.1"
+WEAK_COST_WARNING = (b"WARNING: weak PIN digest cost (--allow-weak-kdf or BTC_POLICY_ALLOW_WEAK_KDF=1): "
+                     b"test guardians only\n")
 
 
 def le(value, width):
@@ -68,9 +70,9 @@ def port():
 
 
 class Node:
-    def __init__(self, args, cwd, typed=None, env=None):
+    def __init__(self, args, cwd, typed=None, env=None, stderr=subprocess.PIPE):
         self.process = subprocess.Popen(args, cwd=cwd, env=env or {}, bufsize=0,
-                                        stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.PIPE)
+                                        stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=stderr)
         self.output = bytearray()
         if typed is not None:
             self.process.stdin.write(typed)
@@ -84,8 +86,8 @@ class Node:
             data = os.read(self.process.stdout.fileno(), 4096)
             if not data:
                 status = self.process.wait(timeout=5)
-                startup = re.fullmatch(rb"backend check failed Node\.Http\.Failure\.([a-z]+)\n",
-                                       self.process.stderr.read(256))
+                startup = self.process.stderr and re.fullmatch(
+                    rb"backend check failed Node\.Http\.Failure\.([a-z]+)\n", self.process.stderr.read(256))
                 detail = " at " + startup[1].decode() if startup else ""
                 raise ValueError(f"node exited {status} before expected readiness{detail}")
             self.output.extend(data)
@@ -106,7 +108,8 @@ class Node:
             self.process.kill()
         self.process.wait(timeout=15)
         for stream in (self.process.stdin, self.process.stdout, self.process.stderr):
-            stream.close()
+            if stream is not None:
+                stream.close()
         LIVE_GUARDIANS.discard(self)
 
     def __enter__(self):
@@ -143,11 +146,12 @@ class Guardian(Node):
     key and its two PIN slots exist in that process alone: the test never sees them, and a
     guardian that stops is gone. `wrap` gives every command its host and namespaces."""
 
-    def __init__(self, binary, folder, pins, *, flags=("--allow-weak-kdf",), env=None, wrap=list, command=None):
+    def __init__(self, binary, folder, pins, *, flags=("--allow-weak-kdf",), env=None, wrap=list, command=None,
+                 stderr=subprocess.PIPE):
         folder.mkdir(mode=0o700, exist_ok=True)
         self.binary, self.folder, self.wrap = binary, folder, wrap
         typed = b"".join(pin + b"\n" for pin in pins)
-        super().__init__(wrap(command or [binary, "--ceremony", folder, *flags]), folder, typed, env)
+        super().__init__(wrap(command or [binary, "--ceremony", folder, *flags]), folder, typed, env, stderr)
         LIVE_GUARDIANS.add(self)
         lines = [self.line()]
         while lines[-1] != b"}\n":
@@ -265,7 +269,7 @@ def low_s(scalar, digest):
 
 
 def signed(vault, kind, *, nonce=None, expiry=None, version=1, primary="", escape="", pin=b""):
-    """A revision-5 request in canonical field order, signed over the S25-NCH-2 digest."""
+    """A revision-5 request in canonical field order, signed over the WIR-21 digest."""
     nonce = secrets.token_hex(32) if nonce is None else nonce
     expiry = int(time()) + 550 if expiry is None else expiry
     framed = lambda data: le(len(data), 4) + data
@@ -413,6 +417,10 @@ class Fake(http.server.BaseHTTPRequestHandler):
                 return {"name": params[0]}
             case "unloadwallet":
                 return {}
+            case "listwallets":
+                if getattr(state, "disable_wallet", False):
+                    raise KeyError(method)
+                return []
             case "getblockhash":
                 return tip if params[0] == 101 else old
             case "getblockheader":
@@ -431,6 +439,8 @@ class Fake(http.server.BaseHTTPRequestHandler):
 
     def do_POST(self):
         request_rows = json.loads(self.rfile.read(int(self.headers["Content-Length"])))
+        if hook := getattr(self.server, "on_call", None):
+            hook()
         result = []
         for row in request_rows:
             self.server.last_method = row["method"]
@@ -504,7 +514,7 @@ def installed(root, count, inventory, surfaces=False, limits=False):
                     c.insist(read_surface(port_of[i], "/pending") == {"pending": []}, "fresh pending")
                     c.insist(read_surface(port_of[i], "/events?since=0") == {"alerts": [], "cursor": 0},
                              "fresh events")
-                print(f"{count} installed nodes served health, pending and events with wallet RPC disabled.")
+                print(f"{count} installed nodes served health, pending and events without wallet RPC.")
                 return
             # Isolate the local signing assertions from a live relay quorum.
             for i, path, child, expected in setups:
@@ -519,6 +529,17 @@ def installed(root, count, inventory, surfaces=False, limits=False):
                         c.insist((child.folder / "ceremony.sock").is_socket() and child.process.poll() is None,
                                  "a refused bind ended the ceremony")
                         c.insist(GENERATION not in os.listxattr(path), "a refused bind claimed the configuration")
+                    # The claim itself fails after every check and the bind, as when another start
+                    # claims the inode first: the start is refused and the guardian keeps waiting.
+                    backend.on_call = lambda: os.setxattr(path, GENERATION, b"1")
+                    try:
+                        claimed = child.start(path, expect=123)
+                    finally:
+                        backend.on_call = None
+                    c.insist(claimed.stderr == b"configuration generation has already run\n" and
+                             (child.folder / "ceremony.sock").is_socket() and child.process.poll() is None,
+                             "a failed generation claim ended the ceremony")
+                    os.removexattr(path, GENERATION)
                     child.start(path)
                     try:
                         lines = b"".join(child.line() for _ in expected.splitlines())
@@ -526,6 +547,9 @@ def installed(root, count, inventory, surfaces=False, limits=False):
                         raise ValueError(f"{error}. Last fake method {getattr(backend, 'last_method', 'none')}") from None
                     c.insist(lines == expected, f"installed node {i} startup identity")
                     expected_port = vault.configs[i][0]["listen_port"]
+                    health = read_surface(expected_port, "/healthz")
+                    c.insist(health["vault_wallet_serving"] is False,
+                             "the node advertised a vault wallet after only a write probe")
                     if limits:
                         connection_limits(expected_port)
                         return
@@ -550,6 +574,20 @@ def installed(root, count, inventory, surfaces=False, limits=False):
                     c.insist(cloned.returncode == 113 and cloned.stderr ==
                              b"guardian signing public key is absent from the vault descriptor\n",
                              "a guardian started on a copy of another guardian's configuration")
+                    # Only the public unsigned template crosses the socket: the requester sends no
+                    # credential, and the guardian refuses one sent past the requester.
+                    refusal = (b"the endorsement template holds a credential: it must be the public unsigned "
+                               b"template")
+                    leaked = again.call("--endorse", path, expect=144)
+                    c.insist(leaked.stderr == refusal + b"\n" and
+                             again.request(b"e\0" + path.read_bytes()) == b"144\n" + refusal,
+                             "a template that holds a backend credential was endorsed")
+                    malformed_template = root / "malformed-template.toml"
+                    malformed_template.write_bytes(b"[chain_backend]\nauth = \"public fixture\"\n[\n")
+                    refused = subprocess.run([binary, "--endorse", root / "absent", malformed_template],
+                                             capture_output=True, timeout=5)
+                    c.insist(refused.returncode == 10 and refused.stderr == b"invalid TOML configuration\n",
+                             "the endorsement requester sent a template it could not parse")
                     # A start names an absolute path with no NUL byte; anything else is refused.
                     for malformed in (b"s\0" + path.name.encode(), b"s\0" + bytes(path) + b"\0x", b"x\0/"):
                         c.insist(again.request(malformed) == b"142\nmalformed ceremony request",
@@ -566,6 +604,48 @@ def installed(root, count, inventory, surfaces=False, limits=False):
                                     input=b"1234\n5678\n", stdout=full, stderr=subprocess.PIPE, timeout=5)
         c.insist(failed.returncode == 136 and not (failed_output / "ceremony.sock").exists(),
                  "bundle output failure did not report 136 and remove the socket")
+        # The weak PIN cost announces itself once on each ceremony it lowers, by flag or by
+        # environment. A ceremony at the real cost says nothing of it.
+        c.insist(failed.stderr.count(WEAK_COST_WARNING) == 1, "the weak PIN cost flag was not announced once")
+        for name, env, announced in (("weak-env", {"BTC_POLICY_ALLOW_WEAK_KDF": "1"}, 1), ("real-cost", {}, 0)):
+            folder = root / name
+            folder.mkdir(mode=0o700)
+            equal = subprocess.run([binary, "--ceremony", folder], input=b"1234\n1234\n", env=env,
+                                   capture_output=True, timeout=5)
+            c.insist(equal.returncode == 137 and equal.stderr.count(WEAK_COST_WARNING) == announced,
+                     "the weak PIN cost announcement differs")
+
+
+def start_fault(root, inventory):
+    """A start whose checks raise a fault, rather than return a refusal, is refused like any step
+    before the claim, and the guardian waits for a corrected start. The fault: the guardian's
+    error stream is full when its start warns that the wallet RPC is unavailable."""
+    binary = root / "btc-policy-node"
+    shutil.copyfile(BIN / binary.name, binary)
+    binary.chmod(0o755)
+    with http.server.ThreadingHTTPServer((HOST, 0), Fake) as backend, open("/dev/full", "wb") as full:
+        backend.disable_wallet = True
+        auth = base64.b64encode(b"fixture:" + c.secret(inventory, 16)).decode()
+        config = {"rpc_addr": f"{HOST}:{backend.server_port}", "auth": auth}
+        others = guardians(root, binary, inventory, env={"BTC_POLICY_ALLOW_WEAK_KDF": "1"})
+
+        def spawn(index, pins):
+            # The first guardian runs at the real PIN cost, which prints nothing to its full stream.
+            return Guardian(binary, root / "guardian-0", pins, flags=(), stderr=full) if index == 0 \
+                else others(index, pins)
+        vault = c.create(root, inventory, backends=[config]*5, listen_ports=available_ports(5), spawn=spawn)
+        with ExitStack() as nodes, fake(vault, backend):
+            for member in vault.members:
+                nodes.enter_context(member)
+            _, path, child, expected = next(row for row in c.startups(vault) if row[2].folder == root / "guardian-0")
+            refused = child.start(path, expect=143)
+            c.insist(refused.stderr.startswith(b"start failed before the generation claim: ") and
+                     (child.folder / "ceremony.sock").is_socket() and child.process.poll() is None and
+                     GENERATION not in os.listxattr(path), "a fault raised during a start ended the guardian")
+            backend.disable_wallet = False
+            child.start(path)
+            c.insist(b"".join(child.line() for _ in expected.splitlines()) == expected,
+                     "a corrected start after a fault did not serve")
 
 
 def run_worker(root, path, endpoint, mode, *extra):
@@ -812,6 +892,8 @@ def main():
                                            "heap", "reply-heap", "connection-limits"))
     parser.add_argument("--ram-worker", action="store_true", help=argparse.SUPPRESS)
     args = parser.parse_args()
+    # The node reads its configuration, and the lifecycle fixtures, only from an owner-only file (MAN-33).
+    os.umask(0o077)
     if not args.ram_worker:
         script = Path(__file__).resolve()
         os.execvp("sh", ["sh", script.with_name("live-ram.sh"), sys.executable, "-I", script,
@@ -825,6 +907,11 @@ def main():
                       limits=args.only == "connection-limits")
             if args.only in (None, "installed"):
                 print(f"Installed revision-5 node: {args.count} startup(s), refusals and acceptance passed")
+                (root / "surfaces").mkdir()
+                installed(root / "surfaces", 1, inventory, surfaces=True)
+                (root / "start-fault").mkdir()
+                start_fault(root / "start-fault", inventory)
+                print("Installed revision-5 node: a fault raised before the claim left the guardian waiting")
         if args.only in (None, "checkpoints"):
             (root / "checkpoints").mkdir()
             checkpoints(root / "checkpoints")

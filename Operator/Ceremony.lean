@@ -12,12 +12,8 @@ namespace Operator.Ceremony
 open Verifier
 open Verifier.StrictJson (Value)
 
-/-- What a guardian's template shows where the guardian writes a secret of its own. -/
-def placeholder (what : String) : String := s!"REPLACE-ON-THE-GUARDIAN:{what}"
-
-private def rpcPlaceholder := placeholder "base64-of-rpcuser:rpcpassword"
-private def bearerPlaceholder := placeholder "64-hex-read-credential"
-private def escapePlaceholder := placeholder "64-hex-shared-with-the-escape-wallet"
+/-- What a guardian's template shows where the guardian writes the credential `key`. -/
+private def placeholder (key : String) : String := (Node.Toml.placeholders.lookup key).getD ""
 
 structure Guardian where
   signing : String
@@ -187,13 +183,13 @@ def template (spec : Spec) (m : ArtifactSchema.Manifest) (id : Nat) (guardian : 
   out := out ++ line "listen_port" (toString port)
   if let some addr := guardian.listenAddr then out := out ++ line "listen_addr" (text addr)
   out := out ++ "\n[chain_backend]\n" ++ line "rpc_addr" (text guardian.backend) ++
-    line "auth" (text rpcPlaceholder)
+    line "auth" (text (placeholder "auth"))
   if spec.readAuth && routable then
-    out := out ++ "\n[read_auth]\n" ++ line "bearer_hex" (text bearerPlaceholder)
+    out := out ++ "\n[read_auth]\n" ++ line "bearer_hex" (text (placeholder "bearer_hex"))
   if let some operator := spec.escapeOperator then
     out := out ++ "\n[escape_operator]\n" ++ line "recipient" (toString operator.recipient) ++
       line "endpoint" (text operator.endpoint) ++
-      line "credential_hex" (text escapePlaceholder)
+      line "credential_hex" (text (placeholder "credential_hex"))
     if let some key := operator.tlsKey then out := out ++ line "tls_pubkey_hex" (text key)
   out := out ++ "\n[channel]\n" ++ line "node_id" (toString id) ++
     line "expected_manifest_hash" (text m.manifestHash) ++ line "max_msg_bytes" (toString m.maxMsgBytes)
@@ -212,21 +208,7 @@ def retiredKeys : List String :=
 /-- Refuse retired keys and require the exact placeholder for any credential in a template. -/
 def holdsNoSecret (text : String) : Bool :=
   !retiredKeys.any (fun key => (text.splitOn key).length > 1) &&
-    match Node.Toml.parse text.toUTF8 with
-    | .error _ => false
-    | .ok doc =>
-      let tables := doc.top :: ([doc.chainBackend, doc.readAuth, doc.escapeOperator, doc.pinBudget,
-        doc.channel].filterMap id ++ doc.nodes)
-      tables.all fun table => table.all fun (name, value) =>
-        let expected := match name with
-          | "auth" => some rpcPlaceholder
-          | "bearer_hex" => some bearerPlaceholder
-          | "credential_hex" => some escapePlaceholder
-          | _ => none
-        match expected, value with
-        | none, _ => true
-        | some placeholder, .text actual => actual == placeholder
-        | some _, _ => false
+    ((Node.Toml.parse text.toUTF8).toOption.any (·.isPublic))
 
 def artifactNames : List String :=
   ["manifest.json", "descriptor.txt", "wallet-id.txt", "manifest-hash.txt", "coordinator-auth.pubkey"]

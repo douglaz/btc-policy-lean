@@ -262,7 +262,7 @@ def refused(port, body, code, check=None):
 def health(ports, locked):
     rows = [l.read_surface(port, "/healthz") for port in ports]
     for row in rows:
-        l.check_health(row, locked, wallet=True)
+        l.check_health(row, locked, wallet=False)
     return rows
 
 

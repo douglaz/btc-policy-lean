@@ -90,6 +90,38 @@ opaque channelKey (key : @& Key) : BaseIO (Option Key) := pure none
 @[extern "btc_policy_node_random_bytes"]
 opaque randomBytes (count : UInt32) : BaseIO (Option ByteArray) := pure none
 
+/-- The guardian's two PIN slots, each a 16-byte salt, a 32-byte verifier and a role mask, in one
+    native locked allocation (`MAN-21`). Its finalizer, `wipeSlots` and the process's exit handler
+    wipe it. Nothing here hands out a verifier or a mask. -/
+opaque SlotStore : Type := Unit
+
+@[extern "btc_policy_node_slots_create"]
+opaque createSlots : BaseIO (Option SlotStore) := pure none
+
+/-- Fills the empty slot `index` (0 or 1) with copies of the salt and the verifier. The caller
+    wipes its own arrays. `false` for a filled slot or a wrong size. -/
+@[extern "btc_policy_node_slots_put"]
+opaque putSlot (store : @& SlotStore) (index : UInt8) (salt verifier : @& ByteArray) (mask : UInt8) :
+    BaseIO Bool := pure false
+
+/-- A new array holding the slot's salt, which the caller wipes. -/
+@[extern "btc_policy_node_slots_salt"]
+opaque slotSalt (store : @& SlotStore) (index : UInt8) : BaseIO ByteArray := pure .empty
+
+/-- One reading against the locked slot. The high byte is `0xff` on a full verifier match and
+    0 otherwise. The low byte is the first byte of `roleDigest` under the slot's role mask. -/
+@[extern "btc_policy_node_slots_read"]
+opaque readSlot (store : @& SlotStore) (index : UInt8) (verifier roleDigest : @& ByteArray) :
+    BaseIO UInt16 := pure 0
+
+/-- Whether `bytes` repeats either slot's verifier. -/
+@[extern "btc_policy_node_slots_holds"]
+opaque slotsHold (store : @& SlotStore) (bytes : @& ByteArray) : BaseIO Bool := pure false
+
+/-- Empties both slots now, as the guardian does when it stops. -/
+@[extern "btc_policy_node_slots_wipe"]
+opaque wipeSlots (store : @& SlotStore) : BaseIO Unit := pure ()
+
 /-- Creates `path` empty and owner-only from its first moment. It never follows a link and
     never replaces an existing name. -/
 @[extern "btc_policy_node_create_private"]

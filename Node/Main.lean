@@ -41,7 +41,11 @@ def run : List String → IO UInt32
   | "--endorse" :: folder :: file :: flags => do
     let some pilot := pilot flags | IO.eprintln usage; return 2
     match ← (IO.FS.readBinFile file).toBaseIO with
-    | .ok template => Guardian.call folder (.endorse pilot template)
+    | .ok template =>
+      if let some fault := Configuration.templateFault template then
+        IO.eprintln fault.diagnostic.2
+        return fault.diagnostic.1
+      Guardian.call folder (.endorse pilot template)
     | .error _ => unreadable
   | "--start" :: folder :: file :: flags => do
     let some pilot := pilot flags | IO.eprintln usage; return 2

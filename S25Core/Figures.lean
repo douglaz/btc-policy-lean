@@ -1,10 +1,25 @@
 prelude
 import Init.Data.Nat.Basic
 
-/-! The node-local timing defaults the documents publish. A configuration that omits either
-setting reads it here, so the figure and the rule that uses it move together. -/
+/-! The figures the documents publish that the core and its theorems read: the federation shape,
+the Hot admission coefficient and the node-local timing defaults. A configuration that omits a
+timing setting reads it here, so the figure and the rule that uses it move together. -/
 
 namespace S25.Figures
+
+/-! ## Federation shape -/
+
+abbrev minT : Nat := 2
+abbrev coefficient : Nat := 2
+abbrev offset : Nat := 1
+
+/-- The federation size for threshold `t`. -/
+def nOf (t : Nat) : Nat := coefficient * t - offset
+
+/-! ## Hot admission coefficient -/
+
+abbrev upperMultiple : Nat := 2
+abbrev c0Numerator : Nat := 1
 
 /-! ## Node-local timing defaults -/
 

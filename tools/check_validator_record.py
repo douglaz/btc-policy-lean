@@ -12,7 +12,9 @@ import yaml
 RECORD = Path("conformance/transaction-group-validator.yml")
 DOCUMENT = Path("docs/validator.md")
 CASES = Path("tests/validator_cases")
-REQUIRED_CLAUSES = {f"OPR-{number}" for number in range(20, 30)} | {"CNF-118", "CNF-119"}
+# OPR-26, OPR-27 and OPR-28 are withdrawn at the pinned specification commit.
+REQUIRED_CLAUSES = {f"OPR-{number}" for number in (20, 21, 22, 23, 24, 25, 29)} | {"CNF-118", "CNF-119"}
+WITHDRAWN_CLAUSES = {"MAN-13", "OPR-26", "OPR-27", "OPR-28"}
 INDEPENDENCE = {"independent", "same family", "separate binary", "document comparison", "none"}
 LIST_FIELDS = (
     "source_paths", "proof_refs", "test_refs", "published_vectors", "negative_controls",
@@ -111,6 +113,7 @@ def check(root, controls, validator_controls, stages, command, require):
         require(re.fullmatch(r"[0-9]{2}-[a-z0-9-]+\.md", filename), f"{ident}: invalid clause file")
         require(re.fullmatch(r"[A-Z]+-[0-9]+", clause), f"{ident}: invalid clause name: {row['owning_clause']}")
         require(ident.split("/", 1)[0] == clause, f"{ident}: row and owning clause disagree")
+        require(clause not in WITHDRAWN_CLAUSES, f"{ident}: withdrawn clause")
         covered_clauses.add(clause)
         for path in row["source_paths"]:
             require((root / path).is_file(), f"{ident}: absent source path: {path}")

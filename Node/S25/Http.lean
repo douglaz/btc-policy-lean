@@ -56,11 +56,12 @@ def Reads.pending (reads : Reads) : IO Routes.Reply := do
     throw error
   return (← IO.wait job).toOption.getD Pending.failed
 
-def Reads.events (reads : Reads) (since : Nat) : IO Routes.Reply := do
-  let job ← Locks.spawn fun worker => reads.shared.snapshot worker
-  match ← IO.wait job with
-  | .ok state => return Events.reply (eventsObs reads.shared.config state since).body
-  | .error _ => return .error 500 "alert snapshot failed"
+/-- The core's answer over the alert queue alone (`API-18`): no lock but the queue's, so a
+    poller never waits on signing, and a poisoned node still answers. -/
+def Reads.events (reads : Reads) (since : Nat) : BaseIO Routes.Reply := do
+  let (alerts, alertCursor) ← reads.shared.alerts
+  let state := { S25Config.initial reads.shared.config with alerts, alertCursor }
+  return Events.reply (eventsObs reads.shared.config state since).body
 
 /-- Dispatch already-framed read requests, including the parser's bounded events cursor. -/
 def Reads.respond (reads : Reads) (request : Http.Request) : IO Routes.Reply :=

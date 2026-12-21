@@ -256,7 +256,8 @@ Each guardian does this on its own host.
 A guardian that stops is gone with its key, and its file is gone after a reboot. Do not let
 guardian hosts reboot or update themselves. [Startup refusals](../README.md#startup-refusals)
 
-Once `status` (section 7) reports five guardians and `status: ok`, the vault can be funded.
+Before funding a vault, require `status` (section 7) to report all five guardians and `status: ok`.
+The current node uses full UTXO-set scans and reports `status: ATTENTION` for that fallback.
 Its address is the one address of the sealed descriptor:
 
 ```sh
@@ -469,16 +470,16 @@ btc-policy-operator status --sealed desk/assembly/sealed --key desk/coordinator.
 ```
 
 ```text
-guardian 0 127.0.0.1:41840: serving, not locked down, heartbeat 1 s ago, generation claimed, backend wallet checked at startup, pending 1
-guardian 1 127.0.0.1:41841: serving, not locked down, heartbeat 1 s ago, generation claimed, backend wallet checked at startup, pending 0
-guardian 2 127.0.0.1:41842: serving, not locked down, heartbeat 1 s ago, generation claimed, backend wallet checked at startup, pending 0
-guardian 3 127.0.0.1:41843: serving, not locked down, heartbeat 1 s ago, generation claimed, backend wallet checked at startup, pending 0
-guardian 4 127.0.0.1:41844: serving, not locked down, heartbeat 1 s ago, generation claimed, backend wallet checked at startup, pending 0
+guardian 0 127.0.0.1:41840: serving, not locked down, heartbeat 1 s ago, generation claimed, VAULT SCAN FALLBACK, pending 1
+guardian 1 127.0.0.1:41841: serving, not locked down, heartbeat 1 s ago, generation claimed, VAULT SCAN FALLBACK, pending 0
+guardian 2 127.0.0.1:41842: serving, not locked down, heartbeat 1 s ago, generation claimed, VAULT SCAN FALLBACK, pending 0
+guardian 3 127.0.0.1:41843: serving, not locked down, heartbeat 1 s ago, generation claimed, VAULT SCAN FALLBACK, pending 0
+guardian 4 127.0.0.1:41844: serving, not locked down, heartbeat 1 s ago, generation claimed, VAULT SCAN FALLBACK, pending 0
 guardians lost 0 of 5; 2 more can be lost before quorum is gone
 hot bound: each guardian releases at most 100000000 sat per 172800 s of its own window; across the federation one window releases at most 5 x 100000000 / 3 = 166666666 sat
 hot bound with 1 guardian key(s) extracted: at most 4 x 100000000 / 2 = 200000000 sat per window
 hot bound with 2 guardian key(s) extracted: at most 3 x 100000000 / 1 = 300000000 sat per window
-status: ok
+status: ATTENTION
 ```
 
 The last line is `status: ok` with exit 0, or `status: ATTENTION` with exit 3. Run it from a
@@ -493,7 +494,8 @@ their own read credential. A monitoring host without the coordinator key passes
 | `UNREACHABLE`, `UNREACHABLE (HTTP 401)` | No answer on the guardian's endpoint, or it refused the read | Check the host and the network. If the process is gone, the guardian is lost: it does not start again |
 | `heartbeat N s ago STALE`, `NO HEARTBEAT` | The guardian's deadline clock has not ticked for `--stale-secs` (60) | Treat it as lost until it ticks again |
 | `LOCKED DOWN` | The guardian saw a freeze. It signs only an Escape | See `FROZEN` and `PARTIAL FREEZE` |
-| `BACKEND WALLET NOT READY AT STARTUP` | The guardian did not pass its Bitcoin Core wallet check when it started | Check that Bitcoin Core and the wallet |
+| `VAULT SCAN FALLBACK` | The guardian uses UTXO scans for vault reads | Allow for slower vault reads |
+| `VAULT SOURCE UNKNOWN` | The health reply lacks the wallet-source flag | Check that the guardian and operator use the same wire revision |
 | `PENDING UNREAD (…)`, `EVENTS UNREAD (…)` | The guardian answered its health check and refused or failed the next read, so its pending spends or its alerts are unknown | Check the credential this desk reads with (`--key` or `--bearers`), then run `status` again. An unread guardian is never counted as clean |
 | `pending unreadable: POISONED` | The guardian met a fault it does not recover from | Count it as lost |
 | `ALERTS […]` | What the guardian reported: `RECOVERY_PATH_SPEND` (a vault coin left by the recovery branch), `UNRECOGNIZED_SPEND` (a vault coin left by a transaction this guardian did not sign) or `CHANNEL_FRESHNESS_REJECT` (a peer sent a stale message) | For the first two, find out who moved the coin: nobody should have. For the third, check that peer's clock |
@@ -916,8 +918,8 @@ runs the first three, over TLS between separate hosts.
    ```
 
    Each start prints `serving point reached`, `g0/node.log` ends with the same line, and
-   `status` ends with `status: ok`. If it does not yet, wait and run `status` again. These
-   guardians are on loopback, so `status` needs no `--key`.
+   `status` shows all five guardians serving and ends with `status: ATTENTION` because the
+   rehearsal uses the scan fallback. These guardians are on loopback, so `status` needs no `--key`.
 
 8. Fund the vault with one bitcoin and spend 0.3 of it (section 5). The hold is 15 seconds.
 
@@ -937,7 +939,7 @@ runs the first three, over TLS between separate hosts.
 
    In order: the deposit's transaction id; the plan; the display of both transactions; two
    `signed` lines; `node 0 accepted` with its commitment; a status with `pending 1` on
-   guardian 0 and `status: ok`; the `hot.psbt` transaction id from the plan, in the mempool;
+   guardian 0 and `status: ATTENTION` for the scan fallback; the `hot.psbt` transaction id from the plan, in the mempool;
    and the Hot wallet's balance, `0.30000000`.
 
 9. Lose every guardian, then recover the remaining coin with two cold keys (section 8).

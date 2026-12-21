@@ -61,7 +61,7 @@ theorem lockdownEscapePaysSealed (cfg : Config) (entry : Attempt) (reach : Reach
   intro e emitted kind tx outcome eq
   subst eq
   have escape := lockdownOnlyEscape cfg entry locked _ emitted tx.member rfl
-  obtain ⟨classified, coverage, quorum, _⟩ :=
+  obtain ⟨_, classified, coverage, quorum, _⟩ :=
     law4 cfg entry reach _ emitted tx (by simp [Effect.escapeHandoff, escape])
   exact ⟨escape, classified, coverage, quorum⟩
 

@@ -69,6 +69,14 @@ theorem sweepIncomplete (s : NodeState) (bounds : LineageBounds) (c : CheckedTx)
       rw [ih]
       simp
 
+/-- An incomplete target walk supplies no exclusion: every unmasked selected
+    record stays counted. By definition of `S25.NodeState.countable`; `S25.sweepIncomplete`
+    proves the same of the sweep itself. -/
+theorem countableIncomplete (s : NodeState) (bounds : LineageBounds) (c : CheckedTx) (lc : Lineage)
+    (selected : List CheckedTx) (incomplete : lc.complete = false) :
+    s.countable bounds c lc selected = selected.filter s.unmasked := by
+  simp [NodeState.countable, incomplete]
+
 /-- Skipping the other walks changes no denominator. -/
 theorem countableIsSweep (s : NodeState) (bounds : LineageBounds) (c : CheckedTx) (lc : Lineage)
     (selected : List CheckedTx) : s.countable bounds c lc selected = s.sweep bounds c lc selected := by

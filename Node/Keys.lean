@@ -4,18 +4,25 @@ namespace Node.Keys
 
 open Configuration (Error)
 
-/-- The read credential opens reads and must repeat neither PIN nor the coordinator scalar. -/
+/-- The read credential opens reads and must repeat neither PIN, nor a PIN slot verifier, nor
+    the coordinator scalar. -/
 def checkReadCredential (config : Configuration.Loaded) : ExceptT Error IO Unit := do
   let some credential := config.readCredential | return
   let text := credential.extract 7 credential.size
   try
     for slot in config.pinSlots.list do
       if (← slot.read text).matched != 0 then throw .readAuthReuse
-    match ← Secret.loadKey (Envelope.decodeHex text) with
-    | .ok key =>
-      if (← Secret.publicKey key) == some config.coordinator then throw .readAuthReuse
-    | .error 1 => pure ()
-    | .error _ => throw .keyLock
+    -- Decoded once: the compiler merges two equal decodes into one array, and a wipe of the
+    -- first would then hand zeros to the second. `loadKey` consumes the bytes, so it is last.
+    let secret := Envelope.decodeHex text
+    try
+      if ← Secret.slotsHold config.pinSlots.first.store secret then throw .readAuthReuse
+      match ← Secret.loadKey secret with
+      | .ok key =>
+        if (← Secret.publicKey key) == some config.coordinator then throw .readAuthReuse
+      | .error 1 => pure ()
+      | .error _ => throw .keyLock
+    finally Secret.wipe secret
   finally Secret.wipe text
 
 def generate : ExceptT Error IO Secret.Key := do

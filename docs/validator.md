@@ -39,7 +39,7 @@ output map per output, with no bytes after the final map.
 | --- | --- | --- |
 | Global | `0x00` unsigned transaction | Required, no key data. Legacy transaction bytes. |
 | Global | `0xfb` version | Optional, no key data. Four little-endian bytes equal to zero. |
-| Input | `0x00` non-witness UTXO | Refused under S25-CHN-7 with `non-witness-utxo`. |
+| Input | `0x00` non-witness UTXO | Refused with `non-witness-utxo`. See [Full parents](#full-parents). |
 | Input | `0x01` witness UTXO | Required, no key data. Exactly one serialized transaction output. |
 | Input | `0x03` sighash type | Required, no key data. Four little-endian bytes equal to `1` (SIGHASH_ALL). |
 | Input | `0x05` witness script | Optional, no key data. The sealed vault witness script. |
@@ -56,21 +56,39 @@ and little-endian unsigned 64-bit output amounts. The unsigned member uses legac
 framing, empty scriptSigs and no witness. The parser requires exact framing and
 minimal CompactSize encodings. Each input's witness UTXO is the coordinator's claim
 about the spent output. The validator checks it against the sealed vault script; the
-node grounds it against the chain (S25-CHN-7).
+node grounds it against the chain (POL-2).
 
 Sums, fee subtraction and fee-cap comparisons use unbounded natural numbers.
 Outputs exceeding inputs refuse at stage 2. There is no additional money-range
 check. The fee is the difference between the claimed input sum and output sum.
 It may equal 10% of the input sum. The display's outflow is the sum of outputs
-whose scripts differ from the sealed vault script. The hot budget counts only hot
-outputs in an otherwise admitted member.
+whose scripts differ from the sealed vault script. The fee cap comes before the Hot
+budget (POL-6). The budget charges a member with a Hot output that output's value, that of
+every other Hot output and the fee (POL-11). Every output below 330 sat, the P2WSH dust
+limit, is refused after the destination check; CHN-19's threshold depends on the script type.
 
 Outputs are classified with vault change first and the escape descriptor before
-the Hot allowlist (S25-CHN-5). The Escape must deliver
+the Hot allowlist (CHN-30). The Escape must deliver
 `delivered × 100 ≥ total_input × escape_coverage_pct`, where `delivered` is every
 output not paying the vault; equality passes. A Refresh has 1 to 24 inputs, and a
 Refresh and the Escape use nVersion 2, nLockTime 0 and nSequence `0xfffffffd` on
-every input (D-V2-1).
+every input (CHN-14, CHN-15, CHN-18).
+
+### Full parents
+
+CHN-22 requires every input of every PSBT a user signs to carry its full previous
+transaction (`non_witness_utxo`), hashing to the input's txid with an in-bounds vout and
+agreeing exactly with the `witness_utxo`; OPR-24 runs the member checks against it, and
+OPR-46 strips it from the wire PSBTs only after that verification. A node refuses a
+`/sign` PSBT that still carries one (SPN-8). This validator reads the node's wire form:
+`checkWitnessUtxos` refuses any input that carries a `non_witness_utxo`, requires a
+`witness_utxo` that decodes as exactly one output, and takes each input's amount and
+script from that claim. It also requires SIGHASH_ALL, no scriptSig or witness, no
+repeated outpoint, the sealed input witness script when one is supplied, and a vault
+script on every claimed output. It never sees a parent, so it cannot check the txid hash,
+the vout bound or the agreement between parent and claim. It is therefore not the
+signer's full-parent check: a request in the form CHN-22 requires is refused here, and an
+accepted request does not show that a signer's CHN-22 checks would pass.
 
 ## Display
 
@@ -150,21 +168,20 @@ input-check reasons unchanged.
 | `signed-input` | Member carries a scriptSig or witness | OPR-24, CHN-22 |
 | `duplicate-outpoint` | Same txid and vout recur in one member | OPR-24, CHN-22 |
 | `sighash-type` | SIGHASH_ALL missing or wrong | OPR-24, CHN-22 |
-| `non-witness-utxo` | An input carries its full parent | S25-CHN-7 |
+| `non-witness-utxo` | An input carries its full parent | Node form, SPN-8. Differs from CHN-22 and OPR-24, see [Full parents](#full-parents) |
 | `missing-witness-utxo` | Witness UTXO absent | CHN-22, POL-7 |
 | `witness-utxo-framing` | Witness UTXO fails exact output decoding | CHN-22 |
 | `witness-script` | Supplied input witness script differs from the sealed script | CHN-22 |
 | `overspend` | Outputs exceed the claimed inputs before policy evaluation | OPR-24 |
 | `vault-script` | Sealed template cannot produce a vault witness script | CHN-1 |
 | `destination-script` | A derivation or destination script construction error prevents a membership decision | POL-4, POL-5 |
-| `PSBT_INCONSISTENT:psbt_consistency` | Policy input structure is inconsistent, or, after the destination check, an output is below the 330 sat dust limit | POL-7, S25-CHN-5 |
+| `PSBT_INCONSISTENT:psbt_consistency` | Policy input structure is inconsistent, or, after the destination check, an output is below the 330 sat dust limit | POL-7, CHN-19 |
 | `UNKNOWN_INPUT:input_ownership` | An input fails vault membership | POL-9 |
 | `DEST_NOT_ALLOWED:destination_allowlist` | First foreign output has no derivation hint | POL-10 |
 | `CHANGE_NOT_DERIVABLE:verified_change` | First foreign output has a derivation hint | POL-10 |
-| `HOT_BUDGET_EXCEEDED:hot_budget` | Hot outflow exceeds the sealed limit | POL-11 |
-| `PSBT_INCONSISTENT:fee_cap` | Policy overspend verdict, shadowed by the member's earlier arithmetic check | POL-12 |
 | `FEE_EXCEEDS_CAP:fee_cap` | Fee exceeds 10% of inputs | POL-12 |
-| `PSBT_INCONSISTENT:transaction_class` | Outputs mix classes or vault outputs outnumber inputs, or the Escape misses the sealed coverage | S25-CHN-5, POL-10 |
+| `HOT_BUDGET_EXCEEDED:hot_budget` | A Hot member's outflow plus its fee exceeds the sealed limit | POL-11 |
+| `PSBT_INCONSISTENT:transaction_class` | Outputs mix classes or vault outputs outnumber inputs, or the Escape misses the sealed coverage | CHN-30, POL-10, CHN-21 |
 
 ### Exact second lines
 
@@ -189,10 +206,14 @@ themselves are local wording under OPR-9.
 | `stage-3:escape:sequence` | Escape sequence fault, CHN-15 and OPR-25 | Every Escape input must have nSequence 0xfffffffd. |
 | `stage-5:spend:locktime` | Nonzero primary locktime, CHN-18 | The spend must have zero nLockTime. |
 | `stage-5:spend:version` | Primary version other than 2, CHN-18 | The spend must use transaction version 2. |
-| `stage-5:escape:locktime` | Nonzero Escape locktime, OPR-27 | The Escape must have zero nLockTime. |
-| `stage-5:escape:version` | Escape version other than 2, D-V2-1 | The Escape must use transaction version 2. |
+| `stage-5:escape:locktime` | Nonzero Escape locktime, CHN-14 and OPR-25 | The Escape must have zero nLockTime. |
+| `stage-5:escape:version` | Escape version other than 2, CHN-14 and OPR-25 | The Escape must use transaction version 2. |
 
-Stages 1 and 4 are reserved.
+The stage numbers are local labels. Stage 2 is OPR-23's step 1, each member. Stages 3
+and 5 together are its step 2, the group shape and each member's version, nLockTime and
+nSequence. The display (step 3) and the sighash digests (step 4) are built only after
+every check passes, and signing (step 5) is outside the validator. No refusal uses
+stage 1 or 4.
 
 ### Stream failure
 

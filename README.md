@@ -15,7 +15,8 @@ never writes its key or its PINs to a file, so a guardian that stops is lost for
 vault survives losing two. The vault is a standard P2WSH script and needs no change to Bitcoin's
 consensus rules. The protocol is defined by a language-neutral specification,
 [btc-policy-spec](https://github.com/douglaz/btc-policy-spec). This repository implements
-Protocol v2, schema revision 5.
+Protocol v2, schema revision 5, and is checked against that specification at commit
+[`7bde18b`](https://github.com/douglaz/btc-policy-spec/tree/7bde18b1fb3eb570a71e9f44cdec53b663323082).
 
 ## Status
 
@@ -32,8 +33,14 @@ external security audit. What this project has checked itself:
 
 A guardian refuses `network = "bitcoin"` unless it is told explicitly that this is an approved
 pilot. [SECURITY.md](SECURITY.md) has the scope of the evidence and how to report a
-vulnerability. [The trust boundary](docs/trust-boundary.md) says what the programs rely on. Where
-the build is ahead of the specification, [the node reference](docs/node.md) says so.
+vulnerability. [The trust boundary](docs/trust-boundary.md) says what the programs rely on.
+
+The node, the verifier and the published wire vectors are aligned with
+[btc-policy-spec](https://github.com/douglaz/btc-policy-spec) at the commit named above. The
+[node record](conformance/minimal-node.yml), the
+[validator record](conformance/transaction-group-validator.yml) and the
+[ceremony record](conformance/offline-ceremony-verifier.yml) map its requirements to evidence. A
+row marked partial names what is missing.
 
 ## What this repository builds
 
@@ -131,17 +138,17 @@ Usage: btc-policy-node --help
 A guardian is one process, from its ceremony to its end. `--ceremony DIR` is that process. It
 draws a 256-bit signing key from the system's random generator into locked memory, derives
 its channel key, reads the Normal PIN and the Duress PIN as two lines on standard input (a
-terminal suppresses echo) and hashes them into two PIN slots it keeps in memory. It prints the
+terminal suppresses echo) and hashes them into two PIN slots it keeps in locked memory. It prints the
 public bundle the coordinator assembles, `{"signing_pubkey", "channel_pubkey"}`, writes the
 same to `DIR/bundle.json`, and then answers requests on the owner-only Unix socket
 `DIR/ceremony.sock`. No private key and no PIN slot is ever written anywhere, and the process
 allows no core dump. `DIR` must be an owner-only (0700) folder on tmpfs or ramfs. An explicit
-`BTC_POLICY_ALLOW_DURABLE_STORAGE=1` permits another filesystem and emits one warning on
-standard error.
+`BTC_POLICY_ALLOW_DURABLE_STORAGE=1` permits another filesystem. The guardian then prints one
+warning for the folder and one for each configuration it opens there, on standard error.
 
 `--endorse DIR FILE` and `--start DIR FILE` are requests to the guardian running in `DIR`; the
 command prints its answer and exits with its status. On `--endorse` the guardian checks the
-unsigned template, which must be its own entry, and returns the endorsement signed with the
+public unsigned template, which must be its own entry and hold no credential, and returns the endorsement signed with the
 key it holds. On `--start` it loads the configuration `FILE`, runs the startup checks, binds
 its listener and claims the configuration generation. It then removes the ceremony socket
 and serves in the same process. A start its checks refuse leaves the
@@ -151,7 +158,7 @@ A configuration with `network = "bitcoin"` exits 135 at start and at endorsement
 request carries `--pilot-mainnet`. The built-in test signer of the operator kit has no such
 setting: it never signs for `bitcoin`. `--allow-weak-kdf`, or `BTC_POLICY_ALLOW_WEAK_KDF=1` in
 the ceremony's environment, hashes the PIN slots at a cost below the production floor and is
-for throwaway regtest guardians only.
+for throwaway regtest guardians only. The ceremony then prints one warning on standard error.
 
 The started guardian serves the configuration on `listen_port`: in plaintext on `127.0.0.1`
 when the manifest pins loopback endpoints, and over TLS 1.3 when it pins routable ones. The
@@ -194,8 +201,7 @@ exits 138 with the key's name.
 
 Required top-level keys are `listen_port`, `descriptor`, `allowlist`, `escape_descriptor`, `max_derivation_index`,
 `hold_secs`, `max_commitment_age_secs`, `hot_max_per_tx`, `hot_max_per_window`,
-`hot_window_secs`, `protocol_version`, `network`, `policy_version`, `coordinator_auth_pubkey`,
-`refresh_min_interval_secs`, `refresh_max_feerate`, `escape_coverage_pct` and `escape_feerate_floor`.
+`hot_window_secs`, `protocol_version`, `network`, `policy_version` and `coordinator_auth_pubkey`.
 Protocol version is 5. The configuration
 recognizes bitcoin, signet and regtest. The regtest evidence includes loopback, routable
 addresses between network namespaces, and five KVM guests on one host.
@@ -210,10 +216,18 @@ They sit outside the sealed manifest hash, and each node checks their ranges at 
 | `duress_delay_secs` | 0 |
 | `epsilon_secs` | 60 |
 | `delivery_horizon_secs` | 60 |
+| `refresh_min_interval_secs` (sealed) | 2,592,000 |
+| `refresh_max_feerate` (sealed) | 100 |
+| `escape_coverage_pct` (sealed) | 95 |
+| `escape_feerate_floor` (sealed) | 1 |
+
+The manifest hash covers the sealed values. A file that leaves one out states its default, so it
+starts only under a manifest that seals the default; otherwise startup exits 115 with
+`manifest-hash-mismatch`. The channel key `max_msg_bytes` follows the same rule.
 
 With the default delivery horizon and combine slack, the Escape export window is `(T + 60, T + 180]`.
 
-Startup requires `[channel]` with `node_id`, `expected_manifest_hash`, `max_msg_bytes` and one
+Startup requires `[channel]` with `node_id`, `expected_manifest_hash` and one
 `[[channel.nodes]]` entry per member. Each entry has `node_id`, `signing_pubkey`,
 `channel_pubkey`, `channel_endorsement` and `endpoints`. `[chain_backend]` requires
 `rpc_addr` and base64 `auth` encoding `user:password`.
@@ -228,6 +242,7 @@ the sealed key in the handshake names the far end. [F74 wire profiles](docs/f74-
 
 | Optional channel key | Default |
 | --- | --- |
+| `max_msg_bytes` (sealed) | 1,048,576 |
 | `max_active_candidates` | 1,024 |
 | `max_candidate_store_bytes` | 67,108,864 |
 | `per_peer_quota_per_min` | 600 |
@@ -240,8 +255,8 @@ the sealed key in the handshake names the far end. [F74 wire profiles](docs/f74-
 
 The guardian hashes the two PINs at its ceremony into two slots it keeps in memory: Argon2id
 v19 with three passes, 65,536 KiB and four lanes, a fresh 16-byte salt for each, a 32-byte
-verifier and a one-byte role mask. The slots are kept in a random order, and no value in them
-names a role. The Carrier KDF takes the slots' version and cost and a fresh 32-byte salt from
+verifier and a one-byte role mask. The slots are kept in locked memory in a random order, and no
+value in them names a role. The Carrier KDF takes the slots' version and cost and a fresh 32-byte salt from
 `getrandom`. [PIN slots](docs/node.md#pin-slots)
 
 `[escape_operator]` names the escape wallet that may receive a below-floor Escape parent for
@@ -387,7 +402,7 @@ Each refusal prints the listed message on standard error and exits with the list
 | 98 | `ownChannel` | derived local channel public key differs from the manifest | The template's channel key is not this guardian's. Take this node's template from the sealed ceremony again. |
 | 99 | `ownEndpoint` | local endpoints omit the listen port | Set `listen_port` to the port of one of this node's sealed endpoints. |
 | 100 | `ownFirstEndpoint` | first local endpoint does not match the listen port | Set `listen_port` to the port of this node's first sealed endpoint. |
-| 101 | `configRead` | configuration file open or read failed | Check the path, the owner and the mode of the configuration file. |
+| 101 | `configRead` | configuration file open or read failed | Check the path. The file must belong to the user that runs the guardian and grant its group and others nothing: `chmod 600`. |
 | 102 | `durableStorage` | configuration filesystem must be tmpfs or ramfs | Put the ceremony folder and the file on tmpfs or ramfs, such as a folder under `/dev/shm`. Only a throwaway regtest guardian may set `BTC_POLICY_ALLOW_DURABLE_STORAGE=1`. |
 | 103 | `hardening` | process hardening failed | The process could not switch off core dumps. Run the node as an ordinary service user without a wrapper that forbids `prctl` or `setrlimit`. |
 | 110 | `keyLock` | allocating or locking a key failed | Raise the memory-lock limit for the service and start the ceremony again. |
@@ -419,6 +434,8 @@ Each refusal prints the listed message on standard error and exits with the list
 | 140 | `ceremonySocket` | ceremony socket could not be opened | Another guardian runs in this folder, or the folder's path is too long for a socket. Use a folder of its own with a short path. |
 | 141 | `guardianUnreachable` | no running guardian answered on the ceremony socket | No guardian runs in this folder, or it has started already and closed its socket. Name the folder its `--ceremony` runs in. |
 | 142 | `ceremonyRequest` | malformed ceremony request | Run `--endorse` or `--start` from the installed `btc-policy-node` of the same build as the guardian. |
+| 143 | Start checks | start failed before the generation claim: `<fault>` | A start step failed on this host, such as a write to a full log. Remove the named fault and start again: the guardian still waits. |
+| 144 | `templateSecret` | the endorsement template holds a credential: it must be the public unsigned template | Endorse the unsigned template with every `REPLACE-ON-THE-GUARDIAN` value still in place. Write the credentials into the sealed configuration only. |
 
 ## Operator kit
 

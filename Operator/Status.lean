@@ -56,17 +56,21 @@ private def guardian (net : Net) (index now stale : Nat) : BaseIO Row := do
     | .ok value => ((((Json.field value "alerts").bind Json.items).getD #[]).toList, [])
     | .error why => ([], [s!"EVENTS UNREAD ({why})"])
   let alerts := entries.filterMap fun alert => (Json.field alert "kind").bind Json.text
+  let wallet := flag health "vault_wallet_serving"
+  let vaultSource := match wallet with
+    | some true => "descriptor wallet serving"
+    | some false => "VAULT SCAN FALLBACK"
+    | none => "VAULT SOURCE UNKNOWN"
   let parts := [if serving then "serving" else "NOT SERVING",
     if locked then "LOCKED DOWN" else "not locked down", beat,
     if flag health "generation_claimed" == some true then "generation claimed" else "GENERATION UNCLAIMED",
-    if flag health "vault_wallet_serving" == some true then "backend wallet checked at startup"
-    else "BACKEND WALLET NOT READY AT STARTUP",
+    vaultSource,
     pendingText] ++ events ++
     (if alerts.isEmpty then [] else [s!"ALERTS {alerts}"]) ++
     (if failing.isEmpty then [] else [s!"DELIVERY FAILING to members {failing}"])
   let live := serving && !unread && !old
   let healthy := live && !locked && !unread && events.isEmpty && alerts.isEmpty && failing.isEmpty &&
-    flag health "vault_wallet_serving" == some true
+    wallet == some true
   let down := if poisoned then some "poisoned" else if !serving then some "not serving"
     else if old then some (if age.isSome then "stale heartbeat" else "no heartbeat")
     else if unread then some "pending unread"

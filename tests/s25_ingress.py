@@ -805,6 +805,8 @@ def partial_checks(executable, root, mode):
 
 
 if __name__ == "__main__":
+    # The node reads its configuration, and these fixtures, only from an owner-only file (MAN-33).
+    os.umask(0o077)
     exe = ROOT / ".lake/build/bin/node-test"
     with TemporaryDirectory(prefix="s25-ingress-", dir=os.environ.get("TMPDIR") or ROOT / ".lake") as folder:
         root = Path(folder)
