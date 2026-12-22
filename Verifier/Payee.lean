@@ -33,10 +33,10 @@ private def segwitAddress (hrp : String) (version : UInt32) (program : ByteArray
   for _ in [:6] do checksum := bech32Step checksum 0
   checksum := checksum ^^^ (if version == 0 then 1 else 0x2bc830a3)
   let mut result := hrp ++ "1"
-  for digit in data do result := result.push bech32Alphabet[digit.toNat]!
+  for digit in data do result := result.push (bech32Alphabet[digit.toNat]?.getD 'q')
   for i in [:6] do
     let digit := (checksum >>> (5 * (5 - i)).toUInt32) &&& 31
-    result := result.push bech32Alphabet[digit.toNat]!
+    result := result.push (bech32Alphabet[digit.toNat]?.getD 'q')
   return result
 
 private def segwitProgram (script : ByteArray) : Option (UInt32 × ByteArray) := do
@@ -55,7 +55,7 @@ private def base58Address (version : UInt8) (payload : ByteArray) : String := Id
   let mut value := bytes.data.foldl (fun n byte => n * 256 + byte.toNat) 0
   let mut digits := []
   while value != 0 do
-    digits := alphabet[value % 58]! :: digits
+    digits := alphabet[value % 58]?.getD '1' :: digits
     value := value / 58
   let zeros := (bytes.data.toList.takeWhile (· == 0)).length
   return String.ofList (List.replicate zeros '1' ++ digits)
@@ -70,7 +70,7 @@ def renderPayee (network : String) (script : ByteArray) : String :=
       script.extract 23 25 == ByteArray.mk #[0x88, 0xac] then
     base58Address (if mainnet then 0 else 111) (script.extract 3 23)
   else if script.size == 23 && script.extract 0 2 == ByteArray.mk #[0xa9, 20] &&
-      script[22]! == 0x87 then
+      (script[22]? : Option UInt8) == some 0x87 then
     base58Address (if mainnet then 5 else 196) (script.extract 2 22)
   else hexEncode script
 

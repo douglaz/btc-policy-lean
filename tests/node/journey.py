@@ -109,7 +109,7 @@ class Core:
         if not self.path.exists():
             self.path.mkdir(mode=0o700)
             c.write_private(self.path / "bitcoin.conf", (
-                f"regtest=1\nrpcuser=fixture\nrpcpassword={self.password}\ntxindex=1\ndnsseed=0\n"
+                f"regtest=1\nrpcuser=fixture\nrpcpassword={self.password}\ntxindex=1\ndnsseed=0\ndebug=rpc\n"
                 "fixedseeds=0\nminrelaytxfee=0.00002\nfallbackfee=0.0002\n"
                 f"[regtest]\nrpcbind={HOST}\nrpcallowip={HOST}\nrpcport={self.rpc}\n{self.network}"))
         self.child = subprocess.Popen(self.command(), cwd=self.path, env={}, stdout=subprocess.DEVNULL,
@@ -259,11 +259,23 @@ def refused(port, body, code, check=None):
     return refusal
 
 
-def health(ports, locked):
+def health(ports, locked, wallet=None):
     rows = [l.read_surface(port, "/healthz") for port in ports]
     for row in rows:
-        l.check_health(row, locked, wallet=False)
+        l.check_health(row, locked, wallet=wallet)
     return rows
+
+
+def wallet_serving(ports, expected, seconds=60):
+    """Waits until each node's `vault_wallet_serving` is its entry of `expected` (`WTC-6`)."""
+    until(lambda: [l.read_surface(port, "/healthz")["vault_wallet_serving"] for port in ports] == expected,
+          seconds, f"vault_wallet_serving {expected}")
+
+
+def scans(core):
+    """The cold scans `core` has answered: its RPC log names each method it ran."""
+    text = (core.path / "regtest" / "debug.log").read_text(errors="replace")
+    return text.count("method=scantxoutset ")
 
 
 def prefix(vault, row, events, probe, cutoff):
@@ -621,7 +633,8 @@ class EscapeWallet:
             self.credential.hex(), "REPLACE-ON-THE-GUARDIAN:64-hex-shared-with-the-escape-wallet"))
         child = l.Node([operator, "escape-wallet", "serve", "--sealed", sealed, "--credential",
                         self.folder / "credential.hex", "--core", f"{HOST}:{core.rpc}", "--core-auth",
-                        self.folder / "core.auth", "--wallet", "escape", "--package-feerate", "20"], self.folder)
+                        self.folder / "core.auth", "--wallet", "escape", "--package-feerate", "20",
+                        "--max-child-fee", "100000"], self.folder)
         try:
             insist(json.loads(child.line()) == {"event": "serving", "endpoint": f"{HOST}:{self.port}",
                                                 "tls": False, "recipient": 1}, "the escape wallet's first line")
@@ -786,9 +799,16 @@ def journey(bindir):
         core.mine()
         with a.nodes(binary, cwd):
             health(a.ports, False)
+            # WTC-6: each node builds its own watch-only descriptor wallet and serves from it.
+            wallet_serving(a.ports, [True] * 5)
+            cold = scans(core)
             change, latest_fire, normal = hot_spend(a, core, deposit, spare)
             consolidated = refresh(a, core, [change, spare])
             lockdown_escape(a, core, consolidated, *duress_escape(a, core, consolidated, latest_fire, normal))
+            health(a.ports, True, wallet=True)
+            insist(scans(core) == cold, "a node ran a full UTXO-set scan while its descriptor wallet served")
+            log("vault cache: five descriptor wallets served the Hot spend, the Refresh and the Escape "
+                "with no full UTXO-set scan")
 
         wallet = EscapeWallet(inventory, root, core)
         b = Vault("b", root, [core.backend] * 5, inventory, wallet, binary=binary)

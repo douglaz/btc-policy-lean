@@ -85,22 +85,32 @@ def guardians(stack, ports, scripts):
         stack.callback(server.shutdown)
 
 
-def hook(folder, failing=""):
-    """A hook that appends one JSON record per call. It exits 7 for the class in `failing`."""
+# Written by every hook to both of its streams. `OPR-87`: none of it reaches the watch's own.
+HOOK_SPEECH = "hook-speech-on-both-streams"
+
+
+def hook(folder, failing="", inherited=None):
+    """A hook that appends one JSON record per call and writes `HOOK_SPEECH` to its standard
+    output and error. It exits 7 for the class in `failing`."""
     script = folder / "hook.sh"
+    descriptor_check = "" if inherited is None else (
+        f"if [ /dev/fd/{inherited} -ef journal ]; then echo inherited > hook.inherited; fi\n")
     script.write_text("#!/bin/sh\n"
+                      + descriptor_check +
                       f"printf '%s\\t%s\\t%s\\t%s\\t%s\\n' \"$1\" \"$BTC_POLICY_ALERT_CLASS\" \"$BTC_POLICY_ALERT_SUMMARY\" "
                       f"\"$2\" \"$BTC_POLICY_ALERT_JSON\" >> {folder}/hook.calls\n"
+                      f"echo {HOOK_SPEECH}; echo {HOOK_SPEECH} >&2\n"
                       f"[ \"$1\" != '{failing}' ] || exit 7\n")
     script.chmod(stat.S_IRWXU)
     return script
 
 
-def watch(operator, sealed, folder, *args, expect, env=None):
+def watch(operator, sealed, folder, *args, expect, env=None, pass_fds=()):
     result = subprocess.run([str(a) for a in (operator, "watch", "--sealed", sealed, *args)], env=env or {}, cwd=folder,
-                            capture_output=True, timeout=120)
+                            capture_output=True, timeout=120, pass_fds=pass_fds)
     c.insist(result.returncode == expect,
              f"watch exited {result.returncode}, not {expect}: {result.stdout.decode()[-600:]} {result.stderr.decode()[-300:]}")
+    c.insist(HOOK_SPEECH.encode() not in result.stdout + result.stderr, "the hook's output reached the watch's streams")
     return result.stdout.decode()
 
 
@@ -130,10 +140,12 @@ def check(root, node, operator, inventory):
         [healthy, answer(alerts=[stale(1, 2)]), answer(alerts=[stale(1, 5)]), answer(alerts=[stale(1, 5)])],
     ]
     log, journal = desk / "watch.jsonl", ("--journal", desk / "journal")
-    with ExitStack() as stack:
+    with ExitStack() as stack, (desk / "journal").open() as inherited:
         guardians(stack, ports, scripts)
         printed = watch(operator, vault.sealed, desk, *journal, "--count", 4, "--interval", 0, "--log", log,
-                        "--on-alert", hook(desk, failing="LOCKED_DOWN"), "--burst", 3, expect=3)
+                        "--on-alert", hook(desk, failing="LOCKED_DOWN", inherited=inherited.fileno()),
+                        "--burst", 3, expect=3, pass_fds=(inherited.fileno(),))
+    c.insist(not (desk / "hook.inherited").exists(), "the hook inherited an open descriptor")
     lines = records(log)
     moves = [(line["class"], line["state"], line["key"], line["level"]) for line in lines]
     down, quorum, unreachable = "GUARDIAN_UNREACHABLE_OR_STALE", "QUORUM_LOSSES_REDUCED", "unreachable (HTTP 503)"
@@ -156,7 +168,7 @@ def check(root, node, operator, inventory):
         (quorum, "cleared", "federation", "quorum lost"),
         ("LOCKED_DOWN", "cleared", "guardian 2", "latched"),
         ("UNREQUESTED_PENDING_COMMITMENT", "cleared", theirs, "pending"),
-    ], f"watch transitions differ: {moves}")
+    ], f"watch transitions differ: {moves}. Hook outcomes: {[row['hook'] for row in lines if 'hook' in row]}")
     c.insist({line["class"] for line in lines} == set(CLASSES), "a watch alert class was never raised")
     c.insist(all(line["at"] > 0 and line["summary"] for line in lines), "a watch line lacks its time or summary")
     c.insist(lines[9]["live"] == 1 and lines[9]["threshold"] == 3 and lines[9]["guardians"] == [0, 1, 2, 3],

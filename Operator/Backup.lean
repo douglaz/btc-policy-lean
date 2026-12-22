@@ -14,7 +14,7 @@ open Psbt (Coin Packet)
 /-- The challenge is a Recovery-shaped transaction over a coin that does not exist: its
     outpoint is 32 fresh random bytes and its lock time is the moment it was made. A cold
     signer signs it like any Recovery, and the signatures can move nothing. -/
-private def challengeTx (vault : Sealed) (nonce : ByteArray) (stamp : Nat) : Run S25.UnsignedTx := do
+def challengeTx (vault : Sealed) (nonce : ByteArray) (stamp : Nat) : Run S25.UnsignedTx := do
   let tx ← need (S25.recoveryTransaction vault.lock [⟨CoreTransaction.txidNumber nonce, 0⟩]
     [⟨vault.script.data.toList, 546⟩]) "the descriptor's lock is not a relative time lock"
   return { tx with locktime := stamp }

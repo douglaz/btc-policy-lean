@@ -157,7 +157,7 @@ def bearer_reads(vault, locked):
             insist(status == 200, f"read credential refused on {path}: HTTP {status}")
             mine, theirs = json.loads(body), l.read_surface(port, path)
             if path == "/healthz":
-                l.check_health(mine, locked, wallet=False)
+                l.check_health(mine, locked)
                 mine, theirs = (dict(row, last_deadline_tick=0) for row in (mine, theirs))
             insist(mine == theirs, f"{path} differs between the read credential and the coordinator")
 
@@ -218,6 +218,8 @@ def plaintext_probe(vault):
 def scenario_a(a, chain, binary, cwd, deposit, spare):
     with a.nodes(binary, cwd):
         j.health(a.ports, False)
+        # WTC-6: each signer's vault cache is served by a descriptor wallet on its own bitcoind.
+        j.wallet_serving(a.ports, [True] * 5)
         probe = plaintext_probe(a)
         idle = access(a)
         wrong_sender(a)
@@ -237,7 +239,7 @@ def observed(vault, indexes):
     for index in indexes:
         port = vault.ports[index]
         health = l.read_surface(port, "/healthz")
-        l.check_health(health, False, wallet=False)
+        l.check_health(health, False)
         peers = [dict(peer, failing_since=peer["failing_since"] is not None) for peer in health["peers"]]
         rows.append((dict(health, last_deadline_tick=0, peers=peers),
                      len(l.read_surface(port, "/pending")["pending"]), l.read_surface(port, "/events?since=0")))

@@ -100,10 +100,10 @@ def decodePsbtBase64 (text : String) : Option ByteArray := do
   unless bytes.size % 4 == 0 do failure
   let mut decoded := ByteArray.empty
   for i in [0:bytes.size:4] do
-    let a ← base64Digit bytes[i]!
-    let b ← base64Digit bytes[i+1]!
-    let c := bytes[i+2]!
-    let d := bytes[i+3]!
+    let a ← base64Digit (← (bytes[i]? : Option UInt8))
+    let b ← base64Digit (← (bytes[i+1]? : Option UInt8))
+    let c ← (bytes[i+2]? : Option UInt8)
+    let d ← (bytes[i+3]? : Option UInt8)
     let final := i + 4 == bytes.size
     decoded := decoded.push ((a <<< 2) ||| (b >>> 4))
     if c == 61 then

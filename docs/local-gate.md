@@ -55,8 +55,8 @@ planted controls, and the installed smoke step. Entries use `patterns` for paths
 `targets`, `checks`, `cases` and `controls` for named selections, `smoke = true` to
 run the installed executable on the selected cases, and `full` to give a reason to
 run the full gate for that entry's selections. Other matching entries still
-contribute their quick checks. `optional = true` lets an entry's patterns match nothing,
-as `.beads/**` does in a public export without the issue tracker. When a selected entry defers a control to the
+contribute their quick checks. `optional = true` lets an entry's patterns match nothing
+when a source export omits those paths. When a selected entry defers a control to the
 full gate, a concurrent edit to its definition keeps that deferral unless
 another selected entry requires the control in quick. In a path
 segment, `*`, `?` and bracket sets follow case-sensitive shell glob syntax. A

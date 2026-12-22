@@ -47,6 +47,13 @@ LEAN_EXPORT lean_obj_res btc_policy_operator_kill_hook(uint32_t pid)
     return lean_io_result_mk_ok(lean_box(0));
 }
 
+/* The watch runs hooks directly. Close inherited descriptors at exec, while keeping
+   the watch's own descriptors available for the rest of the poll. */
+LEAN_EXPORT uint8_t btc_policy_operator_isolate_hook(void)
+{
+    return close_range(3, UINT_MAX, CLOSE_RANGE_CLOEXEC) == 0;
+}
+
 #ifdef NODE_SIGNATURE_STACK_TEST
 #include <sys/random.h>
 #endif
@@ -1775,12 +1782,11 @@ LEAN_EXPORT uint8_t btc_policy_node_create_private(b_lean_obj_arg path)
     return (uint8_t)(close(fd) == 0);
 }
 
-/* A new owner-only file holding the caller's bytes, written from its array with no buffer of
-   its own. It never follows a link or replaces a name; a file it cannot finish is removed. */
-LEAN_EXPORT uint8_t btc_policy_node_write_private(b_lean_obj_arg path, b_lean_obj_arg bytes)
+/* Write a new file without following links or replacing names. */
+static uint8_t write_new_file(b_lean_obj_arg path, b_lean_obj_arg bytes, mode_t mode)
 {
     const char *name = lean_string_cstr(path);
-    int fd = open(name, O_WRONLY | O_CREAT | O_EXCL | O_NOFOLLOW | O_CLOEXEC, S_IRUSR | S_IWUSR);
+    int fd = open(name, O_WRONLY | O_CREAT | O_EXCL | O_NOFOLLOW | O_CLOEXEC, mode);
     if (fd < 0)
         return 0;
     const unsigned char *data = lean_sarray_cptr(bytes);
@@ -1799,6 +1805,16 @@ LEAN_EXPORT uint8_t btc_policy_node_write_private(b_lean_obj_arg path, b_lean_ob
     if (!done)
         unlink(name);
     return (uint8_t)done;
+}
+
+LEAN_EXPORT uint8_t btc_policy_node_write_private(b_lean_obj_arg path, b_lean_obj_arg bytes)
+{
+    return write_new_file(path, bytes, S_IRUSR | S_IWUSR);
+}
+
+LEAN_EXPORT uint8_t btc_policy_operator_write_artifact(b_lean_obj_arg path, b_lean_obj_arg bytes)
+{
+    return write_new_file(path, bytes, S_IRUSR | S_IWUSR | S_IRGRP | S_IROTH);
 }
 
 static bool secret_space(unsigned char c)
@@ -1976,6 +1992,34 @@ int main(void)
     return failed;
 }
 #endif
+
+/* MAN-40: the namespace a ceremony writes into. 0 for a directory that neither group nor other
+   may write, 1 for one they may, 2 for a directory on a filesystem that keeps no meaningful mode
+   bits (vfat or exfat), 3 for a path that is not a directory this process can inspect. */
+LEAN_EXPORT uint8_t btc_policy_node_directory_namespace(b_lean_obj_arg path)
+{
+    struct stat info;
+    struct statfs fs;
+    if (stat(lean_string_cstr(path), &info) != 0 || !S_ISDIR(info.st_mode) ||
+        statfs(lean_string_cstr(path), &fs) != 0)
+        return 3;
+    if (fs.f_type == MSDOS_SUPER_MAGIC || fs.f_type == EXFAT_SUPER_MAGIC)
+        return 2;
+    return (info.st_mode & 022) != 0 ? 1 : 0;
+}
+
+/* The ceremony owns the new directory before it changes the public read mode. */
+LEAN_EXPORT uint8_t btc_policy_operator_create_ceremony_dir(b_lean_obj_arg path)
+{
+    return mkdir(lean_string_cstr(path), S_IRWXU) == 0;
+}
+
+/* MAN-32: publish atomically, leaving any existing destination entry untouched. */
+LEAN_EXPORT uint8_t btc_policy_operator_seal_publish(b_lean_obj_arg stage, b_lean_obj_arg final)
+{
+    return renameat2(AT_FDCWD, lean_string_cstr(stage), AT_FDCWD, lean_string_cstr(final),
+                     RENAME_NOREPLACE) == 0;
+}
 
 /* A refused start's configuration descriptor: the guardian waits for another start, so it
    closes the one it opened rather than keep it until the process exits. */

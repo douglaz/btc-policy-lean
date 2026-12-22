@@ -367,8 +367,8 @@ to expect. [Operator guide](operator-guide.md)
 
 ```text
 Usage: btc-policy-operator --help
-       btc-policy-operator ceremony assemble --spec FILE --out DIR
-       btc-policy-operator ceremony seal --assembly DIR
+       btc-policy-operator ceremony assemble --spec FILE --out DIR [--allow-shared-parent]
+       btc-policy-operator ceremony seal --assembly DIR [--allow-shared-parent]
        btc-policy-operator key new --out FILE
        btc-policy-operator spend plan --sealed DIR --core HOST:PORT --core-auth FILE --amount SATS
            --fee SATS --escape-fee SATS --out DIR [--coin TXID:VOUT]... [--hot-index N] [--escape-index N]
@@ -383,8 +383,8 @@ Usage: btc-policy-operator --help
            [--out FILE] [--broadcast yes]
        btc-policy-operator escape-wallet init --out DIR
        btc-policy-operator escape-wallet serve --sealed DIR --credential FILE --core HOST:PORT
-           --core-auth FILE --wallet NAME --package-feerate SAT_PER_VB [--tls-seed FILE]
-           [--listen HOST:PORT] [--connections N]
+           --core-auth FILE --wallet NAME --package-feerate SAT_PER_VB --max-child-fee SATS
+           [--tls-seed FILE] [--listen HOST:PORT] [--connections N]
        btc-policy-operator status --sealed DIR [--key FILE] [--bearers FILE] [--journal FILE]
            [--stale-secs N]
        btc-policy-operator watch --sealed DIR [--key FILE] [--bearers FILE] [--journal FILE]
@@ -412,7 +412,7 @@ Usage: btc-policy-operator --help
 | `recover plan`, `recover finalize` | Move the coins with two cold keys and no guardian, after the timelock |
 | `backup challenge`, `backup verify` | Check a backup before the vault is funded |
 | `retire plan` | State the routes out of a vault and check a successor |
-| `test-sign` | Sign with a key file on a test network. It never signs for `bitcoin` |
+| `test-sign` | Sign with a key file on a test network, after validating and displaying the whole group and before rewriting any file. It never signs for `bitcoin` |
 
 **What one window can release.** `hot_max_per_window` is a bound on each guardian's own
 window, not on the vault. A spend needs `t` guardians and each counts it against its own

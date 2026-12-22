@@ -174,11 +174,17 @@ private def append (path : String) (text : String) : Run Unit :=
 @[extern "btc_policy_operator_kill_hook"]
 private opaque killHook (pid : UInt32) : BaseIO Unit
 
+@[extern "btc_policy_operator_isolate_hook"]
+private opaque isolateHook : BaseIO Bool := pure false
+
 /-- The hook runs as a program with two arguments, the class and the log line, and the same in
-    its environment. No shell reads them. It gets `hookSecs` seconds, then it is killed. -/
+    its environment. No shell reads them. It gets `hookSecs` seconds, then it is killed. Its
+    standard input is empty and its output goes nowhere, so it never interleaves with the watch's
+    own lines (`OPR-87`). -/
 private def runHook (command : String) (secs : Nat) (alert : Alert) (text : String) : IO (Option String) := do
+  unless ← isolateHook do throw (IO.userError "cannot isolate the hook's file descriptors")
   let child ← IO.Process.spawn {
-    cmd := command, args := #[alert.kind, text], stdin := .null, stdout := .inherit, stderr := .inherit,
+    cmd := command, args := #[alert.kind, text], stdin := .null, stdout := .null, stderr := .null,
     setsid := true, inheritEnv := false,
     env := #[("BTC_POLICY_ALERT_CLASS", some alert.kind), ("BTC_POLICY_ALERT_SUMMARY", some alert.summary),
       ("BTC_POLICY_ALERT_JSON", some text)] }

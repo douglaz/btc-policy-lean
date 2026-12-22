@@ -10,6 +10,10 @@ import subprocess
 HOOK_SYMBOL = "btc_policy_operator_kill_hook"
 NATIVE_SYMBOLS = {
     HOOK_SYMBOL,
+    "btc_policy_operator_isolate_hook",
+    "btc_policy_operator_seal_publish",
+    "btc_policy_operator_create_ceremony_dir",
+    "btc_policy_operator_write_artifact",
     "btc_policy_node_key_load",
     "btc_policy_node_key_generate",
     "btc_policy_node_key_public",
@@ -29,6 +33,7 @@ NATIVE_SYMBOLS = {
     "btc_policy_node_slots_wipe",
     "btc_policy_node_harden_process",
     "btc_policy_node_open_config",
+    "btc_policy_node_directory_namespace",
     "btc_policy_node_close_config",
     "btc_policy_node_xattr_create",
     "btc_policy_node_xattr_read",

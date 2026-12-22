@@ -410,8 +410,8 @@ def spend_cases(pair, script_at, fixtures, coins, sibling, foreign, derivation):
             "input_ownership")
         bad("mixed", "PSBT_INCONSISTENT", encode(tx(one, (120_000, hot_script), (45_000, escape_script)), one),
             "transaction_class")
-        # CHN-19: a node refuses a member with an output below the 330 sat dust limit.
-        bad("dust-output", "PSBT_INCONSISTENT", encode(tx(one, (329, allowed), (164_671, vault_script)), one),
+        # CHN-19: both destinations are P2WPKH, whose Core dust threshold is 294 sat.
+        bad("dust-output", "PSBT_INCONSISTENT", encode(tx(one, (293, allowed), (164_707, vault_script)), one),
             "psbt_consistency")
         bad("zero-output", "PSBT_INCONSISTENT", encode(tx(one, (165_000, allowed), (0, vault_script)), one),
             "psbt_consistency")
@@ -430,11 +430,31 @@ def spend_cases(pair, script_at, fixtures, coins, sibling, foreign, derivation):
                                                          Output(budget - 2, vault_script)))
         bad("destination-before-budget", "DEST_NOT_ALLOWED", encode(destination_and_budget, large),
             "destination_allowlist", other=other)
-        dust_and_budget = replace(over, outputs=(*over.outputs[:2], Output(329, vault_script)))
-        bad("dust-before-budget", "PSBT_INCONSISTENT", encode(dust_and_budget, large), "psbt_consistency",
-            other=other)
+        # SPN-26: policy evaluation (POL-6) comes before the dust threshold of the shape check.
+        # A 293 sat P2WPKH output is dust, and the member is over the Hot budget by one sat.
+        budget_and_dust = tx(large, (budget - 4_000, hot_script), (293, hot_script), (budget - 1, vault_script))
+        bad("budget-before-dust", "HOT_BUDGET_EXCEEDED", encode(budget_and_dust, large), "hot_budget", other=other)
+        fee_and_dust = tx(one, (293, allowed), (152_000, allowed))
+        bad("fee-before-dust", "FEE_EXCEEDS_CAP", encode(fee_and_dust, one), "fee_cap")
         budget_and_fee = replace(over, outputs=over.outputs[:2])
         bad("fee-before-budget", "FEE_EXCEEDS_CAP", encode(budget_and_fee, large), "fee_cap", other=other)
+
+    # CHN-19: each destination script type on both sides of its own Core dust threshold.
+    for name, vault_name, threshold in (("p2wpkh", "destination-wpkh", 294), ("p2wsh", "destination-wsh-pk", 330),
+                                        ("p2sh", "destination-sh-wsh", 540), ("p2pkh", "destination-bare-pkh", 546)):
+        _, descriptor, branch, index = fixtures["FORMS"][vault_name.removeprefix("destination-")]
+        target = hot_script if name == "p2wpkh" else script_at(descriptor, branch, index)
+        paid = script_at(fixtures["RANGED"], index=min(1, pair.report(vault_name)["max_derivation_index"]))
+        sweep_one = tx(one, (165_000, paid))
+        pair.good(f"dust-{name}-at-threshold", tx(one, (threshold, target), (165_000 - threshold, vault_script)),
+                  sweep_one, one, one, "dust-threshold-equality", vault=vault_name)
+        pair.pair(f"dust-{name}-below-threshold",
+                  encode(tx(one, (threshold - 1, target), (165_001 - threshold, vault_script)), one),
+                  encode(sweep_one, one), vault=vault_name, reason="stage-2:spend:PSBT_INCONSISTENT:psbt_consistency")
+    pair.good("dust-vault-change-at-threshold", tx(one, (164_670, hot_script), (330, vault_script)), base,
+              one, one, "dust-threshold-equality")
+    pair.pair("dust-vault-change-below-threshold", encode(tx(one, (164_671, hot_script), (329, vault_script)), one),
+              reason="stage-2:spend:PSBT_INCONSISTENT:psbt_consistency")
 
     pair.pair("spend-before-escape", encode(tx(one, (165_000, b"\x51")), one), "!!!!",
               reason="stage-2:spend:" + DEST)
@@ -651,8 +671,11 @@ def generate(output):
            txbytes=Tx((edge_first, edge_second),
                       (Output(MAX_U64, vault_script), Output(1, vault_script))).encode())
     mutate_output("fee-cap", 152_999, vault_script, "FEE_EXCEEDS_CAP:fee_cap")
-    mutate_output("dust-output", 329, vault_script, "PSBT_INCONSISTENT:psbt_consistency")
-    mutate_output("zero-output", 0, vault_script, "PSBT_INCONSISTENT:psbt_consistency")
+    # SPN-26 checks dust after the fee cap, so the dust output keeps the fee at 5,000 sat. The
+    # second vault output is a later transaction_class fault that the dust refusal precedes.
+    for name, amount in (("dust-output", 329), ("zero-output", 0)):
+        member(name, "PSBT_INCONSISTENT:psbt_consistency", outputs=[[], []],
+               txbytes=replace(tx, outputs=(Output(165_000 - amount, vault_script), Output(amount, vault_script))).encode())
     member("empty-inputs", "PSBT_INCONSISTENT:psbt_consistency",
            txbytes=Tx((), (Output(0, vault_script),)).encode(), inputs=[])
     member("empty-outputs", "PSBT_INCONSISTENT:psbt_consistency",

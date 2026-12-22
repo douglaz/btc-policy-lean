@@ -9,7 +9,7 @@ one `S25Core` state and steps it through thin adapters for
 HTTP, the authenticated channel, its clocks and Bitcoin Core. The conformance record maps
 each specification requirement to the runtime assertions, planted controls and theorems that
 check it against specification commit
-[`7bde18b`](https://github.com/douglaz/btc-policy-spec/tree/7bde18b1fb3eb570a71e9f44cdec53b663323082).
+[`7035e27`](https://github.com/douglaz/btc-policy-spec/tree/7035e279d5ce81ec6e4bab6d0a486712dfb011db).
 [Node conformance record](../conformance/minimal-node.yml)
 
 ## Build and run
@@ -55,7 +55,7 @@ certificate decides what is served. [Routable listener](#routable-listener)
 | POST | `/sign` | Submit a tagged Spend (`spend`, `escape`, `pin`, `nonce`, `expiry`, `policy_version`, `coord_sig`) or a PIN-less Refresh (`refresh`, `nonce`, `expiry`, `policy_version`, `coord_sig`). The coordinator signs the revision-5 digest of the canonical fields. HTTP 200 carries `accepted` (`commitment_id`, `first_seen`, `remaining_secs`) or `refusal` (`code`, `check`, `detail`). Oversize returns 413 before the body is read, malformed input 400 and an unfinished body 408. Two signing permits govern jobs; saturation returns 429. A 408 can leave its job running and holding its permit. |
 | POST | `/channel` | Receive a padded revision-5 envelope from a peer: a relayed coordinator request or one partial signature. A poisoned node answers 500 before parsing. The receiver checks the envelope, freshness, replay and quota, then the canonical inner payload. Replies carry `ACCEPTED`, `REJECTED` with a reason, `UNKNOWN_CANDIDATE`, or `RATE_LIMITED` with a retry interval. |
 | GET | `/events` | Pull the retained alerts after `since=<u64>`. The response carries `alerts` and the highest assigned `cursor`. The read takes the alert queue's own lock and never the sign lock, so a running signature does not delay it, and a poisoned node still answers. |
-| GET | `/healthz` | Read `serving`, `locked_down`, `last_deadline_tick`, `generation_claimed` and `vault_wallet_serving`. The heartbeat is a nondecreasing Unix-time bucket of ten seconds. `vault_wallet_serving` is `false` because the node uses full UTXO-set scans. Under the routable form the reply also carries `peers`. |
+| GET | `/healthz` | Read `serving`, `locked_down`, `last_deadline_tick`, `generation_claimed` and `vault_wallet_serving`. The heartbeat is a nondecreasing Unix-time bucket of ten seconds. `vault_wallet_serving` is `true` while the node's own watch-only descriptor wallet serves its vault reads, and `false` while it falls back to full UTXO-set scans. [Vault cache](#vault-cache) Under the routable form the reply also carries `peers`. |
 | GET | `/pending` | Read the unsettled Spend commitments still before their expiry, as sorted lowercase IDs. A concurrent snapshot receives 429; a poisoned node 500. |
 
 With matched inputs and delivery, the core gives equal public observations for the Normal
@@ -224,13 +224,16 @@ hold the credential, binds the session to this wallet ID, recipient and parent, 
 each session fresh. Use a random credential: each proof lets its receiver test guesses.
 
 The escape wallet builds one child that spends a parent output and pays its own non-dust
-output, submits parent then child in one Bitcoin Core `submitpackage` call, and checks both
-per-transaction results.
+output at no more than its absolute child-fee ceiling, submits parent then child in one Bitcoin
+Core `submitpackage` call, and checks both per-transaction results.
 
 `btc-policy-operator escape-wallet serve` is that wallet. It reads the endpoint, the
 recipient and the pinned key from the sealed templates, serves plaintext on a loopback
-endpoint and TLS 1.3 under its seeded key on a routable one, and signs the child with a
-Bitcoin Core wallet that holds the escape descriptor's keys. It prints one JSON line per
+endpoint and TLS 1.3 under its seeded key on a routable one, where it serves only a caller
+whose certificate is bound to a member's sealed channel key, and signs the child with a
+Bitcoin Core wallet that holds the escape descriptor's keys. `--max-child-fee` caps the
+child's fee in satoshis: an export that would need more at `--package-feerate` is refused
+before the wallet is asked for anything. It prints one JSON line per
 event: `serving`, `session`, `package` or `refused`.
 [Operator guide](operator-guide.md#6-the-escape-wallet)
 
@@ -381,6 +384,25 @@ applies to the stated profile and the cited evidence. Partial rows give the rema
 scope. The checker validates registered runs, failure expressions, declared theorem names,
 and the diagnostic each cited plant actually checks. Its controls cover broken or missing
 citations, including commented-out assertions and unused diagnostic strings.
+
+## Vault cache
+
+The Escape's evidence counts the vault's confirmed coins at one tip. Each node keeps its own
+watch-only descriptor wallet in its Bitcoin Core for that read (`WTC-6` to `WTC-8`). The wallet is
+blank, holds no private key and is not loaded when Core starts. Its name is a hash of the vault,
+the node id and the vault script. One full UTXO-set scan
+and a walk of the ten settled blocks give the import's birthday, the earliest block that holds a
+vault output. The node imports `raw(<vault script>)` from that block and then an inert
+`raw(OP_RETURN …)` marker that names the settled block. A read is one `listunspent` (immature
+coinbase outputs included) and one `listsinceblock` at the captured tip. It counts only when that
+tip is still the tip afterwards and a marker's block is still on the active chain.
+
+The node builds the wallet in the background when it starts and reads it every ten seconds.
+`/healthz` reports `vault_wallet_serving: true` only while those reads succeed. When Core has no
+wallet RPC (`disablewallet=1`), when the wallet holds anything else or a call fails, the node
+reads with a full UTXO-set scan, reports `false`, and tries a rebuild a minute later. A moved tip
+makes one read stale and changes nothing else. There is no cache between reads and no bounded
+delta walk: a read without a ready wallet is a full scan.
 
 ## What the tests do not cover
 

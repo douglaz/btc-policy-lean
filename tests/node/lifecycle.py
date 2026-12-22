@@ -444,6 +444,8 @@ class Fake(http.server.BaseHTTPRequestHandler):
         result = []
         for row in request_rows:
             self.server.last_method = row["method"]
+            if row["method"] == "getwalletinfo":
+                self.server.wallet_checks = getattr(self.server, "wallet_checks", 0) + 1
             reply = {"jsonrpc": "2.0", "id": row["id"]}
             try:
                 if row["method"] == "getrawtransaction" and row["params"][0] != self.server.txid:
@@ -540,6 +542,7 @@ def installed(root, count, inventory, surfaces=False, limits=False):
                              (child.folder / "ceremony.sock").is_socket() and child.process.poll() is None,
                              "a failed generation claim ended the ceremony")
                     os.removexattr(path, GENERATION)
+                    checks = getattr(backend, "wallet_checks", 0)
                     child.start(path)
                     try:
                         lines = b"".join(child.line() for _ in expected.splitlines())
@@ -548,8 +551,20 @@ def installed(root, count, inventory, surfaces=False, limits=False):
                     c.insist(lines == expected, f"installed node {i} startup identity")
                     expected_port = vault.configs[i][0]["listen_port"]
                     health = read_surface(expected_port, "/healthz")
-                    c.insist(health["vault_wallet_serving"] is False,
+                    # Read after the surface: an unchanged count means the wallet driver had not yet
+                    # asked for its wallet, so only the startup probe can have set the flag.
+                    probed_only = getattr(backend, "wallet_checks", 0) == checks
+                    c.insist(health["vault_wallet_serving"] is False or not probed_only,
                              "the node advertised a vault wallet after only a write probe")
+                    # The fake has no wallet RPC beyond createwallet, so the node's own wallet
+                    # driver fails its first check and the flag must stay false after it.
+                    deadline = monotonic() + 15
+                    while getattr(backend, "wallet_checks", 0) == checks and monotonic() < deadline:
+                        sleep(0.05)
+                    sleep(0.5)
+                    c.insist(getattr(backend, "wallet_checks", 0) > checks and
+                             read_surface(expected_port, "/healthz")["vault_wallet_serving"] is False,
+                             "the node advertised a vault wallet after its wallet failed")
                     if limits:
                         connection_limits(expected_port)
                         return

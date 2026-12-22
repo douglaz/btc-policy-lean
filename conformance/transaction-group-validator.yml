@@ -2,7 +2,7 @@
 # claw-back arm. Clause names and texts are those of the pinned specification commit; revision-5
 # manifest and wire vectors run separately under the revision-five gate stage.
 schema_version: 1
-specification_commit: 7bde18b1fb3eb570a71e9f44cdec53b663323082
+specification_commit: 7035e279d5ce81ec6e4bab6d0a486712dfb011db
 implementation_commit: null
 profile: transaction-group-validator
 related_profiles:
@@ -207,12 +207,13 @@ requirements:
   - Canonical input ordering, the arm-specific output construction and the composer's own behavior
   findings: []
 - id: CHN-19
-  status: partial
+  status: verified_within_scope
   owning_clause: 02-onchain-contract.md#CHN-19
-  property: Every member output is at or above a dust floor, checked after the destination check and before the
-    fee cap and the Hot budget
+  property: Every member output is positive and at or above Bitcoin Core's default dust threshold for its own script
+    type, equality passing, checked after policy evaluation as SPN-26 orders it
   source_paths:
   - Verifier/Validate.lean
+  - tests/generate_validator_cases.py
   proof_refs: []
   test_refs:
   - validator:dust-output
@@ -221,30 +222,36 @@ requirements:
   - validator:spend-escape-dust-output
   - validator:spend-spend-zero-output
   - validator:spend-escape-zero-output
-  - validator:spend-spend-dust-before-budget
-  - validator:spend-escape-dust-before-budget
+  - validator:spend-dust-p2wpkh-at-threshold
+  - validator:spend-dust-p2wpkh-below-threshold
+  - validator:spend-dust-p2wsh-at-threshold
+  - validator:spend-dust-p2wsh-below-threshold
+  - validator:spend-dust-p2sh-at-threshold
+  - validator:spend-dust-p2sh-below-threshold
+  - validator:spend-dust-p2pkh-at-threshold
+  - validator:spend-dust-p2pkh-below-threshold
+  - validator:spend-dust-vault-change-at-threshold
+  - validator:spend-dust-vault-change-below-threshold
   - stage:validator-cases
   published_vectors: []
   negative_controls:
   - dust-output-admitted
-  - budget-before-dust
+  - flat-dust-floor
   evidence_refs: []
   independence: independent
-  oracle: Clause-derived amount boundaries with independent Python transaction serialization
+  oracle: Bitcoin Core's published thresholds for each script type, with independent Python transaction serialization
   library_families:
-  - Lean Verifier.Validate policy checks
+  - Lean S25 dust threshold and Verifier.Validate policy checks
   - Python integers and bytes
-  detects: Admitting an output below 330 sat or a zero-value output on either member, or reporting the Hot budget
-    before the dust refusal
-  limits: The floor is a flat 330 sat, the P2WSH dust limit, for every script type.
+  detects: Admitting an output one sat below its script type's threshold or a zero-value output on either member, or
+    refusing one at the threshold
+  limits: The validator reads the same S25.aboveDust function, in S25Core/Transaction.lean, as the node's core. P2TR has no admitted destination
+    descriptor, so its 330 sat threshold, a future witness version, bare scripts, a three-byte length prefix and an
+    OP_RETURN script are checked by the kernel-replayed exhibit S25.Exhibits.dustThresholdsPasses.
   premises: []
   excluded_cases:
-  - Bitcoin Core's per-script-type dust thresholds and a backend with a custom dust relay fee
-  findings:
-  - CHN-19 sets the threshold per script type as Bitcoin Core's minimal_non_dust computes it. The flat 330 sat floor
-    refuses a P2WPKH output from 294 to 329 sat that CHN-19 admits, and admits a P2PKH or P2SH output from 330 sat
-    up to its higher threshold that CHN-19 refuses. SPN-26 runs this shape check after policy evaluation, as
-    PSBT_INCONSISTENT / psbt_consistency; the validator runs it between the destination check and the fee cap.
+  - A backend with a custom dust relay fee
+  findings: []
 - id: CHN-22
   status: partial
   owning_clause: 02-onchain-contract.md#CHN-22
@@ -347,7 +354,7 @@ requirements:
   excluded_cases: []
   findings: []
 - id: CHN-30
-  status: partial
+  status: verified_within_scope
   owning_clause: 02-onchain-contract.md#CHN-30
   property: Sealed output classes with escape precedence, mixed-class refusal and the vault-output count bound
   source_paths:
@@ -384,9 +391,9 @@ requirements:
   premises: []
   excluded_cases: []
   findings:
-  - CHN-30 names PSBT_INCONSISTENT / transaction_class for an output deriving from nothing. Verifier/Validate.lean:192–195
-    instead returns the earlier POL-10 destination verdict, which POL-6 and SPN-27 run first. The non-vault-output
-    and refresh-stranger-hint fixtures exercise both codes.
+  - CHN-30 classifies only after verification passes and leaves an output deriving from nothing to POL-10's refusal
+    by its own hint. Verifier/Validate.lean:192–195 returns that destination verdict before classification. The
+    non-vault-output and refresh-stranger-hint fixtures exercise both codes.
 - id: CHN-31
   status: partial
   owning_clause: 02-onchain-contract.md#CHN-31
@@ -993,7 +1000,10 @@ requirements:
   limits: Signer interface and wire encoding
   premises: []
   excluded_cases: []
-  findings: []
+  findings:
+  - btc-policy-verify validate is a separate key-less validator of the kind OPR-20 describes, reading the sealed set
+    and a request file. It shares the Verifier library with btc-policy-operator, so it is not an independent oracle
+    under OPR-81.
 - id: OPR-20/utf8
   status: verified_within_scope
   owning_clause: 17-operator-program.md#OPR-20
@@ -1421,7 +1431,8 @@ requirements:
   premises: []
   excluded_cases:
   - The validator accepts public files and has no signing key path.
-  findings: []
+  findings:
+  - btc-policy-operator test-sign carries this clause; see its row in minimal-node.yml.
 - id: OPR-35
   status: partial
   owning_clause: 17-operator-program.md#OPR-35
@@ -1455,7 +1466,7 @@ requirements:
 - id: OPR-42
   status: not_implemented
   owning_clause: 17-operator-program.md#OPR-42
-  property: Interactive Spend command grammar
+  property: spend plan and spend submit command grammar
   source_paths: []
   proof_refs: []
   test_refs: []
@@ -1474,7 +1485,7 @@ requirements:
 - id: OPR-43
   status: not_implemented
   owning_clause: 17-operator-program.md#OPR-43
-  property: Interactive Spend execution order
+  property: spend plan and spend submit execution order
   source_paths: []
   proof_refs: []
   test_refs: []
@@ -1512,7 +1523,7 @@ requirements:
 - id: OPR-45
   status: not_implemented
   owning_clause: 17-operator-program.md#OPR-45
-  property: Bind approved preview and ordered txids
+  property: spend submit validates, displays and binds the signed pair and its ordered txids
   source_paths: []
   proof_refs: []
   test_refs: []
@@ -1523,10 +1534,10 @@ requirements:
   oracle: No executable evidence
   library_families: []
   detects: None at runtime
-  limits: There is no interactive preview or subsequent authorization.
+  limits: The validator neither submits nor binds a signed pair.
   premises: []
   excluded_cases:
-  - There is no interactive preview or subsequent authorization.
+  - The validator neither submits nor binds a signed pair.
   findings: []
 - id: OPR-46
   status: not_implemented
@@ -2002,8 +2013,10 @@ requirements:
   - validator:spend-escape-destination-before-budget
   - validator:spend-spend-fee-before-budget
   - validator:spend-escape-fee-before-budget
-  - validator:spend-spend-dust-before-budget
-  - validator:spend-escape-dust-before-budget
+  - validator:spend-spend-budget-before-dust
+  - validator:spend-escape-budget-before-dust
+  - validator:spend-spend-fee-before-dust
+  - validator:spend-escape-fee-before-dust
   - validator:spend-spend-stranger
   - validator:spend-escape-stranger
   - validator:spend-spend-empty-outputs
@@ -2012,8 +2025,7 @@ requirements:
   published_vectors: []
   negative_controls:
   - budget-before-destination
-  - dust-output-admitted
-  - budget-before-dust
+  - dust-before-policy
   - budget-before-fee
   - escape-check-unprefixed
   - escape-before-spend
@@ -2024,12 +2036,11 @@ requirements:
   - Lean Verifier.Validate policy checks
   - Python integers and transaction encoding
   detects: Wrong check priority, missing Escape prefix or wrong member processing order
-  limits: The validator runs POL-6's five checks in its order, with the dust floor between destinations and the fee
-    cap. Node-side policy after individual evaluation is outside the validator.
+  limits: The validator runs POL-6's five checks in its order, then SPN-26's dust threshold. Node-side policy after
+    individual evaluation is outside the validator.
   premises: []
   excluded_cases: []
-  findings:
-  - The dust floor between destinations and the fee cap is not one of POL-6's checks (see CHN-19).
+  findings: []
 - id: POL-7
   status: partial
   owning_clause: 03-policy-checks.md#POL-7
@@ -2329,6 +2340,38 @@ requirements:
   premises: []
   excluded_cases:
   - The offline command does not implement node HTTP ingress.
+  findings: []
+- id: SPN-26
+  status: partial
+  owning_clause: 04-spend-lifecycle.md#SPN-26
+  property: Policy evaluation (POL-6), the fee cap and the Hot budget included, runs before the shape check's dust
+    threshold and maximum finalized size. The dual-fault fixtures pin the dust precedence
+  source_paths:
+  - Verifier/Validate.lean
+  proof_refs: []
+  test_refs:
+  - validator:spend-spend-budget-before-dust
+  - validator:spend-escape-budget-before-dust
+  - validator:spend-spend-fee-before-dust
+  - validator:spend-escape-fee-before-dust
+  - validator:dust-output
+  - stage:validator-cases
+  published_vectors: []
+  negative_controls:
+  - dust-before-policy
+  evidence_refs: []
+  independence: independent
+  oracle: Clause-derived dual-fault members with independent Python transaction serialization
+  library_families:
+  - Lean Verifier.Validate policy checks
+  - Python integers and transaction encoding
+  detects: A dust refusal reported before the fee cap or the Hot budget, or a later class fault reported before the
+    dust refusal
+  limits: The user signatures, the prevout comparison and the velocity reservation are node checks. The validator
+    reports its own local codes for version and locktime. An oversized member is refused as PSBT_INCONSISTENT.
+  premises: []
+  excluded_cases:
+  - User signature verification, the prevout comparison and the velocity reservation
   findings: []
 - id: SPN-27
   status: partial

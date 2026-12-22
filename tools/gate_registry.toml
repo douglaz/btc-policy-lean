@@ -1,10 +1,11 @@
 # Changes matching multiple patterns take the union of their entries.
 # See the Registry section of docs/local-gate.md for the pattern and case syntax.
 
-# A public export leaves the issue tracker out.
+# Hidden directories may be omitted from source exports.
 [[entry]]
-patterns = [".beads/**"]
+patterns = [".*/**"]
 optional = true
+full = "Changes in hidden directories can affect repository-wide behavior."
 
 [[entry]]
 patterns = ["LICENSE-MIT", "LICENSE-APACHE", "SECURITY.md", "docs/cli-reference.md", "docs/formal-core.md",
@@ -271,8 +272,14 @@ full = "These controls rebuild the node and its test binary in isolation."
 
 [[entry]]
 patterns = ["Node/S25/Http.lean", "Node/S25/Runtime.lean", "Node/Wire.lean"]
-controls = ["events-wait-on-sign-lock", "reply-unknown-member-refused"]
+controls = ["events-wait-on-sign-lock", "reply-unknown-member-refused", "sign-pin-bound-widened",
+            "wallet-down-reports-serving"]
 full = "These controls rebuild the node and its test binary in isolation."
+
+[[entry]]
+patterns = ["Node/S25/VaultWallet.lean"]
+controls = ["wallet-down-reports-serving"]
+full = "This control rebuilds the node and its test binary in isolation; the journey and the federation run read the wallet live."
 
 [[entry]]
 patterns = ["Node/Argon2.lean"]
@@ -567,7 +574,8 @@ controls = [
   "vault-output-count-dropped",
   "budget-before-destination",
   "dust-output-admitted",
-  "budget-before-dust",
+  "dust-before-policy",
+  "flat-dust-floor",
   "budget-before-fee",
   "hot-charge-omits-fee",
   "mixed-class-admitted",
@@ -727,7 +735,8 @@ full = "The operator kit's walk, replay and drill run against the exact candidat
 
 [[entry]]
 patterns = ["Node/Enroll.lean", "Node/Guardian.lean", "Node/Main.lean", "Node/Config.lean", "tests/node/kit.py",
-            "tests/node/watch.py"]
+            "tests/node/watch.py", "tests/node/escape_wallet.py", "tests/node/ceremony_desk.py",
+            "Operator/EscapeWallet.lean", "Operator/Ceremony.lean", "Operator/TestSign.lean", "Operator/Watch.lean"]
 targets = ["btc-policy-operator", "btc-policy-node", "btc-policy-verify"]
 checks = ["node-kit"]
 
@@ -735,6 +744,18 @@ checks = ["node-kit"]
 patterns = ["Node/Config.lean", "Node/Enroll.lean", "Operator/Vault.lean", "tests/node/kit.py"]
 controls = ["node-mainnet-without-pilot", "operator-test-signer-signs-mainnet"]
 full = "The mainnet refusal controls rebuild the installed programs in isolation."
+
+[[entry]]
+patterns = ["Operator/EscapeWallet.lean", "tests/node/escape_wallet.py", "tests/node/kit.py"]
+controls = ["escape-wallet-admits-unbound", "escape-child-fee-unbounded"]
+full = "The escape wallet controls rebuild the installed programs in isolation."
+
+[[entry]]
+patterns = ["Operator/Ceremony.lean", "Operator/TestSign.lean", "Operator/Watch.lean", "tests/node/ceremony_desk.py",
+            "tests/node/watch.py", "tests/node/kit.py"]
+controls = ["ceremony-seal-fixed-staging", "ceremony-shared-parent-admitted", "ceremony-read-auth-not-boolean",
+            "ceremony-budget-ignored", "test-sign-group-unchecked", "watch-hook-inherits-streams"]
+full = "The ceremony desk, test signer and watch hook controls rebuild the installed programs in isolation."
 
 [[entry]]
 patterns = ["tests/regtest/drill.py", "tests/regtest/drill.sh", "tests/node/kit.py", "docs/operator-guide.md"]

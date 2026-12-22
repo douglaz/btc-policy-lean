@@ -107,7 +107,15 @@ def run (directory : String) : IO UInt32 := do
   Tests.NodeTest.S25State.startup (root / "valid.toml")
   relay root "spend"
   relay root "refresh"
-  for file in ["removed-rungs.json", "removed-clawback.json", "duplicate.json", "unknown.json", "bad-base64.json"] do
+  -- API-5: each decode bound admits its limit, over the decoded UTF-8 bytes.
+  for file in ["bound-pin.json", "bound-pin-utf8.json", "bound-pin-escaped.json", "bound-nonce.json",
+      "bound-coord-sig.json"] do
+    let bytes ← read root file
+    match ← Routes.readSign bytes.size (fun _ => pure bytes) with
+    | .error _ => throw (IO.userError ("revision-5 decode refused a field at its bound: " ++ file))
+    | .ok body => body.wipe
+  for file in ["removed-rungs.json", "removed-clawback.json", "duplicate.json", "unknown.json", "bad-base64.json",
+      "over-pin.json", "over-pin-utf8.json", "over-pin-escaped.json", "over-nonce.json", "over-coord-sig.json"] do
     let bytes ← read root file
     match ← Routes.readSign bytes.size (fun _ => pure bytes) with
     | .error reply => check (reply.status == 400) "wrong revision-5 signing schema status"

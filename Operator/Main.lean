@@ -3,13 +3,14 @@ import Operator.Recovery
 import Operator.EscapeWallet
 import Operator.Watch
 import Operator.Retire
+import Operator.TestSign
 
 namespace Operator.Main
 
 /-- The subcommands after `--help`, one usage line each. -/
 private def modes : String :=
-  "\n       btc-policy-operator ceremony assemble --spec FILE --out DIR" ++
-  "\n       btc-policy-operator ceremony seal --assembly DIR" ++
+  "\n       btc-policy-operator ceremony assemble --spec FILE --out DIR [--allow-shared-parent]" ++
+  "\n       btc-policy-operator ceremony seal --assembly DIR [--allow-shared-parent]" ++
   "\n       btc-policy-operator key new --out FILE" ++
   "\n       btc-policy-operator spend plan --sealed DIR --core HOST:PORT --core-auth FILE --amount SATS" ++
   "\n           --fee SATS --escape-fee SATS --out DIR [--coin TXID:VOUT]... [--hot-index N] [--escape-index N]" ++
@@ -24,8 +25,8 @@ private def modes : String :=
   "\n           [--out FILE] [--broadcast yes]" ++
   "\n       btc-policy-operator escape-wallet init --out DIR" ++
   "\n       btc-policy-operator escape-wallet serve --sealed DIR --credential FILE --core HOST:PORT" ++
-  "\n           --core-auth FILE --wallet NAME --package-feerate SAT_PER_VB [--tls-seed FILE]" ++
-  "\n           [--listen HOST:PORT] [--connections N]" ++
+  "\n           --core-auth FILE --wallet NAME --package-feerate SAT_PER_VB --max-child-fee SATS" ++
+  "\n           [--tls-seed FILE] [--listen HOST:PORT] [--connections N]" ++
   "\n       btc-policy-operator status --sealed DIR [--key FILE] [--bearers FILE] [--journal FILE]" ++
   "\n           [--stale-secs N]" ++
   "\n       btc-policy-operator watch --sealed DIR [--key FILE] [--bearers FILE] [--journal FILE]" ++
@@ -104,11 +105,11 @@ private def backupVerify (args : Args) : Run (String × Bool) := do
 private def dispatch (args : Args) : Run String := do
   match args.words with
   | ["ceremony", "assemble"] =>
-    args.only 2 ["spec", "out"]
-    Ceremony.assemble (← args.one "spec") (← args.one "out")
+    args.only 2 ["spec", "out", "allow-shared-parent"]
+    Ceremony.assemble (← args.one "spec") (← args.one "out") ((← args.opt "allow-shared-parent").isSome)
   | ["ceremony", "seal"] =>
-    args.only 2 ["assembly"]
-    Ceremony.sealSet (← args.one "assembly")
+    args.only 2 ["assembly", "allow-shared-parent"]
+    Ceremony.sealSet (← args.one "assembly") ((← args.opt "allow-shared-parent").isSome)
   | ["key", "new"] =>
     args.only 2 ["out"]
     newKey (← args.one "out")
@@ -125,7 +126,7 @@ private def dispatch (args : Args) : Run String := do
     Coordinator.planRefresh vault (← (← Core.open args).chosen vault args) (← args.nat "fee") (← args.one "out")
   | ["test-sign"] =>
     args.only 1 ["sealed", "key", "psbt"]
-    Coordinator.testSign (← Sealed.load (← args.one "sealed")) (← args.one "key") (args.all "psbt")
+    TestSign.run (← Sealed.load (← args.one "sealed")) (← args.one "key") (args.all "psbt")
   | ["spend", "submit"] =>
     args.only 2 ["sealed", "key", "hot", "escape", "save", "node", "valid-secs", "journal"]
     let (vault, key, route) ← submitting args
@@ -152,11 +153,11 @@ private def dispatch (args : Args) : Run String := do
     args.only 2 ["out"]
     EscapeWallet.init (← args.one "out")
   | ["escape-wallet", "serve"] =>
-    args.only 2 ["sealed", "credential", "core", "core-auth", "wallet", "package-feerate", "tls-seed", "listen",
-      "connections"]
+    args.only 2 ["sealed", "credential", "core", "core-auth", "wallet", "package-feerate", "max-child-fee",
+      "tls-seed", "listen", "connections"]
     EscapeWallet.serve (← Sealed.load (← args.one "sealed")) (← Core.open args) (← args.one "wallet")
       (← args.one "credential") (← args.opt "tls-seed") (← args.opt "listen") (← args.nat "package-feerate")
-      (← args.optNat "connections")
+      (← args.nat "max-child-fee") (← args.optNat "connections")
   | ["backup", "challenge"] =>
     args.only 2 ["sealed", "out"]
     Backup.challenge (← Sealed.load (← args.one "sealed")) (← args.one "out")
@@ -175,7 +176,9 @@ def run (arguments : List String) : IO UInt32 := do
   unless ← Node.Secret.hardenProcess do
     IO.eprintln "refused: process hardening failed"
     return 1
-  let some args := Args.parseWith (if arguments.head? == some "watch" then ["once"] else []) arguments
+  let switches := if arguments.head? == some "watch" then ["once"]
+    else if arguments.head? == some "ceremony" then ["allow-shared-parent"] else []
+  let some args := Args.parseWith switches arguments
     | IO.eprintln usage; return 2
   let reporting := match args.words with
     | ["status"] => some (status args)

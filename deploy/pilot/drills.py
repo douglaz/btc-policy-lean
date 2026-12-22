@@ -908,7 +908,7 @@ class EscapeWallet:
     def serve(self, chain, sealed):
         child = l.Node([self.pilot.operator, "escape-wallet", "serve", "--sealed", sealed, "--credential",
                         self.folder / "credential.hex", "--tls-seed", self.folder / "tls-seed.hex", *chain.desk.flags,
-                        "--wallet", self.core_wallet, "--package-feerate", "20"],
+                        "--wallet", self.core_wallet, "--package-feerate", "20", "--max-child-fee", "100000"],
                        self.pilot.desk)
         insist(json.loads(child.line())["event"] == "serving", "the escape wallet did not start serving")
         self.pilot.pid_file("btc-policy-operator.escape", child.process)

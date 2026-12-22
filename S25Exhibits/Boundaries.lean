@@ -344,4 +344,37 @@ def protectedValueBoundary : Bool :=
     lastBody denied == some (.reply (.error .evidence)) &&
     denied.exposedAuthority.isEmpty
 
+
+/-- `CHN-19` scripts of each standard type, plus witness version 2, a bare script, an
+    `OP_RETURN` script and a bare script long enough for a three-byte length prefix. -/
+def p2wpkhScript : Bytes := 0x00 :: 0x14 :: List.replicate 20 7
+def p2wshScript : Bytes := 0x00 :: 0x20 :: List.replicate 32 7
+def p2trScript : Bytes := 0x51 :: 0x20 :: List.replicate 32 7
+def p2shScript : Bytes := [0xa9, 0x14] ++ List.replicate 20 7 ++ [0x87]
+def p2pkhScript : Bytes := [0x76, 0xa9, 0x14] ++ List.replicate 20 7 ++ [0x88, 0xac]
+def futureWitnessScript : Bytes := 0x52 :: 0x28 :: List.replicate 40 7
+def bareScript : Bytes := [0x51]
+def returnScript : Bytes := [0x6a, 0x01, 0x00]
+def longBareScript : Bytes := List.replicate 253 0x51
+
+/-- `CHN-19`: Bitcoin Core's default dust threshold for each script type, refused one sat
+    below and accepted at the threshold, through the core's policy check and through the shared
+    function the offline validator calls. An unspendable script has threshold zero, and an
+    output must still be positive. -/
+def dustThresholds : Bool :=
+  let core := { policy with dustRelay := dustRelayFee }
+  [(p2wpkhScript, 294), (p2wshScript, 330), (p2trScript, 330), (p2shScript, 540),
+    (p2pkhScript, 546), (futureWitnessScript, 354), (bareScript, 474), (longBareScript, 1236),
+    (returnScript, 1)].all fun (script, floor) =>
+      dustThreshold script == (if script == returnScript then 0 else floor) &&
+      !core.aboveDust ⟨script, floor - 1⟩ && core.aboveDust ⟨script, floor⟩ &&
+      !aboveDust dustRelayFee ⟨script, floor - 1⟩ && aboveDust dustRelayFee ⟨script, floor⟩
+
+/-- `SPN-26`: malformed outputs cannot take precedence over the fee cap or Hot budget. -/
+def policyBeforeDust : Bool :=
+  let coins : List Coin := [⟨firstCoin, none⟩]
+  let check := fun outputs => checkedMember (config false) 150 .hot (member [firstCoin] outputs 1) coins []
+  (check [out hotScript 1, out vaultScript 0] matches .error .fee) &&
+    (check [out hotScript 900, out vaultScript 0] matches .error .hotBudget)
+
 end S25.Exhibits

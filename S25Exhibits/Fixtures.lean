@@ -20,7 +20,7 @@ def policy : Policy := {
   deliveryHorizon := 4, maxAge := 200, hotWindow := 200
   hotMaxTx := 850, hotMaxWindow := 1700
   refreshAge := 10, refreshRate := 2
-  escapeCoverage := 95, escapeFloor := 1, dust := 1
+  escapeCoverage := 95, escapeFloor := 1, dustRelay := 0
   escapeOperator := some ⟨70, .loopback⟩
 }
 

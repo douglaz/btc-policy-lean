@@ -25,7 +25,7 @@ private def maturity (vault : Sealed) (core : Core) (coins : List Coin) : Run (L
       (if now < due then s!"{due - now} s after the tip's {now}" else s!"reached at the tip's {now}")]
   return (rows, mature)
 
-private def composed (vault : Sealed) (points : List S25.Outpoint) (outputs : List S25.Output) :
+def composed (vault : Sealed) (points : List S25.Outpoint) (outputs : List S25.Output) :
     Run S25.UnsignedTx :=
   need (S25.recoveryTransaction vault.lock points outputs)
     "no Recovery transaction: the descriptor's lock is not a relative time lock, or a side is empty"
@@ -40,8 +40,11 @@ private def destination (core : Core) (address : String) : Run ByteArray := do
 def plan (vault : Sealed) (core : Core) (coins : List Coin) (address : String) (fee : Nat)
     (out : String) : Run String := do
   let funds := coins.foldl (· + ·.amount) 0
-  unless fee + Coordinator.dust ≤ funds do throw s!"the coins hold {funds} sat: too little for a {fee} sat fee"
   let script ← destination core address
+  -- `CHN-19`: the one output must reach its own script's dust threshold.
+  let floor := S25.dustThreshold script.data.toList
+  unless fee + floor ≤ funds do
+    throw s!"the coins hold {funds} sat: too little for a {fee} sat fee and a {floor} sat output"
   let tx ← composed vault (coins.map fun coin => ⟨CoreTransaction.txidNumber coin.txid, coin.vout⟩)
     [⟨script.data.toList, funds - fee⟩]
   let packet ← need (Packet.build tx coins vault.witness) "the Recovery transaction does not encode"

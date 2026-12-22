@@ -9,7 +9,7 @@ theorem checkedMemberClass (cfg : Config) (expiry : Nat) (role : Role) (m : RawM
     cfg.policy.classify c.tx = some c.txClass ∧ c.txClass = role := by
   unfold checkedMember at ok
   simp only [bind, Except.bind, pure, Except.pure, ifErrorOk, Bool.not_eq_true] at ok
-  obtain ⟨_, _, _, _, _, _, _, _, _, _, classified, _, _, _, _, eq⟩ := ok
+  obtain ⟨_, _, _, _, _, _, _, _, _, _, _, classified, _, _, _, eq⟩ := ok
   cases eq
   exact ⟨by simpa using classified, rfl⟩
 

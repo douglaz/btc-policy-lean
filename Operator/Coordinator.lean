@@ -12,14 +12,13 @@ open Psbt (Coin Packet)
 
 def escapeSequence : Nat := 0xfffffffd
 
-/-- The smallest output the kit plans: the P2WSH dust limit at the default relay fee. -/
-def dust : Nat := 330
-
 private def total (coins : List Coin) : Nat := coins.foldl (· + ·.amount) 0
 
 private def packet (vault : Sealed) (coins : List Coin) (outputs : List (ByteArray × Nat)) : Run Packet := do
-  for (_, amount) in outputs do
-    unless amount ≥ dust do throw s!"an output of {amount} sat is below the {dust} sat dust limit"
+  -- `CHN-19`: each output against its own script's dust threshold, equality passing.
+  for (script, amount) in outputs do
+    unless S25.aboveDust S25.dustRelayFee ⟨script.data.toList, amount⟩ do
+      throw s!"an output of {amount} sat is below the {S25.dustThreshold script.data.toList} sat dust threshold of its script"
   need (Packet.build (Psbt.spending coins escapeSequence outputs) coins vault.witness)
     "the planned transaction does not encode"
 
@@ -76,20 +75,6 @@ def planRefresh (vault : Sealed) (coins : List Coin) (fee : Nat) (out : String) 
   attempt (IO.FS.createDirAll out) s!"cannot create {out}"
   writeText s!"{out}/request.json" (requestFile vault "refresh" [("refresh", refresh.text)])
   return (← write out "refresh.psbt" refresh) ++ s!"\n{review}\nunsigned: the user key signs it before refresh submit"
-
-/-- The built-in signer holds a test user or recovery key from a file and signs every input. -/
-def testSign (vault : Sealed) (keyPath : String) (paths : List String) : Run String := do
-  vault.testNetwork
-  let key ← loadKey keyPath "the test key"
-  let some point ← Node.Secret.publicKey key | throw "the test key has no public key"
-  let template := vault.vault.template
-  unless (template.userKey :: template.recoveryKeys).contains (hexEncode point) do
-    throw "the key is neither this vault's user key nor one of its recovery keys"
-  let rows ← paths.mapM fun path => do
-    let signed ← (← Packet.read path).sign key
-    writeText path (signed.text ++ "\n")
-    return s!"signed {path} {signed.txid}"
-  return "\n".intercalate rows
 
 private def userSigned (vault : Sealed) (packet : Packet) (what : String) : Run Unit := do
   let user ← hexBytes vault.vault.template.userKey 33 "user key"

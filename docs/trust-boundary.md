@@ -314,7 +314,9 @@ coordinator auth key, a PIN, a PIN slot verifier or the escape operator credenti
 
 A remote escape wallet is pinned by the Ed25519 key of its certificate, not by a sealed key.
 TLS keeps the exported parent and the session proofs from other hosts. The wallet is
-authorized by the shared credential, as on loopback.
+authorized by the shared credential, as on loopback, and on a routable link it serves only a
+node whose certificate is bound to a member's sealed channel key: no certificate, an unbound
+one, a foreign binding and the coordinator's binding are refused before a request is read.
 
 ### Poison boundary
 

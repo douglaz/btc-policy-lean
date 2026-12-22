@@ -15,11 +15,14 @@ from cryptography.hazmat.primitives.asymmetric import ed25519
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 import ceremony as c
+import escape_operator
 import lifecycle as l
 import tls as t
 from ceremony import insist
 
 VECTORS = Path(__file__).resolve().parents[1] / "vectors/f74_tls.json"
+# WIR-42's published blocks: `tls_binding` holds these vectors' certificates under named classes.
+PUBLISHED = Path(__file__).resolve().parents[1] / "vectors/protocol-vectors.json"
 DER = t.serialization.Encoding.DER
 
 
@@ -94,7 +97,34 @@ def vectors():
     result = subprocess.run([l.BIN / "node-test", "tls-vectors", VECTORS], capture_output=True, text=True, timeout=60)
     insist(result.returncode == 0, f"node-test tls-vectors failed: {result.stderr.strip()}")
     print(result.stdout.strip() + f"; the harness reads the same {len(data['cases'])} classes")
+    published(data)
     return data
+
+
+def published(data):
+    """WIR-42: every published certificate is one of these vectors, under the same manifest hash,
+    keys, OID and tags, and its published class is the one the node gives it above. The node and
+    this harness reproduce each published escape-operator proof."""
+    published = json.loads(PUBLISHED.read_text())
+    binding = published["tls_binding"]
+    insist((binding["oid"], binding["channel_tag"], binding["coordinator_tag"], binding["manifest_hash"],
+            binding["members"], binding["coordinator"]) ==
+           (data["binding_oid"], data["channel_tag"], data["coordinator_tag"], data["manifest_hash"],
+            [member["pubkey"] for member in data["members"]], data["coordinator"]["pubkey"]),
+           "the published TLS binding block names other keys, tags or manifest hash")
+    named = {0: "refused", 1: "unbound", 2: "coordinator"} | {4 + i: f"member-{i}" for i in range(len(data["members"]))}
+    ours = {case["certificate"]: named[case["class"]] for case in data["cases"]}
+    insist(len(binding["cases"]) == len(ours) and
+           all(ours.get(case["certificate"]) == case["class"] for case in binding["cases"]),
+           "a published TLS binding certificate is missing here or carries another class")
+    operator = published["escape_operator"]
+    request = {key: operator[key] for key in ("wallet_id", "recipient", "txid", "challenge")}
+    insist(all(escape_operator.mac(bytes.fromhex(operator["credential"]), role, request, operator["answer"]) == proof
+               for role, proof in operator["proofs"].items()), "the harness does not reproduce a published proof")
+    result = subprocess.run([l.BIN / "node-test", "escape-vectors", PUBLISHED], capture_output=True, text=True,
+                            timeout=60)
+    insist(result.returncode == 0, f"node-test escape-vectors failed: {result.stderr.strip()}")
+    print(f"published vectors: {len(binding['cases'])} TLS binding classes match; " + result.stdout.strip())
 
 
 def listener(root, data, host=l.HOST, wrap=list):

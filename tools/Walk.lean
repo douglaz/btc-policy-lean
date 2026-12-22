@@ -72,7 +72,14 @@ private def allowedExtern (moduleName name : Name) (data : ExternAttrData) : Boo
     | `Node.Secret, `Node.Secret.ceremonyClose, [.standard `all "btc_policy_node_ceremony_close"]
     | `Node.Secret, `Node.Secret.ceremonyCall, [.standard `all "btc_policy_node_ceremony_call"]
     | `Node.Secret, `Node.Secret.abortOnPanic, [.standard `all "btc_policy_node_abort_on_panic"]
-    | `Operator.Watch, `Operator.Watch.killHook, [.standard `all "btc_policy_operator_kill_hook"] => true
+    | `Operator.Watch, `Operator.Watch.killHook, [.standard `all "btc_policy_operator_kill_hook"]
+    | `Operator.Watch, `Operator.Watch.isolateHook, [.standard `all "btc_policy_operator_isolate_hook"]
+    | `Operator.Ceremony, `Operator.Ceremony.publishSeal, [.standard `all "btc_policy_operator_seal_publish"]
+    | `Operator.Ceremony, `Operator.Ceremony.createCeremonyDir,
+        [.standard `all "btc_policy_operator_create_ceremony_dir"]
+    | `Operator.Ceremony, `Operator.Ceremony.writeArtifact, [.standard `all "btc_policy_operator_write_artifact"]
+    | `Operator.Ceremony, `Operator.Ceremony.directoryNamespace,
+        [.standard `all "btc_policy_node_directory_namespace"] => true
     | _, _, _ => false
 
 private def inspect (alreadyChecked : Array Name) : CommandElabM Nat := do

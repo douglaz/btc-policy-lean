@@ -64,8 +64,10 @@ check. The fee is the difference between the claimed input sum and output sum.
 It may equal 10% of the input sum. The display's outflow is the sum of outputs
 whose scripts differ from the sealed vault script. The fee cap comes before the Hot
 budget (POL-6). The budget charges a member with a Hot output that output's value, that of
-every other Hot output and the fee (POL-11). Every output below 330 sat, the P2WSH dust
-limit, is refused after the destination check; CHN-19's threshold depends on the script type.
+every other Hot output and the fee (POL-11). After the Hot budget, as SPN-26 orders it, an
+output below the dust threshold of its own script type is refused (CHN-19). The threshold is
+Bitcoin Core's default: P2WPKH 294 sat, P2WSH and P2TR 330, P2SH 540, P2PKH 546, and Core's
+`GetDustThreshold` at 3000 sat per 1000 vB for any other script. The node's core uses the same function.
 
 Outputs are classified with vault change first and the escape descriptor before
 the Hot allowlist (CHN-30). The Escape must deliver
@@ -175,7 +177,7 @@ input-check reasons unchanged.
 | `overspend` | Outputs exceed the claimed inputs before policy evaluation | OPR-24 |
 | `vault-script` | Sealed template cannot produce a vault witness script | CHN-1 |
 | `destination-script` | A derivation or destination script construction error prevents a membership decision | POL-4, POL-5 |
-| `PSBT_INCONSISTENT:psbt_consistency` | Policy input structure is inconsistent, or, after the destination check, an output is below the 330 sat dust limit | POL-7, CHN-19 |
+| `PSBT_INCONSISTENT:psbt_consistency` | Policy input structure is inconsistent, or, after the Hot budget, an output is below its script type's dust threshold | POL-7, CHN-19, SPN-26 |
 | `UNKNOWN_INPUT:input_ownership` | An input fails vault membership | POL-9 |
 | `DEST_NOT_ALLOWED:destination_allowlist` | First foreign output has no derivation hint | POL-10 |
 | `CHANGE_NOT_DERIVABLE:verified_change` | First foreign output has a derivation hint | POL-10 |

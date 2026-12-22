@@ -43,6 +43,7 @@ NODE_CONTROLS = {
     "config-mode-unchecked", "config-omitted-default-required", "endorse-credential-accepted",
     "read-credential-scalar-wiped-early",
     "events-wait-on-sign-lock", "pin-slots-unlocked", "reply-unknown-member-refused", "wallet-probe-reported-serving",
+    "wallet-down-reports-serving",
     "config-accepts-revision-four", "config-operator-horizon",
     "config-default-combine-slack", "config-retired-pin-table", "config-pin-first-match-returns",
     "config-pin-role-unchecked", "config-short-combine-slack",
@@ -52,7 +53,10 @@ NODE_CONTROLS = {
     "guardian-clone-accepted", "key-draw-unwiped", "key-scalar-reduced", "lifecycle-latch-first", "lifecycle-marker-before-bind",
     "lifecycle-non-loopback", "lifecycle-outer-poison", "lifecycle-replay-file", "lifecycle-shed-pin",
     "node-linked-hook", "node-panic-accessor", "node-reached-hook", "operator-panic-accessor",
-    "node-mainnet-without-pilot", "operator-test-signer-signs-mainnet",
+    "node-mainnet-without-pilot", "operator-test-signer-signs-mainnet", "escape-wallet-admits-unbound",
+    "escape-child-fee-unbounded", "sign-pin-bound-widened", "ceremony-seal-fixed-staging",
+    "ceremony-shared-parent-admitted", "ceremony-read-auth-not-boolean", "ceremony-budget-ignored",
+    "test-sign-group-unchecked", "watch-hook-inherits-streams",
     "receive-chunk-unwiped",
     "read-member-certificate", "read-unauthenticated",
     "receive-head-unwiped", "relay-un-stretched-identity", "revision-five-relay-compared-after-wipe",
@@ -596,8 +600,9 @@ def spend_controls(plant):
         "    throw (.policy .DEST_NOT_ALLOWED .destinations)\n"
     )
     dust = (
-        "  -- `CHN-19`: every node refuses a member with an output below the P2WSH dust limit.\n"
-        "  if tx.outputs.any (·.amount < 330) then throw (.policy .PSBT_INCONSISTENT .psbtConsistency)\n"
+        "  -- `SPN-26`, after policy evaluation: `CHN-19`'s dust threshold for each output's own script type.\n"
+        "  if tx.outputs.any (fun output => !S25.aboveDust S25.dustRelayFee ⟨output.script.data.toList, output.amount⟩) then\n"
+        "    throw (.policy .PSBT_INCONSISTENT .psbtConsistency)\n"
     )
     totals = (
         "  let totalIn := claimed.foldl (fun sum output => sum + output.amount) 0\n"
@@ -622,15 +627,18 @@ def spend_controls(plant):
     escape_second = "  let escape ← (readMember vault recovery).mapError ValidationRefusal.escape\n"
     escape_class = escape + "PSBT_INCONSISTENT:escape:transaction_class"
     mutations = (
-        ("budget-before-destination", destinations + dust + totals + fee + budget,
-         totals + budget + destinations + dust + fee,
+        ("budget-before-destination", destinations + totals + fee + budget + dust,
+         totals + budget + destinations + fee + dust,
          "spend-spend-destination-before-budget", spend + "DEST_NOT_ALLOWED:destination_allowlist",
          spend + "HOT_BUDGET_EXCEEDED:hot_budget"),
         ("dust-output-admitted", dust, "", "spend-spend-dust-output",
          spend + "PSBT_INCONSISTENT:psbt_consistency", "accepted"),
-        ("budget-before-dust", dust + totals + fee + budget, totals + budget + dust + fee,
-         "spend-spend-dust-before-budget", spend + "PSBT_INCONSISTENT:psbt_consistency",
-         spend + "HOT_BUDGET_EXCEEDED:hot_budget"),
+        ("flat-dust-floor", dust,
+         dust.replace("!S25.aboveDust S25.dustRelayFee ⟨output.script.data.toList, output.amount⟩", "output.amount < 330"),
+         "spend-dust-p2wpkh-at-threshold", "accepted", spend + "PSBT_INCONSISTENT:psbt_consistency"),
+        ("dust-before-policy", totals + fee + budget + dust, dust + totals + fee + budget,
+         "spend-spend-budget-before-dust", spend + "HOT_BUDGET_EXCEEDED:hot_budget",
+         spend + "PSBT_INCONSISTENT:psbt_consistency"),
         ("budget-before-fee", fee + budget, budget + fee,
          "spend-escape-fee-before-budget", escape + "FEE_EXCEEDS_CAP:escape:fee_cap",
          escape + "HOT_BUDGET_EXCEEDED:escape:hot_budget"),
@@ -1500,13 +1508,19 @@ def node_controls(plant):
          lambda _: (".lake/build/bin/node-test", "s25-state"),
          "node-test: S25 events waited on the sign lock while it was held"),
         ("wallet-probe-reported-serving", "Node/Guardian.lean",
-         "  let shared ← S25State.start ready.s25 (← Clock.system) ready.lifecycle ready.tls\n",
-         "  let shared ← S25State.start ready.s25 (← Clock.system) ready.lifecycle ready.tls\n"
-         "  shared.setWalletServing true\n",
+         "    wallet := some (← VaultWallet.Handle.create identity.wallet identity.id (Verifier.p2wsh ready.witness)\n"
+         "      ready.witness.data.toList) }\n",
+         "    wallet := none }\n  shared.setWalletServing true\n",
          installed, "lifecycle: the node advertised a vault wallet after only a write probe"),
+        ("wallet-down-reports-serving", "Node/S25/Runtime.lean",
+         "    set (VaultWallet.Phase.failed retryAt)\n    rt.shared.setWalletServing false\n",
+         "    set (VaultWallet.Phase.failed retryAt)\n    rt.shared.setWalletServing true\n",
+         installed, "lifecycle: the node advertised a vault wallet after its wallet failed"),
         ("reply-unknown-member-refused", "Node/Wire.lean", "        | none => skipValue 63\n", "        | none => malformed\n",
          lambda _: (sys.executable, "-IB", "tests/s25_ingress.py", "--unit"),
          "node-test: S25 peer reply read differently: 200"),
+        ("sign-pin-bound-widened", "Node/Wire.lean", "unless parsed.pin.size ≤ 64 &&", "unless parsed.pin.size ≤ 65 &&",
+         lambda _: (sys.executable, "-IB", "tests/revision_five.py"), "invalid revision-5 signing schema accepted"),
     ):
         @plant(name)
         def run(scratch, path=path, before=before, after=after, test=test, diagnostic=diagnostic):
@@ -1644,6 +1658,59 @@ def node_controls(plant):
         command(("lake", "build", "btc-policy-node", "btc-policy-operator", "btc-policy-verify"), scratch)
         expect_failure((sys.executable, "-I", "tests/node/kit.py"), scratch,
                        "kit: the built-in test signer took a mainnet vault", exact=True)
+
+    @plant("ceremony-seal-fixed-staging")
+    def run(scratch):
+        replace_once(scratch / "Operator/Ceremony.lean", 's!".sealed-staging-{hexEncode draw}"', '".sealed-staging-decoy"')
+        command(("lake", "build", "btc-policy-node", "btc-policy-operator", "btc-policy-verify"), scratch)
+        expect_failure((sys.executable, "-I", "tests/node/kit.py"), scratch,
+                       "kit: the seal refused beside a staging directory it did not make")
+
+    @plant("ceremony-shared-parent-admitted")
+    def run(scratch):
+        replace_once(scratch / "Operator/Ceremony.lean", "  match ← directoryNamespace directory.toString with",
+                     "  match (← directoryNamespace directory.toString) % 1 with")
+        command(("lake", "build", "btc-policy-node", "btc-policy-operator", "btc-policy-verify"), scratch)
+        expect_failure((sys.executable, "-I", "tests/node/kit.py"), scratch, "kit: a group-writable assembly parent was not refused")
+
+    @plant("ceremony-read-auth-not-boolean")
+    def run(scratch):
+        replace_once(scratch / "Operator/Ceremony.lean", '    | some _ => throw "read_auth must be true or false"',
+                     "    | some _ => pure false")
+        command(("lake", "build", "btc-policy-node", "btc-policy-operator", "btc-policy-verify"), scratch)
+        expect_failure((sys.executable, "-I", "tests/node/kit.py"), scratch, "kit: a ceremony input whose read_auth is a string was not refused")
+
+    @plant("ceremony-budget-ignored")
+    def run(scratch):
+        replace_once(scratch / "Operator/Ceremony.lean", "  let budget := spec.pinBudget", "  let budget : PinBudget := {}")
+        command(("lake", "build", "btc-policy-node", "btc-policy-operator", "btc-policy-verify"), scratch)
+        expect_failure((sys.executable, "-I", "tests/node/kit.py"), scratch, "kit: the requested budget block")
+
+    @plant("test-sign-group-unchecked")
+    def run(scratch):
+        replace_once(scratch / "Operator/TestSign.lean", "  let group ← classify vault members",
+                     '  let group : Group := .cold ""')
+        command(("lake", "build", "btc-policy-node", "btc-policy-operator", "btc-policy-verify"), scratch)
+        expect_failure((sys.executable, "-I", "tests/node/kit.py"), scratch, "kit: a bad group reached the key: ")
+
+    @plant("watch-hook-inherits-streams")
+    def run(scratch):
+        replace_once(scratch / "Operator/Watch.lean", "stdout := .null, stderr := .null", "stdout := .inherit, stderr := .inherit")
+        command(("lake", "build", "btc-policy-node", "btc-policy-operator", "btc-policy-verify"), scratch)
+        expect_failure((sys.executable, "-I", "tests/node/kit.py"), scratch, "kit: the hook's output reached the watch's streams")
+
+    @plant("escape-wallet-admits-unbound")
+    def run(scratch):
+        replace_once(scratch / "Operator/EscapeWallet.lean", "  else if code < 4 then", "  else if code < 1 then")
+        command(("lake", "build", "btc-policy-node", "btc-policy-operator", "btc-policy-verify"), scratch)
+        expect_failure((sys.executable, "-I", "tests/node/kit.py"), scratch, "kit: escape-wallet serve took no certificate")
+
+    @plant("escape-child-fee-unbounded")
+    def run(scratch):
+        replace_once(scratch / "Operator/EscapeWallet.lean", "  unless childFee ≤ wallet.maxChildFee do\n",
+                     "  unless true do\n")
+        command(("lake", "build", "btc-policy-node", "btc-policy-operator", "btc-policy-verify"), scratch)
+        expect_failure((sys.executable, "-I", "tests/node/kit.py"), scratch, "kit: ceiling 5439: ")
 
     def link_test_hook(scratch):
         replace_once(scratch / "Node/Main.lean", 'def usage : String := "Usage: btc-policy-node --help"',

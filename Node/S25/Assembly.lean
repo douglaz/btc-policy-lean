@@ -72,7 +72,7 @@ def evidence (cfg : S25.Config) (view : ChainView) (exact : Finalized) (size : N
   let verdict ← verdict
   let below := verdict == .belowFee && view.standaloneRate.any (fun rate => exact.member.fee < rate * size)
   let spendable := exact.member.tx.outputs.any (fun o =>
-    cfg.policy.escapeScripts.contains o.script && cfg.policy.dust ≤ o.amount)
+    cfg.policy.escapeScripts.contains o.script && S25.dustThresholdAt cfg.policy.dustRelay o.script ≤ o.amount)
   return ⟨view.stamp, exact, size, exact.quorumOk cfg, verdict == .accepted, below, spendable⟩
 
 /-- A session is opened only for an eligible Escape that Core refused for its fee, and
@@ -121,7 +121,7 @@ def deliver (cfg : S25.Config) (port : Port) (operator : Option Operator) (kind 
     | .broadcast, _ => port.submit bytes fence
     | .exportParent _, some operator =>
       let outputs := tx.member.tx.outputs.zipIdx.filterMap fun (o, index) =>
-        if cfg.policy.escapeScripts.contains o.script && cfg.policy.dust ≤ o.amount then some (index, o.amount)
+        if cfg.policy.escapeScripts.contains o.script && S25.dustThresholdAt cfg.policy.dustRelay o.script ≤ o.amount then some (index, o.amount)
         else none
       operator.exportParent
         ⟨bytes, tx.member.txid, virtualSize tx bytes, tx.member.fee, outputs⟩ fence

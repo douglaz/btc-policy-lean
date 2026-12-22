@@ -49,7 +49,7 @@ from journey import COIN, log, until
 LOCK = f.LOCK
 POLICY = k.POLICY | j.TIMING | {"refresh_min_interval_secs": 60}
 WEAK = ("--allow-weak-kdf",)
-STEPS = ("ceremony", "isolation", "mainnet-refusals", "startup", "status-fallback", "hot-spend", "refresh",
+STEPS = ("ceremony", "isolation", "mainnet-refusals", "startup", "status-wallet", "hot-spend", "refresh",
          "failover", "status-one-lost", "restart-refused", "clone-fault", "status-no-spare", "quorum-loss",
          "recovery-one-key", "recovery-before-lock", "recovery", "watch-unrequested", "second-pin-freeze",
          "escape-package",
@@ -137,7 +137,7 @@ class EscapeWallet:
     def serve(self, drill, sealed):
         child = l.Node([drill.operator, "escape-wallet", "serve", "--sealed", sealed, "--credential",
                         self.folder / "credential.hex", "--tls-seed", self.folder / "tls-seed.hex", *drill.desk.flags,
-                        "--wallet", self.core_wallet, "--package-feerate", "20"], drill.cwd)
+                        "--wallet", self.core_wallet, "--package-feerate", "20", "--max-child-fee", "100000"], drill.cwd)
         insist(json.loads(child.line())["event"] == "serving", "the escape wallet did not start serving")
         return child
 
@@ -277,17 +277,20 @@ def vault_a(drill, a):
     chain, hold = drill.chain, POLICY["hold_secs"]
     a.start()
     drill.step("startup", "five guardians of vault A serve, each on its own host from its own folder")
-    status = a.status(3, "VAULT SCAN FALLBACK")
-    insist(status.count("VAULT SCAN FALLBACK") == 5 and "guardians lost 0 of 5" in status and "hot bound:" in status,
-           "status did not report five serving guardians on the scan fallback and their Hot bound")
-    drill.step("status-fallback", "five serving guardians reported the scan fallback and the federation-wide Hot bound",
-               "attention-reported")
+    status = a.status(0, "status: ok")
+    insist(status.count("descriptor wallet serving") == 5 and "guardians lost 0 of 5" in status and "hot bound:" in status,
+           "status did not report five serving guardians on their descriptor wallets and their Hot bound")
+    drill.step("status-wallet", "five serving guardians reported their descriptor wallets serving the vault cache "
+               "and the federation-wide Hot bound")
 
     reply, hot, _ = a.spend("spend-1", 30_000_000, 4000, a.kit.pins[0])
     insist(reply.startswith("node 0 accepted") and hot not in chain.pool(), "Hot spend")
-    insist("PENDING NOT SUBMITTED HERE" not in a.status(3, "pending 1"), "status does not know its own commitment")
+    insist("PENDING NOT SUBMITTED HERE" not in a.status(0, "pending 1"), "status does not know its own commitment")
     a.released(hot, hold + 25, "the Hot spend")
-    drill.step("hot-spend", f"{hot} planned, signed by the user key, accepted, held {hold} s, broadcast and mined")
+    # A node subordinates a Refresh until its own watch pass has seen the Hot confirmed.
+    until(lambda: a.status(0).count("pending 0") == 5, 40, "every guardian to clear the mined Hot")
+    drill.step("hot-spend", f"{hot} planned, signed by the user key, accepted, held {hold} s, broadcast and mined; "
+               "every guardian cleared it")
 
     chain("setmocktime", int(time.time()) + 600)
     chain.mine(11)
@@ -533,8 +536,8 @@ def vault_c(drill, cv):
 
 
 GUIDE = Path(__file__).resolve().parents[2] / "docs/operator-guide.md"
-REHEARSAL = ("assembled 5 unsigned templates", "sealed 12 public files", "serving point reached", "status: ATTENTION",
-             "node 0 accepted", "pending 1", "0.30000000", "configuration generation has already run", "exit 123",
+REHEARSAL = ("assembled 5 unsigned templates", "sealed 12 public files", "serving point reached", "descriptor wallet serving",
+             "status: ok", "node 0 accepted", "pending 1", "0.30000000", "configuration generation has already run", "exit 123",
              "guardian signing public key is absent from the vault descriptor", "exit 113", "QUORUM LOST", "exit 3", "Recovery needs 2", "exit 1", "the lock has not matured", "exit 1", "broadcast ",
              "0.69986000", "backup: verified", "audit record written to desk/retire-record.json",
              "Bitcoin Core stopping")

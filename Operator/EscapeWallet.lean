@@ -36,6 +36,8 @@ structure Wallet where
   recipient : Nat
   credential : ByteArray
   rate : Nat
+  /-- `OPR-86` step 2: the most the child may pay, in satoshis, whatever the package feerate. -/
+  maxChildFee : Nat
   /-- The child made for each parent, so a repeated export submits the same package. -/
   children : IO.Ref (List (String × String × String))
 
@@ -61,7 +63,7 @@ private def btc (sats : Nat) : String :=
   s!"{sats / 100000000}.{"".pushn '0' (8 - part.length)}{part}"
 
 /-- A child that spends every exported output to a fresh address of the wallet, at a fee that
-    lifts parent and child together to the configured rate. -/
+    lifts parent and child together to the configured rate, and never above `maxChildFee`. -/
 private def child (wallet : Wallet) (txid hex : String) (vsize fee : Nat) (outputs : List (Nat × Nat)) :
     Run (String × String) := do
   -- The caller's text goes into Bitcoin Core's request, so it is hex and nothing else, on a
@@ -74,8 +76,11 @@ private def child (wallet : Wallet) (txid hex : String) (vsize fee : Nat) (outpu
   -- lower the child's, so the child pays at most the configured rate on parent and child.
   unless (← read (field decoded "vsize" >>= Node.BackendJson.nat) "vsize") == vsize do
     throw "the stated vsize is not the parent's"
-  if let some (_, id, known) := (← wallet.children.get).find? (·.1 == txid) then return (id, known)
+  unless (outputs.map Prod.fst).Nodup do throw "the parent repeats an exported output"
   let rows ← read (field decoded "vout" >>= array) "vout"
+  let .ok descriptor := DestinationScan.Descriptor.parse wallet.vault.vault.escapeDescriptor
+    | throw "the sealed escape descriptor cannot be read"
+  let mut descriptor := descriptor
   let mut inputs := []
   let mut prevouts := []
   let mut total := 0
@@ -83,14 +88,23 @@ private def child (wallet : Wallet) (txid hex : String) (vsize fee : Nat) (outpu
     let row ← need (item? rows index) s!"the parent has no output {index}"
     unless (← read (field row "value" >>= Node.BackendJson.amount) "value") == amount do
       throw s!"output {index} does not hold {amount} sat"
-    let script ← read (field row "scriptPubKey" >>= (field · "hex") >>= str) "scriptPubKey"
+    let script ← read (field row "scriptPubKey" >>= (field · "hex") >>= Node.BackendJson.hex) "scriptPubKey"
+    let .ok (isEscape, rescanned) := descriptor.matchScript wallet.vault.vault.maxDerivationIndex script
+      | throw "the sealed escape descriptor cannot be derived"
+    unless isEscape do throw s!"output {index} does not pay the sealed escape descriptor"
+    descriptor := rescanned
     inputs := inputs ++ [s!"\{\"txid\":\"{txid}\",\"vout\":{index}}"]
     prevouts := prevouts ++
-      [s!"\{\"txid\":\"{txid}\",\"vout\":{index},\"scriptPubKey\":\"{script}\",\"amount\":{btc amount}}"]
+      [s!"\{\"txid\":\"{txid}\",\"vout\":{index},\"scriptPubKey\":\"{hexEncode script}\",\"amount\":{btc amount}}"]
     total := total + amount
   let size := 54 + 68 * outputs.length
   let childFee := max (wallet.rate * (vsize + size) - fee) size
+  -- `OPR-86` step 2, before the wallet is asked for anything and before any submission.
+  unless childFee ≤ wallet.maxChildFee do
+    throw s!"the package feerate needs a {childFee} sat child fee, above --max-child-fee {wallet.maxChildFee}"
+  -- 546 sat is the highest standard dust threshold (P2PKH), so the child's output is never dust.
   unless childFee + 546 ≤ total do throw s!"the exported outputs hold {total} sat: too little for a {childFee} sat child fee"
+  if let some (_, id, known) := (← wallet.children.get).find? (·.1 == txid) then return (id, known)
   let address ← read (str (← wallet.core.call "getnewaddress" "" wallet.name)) "address"
   let raw ← read (str (← wallet.core.call "createrawtransaction"
     s!"[{",".intercalate inputs}],[\{\"{address}\":{btc (total - childFee)}}]")) "raw child"
@@ -98,7 +112,13 @@ private def child (wallet : Wallet) (txid hex : String) (vsize fee : Nat) (outpu
   unless (← read (field signed "complete" >>= bool) "complete") do
     throw "the Core wallet does not hold the keys of the exported outputs"
   let childHex ← read (field signed "hex" >>= str) "signed child"
-  let childId ← read (field (← wallet.core.call "decoderawtransaction" s!"\"{childHex}\"") "txid" >>= str) "child txid"
+  let childBytes ← need (hexDecode childHex) "the signed child is not hex"
+  let child ← read (Node.Backend.parseRaw childBytes (keepStacks := false)) "signed child"
+  let [payment] := child.tx.outputs.toList | throw "the signed child must have one payment"
+  let parent ← read (Node.BackendJson.hash (.string txid)) "parent txid"
+  unless child.tx.inputs.toList.map Node.Backend.point == outputs.map (fun (index, _) => (parent, index)) &&
+      payment.amount == total - childFee do throw "the signed child changes the planned inputs or fee"
+  let childId := Node.BackendJson.display child.id
   wallet.children.modify ((txid, childId, childHex) :: ·)
   return (childId, childHex)
 
@@ -205,10 +225,15 @@ private def provisioned (vault : Sealed) : Run (String × Nat × Option String) 
   let value : String → Option Node.Toml.Value := fun name => (table.find? (·.1 == name)).map (·.2)
   let (some (.text endpoint), some (.number recipient)) := (value "endpoint", value "recipient")
     | throw "the [escape_operator] table lacks its endpoint or recipient"
-  let key := match value "tls_pubkey_hex" with
-    | some (.text key) => some key
-    | _ => none
-  return (endpoint, recipient.toNat, key)
+  let recipient ← need recipient.toNat? "invalid escape operator recipient"
+  unless recipient < 2 ^ 32 do throw "invalid escape operator recipient"
+  let key ← match value "tls_pubkey_hex" with
+    | none => pure none
+    | some (.text key) => pure (some key)
+    | some _ => throw "invalid escape operator TLS pin"
+  let form ← need (SocketAddress.form endpoint) "invalid escape operator endpoint"
+  unless key.isSome == (form == .routable) do throw "a routable escape operator endpoint requires a TLS pin"
+  return (endpoint, recipient, key)
 
 private def splitEndpoint (endpoint : String) : Run (String × UInt16) := do
   let parts := endpoint.splitOn ":"
@@ -219,11 +244,25 @@ private def splitEndpoint (endpoint : String) : Run (String × UInt16) := do
   let bracketed := chars.head? == some '[' && chars.getLast? == some ']'
   return (if bracketed then String.ofList (chars.drop 1).dropLast else host, port.toUInt16)
 
+/-- What the listener's handshake proved of the caller: `none` for a certificate bound to a
+    channel key the manifest seals for a member, otherwise the refusal. `OPR-91` and `WIR-41`
+    take only a member's node on a routable link (`ADR-0031` decision 5), so a caller with no
+    certificate, an unbound one, a foreign binding or the coordinator's is refused. -/
+def admission (code : UInt32) : Option String :=
+  if code == 0 then some "the TLS handshake failed"
+  else if code < 4 then some "the client certificate is not bound to a sealed member's channel key"
+  else none
+
 /-- Serves the endpoint the sealed set provisions: plaintext when it is loopback, otherwise
-    TLS 1.3 under the key the guardians pin. Each line it prints records one connection. -/
+    TLS 1.3 under the key the guardians pin, to members' nodes only. Each line it prints
+    records one connection. -/
 def serve (vault : Sealed) (core : Core) (name credentialPath : String) (seedPath listen : Option String)
-    (rate : Nat) (count : Option Nat) : Run String := do
+    (rate maxChildFee : Nat) (count : Option Nat) : Run String := do
   let (endpoint, recipient, pinned) ← provisioned vault
+  let bindEndpoint := listen.getD endpoint
+  unless pinned.isSome || (Node.Http.loopback bindEndpoint).isOk do
+    throw "a plaintext escape wallet must listen on loopback"
+  let (host, port) ← splitEndpoint bindEndpoint
   let credential ← readSecret credentialPath 32 "the credential"
   let tls ← match pinned with
     | none => pure none
@@ -238,25 +277,25 @@ def serve (vault : Sealed) (core : Core) (name credentialPath : String) (seedPat
           Node.Http.Tls.unbound seed vault.vault.manifestHash coordinator members
         finally Node.Secret.wipe seed
       pure (some (← need made "the TLS identity could not be created"))
-  let (host, port) ← splitEndpoint (listen.getD endpoint)
-  let some listener ← Node.Http.Listener.bind host port 16 | throw s!"cannot listen on {listen.getD endpoint}"
-  let wallet : Wallet := { vault, core, name, recipient, credential, rate, children := ← IO.mkRef [] }
+  let some listener ← Node.Http.Listener.bind host port 16 | throw s!"cannot listen on {bindEndpoint}"
+  let wallet : Wallet := { vault, core, name, recipient, credential, rate, maxChildFee, children := ← IO.mkRef [] }
   let _ ← core.call "getwalletinfo" "" name
   let out ← IO.getStdout
   let say := fun (line : String) => attempt (do out.putStrLn line; out.flush) "cannot write the record"
-  say s!"\{\"event\":\"serving\",\"endpoint\":\"{listen.getD endpoint}\",\"tls\":{tls.isSome},\"recipient\":{recipient}}"
+  say s!"\{\"event\":\"serving\",\"endpoint\":{Json.quote bindEndpoint},\"tls\":{tls.isSome},\"recipient\":{recipient}}"
   let mut served := 0
   while count.all (served < ·) do
     let some link ← listener.accept | continue
     let _ ← link.arm 5000
-    let admitted ← match tls with
-      | some tls => pure ((← Node.Http.Link.admit tls link) != 0)
-      | none => pure true
-    if admitted then
+    let refusal ← match tls with
+      | some tls => pure (admission (← Node.Http.Link.admit tls link))
+      | none => pure none
+    match refusal with
+    | none =>
       say (← try exchange wallet link catch reason =>
         pure s!"\{\"event\":\"refused\",\"reason\":{Json.quote reason}}")
       served := served + 1
-    else say "{\"event\":\"refused\",\"reason\":\"the TLS handshake failed\"}"
+    | some reason => say s!"\{\"event\":\"refused\",\"reason\":{Json.quote reason}}"
     link.close
   return s!"served {served} connection(s)"
 

@@ -42,6 +42,8 @@ from ceremony import insist
 from journey import COIN, HOST, TIMING, log, until
 from s25_ingress import envelope
 
+# The daemon started without its wallet: its signers serve the vault cache from cold scans.
+WALLETLESS = 3
 # Canonical BIP68 time lock of 4 x 512 s: short enough to mature on regtest.
 LOCK = 0x00400000 | 4
 NET = os.CLONE_NEWNET
@@ -182,7 +184,9 @@ class Daemon(j.Core):
     def mesh(self, lower):
         """Listen on its own P2P port and dial every lower-numbered daemon."""
         self.network = (f"listen=1\ndiscover=0\nbind={HOST}:{self.p2p}\n" +
-                        "".join(f"addnode={HOST}:{peer.p2p}\n" for peer in lower))
+                        "".join(f"addnode={HOST}:{peer.p2p}\n" for peer in lower) +
+                        # WTC-6's fallback: the signers beside daemon 3 have no wallet RPC.
+                        ("disablewallet=1\n" if self.index == WALLETLESS else ""))
         if self.index == 4:
             for peer in lower:
                 self.island.link(peer.p2p, inward=False)
@@ -300,6 +304,11 @@ def accept_hot(vault, coin, port=0):
 def scenario_a(a, chain, binary, cwd, deposit, spare):
     with a.nodes(binary, cwd):
         j.health(a.ports, False)
+        # WTC-6: four signers serve the vault cache from their descriptor wallets; the one beside
+        # the walletless daemon falls back to cold scans and says so.
+        walletless = a.node(WALLETLESS)
+        j.wallet_serving(a.ports, [node != walletless for node in range(5)])
+        cold = [j.scans(daemon) for daemon in chain.daemons]
         change, latest_fire, normal = j.hot_spend(a, chain, deposit, spare)
         coin = j.refresh(a, chain, [change, spare])
         again, _ = j.psbt(a.v, [coin], [l.txout(coin[2] - 5000, j.vault_script(a.v))])
@@ -313,6 +322,15 @@ def scenario_a(a, chain, binary, cwd, deposit, spare):
         log(f"outage: daemon 4 killed while node {node}, its signer, is armed and unlatched before T")
         j.lockdown_escape(a, chain, coin, deadline, hot_txid, escape_txid)
         log(f"outage: node {node} latched at T and refused /sign with FRAUD_SUSPECTED while its backend was down")
+        after = [j.scans(daemon) for daemon in chain.daemons]
+        insist(all(after[i] == cold[i] for i in range(4) if i != WALLETLESS) and after[WALLETLESS] > cold[WALLETLESS],
+               f"cold scans by daemon before and after the Escape: {cold} {after}")
+        # Node `node` lost its backend, daemon 4, at the outage: its flag is not read here.
+        insist([l.read_surface(port, "/healthz")["vault_wallet_serving"] for index, port in enumerate(a.ports)
+                if index != node] == [index != walletless for index in range(5) if index != node],
+               "vault_wallet_serving after the Escape")
+        log(f"vault cache: the Escape released on descriptor wallets, with no full UTXO-set scan on daemons 0 to 2, "
+            f"while node {walletless} beside the walletless daemon {WALLETLESS} served it from cold scans")
         chain.daemons[4].start()
         chain.synced()
         insist(chain.daemons[4].confirmed(escape_txid), "restarted daemon 4 did not confirm the Escape")
@@ -354,7 +372,7 @@ def scenario_b(b, chain, operator, coin, binary, cwd):
 
 def recovery_tx(vault, chain, coins, fee=10000):
     """Cold 2-of-3 Recovery: nSequence is the lock, the witness is the recovery branch."""
-    script = bytes.fromhex(chain("getaddressinfo", chain.address)["scriptPubKey"])
+    script = bytes.fromhex(chain("getaddressinfo", chain.address, wallet="miner")["scriptPubKey"])
     ws = l.witness(vault.v)
     output = l.txout(sum(value for *_, value in coins) - fee, script)
     tx, digests = j.unsigned(vault.v, coins, [output], LOCK)

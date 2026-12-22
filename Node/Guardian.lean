@@ -141,7 +141,8 @@ private def openListener (ready : Ready) (pins : List (String × String)) :
 private def runtime (held : Held) (ready : Ready) (client : Rpc.Client)
     (backend : Configuration.ChainBackend) : IO (S25Runtime.Runtime × S25Runtime.Running) := do
   let shared ← S25State.start ready.s25 (← Clock.system) ready.lifecycle ready.tls
-  -- The release path still scans the UTXO set. A successful RPC probe is only a writability check.
+  -- `WTC-6`: the vault cache prefers the node's watch-only descriptor wallet and falls back to
+  -- the cold scan. The startup probe is only a writability check; the flag waits for a read.
   let identity := Envelope.Identity.ofConfig ready.config ready.prepared
   let limits := ready.prepared.channel
   let keys : Request.Keys := ⟨ready.config.coordinator, ready.config.vault.user, ready.witness⟩
@@ -159,7 +160,9 @@ private def runtime (held : Held) (ready : Ready) (client : Rpc.Client)
   let rt : S25Runtime.Runtime := {
     shared, service, reads := ← S25Http.create shared peers, client, port, identity
     channelKey := held.channel, limits, vaultScript := Verifier.p2wsh ready.witness
-    witness := ready.witness.data.toList, partialWaits := ← IO.mkRef [], peers }
+    witness := ready.witness.data.toList, partialWaits := ← IO.mkRef [], peers
+    wallet := some (← VaultWallet.Handle.create identity.wallet identity.id (Verifier.p2wsh ready.witness)
+      ready.witness.data.toList) }
   let tip ← IO.ofExcept ((← (Backend.tip client).run).mapError fun _ => IO.userError "backend tip")
   return (rt, ← S25Runtime.start rt tip)
 

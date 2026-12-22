@@ -52,7 +52,7 @@ def RefreshError.code (reason : RefreshError) (checkPrefix : String := "") : Str
   | .destinationScript _ => "destination-script"
   | .transactionClass => "PSBT_INCONSISTENT:" ++ checkPrefix ++ "transaction_class"
   | .policy code check =>
-    let name := ((reprStr code).splitOn ".").getLast!
+    let name := ((reprStr code).splitOn ".").getLast?.getD ""
     name ++ ":" ++ checkPrefix ++ policyCheckName code check
 
 inductive SpendRule where
@@ -193,8 +193,6 @@ private def checkPolicy (vault : LiveVault) (vaultScript : ByteArray) (psbt : Ps
     if (psbt.outputs[index]?.map (·.hasDerivation)).getD false then
       throw (.policy .CHANGE_NOT_DERIVABLE .destinations)
     throw (.policy .DEST_NOT_ALLOWED .destinations)
-  -- `CHN-19`: every node refuses a member with an output below the P2WSH dust limit.
-  if tx.outputs.any (·.amount < 330) then throw (.policy .PSBT_INCONSISTENT .psbtConsistency)
   let totalIn := claimed.foldl (fun sum output => sum + output.amount) 0
   let totalOut := tx.outputs.foldl (fun sum output => sum + output.amount) 0
   if totalIn < totalOut then throw (.policy .PSBT_INCONSISTENT .psbtConsistency)
@@ -203,6 +201,17 @@ private def checkPolicy (vault : LiveVault) (vaultScript : ByteArray) (psbt : Ps
   let outflow := hotOutflow (kinds.zip (tx.outputs.toList.map (·.amount)))
   if kinds.contains .hot && !kinds.contains .escape && outflow + (totalIn - totalOut) > vault.hotMaxPerTx then
     throw (.policy .HOT_BUDGET_EXCEEDED .hotBudget)
+  -- `SPN-26`, after policy evaluation: `CHN-19`'s dust threshold for each output's own script type.
+  if tx.outputs.any (fun output => !S25.aboveDust S25.dustRelayFee ⟨output.script.data.toList, output.amount⟩) then
+    throw (.policy .PSBT_INCONSISTENT .psbtConsistency)
+  -- CHN-34: empty scriptSigs each occupy one CompactSize byte in the legacy serialization.
+  let outputBytes := tx.outputs.foldl (fun size output =>
+    size + 8 + S25.compactSizeLength output.script.size + output.script.size) 0
+  let base := 8 + S25.compactSizeLength tx.inputs.size + 41 * tx.inputs.size +
+    S25.compactSizeLength tx.outputs.size + outputBytes
+  let witness := 73 * vault.template.threshold + 34 * vault.template.nodeKeys.length + 232
+  if (4 * base + 2 + tx.inputs.size * witness + 3) / 4 > 100000 then
+    throw (.policy .PSBT_INCONSISTENT .psbtConsistency)
   unless (kinds.filter (· == .vault)).length ≤ tx.inputs.size do throw .transactionClass
   let some role := classify kinds | throw .transactionClass
   return role

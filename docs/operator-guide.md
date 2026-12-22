@@ -139,9 +139,12 @@ ceremony needs that wallet's public values.
    `recovery_timelock` is `4194304 + units`, each unit 512 seconds: 4224679 is 180 days.
    The `policy` members `hold_secs`, `max_commitment_age_secs`, `combine_slack_secs`,
    `duress_delay_secs`, `epsilon_secs` and `delivery_horizon_secs` are node-local and
-   optional. Two more members are optional: `"read_auth": true` gives every guardian a read
-   credential (routable endpoints only), and `"escape_operator"` names the escape wallet
-   (section 6). A guardian entry may add `listen_addr`.
+   optional. Three more members are optional: `"read_auth": true` gives every guardian a read
+   credential (a boolean; routable endpoints only, and refused with loopback ones),
+   `"escape_operator"` names the escape wallet (section 6), and `"pin_attempt_budget"` sets
+   any of `max_attempts`, `window_secs`, `backoff_schedule` and `lockout_secs`. Every
+   template gets the whole `[pin_attempt_budget]` block, with the default for each key the
+   spec leaves out. A guardian entry may add `listen_addr`.
    [Configuration keys](cli-reference.md#node-configuration-and-keys)
 
 3. Assemble.
@@ -160,6 +163,13 @@ ceremony needs that wallet's public values.
    `node-0.unsigned.toml` to `node-4.unsigned.toml`. A spec with a member the tool does not
    know, a secret or a key-derivation or PIN slot member of the earlier format among them
    included, is refused.
+
+   The folder that holds `desk/assembly` must be writable by its owner only: `assemble`
+   refuses a parent that group or other can write, and `seal` the same of the assembly folder,
+   before either writes anything. Another local user who could write there could swap
+   `ceremony.json` before the seal or the sealed set after it. On removable vfat or exFAT
+   media, which keep no such modes, both commands refuse unless given `--allow-shared-parent`;
+   with it they print a warning and the override, for the ceremony's record.
 
 4. Send `desk/assembly/node-<id>.unsigned.toml` to guardian `<id>`: the guardian whose
    `signing_pubkey` is entry `<id>` of `nodes` in `desk/assembly/manifest.json`. Each guardian
@@ -187,6 +197,11 @@ ceremony needs that wallet's public values.
    manifest_hash ef2d68818dc886457cd346f9f2ac97327fef932a8e85158f6e268be9232a14b7
    sealed 12 public files in desk/assembly/sealed
    ```
+
+   The seal builds the set in a staging folder of its own beside `sealed/`, named with fresh
+   random characters, checks it with the offline verifier's reader and renames it to `sealed/`
+   in one step. It never reuses a staging folder it finds, removes its own on a refusal, and
+   refuses when `sealed/` exists already.
 
    The hash is the one `ceremony assemble` printed: an endorsement does not change it. The
    sealed folder holds `manifest.json`, `descriptor.txt`, `wallet-id.txt`,
@@ -258,7 +273,9 @@ A guardian that stops is gone with its key, and its file is gone after a reboot.
 guardian hosts reboot or update themselves. [Startup refusals](cli-reference.md#startup-refusals)
 
 Before funding a vault, require `status` (section 7) to report all five guardians and `status: ok`.
-The current node uses full UTXO-set scans and reports `status: ATTENTION` for that fallback.
+Each guardian reads the vault from its own watch-only descriptor wallet in its Bitcoin Core;
+`status` reports `VAULT SCAN FALLBACK` and `ATTENTION` for a guardian whose Core has no wallet
+support, which then serves with slower full UTXO-set scans.
 Its address is the one address of the sealed descriptor:
 
 ```sh
@@ -318,10 +335,19 @@ coordinator's own Bitcoin Core on `127.0.0.1`, and `--core-auth` a file that hol
        --psbt desk/spend-1/hot.psbt --psbt desk/spend-1/escape.psbt
    ```
 
+   Before it reads the key file it validates the pair as the offline validator does and prints
+   that validator's display: the vault, then each transaction's fee, the amount leaving the
+   vault and every output. Read it. Then it signs both in memory and rewrites the two files
+   only when both have signed:
+
    ```text
    signed desk/spend-1/hot.psbt 0219aa03a95f81372cebbe0047ddca49db0501a7dfed405d3725f93aa5b3bdb2
    signed desk/spend-1/escape.psbt 487129d2963ca5d3f11551de202a5fdf1529e569717e183dad8dd10271d3d745
    ```
+
+   The user key signs only a Spend pair or a Refresh, and a recovery key only a Recovery
+   transaction or a backup challenge. A group that is none of these, or a PSBT with an input
+   that is not the vault's, is refused before the key file is opened, and no file changes.
 
 4. Submit. The command prints nothing while it waits: the user types the Normal PIN and
    Enter. It is not echoed.
@@ -441,12 +467,16 @@ holds the keys of the sealed `escape_descriptor`.
    writes it as `credential_hex` (section 4).
 
 4. After the seal, serve. `--package-feerate` is what parent and child pay together, in
-   sat/vB.
+   sat/vB. `--max-child-fee` is the most the child may pay, in satoshis: an export whose child
+   would need more at that feerate is refused before anything is submitted. On a routable
+   endpoint only a guardian's node, whose certificate is bound to its sealed channel key, is
+   served.
 
    ```sh
    btc-policy-operator escape-wallet serve --sealed desk/assembly/sealed \
        --credential wallet/credential.hex --tls-seed wallet/tls-seed.hex \
-       --core 127.0.0.1:8332 --core-auth wallet/core.auth --wallet escape --package-feerate 20
+       --core 127.0.0.1:8332 --core-auth wallet/core.auth --wallet escape --package-feerate 20 \
+       --max-child-fee 50000
    ```
 
    ```text
@@ -459,7 +489,7 @@ holds the keys of the sealed `escape_descriptor`.
    | --- | --- |
    | `session` with `"exported":false` | A guardian proved the credential and sent no parent. Expected outside the export window |
    | `package` with `parent` and `child` | Bitcoin Core took the Escape and its child as one package |
-   | `refused` with `reason` | A caller failed the handshake or the proof, or Bitcoin Core did not take the package |
+   | `refused` with `reason` | A caller failed the handshake, its certificate is not bound to a member's channel key, it failed the proof, the child would pay above `--max-child-fee`, or Bitcoin Core did not take the package |
 
 `--listen HOST:PORT` binds another address than the sealed endpoint, for a host behind
 address translation. [The exchange](node.md#escape-operator-export)
@@ -471,16 +501,16 @@ btc-policy-operator status --sealed desk/assembly/sealed --key desk/coordinator.
 ```
 
 ```text
-guardian 0 127.0.0.1:41840: serving, not locked down, heartbeat 1 s ago, generation claimed, VAULT SCAN FALLBACK, pending 1
-guardian 1 127.0.0.1:41841: serving, not locked down, heartbeat 1 s ago, generation claimed, VAULT SCAN FALLBACK, pending 0
-guardian 2 127.0.0.1:41842: serving, not locked down, heartbeat 1 s ago, generation claimed, VAULT SCAN FALLBACK, pending 0
-guardian 3 127.0.0.1:41843: serving, not locked down, heartbeat 1 s ago, generation claimed, VAULT SCAN FALLBACK, pending 0
-guardian 4 127.0.0.1:41844: serving, not locked down, heartbeat 1 s ago, generation claimed, VAULT SCAN FALLBACK, pending 0
+guardian 0 127.0.0.1:41840: serving, not locked down, heartbeat 1 s ago, generation claimed, descriptor wallet serving, pending 1
+guardian 1 127.0.0.1:41841: serving, not locked down, heartbeat 1 s ago, generation claimed, descriptor wallet serving, pending 0
+guardian 2 127.0.0.1:41842: serving, not locked down, heartbeat 1 s ago, generation claimed, descriptor wallet serving, pending 0
+guardian 3 127.0.0.1:41843: serving, not locked down, heartbeat 1 s ago, generation claimed, descriptor wallet serving, pending 0
+guardian 4 127.0.0.1:41844: serving, not locked down, heartbeat 1 s ago, generation claimed, descriptor wallet serving, pending 0
 guardians lost 0 of 5; 2 more can be lost before quorum is gone
 hot bound: each guardian releases at most 100000000 sat per 172800 s of its own window; across the federation one window releases at most 5 x 100000000 / 3 = 166666666 sat
 hot bound with 1 guardian key(s) extracted: at most 4 x 100000000 / 2 = 200000000 sat per window
 hot bound with 2 guardian key(s) extracted: at most 3 x 100000000 / 1 = 300000000 sat per window
-status: ATTENTION
+status: ok
 ```
 
 The last line is `status: ok` with exit 0, or `status: ATTENTION` with exit 3. Run it from a
@@ -495,7 +525,7 @@ their own read credential. A monitoring host without the coordinator key passes
 | `UNREACHABLE`, `UNREACHABLE (HTTP 401)` | No answer on the guardian's endpoint, or it refused the read | Check the host and the network. If the process is gone, the guardian is lost: it does not start again |
 | `heartbeat N s ago STALE`, `NO HEARTBEAT` | The guardian's deadline clock has not ticked for `--stale-secs` (60) | Treat it as lost until it ticks again |
 | `LOCKED DOWN` | The guardian saw a freeze. It signs only an Escape | See `FROZEN` and `PARTIAL FREEZE` |
-| `VAULT SCAN FALLBACK` | The guardian uses UTXO scans for vault reads | Allow for slower vault reads |
+| `VAULT SCAN FALLBACK` | The guardian's descriptor wallet is not serving: its Core has no wallet support, or a wallet read failed and a rebuild is pending, so it reads with full UTXO-set scans | Allow for slower vault reads. Check that the guardian's Core runs with wallet support; the guardian rebuilds its wallet by itself |
 | `VAULT SOURCE UNKNOWN` | The health reply lacks the wallet-source flag | Check that the guardian and operator use the same wire revision |
 | `PENDING UNREAD (…)`, `EVENTS UNREAD (…)` | The guardian answered its health check and refused or failed the next read, so its pending spends or its alerts are unknown | Check the credential this desk reads with (`--key` or `--bearers`), then run `status` again. An unread guardian is never counted as clean |
 | `pending unreadable: POISONED` | The guardian met a fault it does not recover from | Count it as lost |
@@ -552,7 +582,8 @@ program exited non-zero, did not start or ran past `--hook-secs` (10) and was ki
 program runs directly with two arguments, the class and the line. Its environment contains
 only `BTC_POLICY_ALERT_CLASS`, `BTC_POLICY_ALERT_SUMMARY` and `BTC_POLICY_ALERT_JSON`. Give
 the hook an absolute path and use absolute paths for any programs it starts. At the timeout,
-watch kills the hook's process group and reaps the hook. Nothing in a line is a credential: the lines name guardians,
+watch kills the hook's process group and reaps the hook. The hook's standard input is empty and
+its output is discarded, so nothing it prints reaches watch's own output. Nothing in a line is a credential: the lines name guardians,
 endpoints, counts, commitment ids and transaction ids. Text a guardian sent reaches the
 program as data only.
 
@@ -588,7 +619,11 @@ time past of the block before the coin's own.
    btc-policy-operator test-sign --sealed desk/assembly/sealed --key keys/cold-2.key --psbt desk/recovery.psbt
    ```
 
-   Each prints `signed desk/recovery.psbt 66c176c1927bc6ae3504e0451f3532737e2a513322bc84acfcfacd4ae0662643`.
+   Each prints the Recovery transaction's fee and outputs before it opens the key, then
+   `signed desk/recovery.psbt 66c176c1927bc6ae3504e0451f3532737e2a513322bc84acfcfacd4ae0662643`.
+   The signer checks that the PSBT is this vault's Recovery shape. Each holder still checks the
+   destination against the one the Operator named to them, from their own copy of the
+   descriptor backup.
 
 3. Check it. Without `--broadcast yes` nothing is sent.
 
@@ -915,12 +950,15 @@ runs the first three, over TLS between separate hosts.
        btc-policy-node --start $g $g/config.toml
    done
    sleep 3; tail -n 1 g0/node.log
-   btc-policy-operator status --sealed $S --journal desk/journal
+   until btc-policy-operator status --sealed $S --journal desk/journal > desk/status.txt; do sleep 2; done
+   cat desk/status.txt
    ```
 
-   Each start prints `serving point reached`, `g0/node.log` ends with the same line, and
-   `status` shows all five guardians serving and ends with `status: ATTENTION` because the
-   rehearsal uses the scan fallback. These guardians are on loopback, so `status` needs no `--key`.
+   Each start prints `serving point reached` and `g0/node.log` ends with the same line. Each
+   guardian then builds its descriptor wallet in Bitcoin Core, which takes a few seconds; the
+   loop runs `status` until it exits 0, and the report shows all five guardians with
+   `descriptor wallet serving` and ends with `status: ok`. These guardians are on loopback, so
+   `status` needs no `--key`.
 
 8. Fund the vault with one bitcoin and spend 0.3 of it (section 5). The hold is 15 seconds.
 
@@ -938,9 +976,9 @@ runs the first three, over TLS between separate hosts.
    cli -rpcwallet=hot getbalance
    ```
 
-   In order: the deposit's transaction id; the plan; the display of both transactions; two
-   `signed` lines; `node 0 accepted` with its commitment; a status with `pending 1` on
-   guardian 0 and `status: ATTENTION` for the scan fallback; the `hot.psbt` transaction id from the plan, in the mempool;
+   In order: the deposit's transaction id; the plan; the display of both transactions, from the
+   verifier and again from the test signer before it reads the key; two `signed` lines; `node 0 accepted` with its commitment; a status with `pending 1` on
+   guardian 0 and `status: ok`; the `hot.psbt` transaction id from the plan, in the mempool;
    and the Hot wallet's balance, `0.30000000`.
 
 9. Lose every guardian, then recover the remaining coin with two cold keys (section 8).

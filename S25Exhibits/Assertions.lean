@@ -72,6 +72,10 @@ theorem sharedMessagePasses : sharedMessage = true := by decide
 
 theorem protectedValueBoundaryPasses : protectedValueBoundary = true := by decide
 
+theorem dustThresholdsPasses : dustThresholds = true := by decide +kernel
+
+theorem policyBeforeDustPasses : policyBeforeDust = true := by decide
+
 theorem lineageWorkBoundPasses : lineageWorkBound = true := by decide
 
 theorem frozenRefreshBlindPasses : frozenRefreshBlind = true := by decide

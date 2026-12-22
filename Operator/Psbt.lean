@@ -116,11 +116,12 @@ def Packet.build (tx : S25.UnsignedTx) (coins : List Coin) (witness : ByteArray)
 def Packet.signing (packet : Packet) (index : Nat) : Option (Nat × ByteArray × ByteArray) := do
   let input ← packet.tx.inputs[index]?
   let map ← packet.inputs[index]?
-  let utxo ← (map.find? (·.type == 1)).map (·.value)
-  let witness ← (map.find? (·.type == 5)).map (·.value)
-  guard (utxo.size > 8 && utxo.extract 9 utxo.size == p2wsh witness)
-  let amount := Node.BackendJson.fromLE (utxo.extract 0 8)
-  return (amount, witness, (Sighash.prepare packet.tx).digest input witness amount)
+  let #[utxo] := map.filter (·.type == 1) | none
+  let #[witness] := map.filter (·.type == 5) | none
+  guard (utxo.keyData.isEmpty && witness.keyData.isEmpty)
+  let output ← (Binary.exact Transaction.output utxo.value).toOption
+  guard (output.script == p2wsh witness.value)
+  return (output.amount, witness.value, (Sighash.prepare packet.tx).digest input witness.value output.amount)
 
 def Packet.amounts (packet : Packet) : Option (List Nat) :=
   (List.range packet.tx.inputs.size).mapM fun index => (packet.signing index).map (·.1)

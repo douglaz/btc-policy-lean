@@ -637,10 +637,15 @@
     "refusal": "stage-2:spend:DEST_NOT_ALLOWED:destination_allowlist",
     "explanation": "The spend transaction failed validation against the sealed vault."
   },
-  "spend-spend-dust-before-budget": {
+  "spend-spend-budget-before-dust": {
     "vault": "destination-wpkh",
-    "refusal": "stage-2:spend:PSBT_INCONSISTENT:psbt_consistency",
-    "explanation": "The transaction is inconsistent with the validation rules."
+    "refusal": "stage-2:spend:HOT_BUDGET_EXCEEDED:hot_budget",
+    "explanation": "The spend transaction failed validation against the sealed vault."
+  },
+  "spend-spend-fee-before-dust": {
+    "vault": "destination-wpkh",
+    "refusal": "stage-2:spend:FEE_EXCEEDS_CAP:fee_cap",
+    "explanation": "The spend transaction failed validation against the sealed vault."
   },
   "spend-spend-fee-before-budget": {
     "vault": "destination-wpkh",
@@ -737,15 +742,100 @@
     "refusal": "stage-2:escape:DEST_NOT_ALLOWED:escape:destination_allowlist",
     "explanation": "The Escape transaction failed validation against the sealed vault."
   },
-  "spend-escape-dust-before-budget": {
+  "spend-escape-budget-before-dust": {
     "vault": "destination-wpkh",
-    "refusal": "stage-2:escape:PSBT_INCONSISTENT:escape:psbt_consistency",
-    "explanation": "The transaction is inconsistent with the validation rules."
+    "refusal": "stage-2:escape:HOT_BUDGET_EXCEEDED:escape:hot_budget",
+    "explanation": "The Escape transaction failed validation against the sealed vault."
+  },
+  "spend-escape-fee-before-dust": {
+    "vault": "destination-wpkh",
+    "refusal": "stage-2:escape:FEE_EXCEEDS_CAP:escape:fee_cap",
+    "explanation": "The Escape transaction failed validation against the sealed vault."
   },
   "spend-escape-fee-before-budget": {
     "vault": "destination-wpkh",
     "refusal": "stage-2:escape:FEE_EXCEEDS_CAP:escape:fee_cap",
     "explanation": "The Escape transaction failed validation against the sealed vault."
+  },
+  "spend-dust-p2wpkh-at-threshold": {
+    "vault": "destination-wpkh",
+    "display": "vault 3349b55dafa5aea3bfad2bc42624d5d38f44ebf581bfaea0d28719d60ea337b7 authorization (caller hint; the sealed state is authority)\nprimary hot-destination transaction: 5000 sat fee, 294 sat leaving the vault, 1 input(s)\n  output 0: 294 sat to bc1qn596lhfeudhc4rxmlzf7w6a9nfrgc093guzmq2\n  output 1: 164706 sat to bc1qfg9u3ac3d4w5j9t54zmqu2agjkl7h0n0cpqh6rkxtc26am6gnaescjhpap (vault change)\nescape-destination transaction: 5000 sat fee, 165000 sat leaving the vault, 1 input(s)\n  output 0: 165000 sat to bc1qpdgm4u9sdr6at9rdf0zy0tx632c7q0fnm5rcl9\n",
+    "digests": [
+      "b95bc450125b52030acbf3d6b516d47245d611acac475fed69dfad1cd41a4a4c",
+      "9dc9bf91aaeb71d34e6fdcf78d07e97e58024cb7c5476231b788500083b5e874"
+    ],
+    "coverage": [
+      "dust-threshold-equality"
+    ]
+  },
+  "spend-dust-p2wpkh-below-threshold": {
+    "vault": "destination-wpkh",
+    "refusal": "stage-2:spend:PSBT_INCONSISTENT:psbt_consistency",
+    "explanation": "The transaction is inconsistent with the validation rules."
+  },
+  "spend-dust-p2wsh-at-threshold": {
+    "vault": "destination-wsh-pk",
+    "display": "vault 3349b55dafa5aea3bfad2bc42624d5d38f44ebf581bfaea0d28719d60ea337b7 authorization (caller hint; the sealed state is authority)\nprimary hot-destination transaction: 5000 sat fee, 330 sat leaving the vault, 1 input(s)\n  output 0: 330 sat to bc1qajxqmx4a0uruspvhshv50475ruv277a28k3q8fzsa46sarhyqhuskkkf7l\n  output 1: 164670 sat to bc1qfg9u3ac3d4w5j9t54zmqu2agjkl7h0n0cpqh6rkxtc26am6gnaescjhpap (vault change)\nescape-destination transaction: 5000 sat fee, 165000 sat leaving the vault, 1 input(s)\n  output 0: 165000 sat to bc1qpdgm4u9sdr6at9rdf0zy0tx632c7q0fnm5rcl9\n",
+    "digests": [
+      "1560a16325e95fc089f64c0f64b5f6c5b1c6ddc0452b62d6ab7c4b3bc7065717",
+      "9dc9bf91aaeb71d34e6fdcf78d07e97e58024cb7c5476231b788500083b5e874"
+    ],
+    "coverage": [
+      "dust-threshold-equality"
+    ]
+  },
+  "spend-dust-p2wsh-below-threshold": {
+    "vault": "destination-wsh-pk",
+    "refusal": "stage-2:spend:PSBT_INCONSISTENT:psbt_consistency",
+    "explanation": "The transaction is inconsistent with the validation rules."
+  },
+  "spend-dust-p2sh-at-threshold": {
+    "vault": "destination-sh-wsh",
+    "display": "vault 3349b55dafa5aea3bfad2bc42624d5d38f44ebf581bfaea0d28719d60ea337b7 authorization (caller hint; the sealed state is authority)\nprimary hot-destination transaction: 5000 sat fee, 540 sat leaving the vault, 1 input(s)\n  output 0: 540 sat to 2N6ZngRU7HZvz6kwXjo75rF5TEa8pfE96mz\n  output 1: 164460 sat to tb1qfg9u3ac3d4w5j9t54zmqu2agjkl7h0n0cpqh6rkxtc26am6gnaes06pw8w (vault change)\nescape-destination transaction: 5000 sat fee, 165000 sat leaving the vault, 1 input(s)\n  output 0: 165000 sat to tb1qpdgm4u9sdr6at9rdf0zy0tx632c7q0fn3jctyk\n",
+    "digests": [
+      "2f5ec9828c0e7ff448daf69c6396e64092351f848bd16c305180e8adb8e84a46",
+      "9dc9bf91aaeb71d34e6fdcf78d07e97e58024cb7c5476231b788500083b5e874"
+    ],
+    "coverage": [
+      "dust-threshold-equality"
+    ]
+  },
+  "spend-dust-p2sh-below-threshold": {
+    "vault": "destination-sh-wsh",
+    "refusal": "stage-2:spend:PSBT_INCONSISTENT:psbt_consistency",
+    "explanation": "The transaction is inconsistent with the validation rules."
+  },
+  "spend-dust-p2pkh-at-threshold": {
+    "vault": "destination-bare-pkh",
+    "display": "vault 3349b55dafa5aea3bfad2bc42624d5d38f44ebf581bfaea0d28719d60ea337b7 authorization (caller hint; the sealed state is authority)\nprimary hot-destination transaction: 5000 sat fee, 546 sat leaving the vault, 1 input(s)\n  output 0: 546 sat to muwRVvfxgDqtyFucR1QdaEfri7n4bXj2ro\n  output 1: 164454 sat to bcrt1qfg9u3ac3d4w5j9t54zmqu2agjkl7h0n0cpqh6rkxtc26am6gnaeszrtgj5 (vault change)\nescape-destination transaction: 5000 sat fee, 165000 sat leaving the vault, 1 input(s)\n  output 0: 165000 sat to bcrt1qv8vfkfxys6wzw9rdkpkz9qk305d48u8fpzpqyp\n",
+    "digests": [
+      "2b4cad42cae5089aaef7fb2b20df6f53f51bace402aa7f535a8de97aedc3c65a",
+      "c7570256eebb9dd24ab16caece68259a9df2351ed7eb686a7dbc51d46da5497d"
+    ],
+    "coverage": [
+      "dust-threshold-equality"
+    ]
+  },
+  "spend-dust-p2pkh-below-threshold": {
+    "vault": "destination-bare-pkh",
+    "refusal": "stage-2:spend:PSBT_INCONSISTENT:psbt_consistency",
+    "explanation": "The transaction is inconsistent with the validation rules."
+  },
+  "spend-dust-vault-change-at-threshold": {
+    "vault": "destination-wpkh",
+    "display": "vault 3349b55dafa5aea3bfad2bc42624d5d38f44ebf581bfaea0d28719d60ea337b7 authorization (caller hint; the sealed state is authority)\nprimary hot-destination transaction: 5000 sat fee, 164670 sat leaving the vault, 1 input(s)\n  output 0: 164670 sat to bc1qn596lhfeudhc4rxmlzf7w6a9nfrgc093guzmq2\n  output 1: 330 sat to bc1qfg9u3ac3d4w5j9t54zmqu2agjkl7h0n0cpqh6rkxtc26am6gnaescjhpap (vault change)\nescape-destination transaction: 5000 sat fee, 165000 sat leaving the vault, 1 input(s)\n  output 0: 165000 sat to bc1qv8vfkfxys6wzw9rdkpkz9qk305d48u8ffdr7gm\n",
+    "digests": [
+      "c8f16fba857b5b15923e46a7a913880f2417a62a1e2efd0aa5784a86606f3b3a",
+      "c7570256eebb9dd24ab16caece68259a9df2351ed7eb686a7dbc51d46da5497d"
+    ],
+    "coverage": [
+      "dust-threshold-equality"
+    ]
+  },
+  "spend-dust-vault-change-below-threshold": {
+    "vault": "destination-wpkh",
+    "refusal": "stage-2:spend:PSBT_INCONSISTENT:psbt_consistency",
+    "explanation": "The transaction is inconsistent with the validation rules."
   },
   "spend-spend-before-escape": {
     "vault": "destination-wpkh",

@@ -161,8 +161,8 @@ private def volatileLatch (cfg : S25.Config) : IO Unit := do
 private def projections (cfg : S25.Config) : IO Unit := do
   let point : S25.Outpoint := ⟨7, 2⟩
   let refresh : S25.RawMember := {
-    bytes := [], tx := ⟨2, 0, [⟨point, 0xfffffffd⟩], [⟨[0, 32, 2], 330⟩]⟩
-    facts := [⟨point, 330, [0, 32, 2], [2]⟩], userSigs := [[1]]
+    bytes := [], tx := ⟨2, 0, [⟨point, 0xfffffffd⟩], [⟨[0, 32, 2], 480⟩]⟩
+    facts := [⟨point, 480, [0, 32, 2], [2]⟩], userSigs := [[1]]
     sizeLower := 1, sizeUpper := 1, retainedBytes := 1 }
   let cfg := { cfg with crypto := { cfg.crypto with verifyUser := fun _ _ => true } }
   let .ok expired := S25.checkedMember cfg 199 .refresh refresh [] [point]

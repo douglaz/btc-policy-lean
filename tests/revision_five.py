@@ -290,6 +290,21 @@ def wires(root):
         "bad-base64": b'{"refresh":{"refresh":"AB=="}}',
     }.items():
         (root / (name + ".json")).write_bytes(data)
+    # API-5: a pin or nonce of at most 64 bytes and a coord_sig of at most 144 characters decode,
+    # each measured over the UTF-8 bytes of the decoded JSON string; one byte more is HTTP 400.
+    def bounded(pin=b"", nonce=b"", sig=b""):
+        return (b'{"spend":{"spend":"","escape":"","pin":"' + pin + b'","nonce":"' + nonce +
+                b'","coord_sig":"' + sig + b'"}}')
+    utf8 = "\u00e9".encode() * 32  # 32 two-byte characters: 64 bytes.
+    escaped = b"\\u00e9" * 32  # The same string spelled with JSON escapes.
+    for name, data in {
+        "bound-pin": bounded(pin=b"p" * 64), "over-pin": bounded(pin=b"p" * 65),
+        "bound-pin-utf8": bounded(pin=utf8), "over-pin-utf8": bounded(pin=utf8 + b"p"),
+        "bound-pin-escaped": bounded(pin=escaped), "over-pin-escaped": bounded(pin=escaped + b"p"),
+        "bound-nonce": bounded(nonce=b"n" * 64), "over-nonce": bounded(nonce=b"n" * 65),
+        "bound-coord-sig": bounded(sig=b"3" * 144), "over-coord-sig": bounded(sig=b"3" * 145),
+    }.items():
+        (root / (name + ".json")).write_bytes(data)
     padded["partial"] = compact(vector["partial"]).ljust(562, b" ")
     (root / "partial.padded").write_bytes(padded["partial"])
     for case in link["cases"]:

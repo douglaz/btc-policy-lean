@@ -79,7 +79,12 @@ def wrongEscape : SpendRequest :=
 def otherDestinationDenied : Bool :=
   let cfg := federation true
   let world := openSpend cfg wrongEscape
-  (Candidate.find (stateAt world) (escapeId wrongEscape)).isNone
+  -- Pass the Hot budget in the isolated class check, so it cannot mask that guard.
+  let classPolicy := { policy with hotMaxTx := 1000 }
+  let classConfig : Config :=
+    ⟨classPolicy, ⟨1, 11⟩, {}, crypto true, by decide, by simp [classPolicy, policy, members]⟩
+  (Candidate.find (stateAt world) (escapeId wrongEscape)).isNone &&
+    (checkedMember classConfig 150 .escape wrongEscape.escape [⟨firstCoin, none⟩] [] matches .error .txClass)
 
 def insufficientQuorumDenied : Bool :=
   let cfg := federation true
@@ -371,11 +376,15 @@ end S25.Exhibits
 
 namespace S25.Exhibits
 
+/-- The one-unit destination output of the fee-burning spends below. The fixture's dust relay
+    feerate is zero, so one unit is above its dust threshold. -/
+def burnOutflow : Nat := 1
+
 /-- A Hot spend that pays a dust destination and gives a tenth of its input to the miner. -/
 def feeBurn (nonce : UInt8) (source : InputFact) : SpendRequest :=
   let fee := source.amount / 10
   { auth := auth nonce 150, pin := [7],
-    hot := member [source] [out hotScript policy.dust, out vaultScript (source.amount - fee - policy.dust)] nonce,
+    hot := member [source] [out hotScript burnOutflow, out vaultScript (source.amount - fee - burnOutflow)] nonce,
     escape := member [source] [out escapeScript (source.amount - source.amount / 20)] (nonce + 1) }
 
 def feeBurnCoins : List InputFact := [coin 30 9000, coin 31 8000, coin 32 8000, coin 33 8000]
@@ -390,9 +399,9 @@ def hotFeeBurnRefused : Bool :=
   let req := feeBurn 50 (coin 30 9000)
   let tried := doSpend cfg (Federation.initial cfg) 1 feeBurnEnv req
   let refusal := Refusal.signView .hotBudget
-  outputValue (policy.destinations req.hot.tx) == policy.dust &&
+  outputValue (policy.destinations req.hot.tx) == burnOutflow &&
     inputValue req.hot.facts - outputValue req.hot.tx.outputs == 900 &&
-    policy.dust + 900 > policy.hotMaxTx && refusal.code == .HOT_BUDGET_EXCEEDED &&
+    burnOutflow + 900 > policy.hotMaxTx && refusal.code == .HOT_BUDGET_EXCEEDED &&
     lastBody tried == some (.reply (.refused refusal)) &&
     (stateAt tried).hotLedger.isEmpty && (stateAt tried).candidates.isEmpty
 
@@ -405,9 +414,9 @@ def hotFeeBurnWindow : Bool :=
   let two := [0, 1].foldl (fun w n => doSpend cfg w 1 feeBurnEnv (request n)) (Federation.initial cfg)
   let third := doSpend cfg two 1 feeBurnEnv (request 2)
   let refusal := Refusal.signView .hotVelocity
-  ledgerCharge (stateAt two).hotLedger == 2 * (policy.dust + 800) &&
+  ledgerCharge (stateAt two).hotLedger == 2 * (burnOutflow + 800) &&
     (stateAt two).candidates.length == 4 &&
-    2 * (policy.dust + 800) ≤ policy.hotMaxWindow && 3 * (policy.dust + 800) > policy.hotMaxWindow &&
+    2 * (burnOutflow + 800) ≤ policy.hotMaxWindow && 3 * (burnOutflow + 800) > policy.hotMaxWindow &&
     refusal.code == .HOT_VELOCITY_EXCEEDED &&
     lastBody third == some (.reply (.refused refusal)) &&
     (stateAt third).hotLedger == (stateAt two).hotLedger && (stateAt third).candidates.length == 4

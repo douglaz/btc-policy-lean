@@ -1,4 +1,5 @@
 import Node.Backend
+import Node.S25.VaultWallet
 
 namespace Tests.NodeTest.Backend
 open Node Node.Http Node.Backend Node.BackendJson Node.Rpc
@@ -55,8 +56,30 @@ private def transactionBuffers : IO Unit := do
       let body ← seen.get
       check (body.size == expected.size && body.data.all (· == 0)) "signed transaction RPC retained bytes"
 
+private def walletChecks : IO Unit := do
+  let script := ByteArray.mk #[0, 32] ++ ByteArray.mk (Array.replicate 32 1)
+  let wallet ← VaultWallet.Handle.create script 0 script []
+  let info := ("getwalletinfo", "{\"private_keys_enabled\":false,\"descriptors\":true,\"scanning\":false}")
+  let descriptors := fun hash =>
+    let marker := VaultWallet.descriptor (VaultWallet.marker wallet.owner 0 hash 1)
+    ("listdescriptors", s!"\{\"descriptors\":[\{\"desc\":\"{VaultWallet.descriptor script}\"},\{\"desc\":\"{marker}\"}]}")
+  let block := ("getblockhash", s!"\"{display 11}\"")
+  let (c, done) ← fake [info, descriptors 11, block, ("listunspent", "[" ++ reply "[]" ++ "]"),
+    ("listsinceblock", s!"\{\"lastblock\":\"{display 10}\"}"), tipReply 0 11]
+  check (← bad (VaultWallet.read c wallet ⟨0, 11⟩) .internal) "lagging wallet did not allow fallback"
+  done
+  let checksum := ("getdescriptorinfo", "{\"checksum\":\"fixture\"}")
+  let imported := ("importdescriptors", "[" ++ reply "[{\"success\":true}]" ++ "]")
+  let (c, done) ← fake [("createwallet", s!"\{\"name\":\"{wallet.name}\"}"), info, descriptors 10, block,
+    tipReply 0 11, block,
+    ("scantxoutset", s!"\{\"success\":true,\"bestblock\":\"{display 11}\",\"unspents\":[]}"),
+    block, block, ("getblockheader", "{\"time\":1}"), block, checksum, imported, block, checksum, imported]
+  ok (VaultWallet.build c wallet)
+  done
+
 def run : IO UInt32 := do
   transactionBuffers
+  walletChecks
   let response := fun header => (receive (fun _ => pure (String.toUTF8 header)) 16)
   check (← bad (response "HTTP/1.1 302 Found\r\nLocation: /\r\nContent-Length: 0\r\n\r\n") .redirect) "redirect"
   check (← bad (response "HTTP/1.1 200 OK\r\nContent-Length: 17\r\n\r\n") .oversized) "oversized"

@@ -3,7 +3,7 @@
 # tests/revision_five.py exercise the revision-5 seal, endorsements, public ranges, independence and
 # recovery sequence. Lean proof references to the retired formal package were removed with that package.
 schema_version: 1
-specification_commit: 7bde18b1fb3eb570a71e9f44cdec53b663323082
+specification_commit: 7035e279d5ce81ec6e4bab6d0a486712dfb011db
 implementation_commit: null
 profile: offline-ceremony-verifier
 related_profiles: [transaction-group-validator.yml]
@@ -34,7 +34,7 @@ requirements:
     evidence_refs: ["docs/cli-reference.md | Build and run","Installed binary trace | Usage and stream outcomes"]
     premises: []
     excluded_cases: ["Chain observation, refresh no-op, delivery attribution and watch outcomes"]
-    findings: ["OPR-4 gives no success case for offline verification. The executable's exit 0 for a successful offline report is its own contract."]
+    findings: ["OPR-4 names offline verification neither as a reporting command nor as one that prepares a local artifact. The executable's exit 0 for a successful offline report is its own contract, and it never exits 3."]
   - id: OPR-5
     status: verified_within_scope
     owning_clause: 17-operator-program.md#OPR-5
@@ -67,7 +67,7 @@ requirements:
     evidence_refs: ["docs/trust-boundary.md | JSON profile and byte limits","Installed binary trace | good-plus-decoy succeeds without naming either malformed decoy in a file call"]
     premises: ["Ordinary files remain stable during offline verification"]
     excluded_cases: []
-    findings: ["The local reader limits apply regardless of the manifest's max_msg_bytes."]
+    findings: ["The local reader limits apply regardless of the manifest's max_msg_bytes.","The verifier names the sealed set as its one positional argument (its own grammar, see OPR-5) and infers no ceremony root or subdirectory. It reads neither backup-index.json nor a node template, so it takes no value from either."]
   - id: OPR-11
     status: verified_within_scope
     owning_clause: 17-operator-program.md#OPR-11
@@ -187,7 +187,7 @@ requirements:
     negative_controls: []
     evidence_refs: []
     premises: []
-    excluded_cases: ["The same rule at assemble, finalize and node load"]
+    excluded_cases: ["The same rule at ceremony assemble, ceremony seal and node load"]
     findings: ["The reader admits 0x400001 through 0x40ffff inclusive, the CHN-4 form of bit 22 and 1 to 65535 units. A height lock, zero units (0x400000) and any value above the field, which any other set bit gives, each refuse with their own code."]
   - id: CHN-5
     status: verified_within_scope
@@ -308,7 +308,7 @@ requirements:
     negative_controls: []
     evidence_refs: ["docs/local-gate.md | Local gate"]
     premises: ["The specification and published vector sources resolve to the locked revisions"]
-    excluded_cases: ["The unsigned assemble phase, finalize and node startup","A node's local startup checks"]
+    excluded_cases: ["The unsigned phase (ceremony assemble), ceremony seal and node startup","A node's local startup checks, including the listen_addr (MAN-45) and read_auth (MAN-46) checks"]
     findings: ["Offline verification runs the endorsed phase of the shared validator over the public files. The sealed escape_coverage_pct of MAN-7 is range-checked here and applied to the Escape in the transaction-group-validator record."]
   - id: MAN-39
     status: partial
@@ -352,7 +352,7 @@ requirements:
     negative_controls: []
     evidence_refs: ["docs/local-gate.md | Local gate"]
     premises: ["The specification and published vector sources resolve to the locked revisions"]
-    excluded_cases: ["Typed identifier lengths, lowercase wire input validation and point validation"]
+    excluded_cases: ["Typed identifier lengths, lowercase wire input validation and point validation","The request nonce bound at node decode (API-5, SPN-5)"]
     findings: []
   - id: WIR-6
     status: verified_within_scope

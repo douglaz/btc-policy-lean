@@ -24,6 +24,8 @@ import time
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 import ceremony as c
+import ceremony_desk
+import escape_wallet
 import lifecycle as l
 import watch
 
@@ -307,7 +309,9 @@ def main():
         for name, check in (("echo", lambda folder: ceremony_echo(folder, node, inventory)),
                             ("start", lambda folder: startup(folder, node, operator, verifier, inventory)),
                             ("refuse", lambda folder: refusals(folder, node, operator, inventory)),
-                            ("watch", lambda folder: watch.check(folder, node, operator, inventory))):
+                            ("watch", lambda folder: watch.check(folder, node, operator, inventory)),
+                            ("escape", lambda folder: escape_wallet.check(folder, node, operator, inventory)),
+                            ("desk", lambda folder: ceremony_desk.check(folder, node, operator, inventory))):
             (root / name).mkdir()
             check(root / name)
     print("kit: PASS")

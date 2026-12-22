@@ -178,9 +178,10 @@ An authenticated read is answered as on loopback. Without `[read_auth]`, only th
 coordinator's certificate reads.
 
 Startup exits 127 when the credential's bytes equal the x coordinate of the coordinator auth
-public key, the verifier of either PIN slot, the node key salt or the escape operator
-credential, when either PIN slot accepts its text as its PIN, or when its bytes are
-a private key whose public key is the coordinator auth key. The table is refused on a
+public key or the escape operator credential, when they equal the verifier of either PIN slot
+or either slot accepts their text as its PIN, or when they are a private key whose public key is
+the coordinator auth key. The PIN slots are the ones the guardian holds in locked memory from
+its ceremony (`MAN-21`). The table is refused on a
 loopback manifest (exit 128), where reads stay unauthenticated. The node wipes its copy of
 the header value when its serving loop returns. A process killed by a signal does not run
 that pass.

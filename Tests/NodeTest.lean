@@ -16,6 +16,7 @@ def run : List String → IO UInt32
   | ["lifecycle", path, endpoint, mode, vectors] => Lifecycle.run path endpoint mode (some vectors)
   | ["lifecycle", path, endpoint, mode, vectors, listen] => Lifecycle.run path endpoint mode (some vectors) (some listen)
   | ["tls-vectors", file] => Tls.vectors file
+  | ["escape-vectors", file] => Tls.escapeVectors file
   | ["revision-five", directory] => RevisionFive.run directory
   | ["s25-state"] => S25State.run
   | ["s25-partials", directory] => S25Ingress.partialTests directory

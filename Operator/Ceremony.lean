@@ -27,6 +27,13 @@ structure EscapeOperator where
   recipient : Nat
   tlsKey : Option String
 
+/-- `MAN-23`'s `[pin_attempt_budget]`, with its defaults for any key the ceremony input omits. -/
+structure PinBudget where
+  maxAttempts : Nat := 5
+  window : Nat := 3600
+  backoff : List Nat := [0]
+  lockout : Nat := 900
+
 structure Spec where
   network : String
   user : String
@@ -39,6 +46,7 @@ structure Spec where
   guardians : List Guardian
   escapeOperator : Option EscapeOperator
   readAuth : Bool
+  pinBudget : PinBudget
 
 def manifestNumbers : List String :=
   ["max_msg_bytes", "hot_max_per_tx", "hot_max_per_window", "hot_window_secs", "max_derivation_index",
@@ -70,10 +78,38 @@ private def guardian (value : Value) : Run Guardian := do
     backend := ← Json.str value "chain_backend"
     listenAddr := (Json.field value "listen_addr").bind Json.text }
 
+/-- `WIR-14`'s optional `pin_attempt_budget`: `MAN-23`'s four keys, each optional, in its ranges. -/
+private def readPinBudget (value : Option Value) : Run PinBudget := do
+  let some entry := value | return {}
+  members entry ["max_attempts", "window_secs", "backoff_schedule", "lockout_secs"] "pin_attempt_budget"
+  let defaults : PinBudget := {}
+  let bounded := fun (item : Value) (name : String) => do
+    let n ← need (Json.nat item) s!"pin_attempt_budget {name} must be a whole number"
+    unless n < 2 ^ 64 do throw s!"pin_attempt_budget {name} is out of range"
+    return n
+  let number := fun (name : String) (fallback : Nat) =>
+    match Json.field entry name with
+    | none => pure fallback
+    | some item => bounded item name
+  let maxAttempts ← number "max_attempts" defaults.maxAttempts
+  let window ← number "window_secs" defaults.window
+  let lockout ← number "lockout_secs" defaults.lockout
+  let backoff ← match Json.field entry "backoff_schedule" with
+    | none => pure defaults.backoff
+    | some list => do
+      let items ← need (Json.items list) "pin_attempt_budget backoff_schedule must be an array"
+      items.toList.mapM (bounded · "backoff_schedule")
+  unless 1 ≤ maxAttempts && maxAttempts ≤ 1024 do throw "pin_attempt_budget max_attempts must be 1 to 1024"
+  unless 1 ≤ window do throw "pin_attempt_budget window_secs must be at least 1"
+  unless !backoff.isEmpty do throw "pin_attempt_budget backoff_schedule must not be empty"
+  unless 1 ≤ lockout do throw "pin_attempt_budget lockout_secs must be at least 1"
+  return { maxAttempts, window, backoff, lockout }
+
 def Spec.read (text : String) : Run Spec := do
   let value ← Json.parse text "ceremony spec"
   members value ["network", "user_pubkey", "recovery_pubkeys", "recovery_timelock", "coordinator_auth_pubkey",
-    "escape_descriptor", "hot_allowlist", "policy", "guardians", "escape_operator", "read_auth"] "ceremony spec"
+    "escape_descriptor", "hot_allowlist", "policy", "guardians", "escape_operator", "read_auth",
+    "pin_attempt_budget"] "ceremony spec"
   let policy ← need (Json.field value "policy") "missing member policy"
   members policy (manifestNumbers ++ localNumbers) "policy"
   let escapeOperator ← (Json.field value "escape_operator").mapM fun entry => do
@@ -81,6 +117,11 @@ def Spec.read (text : String) : Run Spec := do
     return { endpoint := ← Json.str entry "endpoint", recipient := ← Json.num entry "recipient"
              tlsKey := (Json.field entry "tls_pubkey_hex").bind Json.text : EscapeOperator }
   let guardians ← (← Json.list value "guardians").mapM guardian
+  -- `WIR-14`: `read_auth` is a boolean; omission is false.
+  let readAuth ← match Json.field value "read_auth" with
+    | none => pure false
+    | some (.bool flag) => pure flag
+    | some _ => throw "read_auth must be true or false"
   return {
     network := ← Json.str value "network"
     user := ← Json.str value "user_pubkey"
@@ -93,7 +134,8 @@ def Spec.read (text : String) : Run Spec := do
     -- MAN-4: node ids follow the signing keys.
     guardians := guardians.mergeSort (·.signing ≤ ·.signing)
     escapeOperator
-    readAuth := (Json.field value "read_auth").any fun | .bool true => true | _ => false }
+    readAuth
+    pinBudget := ← readPinBudget (Json.field value "pin_attempt_budget") }
 
 def Spec.descriptor (spec : Spec) : Run String := do
   let threshold := (spec.guardians.length + 1) / 2
@@ -182,9 +224,17 @@ def template (spec : Spec) (m : ArtifactSchema.Manifest) (id : Nat) (guardian : 
     | none => unless localNumbers.drop 2 |>.contains name do throw s!"policy lacks {name}"
   out := out ++ line "listen_port" (toString port)
   if let some addr := guardian.listenAddr then out := out ++ line "listen_addr" (text addr)
+  -- `MAN-35`: the whole budget block, identical in every template, from the ceremony input.
+  let budget := spec.pinBudget
+  out := out ++ "\n[pin_attempt_budget]\n" ++ line "max_attempts" (toString budget.maxAttempts) ++
+    line "window_secs" (toString budget.window) ++
+    line "backoff_schedule" (Json.array (budget.backoff.map toString)) ++
+    line "lockout_secs" (toString budget.lockout)
   out := out ++ "\n[chain_backend]\n" ++ line "rpc_addr" (text guardian.backend) ++
     line "auth" (text (placeholder "auth"))
-  if spec.readAuth && routable then
+  -- `MAN-46` refuses `[read_auth]` under the loopback form.
+  if spec.readAuth && !routable then throw "read_auth needs routable endpoints: [read_auth] is refused on loopback"
+  if spec.readAuth then
     out := out ++ "\n[read_auth]\n" ++ line "bearer_hex" (text (placeholder "bearer_hex"))
   if let some operator := spec.escapeOperator then
     out := out ++ "\n[escape_operator]\n" ++ line "recipient" (toString operator.recipient) ++
@@ -218,22 +268,65 @@ private def artifacts (m : ArtifactSchema.Manifest) (endorsed : Bool) : List (St
    ("wallet-id.txt", m.walletId ++ "\n"), ("manifest-hash.txt", m.manifestHash ++ "\n"),
    ("coordinator-auth.pubkey", m.coordinatorAuthPubkey ++ "\n")]
 
+@[extern "btc_policy_operator_write_artifact"]
+private opaque writeArtifact (path : @& String) (bytes : @& ByteArray) : BaseIO Bool := pure false
+
 private def publish (directory : System.FilePath) (files : List (String × String)) : Run Unit := do
   for (name, text) in files do
     if ".toml".toList.reverse.isPrefixOf name.toList.reverse && !holdsNoSecret text then
       throw s!"refusing to write {name}: it would hold a secret"
-    writeText (directory / name) text
+    let path := directory / name
+    unless ← writeArtifact path.toString text.toUTF8 do throw s!"cannot write {path}"
+
+/-- `MAN-40`'s reading of a directory: 0 when neither group nor other may write it, 1 when they
+    may, 2 when its filesystem keeps no meaningful mode bits, 3 when it cannot be inspected. -/
+@[extern "btc_policy_node_directory_namespace"]
+opaque directoryNamespace (path : @& String) : BaseIO UInt8 := pure 3
+
+@[extern "btc_policy_operator_seal_publish"]
+private opaque publishSeal (stage final : @& String) : BaseIO Bool := pure false
+
+@[extern "btc_policy_operator_create_ceremony_dir"]
+private opaque createCeremonyDir (path : @& String) : BaseIO Bool := pure false
+
+/-- `MAN-40`: a directory the ceremony writes into must not be writable by group or other. On a
+    filesystem with no meaningful mode bits it goes on only under `--allow-shared-parent`, and the
+    lines it returns record the warning and the override for the Operator's audit record. It
+    never changes or removes the directory. -/
+def checkNamespace (directory : System.FilePath) (allowShared : Bool) : Run (List String) := do
+  match ← directoryNamespace directory.toString with
+  | 0 => return []
+  | 1 => throw s!"{directory} is writable by group or other: another local user could substitute the ceremony's files"
+  | 2 =>
+    unless allowShared do
+      throw (s!"{directory} is on a filesystem with no meaningful mode bits: any local user who can write it " ++
+        "could substitute the ceremony's files; rerun with --allow-shared-parent to accept that")
+    let warning := s!"warning: {directory} keeps no meaningful mode bits; any local user who can write it could " ++
+      "substitute the ceremony's files"
+    IO.eprintln warning
+    return ["override: --allow-shared-parent"]
+  | _ => throw s!"cannot inspect the directory {directory}"
+
+/-- The assembly folder: readable by everyone, written by its owner only (`MAN-40`). -/
+private def ownerWritable : IO.FileRight :=
+  { user := { read := true, write := true, execution := true },
+    group := { read := true, execution := true }, other := { read := true, execution := true } }
 
 /-- Round one: the unsigned manifest with its hash, and each member's unsigned template. -/
-def assemble (specPath : String) (out : System.FilePath) : Run String := do
+def assemble (specPath : String) (out : System.FilePath) (allowShared : Bool := false) : Run String := do
+  let notes ← checkNamespace (out.parent.getD ".") allowShared
   let specText ← readText specPath
   let spec ← Spec.read specText
   let m ← spec.manifest (spec.guardians.map fun _ => "")
   let templates ← spec.guardians.zipIdx.mapM fun (guardian, id) =>
     return (s!"node-{id}.unsigned.toml", ← template spec m id guardian)
-  attempt (IO.FS.createDir out) s!"cannot create {out}"
+  unless ← createCeremonyDir out.toString do throw s!"cannot create {out}"
+  if notes.isEmpty then
+    attempt (IO.setAccessRights out ownerWritable) s!"cannot set the mode of {out}"
   publish out (artifacts m false ++ templates ++ [("ceremony.json", specText)])
-  return s!"manifest_hash {m.manifestHash}\nwallet_id {m.walletId}\nassembled {spec.guardians.length} unsigned templates in {out}"
+  return "\n".intercalate (notes ++
+    [s!"manifest_hash {m.manifestHash}", s!"wallet_id {m.walletId}",
+     s!"assembled {spec.guardians.length} unsigned templates in {out}"])
 
 def backupIndex (generation : String) (files : List (String × String)) : String :=
   Json.object [("generation", Json.quote generation),
@@ -241,7 +334,9 @@ def backupIndex (generation : String) (files : List (String × String)) : String
 
 /-- Round two: the endorsed set, verified by the offline verifier's own reader before it is
     published under its final name. -/
-def sealSet (assembly : System.FilePath) : Run String := do
+def sealSet (assembly : System.FilePath) (allowShared : Bool := false) : Run String := do
+  -- `MAN-40`: the assembly folder holds the staging root and `sealed/`.
+  let notes ← checkNamespace assembly allowShared
   let spec ← Spec.read (← readText (assembly / "ceremony.json").toString)
   let endorsements ← (List.range spec.guardians.length).mapM fun id =>
     readLine (assembly / s!"endorsement-{id}.txt").toString
@@ -250,17 +345,26 @@ def sealSet (assembly : System.FilePath) : Run String := do
     return (s!"node-{id}.toml", ← template spec m id guardian)
   let backup := Json.object [("descriptor", Json.quote m.vaultDescriptor), ("network", Json.quote m.network)] ++ "\n"
   let files := artifacts m true ++ templates ++ [("descriptor-backup.json", backup)]
-  let stage := assembly / "sealed.partial"
   let final := assembly / "sealed"
   if ← final.pathExists then throw s!"{final} exists already"
-  attempt (IO.FS.createDirAll stage) s!"cannot create {stage}"
-  publish stage (files ++ [("backup-index.json", backupIndex m.manifestHash files)])
-  match ← Verifier.readArtifacts stage with
-  | .error refusal =>
-    attempt (IO.FS.removeDirAll stage) "cannot remove the refused set"
-    throw s!"the verifier refuses the sealed set: {refusal.code}"
-  | .ok _ =>
-    attempt (IO.FS.rename stage final) s!"cannot publish {final}"
-    return s!"manifest_hash {m.manifestHash}\nsealed {files.length + 1} public files in {final}"
+  -- `MAN-32`: a staging directory of this invocation's own, under a fresh random name. Creating it
+  -- fails on any existing path, so a leftover staging directory is never adopted, and only this
+  -- invocation ever removes it.
+  let some draw ← Node.Secret.randomBytes 16 | throw "no randomness"
+  let stage := assembly / s!".sealed-staging-{hexEncode draw}"
+  unless ← createCeremonyDir stage.toString do throw s!"cannot create {stage}"
+  let staged : Run Unit := do
+    publish stage (files ++ [("backup-index.json", backupIndex m.manifestHash files)])
+    match ← Verifier.readArtifacts stage with
+    | .error refusal => throw s!"the verifier refuses the sealed set: {refusal.code}"
+    | .ok _ =>
+      if notes.isEmpty then
+        attempt (IO.setAccessRights stage ownerWritable) s!"cannot set the mode of {stage}"
+      unless ← publishSeal stage.toString final.toString do throw s!"cannot publish {final}"
+  try staged catch reason => do
+    attempt (IO.FS.removeDirAll stage) s!"cannot remove {stage}"
+    throw reason
+  return "\n".intercalate (notes ++
+    [s!"manifest_hash {m.manifestHash}", s!"sealed {files.length + 1} public files in {final}"])
 
 end Operator.Ceremony

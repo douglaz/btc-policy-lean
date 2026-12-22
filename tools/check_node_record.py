@@ -10,18 +10,20 @@ import yaml
 
 RECORD = "conformance/minimal-node.yml"
 REFERENCE = "docs/node.md"
-SPECIFICATION_COMMIT = "7bde18b1fb3eb570a71e9f44cdec53b663323082"
+SPECIFICATION_COMMIT = "7035e279d5ce81ec6e4bab6d0a486712dfb011db"
 REQUIRED = ({f"L{i}" for i in range(1, 7)} | {"routes", "bounds"} |
             {f"{area}-{number}" for area, numbers in {
                 "CHN": (2, 4, 9, 11, 12, 24, 29, 30, 31),
                 "SPN": (7, 16, 25, 33, 39, 45, 48),
                 "DUR": (9, 22, 24, 29, 31, 37, 38),
                 "NCH": (7, 8, 21, 22, 32, 41, 43),
-                "API": (4, 6, 17, 18, 19, 21),
-                "WIR": (4, 7, 21, 33, 34, 37),
-                "MAN": (2, 3, 7, 8, 9, 11, *range(14, 24), 30, 33, 36, 38, 41, 43, 44),
+                "API": (4, 5, 6, 17, 18, 19, 21),
+                "WIR": (4, 7, 14, 21, 33, 34, 37, *range(38, 43)),
+                "MAN": (2, 3, 7, 8, 9, 11, *range(14, 24), 30, 32, 33, 35, 36, 38, 40, 41, 43, 44, 45, 46),
+                "WTC": (6,),
+                "OPR": (30, 86, 87, 88, 89, 91),
                 "STO": (3, 4, 9, 10, 11, 15, 16),
-                "CNF": (18, 30, 42, 84, 85, 102, *range(169, 178)),
+                "CNF": (18, 30, 42, 84, 85, 102, *range(169, 178), 179, 180, 181, 183),
             }.items() for number in numbers})
 UNSUPPORTED = {"F22", "live-recovery", "live-faults", "separate-backends", "public-networks"}
 # The files each run executes. journey is tests/node/journey.sh and multihost is
@@ -30,18 +32,21 @@ RUNS = {
     "journey": {"tests/node/journey.py"},
     "node-lifecycle": {"tests/node/lifecycle.py", "Tests/NodeTest/Lifecycle.lean"},
     "node-connection-limits": {"tests/node/lifecycle.py"},
+    "node-backend": {"Tests/NodeTest/Backend.lean"},
     "s25-state": {"Tests/NodeTest/S25State.lean"},
     "s25-ingress": {"tests/s25_ingress.py", "Tests/NodeTest/S25Ingress.lean", "Tests/NodeTest/S25Assembly.lean"},
     "revision-five": {"tests/revision_five.py", "Tests/NodeTest/RevisionFive.lean"},
     "node-config": {"tests/node/ceremony.py", "Tests/NodeTest/Config.lean"},
     "node-kdf-vectors": {"tests/node/kdf_vectors.py", "Tests/NodeTest/Kdf.lean"},
     "node-key-heap": {"tests/node/scan_key_heap.py", "Tests/NodeTest/Kdf.lean"},
-    "node-kit": {"tests/node/kit.py"},
+    "node-kit": {"tests/node/kit.py", "tests/node/ceremony_desk.py", "tests/node/watch.py", "tests/node/escape_wallet.py"},
+    "run": {"tests/regtest/federation.py"},
     "node-walk": {"tools/Walk.lean"},
     "node-tls": {"tests/node/tls.py", "tests/node/tls_checks.py", "Tests/NodeTest/Tls.lean"},
     "multihost": {"tests/regtest/multihost.py"},
 }
 DRIVERS = {
+    "node-backend": "tests/node/backend.py",
     "node-lifecycle": "tests/node/lifecycle.py", "node-connection-limits": "tests/node/lifecycle.py",
     "s25-state": "s25-state", "s25-ingress": "tests/s25_ingress.py", "revision-five": "tests/revision_five.py",
     "node-config": "node_config", "node-kdf-vectors": "node_kdf_vectors", "node-kit": "tests/node/kit.py",
@@ -190,9 +195,11 @@ def plant_strings(tree):
 
 
 def registered_runs(root, tree):
-    runs = {"journey", "multihost"}
-    for run, script, flags in (("journey", "tests/node/journey", ""), ("multihost", "tests/regtest/multihost", "--net ")):
-        launcher = (root / f"{script}.sh").read_text()
+    runs = {"journey", "multihost", "run"}
+    for run, script, flags, shell in (("journey", "tests/node/journey", "", "tests/node/journey.sh"),
+                                      ("multihost", "tests/regtest/multihost", "--net ", "tests/regtest/multihost.sh"),
+                                      ("run", "tests/regtest/federation", "--net ", "tests/regtest/run.sh")):
+        launcher = (root / shell).read_text()
         require(re.search(rf'^\s*(?:exec )?sh tests/node/live-ram\.sh {flags}python3 -I {re.escape(script)}\.py(?:\s|$)',
                           launcher, re.M), f"{run} does not execute {script}.py")
     for node in tree.body:
