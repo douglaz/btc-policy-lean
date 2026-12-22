@@ -5,7 +5,7 @@ open Lean Elab Command
 
 private def checkedModule (moduleName : Name) : Bool :=
   moduleName == `Main || (`Verifier).isPrefixOf moduleName ||
-    (`S25Core).isPrefixOf moduleName ||
+    (`S25Core).isPrefixOf moduleName || (`BtcCodec).isPrefixOf moduleName ||
     (`Node).isPrefixOf moduleName || (`Operator).isPrefixOf moduleName
 
 private def allowedExtern (moduleName name : Name) (data : ExternAttrData) : Bool :=

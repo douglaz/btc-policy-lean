@@ -141,15 +141,20 @@ def lockfiles(root):
     manifest = json.loads((root / "lake-manifest.json").read_text())
     overrides = root / ".lake/package-overrides.json"
     require(not overrides.exists() and not overrides.is_symlink(), "Lake package overrides are forbidden")
-    require(config["require"] == [{"name": "secp-shim", "path": "c"}], "Lake dependency declaration drift")
+    require(config["require"] == [{"name": "secp-shim", "path": "c"},
+                                  {"name": "btc-codec-lean", "path": "packages/btc-codec-lean"}], "Lake dependency declaration drift")
     require(config.get("packagesDir", ".lake/packages") == manifest["packagesDir"] == ".lake/packages",
             "Lake packages directory drift")
     require(manifest["lakeDir"] == ".lake"
             and manifest["name"].strip("«»") == config["name"]
             and manifest["fixedToolchain"] is False, "Lake workspace lock drift")
-    require(len(manifest["packages"]) == 1, "Lake dependency count drift")
+    require(len(manifest["packages"]) == 2, "Lake dependency count drift")
     entries = {entry["name"].strip("«»"): entry | {"name": entry["name"].strip("«»")}
                for entry in manifest["packages"]}
+    require(entries.get("btc-codec-lean") == {
+        "name": "btc-codec-lean", "dir": "packages/btc-codec-lean", "type": "path", "scope": "", "inherited": False,
+        "configFile": "lakefile.toml", "manifestFile": "lake-manifest.json",
+    }, "Lake codec configuration drift")
     require(entries.get("secp-shim") == {
         "name": "secp-shim", "dir": "c", "type": "path", "scope": "", "inherited": False,
         "configFile": "lakefile.lean", "manifestFile": "lake-manifest.json",
@@ -260,7 +265,8 @@ def source_attributes(root, modules):
     # Local compiler rewrites end with their source scope and leave no imported attribute entry.
     # Inspect local sources first. A clean run still checks every imported module.
     def check(module):
-        source = (root / Path(*module.split("."))).with_suffix(".lean")
+        base = root / "packages/btc-codec-lean" if module.startswith("BtcCodec") else root
+        source = (base / Path(*module.split("."))).with_suffix(".lean")
         # Header processing retains imports for their initializers. Release them between modules.
         try:
             output = command(
@@ -364,14 +370,16 @@ def scratch_copy(root, name):
         for filename in ("lakefile.toml", "lake-manifest.json", "lean-toolchain", "flake.nix", "flake.lock",
                          "Verifier.lean", "Main.lean", "Node.lean", "S25Core.lean"):
             shutil.copy2(root / filename, scratch / filename, follow_symlinks=False)
-        for dirname in ("Verifier", "Node", "Operator", "S25Core", "Tests", "tests", "tools", "c"):
+        for dirname in ("Verifier", "Node", "Operator", "S25Core", "Tests", "tests", "tools", "c", "packages"):
             shutil.copytree(root / dirname, scratch / dirname, symlinks=(dirname == "tests"),
                             ignore=shutil.ignore_patterns(".lake"))
+        if name.startswith("federation-"):
+            shutil.copytree(root / "S25Proofs", scratch / "S25Proofs")
         if name == "local-csimp":
             git_dir = command(("git", "rev-parse", "--absolute-git-dir"), root, capture=True).strip()
             # The provenance elaborator reads HEAD. The controls do not change the checkout's Git data.
             (scratch / ".git").write_text(f"gitdir: {git_dir}\n")
-        for cache in (Path(".lake/build"), Path("c/.lake")):
+        for cache in (Path(".lake/build"), Path("c/.lake"), Path("packages/btc-codec-lean/.lake")):
             if (root / cache).is_dir():
                 copy_build(root, scratch, cache)
         yield scratch
@@ -1843,6 +1851,32 @@ def control_cases():
             cases[name] = action
         return register
 
+    def reject_proof(scratch, module, old, mutation, diagnostic):
+        path = f"S25Proofs/{module}.lean"
+        replace_once(scratch / path, old, mutation)
+        expect_failure(("lake", "env", "lean", path), scratch, diagnostic)
+
+    @plant("federation-zero-amount")
+    def run(scratch):
+        reject_proof(scratch, "Bip143", "i scriptCode f.amount sighashAll", "i scriptCode 0 sighashAll",
+                     "f.witnessScript 0 sighashAll")
+
+    @plant("federation-add-charge")
+    def run(scratch):
+        reject_proof(scratch, "Velocity", "policy.hotMaxWindow - activeSpend",
+                     "policy.hotMaxWindow + activeSpend", "could not unify the conclusion of `@Nat.sub_le_sub_left`")
+
+    @plant("federation-insufficient-signers")
+    def run(scratch):
+        reject_proof(scratch, "Federation", "cfg.policy.threshold ≤ signers.length",
+                     "cfg.policy.threshold ≤ signers.length + 1", "omega could not prove the goal")
+
+    @plant("federation-early-eviction")
+    def run(scratch):
+        replace_once(scratch / "tests/traces/federation.txt", "rollback 151 56", "rollback 149 54")
+        expect_failure((".lake/build/bin/fed-trace-replay",), scratch,
+                       "replay failed: expired candidate evicted with exposed charge")
+
     mutants = (
         ("sha-round", "Verifier/SHA256.lean", "0x428a2f98", "0x428a2f99",
          "sha", "vector mismatch: SHA-256 example (0 bytes)"),
@@ -2560,6 +2594,7 @@ NODE_CHECKS = (
 QUICK_CHECKS = {name: action for name, action in CHECKS + NODE_CHECKS
                 if name not in {"walk", "replay", "node-walk", "node-replay", "node-kdf-vectors",
                                 "operator-walk", "operator-replay"}}
+QUICK_CHECKS["fed-replay"] = command_stage(".lake/build/bin/fed-trace-replay")
 QUICK_CHECKS["s25-agreement"] = command_stage("lake", "build", "Node.S25Agreement")
 QUICK_CHECKS["s25-partials"] = command_stage(sys.executable, "-IB", "tests/s25_ingress.py", "--partial-unit")
 QUICK_CHECKS["s25-ingress"] = command_stage(sys.executable, "-IB", "tests/s25_ingress.py", "--unit")

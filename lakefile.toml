@@ -5,6 +5,10 @@ defaultTargets = ["Verifier", "Node"]
 name = "secp-shim"
 path = "c"
 
+[[require]]
+name = "btc-codec-lean"
+path = "packages/btc-codec-lean"
+
 [[lean_lib]]
 name = "Verifier"
 needs = ["secp-shim/secpO"]
@@ -68,3 +72,7 @@ name = "S25Proofs"
 
 [[lean_lib]]
 name = "S25Exhibits"
+
+[[lean_exe]]
+name = "fed-trace-replay"
+root = "Tests.FedTraceReplay"

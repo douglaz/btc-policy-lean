@@ -16,8 +16,8 @@ def unpack (transaction : Transaction) : S25.UnsignedTx :=
       ⟨⟨txidNumber input.txid, input.vout⟩, input.sequence⟩
     outputs := transaction.outputs.toList.map fun output => ⟨output.script.data.toList, output.amount⟩ }
 
-private def packInput (input : S25.Input) : TxInput :=
-  ⟨le 32 input.point.txid, input.point.index, .empty, input.sequence⟩
+def packInput (input : S25.Input) : TxInput :=
+  ⟨BtcCodec.toByteArray (BtcCodec.encodeLE 32 input.point.txid), input.point.index, .empty, input.sequence⟩
 
 def pack (transaction : S25.UnsignedTx) : Transaction :=
   { version := transaction.version

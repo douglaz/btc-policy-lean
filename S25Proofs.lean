@@ -8,3 +8,5 @@ import S25Proofs.Lineage
 import S25Proofs.Export
 import S25Proofs.Transport
 import S25Proofs.Recovery
+import S25Proofs.Federation
+import S25Proofs.Bip143Witness

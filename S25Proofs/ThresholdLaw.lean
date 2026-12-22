@@ -185,7 +185,8 @@ theorem collectInv (cfg : FederationConfig) (sm : SigningMessage) (trace : List 
     · exact inv.sound p old c cMem
     · rcases (cand c cMem).1 with ⟨prior, priorMem, same, shares⟩ | fresh
       · exact Candidate.soundOfSame same shares (inv.sound _ stateMem prior priorMem)
-      · rw [sealed, smEq] at fresh
+      · change c.Sound config.policy config.crypto.signingMessage at fresh
+        rw [sealed, smEq] at fresh
         exact fresh
   · intro p mem c cMem hot opened armed
     rw [states] at mem

@@ -1,0 +1,13 @@
+stage 100 5
+relay 3 2
+relay 1 3
+relay 2 1
+relay 1 2
+relay 3 1
+relay 2 3
+partition 4 5
+hot 120 25 c89821a21e88f5a313437ca9a647a2e9fee6ea9e0f6ea614952ed878d9ecdbda
+settle 121 26
+rollback 151 56
+retry 152 57
+escape 117 22

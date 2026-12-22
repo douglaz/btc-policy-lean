@@ -1,37 +1,35 @@
 import Verifier.Encoding
 import Verifier.Transaction
+import BtcCodec.Bip143
 
 namespace Verifier.Sighash
 
-open Encoding (le compactSize)
+open BtcCodec
 
-private def varBytes (bytes : ByteArray) : ByteArray :=
-  compactSize bytes.size ++ bytes
+def codecInput (x : TxInput) : TxIn :=
+  ⟨⟨fromByteArray x.txid, x.vout⟩, fromByteArray x.scriptSig, x.sequence⟩
 
-private def outpoint (input : TxInput) : ByteArray :=
-  input.txid ++ le 4 input.vout
-
-private def txout (output : TxOutput) : ByteArray :=
-  le 8 output.amount ++ varBytes output.script
+def codecTx (t : Transaction) : Tx :=
+  ⟨t.version, t.inputs.toList.map codecInput,
+    t.outputs.toList.map (fun o => ⟨o.amount, fromByteArray o.script⟩), [], t.lockTime⟩
 
 structure All where
-  version : ByteArray
-  prevouts : ByteArray
-  sequences : ByteArray
-  outputs : ByteArray
-  lockTime : ByteArray
+  version : Bytes
+  prevouts : Bytes
+  sequences : Bytes
+  outputs : Bytes
+  lockTime : Bytes
 
-/-- The BIP143 SIGHASH_ALL components shared by every input. -/
+/-- Cache the three shared hashes once per transaction. -/
 def prepare (tx : Transaction) : All :=
-  { version := le 4 tx.version
-    prevouts := doubleSha256 (tx.inputs.foldl (fun bytes input => bytes ++ outpoint input) ByteArray.empty)
-    sequences := doubleSha256 (tx.inputs.foldl (fun bytes input => bytes ++ le 4 input.sequence) ByteArray.empty)
-    outputs := doubleSha256 (tx.outputs.foldl (fun bytes output => bytes ++ txout output) ByteArray.empty)
-    lockTime := le 4 tx.lockTime }
+  let t := codecTx tx
+  ⟨encodeLE 4 t.version, dsha256 (prevoutBytes t), dsha256 (sequenceBytes t),
+    dsha256 (outputBytes t), encodeLE 4 t.lockTime⟩
 
 def All.digest (common : All) (input : TxInput) (scriptCode : ByteArray) (amount : Nat) : ByteArray :=
-  doubleSha256 (common.version ++ common.prevouts ++ common.sequences ++ outpoint input ++
-    varBytes scriptCode ++ le 8 amount ++ le 4 input.sequence ++ common.outputs ++
-    common.lockTime ++ le 4 1)
+  toByteArray (dsha256 (common.version ++ common.prevouts ++ common.sequences ++
+    encodeOutPoint (codecInput input).prevOut ++ encodeVarBytes (fromByteArray scriptCode) ++
+    encodeLE 8 amount ++ encodeLE 4 input.sequence ++ common.outputs ++ common.lockTime ++
+    encodeLE 4 sighashAll))
 
 end Verifier.Sighash

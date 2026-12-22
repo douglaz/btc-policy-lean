@@ -25,7 +25,8 @@ def main():
         return
     if not set(LIBRARIES) <= declared:
         raise ValueError("incomplete S25 library declarations")
-    run("lake", "build", *LIBRARIES, "Node.S25Agreement")
+    run("lake", "build", *LIBRARIES, "Node.S25Agreement", "BtcCodec", "fed-trace-replay")
+    run(".lake/build/bin/fed-trace-replay")
     # The exhibit root imports both other libraries. A fresh replay checks the
     # entire import closure, so replay it once, alongside the independent
     # axiom audit and planted controls.
@@ -33,7 +34,8 @@ def main():
     print(f"+ {' '.join(replay)}", flush=True)
     checker = subprocess.Popen(replay, cwd=ROOT)
     try:
-        run("lake", "env", "leanchecker", "--fresh", "Node.S25Agreement")
+        for root in ("Node.S25Agreement", "BtcCodec", "Tests.FedTraceReplay"):
+            run("lake", "env", "leanchecker", "--fresh", root)
         run(sys.executable, "-I", "tools/s25_controls.py")
     finally:
         code = checker.wait()

@@ -3,6 +3,25 @@ import S25Proofs.Steps
 
 namespace S25
 
+def CheckedTx.HotBound (p : Policy) (c : CheckedTx) : Prop :=
+  c.txClass = .hot → c.outflow = outputValue (p.destinations c.tx) ∧
+    c.outflow + c.fee ≤ p.hotMaxTx
+
+theorem checkedHotBound (cfg : Config) (expiry : Nat) (role : Role) (m : RawMember)
+    (coins : List Coin) (unconfirmed : List Outpoint) (c : CheckedTx)
+    (ok : checkedMember cfg expiry role m coins unconfirmed = .ok c) :
+    c.HotBound cfg.policy := by
+  intro hot
+  have eq := (checkedMemberClass _ _ _ _ _ _ _ ok).2
+  rw [hot] at eq
+  subst role
+  refine ⟨?_, checkedHotCharge _ _ _ _ _ _ ok⟩
+  unfold checkedMember at ok
+  simp only [bind, Except.bind, pure, Except.pure, ifErrorOk] at ok
+  obtain ⟨_, _, _, _, _, _, _, _, _, _, _, _, _, _, _, made⟩ := ok
+  cases made
+  rfl
+
 /-- Facts every candidate keeps from its checked registration. -/
 def Candidate.Sound (policy : Policy) (sm : UnsignedTx → InputFact → Nat → Digest) (c : Candidate) : Prop :=
   policy.classify c.checked.tx = some c.role ∧
@@ -12,12 +31,25 @@ def Candidate.Sound (policy : Policy) (sm : UnsignedTx → InputFact → Nat →
 def Candidate.Same (c d : Candidate) : Prop :=
   c.gen = d.gen ∧ c.checked = d.checked
 
+/-- The bounded form also records the transaction cap at registration. -/
+def Candidate.registrationSound (cfg : Config) (c : Candidate) (bounded : Bool) : Prop :=
+  if bounded then c.Sound cfg.policy cfg.crypto.signingMessage ∧ c.checked.HotBound cfg.policy
+  else c.Sound cfg.policy cfg.crypto.signingMessage
+
+private theorem registrationSound_of (cfg : Config) (c : Candidate) (bounded : Bool)
+    (sound : c.Sound cfg.policy cfg.crypto.signingMessage)
+    (bound : bounded = true → c.checked.HotBound cfg.policy) :
+    c.registrationSound cfg bounded := by
+  cases bounded
+  · exact sound
+  · exact ⟨sound, bound rfl⟩
+
 /-- Every candidate after a transition keeps an earlier checked member and its shares or
 is soundly registered, and an opened Hot candidate was already open or `opens` allows it. -/
-def CandStep (cfg : Config) (s t : NodeState) (opens : Candidate → Prop) : Prop :=
+def CandStep (cfg : Config) (s t : NodeState) (opens : Candidate → Prop) (bounded : Bool := false) : Prop :=
   ∀ c' ∈ t.candidates,
     ((∃ c ∈ s.candidates, c.Same c' ∧ c.withheldShare = c'.withheldShare) ∨
-      c'.Sound cfg.policy cfg.crypto.signingMessage) ∧
+      c'.registrationSound cfg bounded) ∧
       (c'.role = .hot → c'.opened = true → (∃ c ∈ s.candidates, c.Same c' ∧ c.opened = true) ∨ opens c')
 
 def NoOpen (_ : Candidate) : Prop := False
@@ -25,20 +57,20 @@ def NoOpen (_ : Candidate) : Prop := False
 def OpensBy (t : NodeState) (c : Candidate) : Prop :=
   t.armed = true ∨ t.intents.any (HolderIntent.opensNormally c) = true
 
-theorem CandStep.refl (cfg : Config) (s : NodeState) (opens : Candidate → Prop) : CandStep cfg s s opens :=
+theorem CandStep.refl {bounded : Bool} (cfg : Config) (s : NodeState) (opens : Candidate → Prop) : CandStep (bounded := bounded) cfg s s opens :=
   fun c mem => ⟨.inl ⟨c, mem, ⟨rfl, rfl⟩, rfl⟩, fun _ h => .inl ⟨c, mem, ⟨rfl, rfl⟩, h⟩⟩
 
-theorem CandStep.subset {cfg : Config} {s t u : NodeState} {opens : Candidate → Prop}
-    (step : CandStep cfg s t opens) (sub : ∀ c ∈ u.candidates, c ∈ t.candidates) :
-    CandStep cfg s u opens :=
+theorem CandStep.subset {bounded : Bool} {cfg : Config} {s t u : NodeState} {opens : Candidate → Prop}
+    (step : CandStep (bounded := bounded) cfg s t opens) (sub : ∀ c ∈ u.candidates, c ∈ t.candidates) :
+    CandStep (bounded := bounded) cfg s u opens :=
   fun c mem => step c (sub c mem)
 
-theorem CandStep.same {cfg : Config} {s t u : NodeState} {opens : Candidate → Prop}
-    (step : CandStep cfg s t opens) (eq : u.candidates = t.candidates) : CandStep cfg s u opens :=
+theorem CandStep.same {bounded : Bool} {cfg : Config} {s t u : NodeState} {opens : Candidate → Prop}
+    (step : CandStep (bounded := bounded) cfg s t opens) (eq : u.candidates = t.candidates) : CandStep (bounded := bounded) cfg s u opens :=
   step.subset (fun _ mem => eq ▸ mem)
 
-theorem CandStep.weaken {cfg : Config} {s t : NodeState} {opens more : Candidate → Prop}
-    (step : CandStep cfg s t opens) (imp : ∀ c, opens c → more c) : CandStep cfg s t more :=
+theorem CandStep.weaken {bounded : Bool} {cfg : Config} {s t : NodeState} {opens more : Candidate → Prop}
+    (step : CandStep (bounded := bounded) cfg s t opens) (imp : ∀ c, opens c → more c) : CandStep (bounded := bounded) cfg s t more :=
   fun c mem => ⟨(step c mem).1, fun hot h => ((step c mem).2 hot h).imp id (imp c)⟩
 
 theorem Candidate.soundOfSame {policy : Policy} {sm : UnsignedTx → InputFact → Nat → Digest} {c d : Candidate}
@@ -49,15 +81,19 @@ theorem Candidate.soundOfSame {policy : Policy} {sm : UnsignedTx → InputFact �
   rw [← checked, ← shares]
   exact sound
 
-theorem CandStep.trans {cfg : Config} {s t u : NodeState} {opens : Candidate → Prop}
-    (first : CandStep cfg s t NoOpen) (second : CandStep cfg t u opens) : CandStep cfg s u opens := by
+theorem CandStep.trans {bounded : Bool} {cfg : Config} {s t u : NodeState} {opens : Candidate → Prop}
+    (first : CandStep (bounded := bounded) cfg s t NoOpen) (second : CandStep (bounded := bounded) cfg t u opens) : CandStep (bounded := bounded) cfg s u opens := by
   intro c mem
   obtain ⟨kept, opened⟩ := second c mem
   refine ⟨?_, ?_⟩
   · rcases kept with ⟨mid, midMem, same, shares⟩ | sound
     · rcases (first mid midMem).1 with ⟨old, oldMem, same', shares'⟩ | sound
       · exact .inl ⟨old, oldMem, ⟨same'.1.trans same.1, same'.2.trans same.2⟩, shares'.trans shares⟩
-      · exact .inr (Candidate.soundOfSame same shares sound)
+      · have reg : c.registrationSound cfg bounded := by
+          cases bounded
+          · exact Candidate.soundOfSame same shares sound
+          · exact ⟨Candidate.soundOfSame same shares sound.1, same.2 ▸ sound.2⟩
+        exact .inr reg
     · exact .inr sound
   · intro hot h
     rcases opened hot h with ⟨mid, midMem, same, midOpen⟩ | allowed
@@ -106,30 +142,30 @@ theorem signedShares (cfg : Config) (c : CheckedTx) (shares : List Share)
       exact ⟨rfl, rfl⟩
     · contradiction
 
-theorem CandStep.cons {cfg : Config} {s t u : NodeState} {opens : Candidate → Prop} (c : Candidate)
-    (step : CandStep cfg s t opens) (sound : c.Sound cfg.policy cfg.crypto.signingMessage)
+theorem CandStep.cons {bounded : Bool} {cfg : Config} {s t u : NodeState} {opens : Candidate → Prop} (c : Candidate)
+    (step : CandStep (bounded := bounded) cfg s t opens) (sound : c.registrationSound cfg bounded)
     (closed : c.role = .hot → c.opened = false)
-    (eq : u.candidates = c :: t.candidates) : CandStep cfg s u opens := by
+    (eq : u.candidates = c :: t.candidates) : CandStep (bounded := bounded) cfg s u opens := by
   intro d mem
   rw [eq] at mem
   rcases List.mem_cons.mp mem with rfl | tail
   · exact ⟨.inr sound, fun hot h => by rw [closed hot] at h; contradiction⟩
   · exact step d tail
 
-theorem CandStep.prepend {cfg : Config} {s t u : NodeState} {opens : Candidate → Prop}
-    (step : CandStep cfg s t opens) (new : List Candidate)
-    (fresh : ∀ c ∈ new, c.Sound cfg.policy cfg.crypto.signingMessage ∧ (c.role = .hot → c.opened = false))
-    (eq : u.candidates = new ++ t.candidates) : CandStep cfg s u opens := by
+theorem CandStep.prepend {bounded : Bool} {cfg : Config} {s t u : NodeState} {opens : Candidate → Prop}
+    (step : CandStep (bounded := bounded) cfg s t opens) (new : List Candidate)
+    (fresh : ∀ c ∈ new, c.registrationSound cfg bounded ∧ (c.role = .hot → c.opened = false))
+    (eq : u.candidates = new ++ t.candidates) : CandStep (bounded := bounded) cfg s u opens := by
   intro d mem
   rw [eq] at mem
   rcases List.mem_append.mp mem with added | old
   · exact ⟨.inr (fresh d added).1, fun hot h => by rw [(fresh d added).2 hot] at h; contradiction⟩
   · exact step d old
 
-theorem CandStep.append {cfg : Config} {s t u : NodeState} {opens : Candidate → Prop}
-    (step : CandStep cfg s t opens) {new : List Candidate} (eq : u.candidates = new ++ t.candidates)
-    (fresh : ∀ c ∈ new, c.Sound cfg.policy cfg.crypto.signingMessage ∧ (c.role = .hot → c.opened = false)) :
-    CandStep cfg s u opens :=
+theorem CandStep.append {bounded : Bool} {cfg : Config} {s t u : NodeState} {opens : Candidate → Prop}
+    (step : CandStep (bounded := bounded) cfg s t opens) {new : List Candidate} (eq : u.candidates = new ++ t.candidates)
+    (fresh : ∀ c ∈ new, c.registrationSound cfg bounded ∧ (c.role = .hot → c.opened = false)) :
+    CandStep (bounded := bounded) cfg s u opens :=
   step.prepend new fresh eq
 
 @[simp] theorem publishSpendCandidates (cfg : Config) (s : NodeState) (req : SpendRequest) (i : HolderIntent)
@@ -158,11 +194,13 @@ theorem CandStep.append {cfg : Config} {s t u : NodeState} {opens : Candidate �
 @[simp] theorem retainMembersCandidates (s : NodeState) (members : List CheckedTx) :
     (s.retainMembers members).candidates = s.candidates := rfl
 
-theorem registerSpendCand (cfg : Config) (s : NodeState) (env : StepEnv) (req : SpendRequest)
+private theorem registerSpendCandWith {bounded : Bool} (cfg : Config) (s : NodeState) (env : StepEnv) (req : SpendRequest)
     (i : HolderIntent) (hot escape : CheckedTx) (charges : List Reservation)
+    (hotBound : bounded = true → hot.HotBound cfg.policy)
+    (escapeBound : bounded = true → escape.HotBound cfg.policy)
     (hotClass : cfg.policy.classify hot.tx = some hot.txClass)
     (escapeClass : cfg.policy.classify escape.tx = some escape.txClass) :
-    CandStep cfg s (s.registerSpend cfg env req i hot escape charges).state NoOpen := by
+    CandStep (bounded := bounded) cfg s (s.registerSpend cfg env req i hot escape charges).state NoOpen := by
   unfold NodeState.registerSpend
   simp only [Id.run]
   repeat' split
@@ -183,11 +221,18 @@ theorem registerSpendCand (cfg : Config) (s : NodeState) (env : StepEnv) (req : 
     intro c mem
     simp only [List.mem_cons, List.mem_nil_iff, or_false] at mem
     rcases mem with rfl | rfl
-    · exact ⟨⟨hotClass, hotSigned⟩, fun _ => rfl⟩
-    · exact ⟨⟨escapeClass, escapeSigned⟩, fun _ => rfl⟩
+    · exact ⟨registrationSound_of _ _ _ ⟨hotClass, hotSigned⟩ hotBound, fun _ => rfl⟩
+    · exact ⟨registrationSound_of _ _ _ ⟨escapeClass, escapeSigned⟩ escapeBound, fun _ => rfl⟩
 
-theorem CandStep.rebase {cfg : Config} {s s' t : NodeState} {opens : Candidate → Prop}
-    (eq : s'.candidates = s.candidates) (step : CandStep cfg s' t opens) : CandStep cfg s t opens := by
+theorem registerSpendCand (cfg : Config) (s : NodeState) (env : StepEnv) (req : SpendRequest)
+    (i : HolderIntent) (hot escape : CheckedTx) (charges : List Reservation)
+    (hotClass : cfg.policy.classify hot.tx = some hot.txClass)
+    (escapeClass : cfg.policy.classify escape.tx = some escape.txClass) :
+    CandStep cfg s (s.registerSpend cfg env req i hot escape charges).state NoOpen :=
+  registerSpendCandWith cfg s env req i hot escape charges (fun h => by contradiction) (fun h => by contradiction) hotClass escapeClass
+
+theorem CandStep.rebase {bounded : Bool} {cfg : Config} {s s' t : NodeState} {opens : Candidate → Prop}
+    (eq : s'.candidates = s.candidates) (step : CandStep (bounded := bounded) cfg s' t opens) : CandStep (bounded := bounded) cfg s t opens := by
   rw [CandStep, eq] at step
   exact step
 
@@ -214,8 +259,8 @@ macro "cand_sub" : tactic => `(tactic| (
   first | exact mem | exact pruneCandidates _ _ _ _ mem
   done))
 
-theorem freshSpendCand (cfg : Config) (s : NodeState) (env : StepEnv) (req : SpendRequest)
-    (i : HolderIntent) : CandStep cfg s (s.freshSpend cfg env req i).state NoOpen := by
+theorem freshSpendCand {bounded : Bool} (cfg : Config) (s : NodeState) (env : StepEnv) (req : SpendRequest)
+    (i : HolderIntent) : CandStep (bounded := bounded) cfg s (s.freshSpend cfg env req i).state NoOpen := by
   unfold NodeState.freshSpend
   simp only [Id.run]
   repeat' split
@@ -226,14 +271,15 @@ theorem freshSpendCand (cfg : Config) (s : NodeState) (env : StepEnv) (req : Spe
   all_goals
     simp only [idPure, idBind]
     rename_i hotOk _ _ _ _ _ escapeOk
-    refine CandStep.trans ?_ (registerSpendCand _ _ _ _ _ _ _ _
+    refine CandStep.trans ?_ (registerSpendCandWith _ _ _ _ _ _ _ _
+      (fun _ => checkedHotBound _ _ _ _ _ _ _ hotOk) (fun _ => checkedHotBound _ _ _ _ _ _ _ escapeOk)
       (checkedMemberClass _ _ _ _ _ _ _ hotOk).1 (checkedMemberClass _ _ _ _ _ _ _ escapeOk).1)
     first
       | exact (CandStep.refl _ _ _).subset (fun c mem => pruneCandidates _ _ _ _ mem)
       | exact (CandStep.refl _ _ _).subset (fun c mem => pruneCandidates _ _ _ _ (by simpa using mem))
 
-theorem ruleSpendCand (cfg : Config) (s : NodeState) (env : StepEnv) (req : SpendRequest)
-    (i : HolderIntent) (pin : PinVerdict) : CandStep cfg s (s.ruleSpend cfg env req i pin).state NoOpen := by
+theorem ruleSpendCand {bounded : Bool} (cfg : Config) (s : NodeState) (env : StepEnv) (req : SpendRequest)
+    (i : HolderIntent) (pin : PinVerdict) : CandStep (bounded := bounded) cfg s (s.ruleSpend cfg env req i pin).state NoOpen := by
   unfold NodeState.ruleSpend
   simp only [Id.run]
   repeat' split
@@ -241,8 +287,8 @@ theorem ruleSpendCand (cfg : Config) (s : NodeState) (env : StepEnv) (req : Spen
     | cand_same
     | (simp only [idPure, idBind]; exact freshSpendCand _ _ _ _ _)
 
-theorem spendOwnerCand (cfg : Config) (s : NodeState) (env : StepEnv) (req : SpendRequest) :
-    CandStep cfg s (s.spendOwner cfg env req).state NoOpen := by
+theorem spendOwnerCand {bounded : Bool} (cfg : Config) (s : NodeState) (env : StepEnv) (req : SpendRequest) :
+    CandStep (bounded := bounded) cfg s (s.spendOwner cfg env req).state NoOpen := by
   unfold NodeState.spendOwner NodeState.spendOwnerWith
   split
   · exact CandStep.refl cfg s NoOpen
@@ -256,8 +302,8 @@ theorem spendOwnerCand (cfg : Config) (s : NodeState) (env : StepEnv) (req : Spe
       | skip
     all_goals done
 
-theorem registerRefreshCand (cfg : Config) (s : NodeState) (reg : StepEnv) (req : RefreshRequest) :
-    CandStep cfg s (s.registerRefresh cfg reg req).state NoOpen := by
+theorem registerRefreshCand {bounded : Bool} (cfg : Config) (s : NodeState) (reg : StepEnv) (req : RefreshRequest) :
+    CandStep (bounded := bounded) cfg s (s.registerRefresh cfg reg req).state NoOpen := by
   unfold NodeState.registerRefresh
   simp only [Id.run]
   repeat' split
@@ -275,11 +321,12 @@ theorem registerRefreshCand (cfg : Config) (s : NodeState) (reg : StepEnv) (req 
     intro c mem
     simp only [List.mem_cons, List.mem_nil_iff, or_false] at mem
     subst mem
-    refine ⟨⟨classified, signedShares cfg _ _ (by assumption)⟩, fun hot => ?_⟩
+    refine ⟨registrationSound_of _ _ _ ⟨classified, signedShares cfg _ _ (by assumption)⟩
+      (fun _ => checkedHotBound _ _ _ _ _ _ _ ok), fun hot => ?_⟩
     simp [Candidate.role, role] at hot
 
-theorem ingressRefreshCand (cfg : Config) (s : NodeState) (env : StepEnv) (req : RefreshRequest) :
-    CandStep cfg s (s.ingressRefresh cfg env req).state NoOpen := by
+theorem ingressRefreshCand {bounded : Bool} (cfg : Config) (s : NodeState) (env : StepEnv) (req : RefreshRequest) :
+    CandStep (bounded := bounded) cfg s (s.ingressRefresh cfg env req).state NoOpen := by
   unfold NodeState.ingressRefresh
   split
   · exact CandStep.refl cfg s NoOpen
@@ -295,8 +342,8 @@ theorem ingressRefreshCand (cfg : Config) (s : NodeState) (env : StepEnv) (req :
       | skip
     all_goals done
 
-theorem holderDecisionCand (cfg : Config) (s : NodeState) (now : Nat) (i : HolderIntent) :
-    CandStep cfg s (s.holderDecision cfg now i) (OpensBy (s.holderDecision cfg now i)) := by
+theorem holderDecisionCand {bounded : Bool} (cfg : Config) (s : NodeState) (now : Nat) (i : HolderIntent) :
+    CandStep (bounded := bounded) cfg s (s.holderDecision cfg now i) (OpensBy (s.holderDecision cfg now i)) := by
   intro c' mem
   obtain ⟨c, cMem, made⟩ := holderDecisionCandidates cfg s now i c' mem
   rcases made with rfl | ⟨rfl, accepted, bound⟩
@@ -313,13 +360,13 @@ theorem holderDecisionCand (cfg : Config) (s : NodeState) (now : Nat) (i : Holde
       simp only [NodeState.holderDecision, NodeState.putIntent, NodeState.refreshWindows, Bool.or_eq_true]
       refine .inr (List.any_eq_true.mpr ⟨i, matchingHead s i, duress⟩)
 
-theorem CandStep.free {cfg : Config} {s t : NodeState} (step : CandStep cfg s t NoOpen)
-    (opens : Candidate → Prop) : CandStep cfg s t opens :=
+theorem CandStep.free {bounded : Bool} {cfg : Config} {s t : NodeState} (step : CandStep (bounded := bounded) cfg s t NoOpen)
+    (opens : Candidate → Prop) : CandStep (bounded := bounded) cfg s t opens :=
   step.weaken (fun _ never => False.elim never)
 
-theorem countHolderCand (cfg : Config) (s : NodeState) (env : StepEnv) (peer : NodeId)
+theorem countHolderCand {bounded : Bool} (cfg : Config) (s : NodeState) (env : StepEnv) (peer : NodeId)
     (key : CarrierKey) (t : NodeState) (counted : s.countHolder cfg env peer key = some t) :
-    CandStep cfg s t (OpensBy t) := by
+    CandStep (bounded := bounded) cfg s t (OpensBy t) := by
   simp only [NodeState.countHolder, bind, Option.bind] at counted
   split at counted
   · contradiction
@@ -333,8 +380,8 @@ theorem countHolderCand (cfg : Config) (s : NodeState) (env : StepEnv) (peer : N
            | exact holderDecisionCand cfg s _ _
            | exact (CandStep.refl cfg s _).same rfl)
 
-theorem ingressSpendCand (cfg : Config) (s : NodeState) (env : StepEnv) (token : SpendToken)
-    (req : SpendRequest) : CandStep cfg s (s.ingressSpend cfg env token req).state NoOpen := by
+theorem ingressSpendCand {bounded : Bool} (cfg : Config) (s : NodeState) (env : StepEnv) (token : SpendToken)
+    (req : SpendRequest) : CandStep (bounded := bounded) cfg s (s.ingressSpend cfg env token req).state NoOpen := by
   unfold NodeState.ingressSpend
   split
   · exact CandStep.refl cfg s NoOpen
@@ -347,9 +394,9 @@ theorem acquireCandidates (cfg : Config) (s : NodeState) (token : SpendToken) :
   repeat' split
   all_goals rfl
 
-theorem confirmCarrierCand (cfg : Config) (s : NodeState) (env : StepEnv)
+theorem confirmCarrierCand {bounded : Bool} (cfg : Config) (s : NodeState) (env : StepEnv)
     (receipt : CarrierReceipt) (key : CarrierKey) :
-    CandStep cfg s (s.confirmCarrier cfg env receipt key).state
+    CandStep (bounded := bounded) cfg s (s.confirmCarrier cfg env receipt key).state
       (OpensBy (s.confirmCarrier cfg env receipt key).state) := by
   unfold NodeState.confirmCarrier
   dsimp only
@@ -359,9 +406,9 @@ theorem confirmCarrierCand (cfg : Config) (s : NodeState) (env : StepEnv)
     · exact CandStep.refl cfg s _
     · exact countHolderCand cfg s env receipt.peer key _ ‹_›
 
-theorem finishCarrierReceiptCand (cfg : Config) (s : NodeState) (env : StepEnv)
+theorem finishCarrierReceiptCand {bounded : Bool} (cfg : Config) (s : NodeState) (env : StepEnv)
     (receipt : CarrierReceipt) (stale : Bool) (v : CarrierLookup) :
-    CandStep cfg s (s.finishCarrierReceipt cfg env receipt stale v).state
+    CandStep (bounded := bounded) cfg s (s.finishCarrierReceipt cfg env receipt stale v).state
       (OpensBy (s.finishCarrierReceipt cfg env receipt stale v).state) := by
   cases v <;> simp only [NodeState.finishCarrierReceipt]
   all_goals first | exact CandStep.refl cfg s _ | skip
@@ -369,9 +416,9 @@ theorem finishCarrierReceiptCand (cfg : Config) (s : NodeState) (env : StepEnv)
   · exact CandStep.refl cfg s _
   · exact confirmCarrierCand cfg s _ _ _
 
-theorem resolveCarrierCand (cfg : Config) (s : NodeState) (env : StepEnv) (peer : NodeId)
+theorem resolveCarrierCand {bounded : Bool} (cfg : Config) (s : NodeState) (env : StepEnv) (peer : NodeId)
     (req : SpendRequest) (token : SpendToken) (stale : Bool) :
-    CandStep cfg s (s.resolveCarrier cfg env peer req token stale).state
+    CandStep (bounded := bounded) cfg s (s.resolveCarrier cfg env peer req token stale).state
       (OpensBy (s.resolveCarrier cfg env peer req token stale).state) := by
   unfold NodeState.resolveCarrier
   dsimp only
@@ -379,9 +426,9 @@ theorem resolveCarrierCand (cfg : Config) (s : NodeState) (env : StepEnv) (peer 
   · exact (CandStep.refl cfg s _).same (startAlternateCandidates cfg s _ _ _ _ _)
   · exact finishCarrierReceiptCand cfg s _ _ _ _
 
-theorem completeAlternateCand (cfg : Config) (s : NodeState) (env : StepEnv)
+theorem completeAlternateCand {bounded : Bool} (cfg : Config) (s : NodeState) (env : StepEnv)
     (claim : AlternateClaim) (unwind : Bool) :
-    CandStep cfg s (s.completeAlternate cfg env claim unwind).state
+    CandStep (bounded := bounded) cfg s (s.completeAlternate cfg env claim unwind).state
       (OpensBy (s.completeAlternate cfg env claim unwind).state) := by
   unfold NodeState.completeAlternate
   simp only [Id.run]
@@ -390,9 +437,9 @@ theorem completeAlternateCand (cfg : Config) (s : NodeState) (env : StepEnv)
     | exact (CandStep.refl cfg s _).same rfl
     | exact CandStep.rebase (s := s) rfl (finishCarrierReceiptCand cfg _ _ _ _ _)
 
-theorem receiveRelayCand (cfg : Config) (s : NodeState) (env : StepEnv) (peer : NodeId)
+theorem receiveRelayCand {bounded : Bool} (cfg : Config) (s : NodeState) (env : StepEnv) (peer : NodeId)
     (req : Request) (token : SpendToken) :
-    CandStep cfg s (s.receiveRelay cfg env peer req token).state
+    CandStep (bounded := bounded) cfg s (s.receiveRelay cfg env peer req token).state
       (OpensBy (s.receiveRelay cfg env peer req token).state) := by
   cases req with
   | refresh r => exact (ingressRefreshCand cfg s env r).free _
@@ -409,9 +456,9 @@ theorem receiveRelayCand (cfg : Config) (s : NodeState) (env : StepEnv) (peer : 
       | exact (CandStep.rebase (acquireCandidates cfg s token) (ingressSpendCand cfg _ env token r)).trans
           (resolveCarrierCand cfg _ _ peer r token false)
 
-theorem staleRelayCand (cfg : Config) (s : NodeState) (env : StepEnv) (header : ChannelHeader)
+theorem staleRelayCand {bounded : Bool} (cfg : Config) (s : NodeState) (env : StepEnv) (header : ChannelHeader)
     (req : Request) (token : SpendToken) :
-    CandStep cfg s (s.staleRelay cfg env header req token).state
+    CandStep (bounded := bounded) cfg s (s.staleRelay cfg env header req token).state
       (OpensBy (s.staleRelay cfg env header req token).state) := by
   cases req <;> simp only [NodeState.staleRelay]
   · split
@@ -419,8 +466,8 @@ theorem staleRelayCand (cfg : Config) (s : NodeState) (env : StepEnv) (header : 
     · exact CandStep.refl cfg s _
   · exact CandStep.refl cfg s _
 
-theorem beginRulingCand (cfg : Config) (s : NodeState) (env : StepEnv) (token : SpendToken)
-    (req : SpendRequest) : CandStep cfg s (s.beginRuling cfg env token req).state NoOpen := by
+theorem beginRulingCand {bounded : Bool} (cfg : Config) (s : NodeState) (env : StepEnv) (token : SpendToken)
+    (req : SpendRequest) : CandStep (bounded := bounded) cfg s (s.beginRuling cfg env token req).state NoOpen := by
   unfold NodeState.beginRuling
   simp only [Id.run]
   split
@@ -436,9 +483,9 @@ theorem beginRulingCand (cfg : Config) (s : NodeState) (env : StepEnv) (token : 
         · exact (CandStep.refl cfg admitted _).same rfl
         · split <;> exact (CandStep.refl cfg admitted _).same rfl
 
-theorem endRulingCand (cfg : Config) (s : NodeState) (env : StepEnv) (token : SpendToken)
+theorem endRulingCand {bounded : Bool} (cfg : Config) (s : NodeState) (env : StepEnv) (token : SpendToken)
     (req : SpendRequest) (unwind : Bool) :
-    CandStep cfg s (s.endRuling cfg env token req unwind).state NoOpen := by
+    CandStep (bounded := bounded) cfg s (s.endRuling cfg env token req unwind).state NoOpen := by
   unfold NodeState.endRuling NodeState.endRulingWith
   simp only [Id.run]
   repeat' (split <;> try simp only [idPure, idBind])
@@ -446,17 +493,17 @@ theorem endRulingCand (cfg : Config) (s : NodeState) (env : StepEnv) (token : Sp
     | exact (CandStep.refl cfg s _).same rfl
     | exact CandStep.rebase (s := s) rfl (ruleSpendCand cfg _ _ _ _ _)
 
-theorem CandStep.ofTracks {cfg : Config} {s t : NodeState} (opens : Candidate → Prop)
+theorem CandStep.ofTracks {bounded : Bool} {cfg : Config} {s t : NodeState} (opens : Candidate → Prop)
     (tracks : ∀ c' ∈ t.candidates, ∃ c ∈ s.candidates, c.Same c' ∧
-      c.withheldShare = c'.withheldShare ∧ c.opened = c'.opened) : CandStep cfg s t opens := by
+      c.withheldShare = c'.withheldShare ∧ c.opened = c'.opened) : CandStep (bounded := bounded) cfg s t opens := by
   intro c' mem
   obtain ⟨c, cMem, same, shares, opened⟩ := tracks c' mem
   exact ⟨.inl ⟨c, cMem, same, shares⟩, fun _ h => .inl ⟨c, cMem, same, opened.trans h⟩⟩
 
-theorem updateCandidateCand (cfg : Config) (s : NodeState) (id : Digest) (f : Candidate → Candidate)
+theorem updateCandidateCand {bounded : Bool} (cfg : Config) (s : NodeState) (id : Digest) (f : Candidate → Candidate)
     (keeps : ∀ c, (f c).gen = c.gen ∧ (f c).checked = c.checked ∧
       (f c).withheldShare = c.withheldShare ∧ (f c).opened = c.opened) (opens : Candidate → Prop) :
-    CandStep cfg s (s.updateCandidate id f) opens := by
+    CandStep (bounded := bounded) cfg s (s.updateCandidate id f) opens := by
   apply CandStep.ofTracks
   intro c' mem
   obtain ⟨c, cMem, rfl⟩ := List.mem_map.mp mem
@@ -513,8 +560,8 @@ theorem checkChannelCandidates (cfg : Config) (s : NodeState) (env : StepEnv) (h
   repeat' (split at ok <;> try contradiction)
   all_goals (cases ok; rfl)
 
-theorem handoffCand (cfg : Config) (s : NodeState) (env : StepEnv) (id : Nat) (opens : Candidate → Prop) :
-    CandStep cfg s (s.handoff cfg env id).state opens := by
+theorem handoffCand {bounded : Bool} (cfg : Config) (s : NodeState) (env : StepEnv) (id : Nat) (opens : Candidate → Prop) :
+    CandStep (bounded := bounded) cfg s (s.handoff cfg env id).state opens := by
   unfold NodeState.handoff
   simp only [Id.run]
   repeat' split
@@ -526,9 +573,9 @@ theorem handoffCand (cfg : Config) (s : NodeState) (env : StepEnv) (id : Nat) (o
        · rfl
        · exact fun _ => ⟨rfl, rfl, rfl, rfl⟩)
 
-theorem storePartialCand (cfg : Config) (s : NodeState) (env : StepEnv) (peer : NodeId)
+theorem storePartialCand {bounded : Bool} (cfg : Config) (s : NodeState) (env : StepEnv) (peer : NodeId)
     (msg : PartialMessage) (opens : Candidate → Prop) :
-    CandStep cfg s (s.storePartial cfg env peer msg).state opens := by
+    CandStep (bounded := bounded) cfg s (s.storePartial cfg env peer msg).state opens := by
   unfold NodeState.storePartial
   simp only [Id.run]
   repeat' split
@@ -543,8 +590,8 @@ theorem storePartialCand (cfg : Config) (s : NodeState) (env : StepEnv) (peer : 
         simp only [NodeState.evict, NodeState.refund, HotLedger.filter, List.mem_filter] at mem
         exact mem.1)
 
-theorem settleCand (cfg : Config) (s : NodeState) (env : StepEnv) (v : VerifiedTx) (opens : Candidate → Prop) :
-    CandStep cfg s (s.settle cfg env v).state opens := by
+theorem settleCand {bounded : Bool} (cfg : Config) (s : NodeState) (env : StepEnv) (v : VerifiedTx) (opens : Candidate → Prop) :
+    CandStep (bounded := bounded) cfg s (s.settle cfg env v).state opens := by
   unfold NodeState.settle
   split
   · exact CandStep.refl cfg s opens
@@ -570,8 +617,8 @@ theorem checkChannelErrorCandidates (cfg : Config) (s : NodeState) (env : StepEn
        repeat' split
        all_goals first | rfl | exact appendAlertCandidates cfg _ _)
 
-theorem runCand (cfg : Config) (s : NodeState) (env : StepEnv) (action : Action) :
-    CandStep cfg s (Node.run cfg s env action).state (OpensBy (Node.run cfg s env action).state) := by
+theorem runCand {bounded : Bool} (cfg : Config) (s : NodeState) (env : StepEnv) (action : Action) :
+    CandStep (bounded := bounded) cfg s (Node.run cfg s env action).state (OpensBy (Node.run cfg s env action).state) := by
   cases action with
   | acquireSpendToken t => exact (CandStep.refl cfg s _).same (acquireCandidates cfg s t)
   | releaseSpendToken t => exact (CandStep.refl cfg s _).same rfl
@@ -633,12 +680,12 @@ theorem retainFailedRelayKeeps (s : NodeState) (env : StepEnv) (effects : List E
   repeat' split
   all_goals exact ⟨rfl, rfl, rfl⟩
 
-theorem finishCand (cfg : Config) (s : NodeState) (env : StepEnv) (action : Action) (effects : List Effect)
-    (t : Transition Effect) (step : CandStep cfg s t.state (OpensBy t.state)) :
+theorem finishCand {bounded : Bool} (cfg : Config) (s : NodeState) (env : StepEnv) (action : Action) (effects : List Effect)
+    (t : Transition Effect) (step : CandStep (bounded := bounded) cfg s t.state (OpensBy t.state)) :
     let final := Node.commitLatches s ((Node.commitLedger cfg s t).state.retainFailedRelay env effects) env action
-    CandStep cfg s final (OpensBy final) := by
+    CandStep (bounded := bounded) cfg s final (OpensBy final) := by
   intro final
-  have ledger : CandStep cfg s (Node.commitLedger cfg s t).state (OpensBy (Node.commitLedger cfg s t).state) := by
+  have ledger : CandStep (bounded := bounded) cfg s (Node.commitLedger cfg s t).state (OpensBy (Node.commitLedger cfg s t).state) := by
     unfold Node.commitLedger
     split
     · exact step
@@ -656,13 +703,17 @@ theorem finishCand (cfg : Config) (s : NodeState) (env : StepEnv) (action : Acti
       rw [intents]
       exact intent
 
-theorem stepCand (cfg : Config) (s : NodeState) (env : StepEnv) (action : Action) :
-    CandStep cfg s (Node.step cfg s env action).state (OpensBy (Node.step cfg s env action).state) := by
+theorem stepCandWith {bounded : Bool} (cfg : Config) (s : NodeState) (env : StepEnv) (action : Action) :
+    CandStep (bounded := bounded) cfg s (Node.step cfg s env action).state (OpensBy (Node.step cfg s env action).state) := by
   unfold Node.step Node.stepWith
   simp only
   apply finishCand
   split
   · exact (CandStep.refl cfg s _).same (by split <;> rfl)
   · exact runCand cfg s _ action
+
+theorem stepCand (cfg : Config) (s : NodeState) (env : StepEnv) (action : Action) :
+    CandStep cfg s (Node.step cfg s env action).state (OpensBy (Node.step cfg s env action).state) :=
+  stepCandWith cfg s env action
 
 end S25

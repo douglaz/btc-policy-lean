@@ -768,3 +768,20 @@ checks = ["pilot-kit"]
 [[entry]]
 patterns = ["deploy/pilot/**"]
 full = "deploy/pilot/up.sh boots the five guardian VMs and drills.py runs the pilot drills against them, separately against the exact candidate."
+
+[[entry]]
+patterns = ["packages/btc-codec-lean/**"]
+full = "The Bitcoin codec feeds signing and the federation proofs."
+
+[[entry]]
+patterns = ["Tests/FedTraceReplay.lean", "tests/traces/**", "packages/btc-codec-lean/**",
+            "S25Proofs/Bip143.lean", "S25Proofs/Federation.lean", "S25Proofs/Velocity.lean"]
+targets = ["fed-trace-replay"]
+checks = ["fed-replay"]
+
+[[entry]]
+patterns = ["Tests/FedTraceReplay.lean", "tests/traces/**", "tools/S25Audit.lean",
+            "S25Proofs/Bip143.lean", "S25Proofs/Federation.lean", "S25Proofs/Velocity.lean"]
+controls = ["federation-zero-amount", "federation-add-charge", "federation-insufficient-signers",
+            "federation-early-eviction"]
+full = "Replay the federation and audit its signing, accounting and quorum proofs."

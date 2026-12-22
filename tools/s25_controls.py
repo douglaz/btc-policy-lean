@@ -17,13 +17,17 @@ LIBRARIES = ("S25Core", "S25Proofs", "S25Exhibits")
 
 
 def audit():
+    subprocess.run(("lake", "env", "lean", "tools/S25Audit.lean"), cwd=ROOT, check=True)
     declarations = []
     sources = [path for library in LIBRARIES for path in sorted((ROOT / library).rglob("*.lean"))]
-    sources.append(ROOT / "Node/S25Agreement.lean")
+    sources.extend([ROOT / "Node/S25Agreement.lean", ROOT / "Tests/FedTraceReplay.lean"])
+    sources.extend((ROOT / "packages/btc-codec-lean/BtcCodec").rglob("*.lean"))
+    sources.extend(ROOT / f"{library}.lean" for library in LIBRARIES)
+    sources.append(ROOT / "packages/btc-codec-lean/BtcCodec.lean")
     for path in sources:
         namespace = []
         for line in path.read_text(encoding="utf-8").splitlines():
-            if re.match(r"\s*(?:axiom|constant)\b|.*\b(?:sorry|admit)\b", line):
+            if re.match(r"\s*(?:axiom|constant)\b|.*\b(?:sorry|admit|native_decide|ofReduceBool|trustCompiler)\b", line):
                 raise ValueError(f"{path.relative_to(ROOT)}: forbidden proof shortcut")
             if match := re.fullmatch(r"namespace (\S+)", line):
                 namespace.append(match[1])
@@ -35,7 +39,7 @@ def audit():
         raise ValueError("S25 axiom audit found no theorems")
     with TemporaryDirectory(prefix="s25-audit-", dir=ROOT / ".lake") as directory:
         driver = Path(directory) / "Audit.lean"
-        driver.write_text("import S25Exhibits\nimport Node.S25Agreement\n" +
+        driver.write_text("import S25Exhibits\nimport Node.S25Agreement\nimport Tests.FedTraceReplay\n" +
                           "".join(f"#print axioms {name}\n" for name in declarations), encoding="utf-8")
         result = subprocess.run(("lake", "env", "lean", str(driver)), cwd=ROOT, check=True,
                                 capture_output=True, text=True)

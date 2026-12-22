@@ -273,6 +273,10 @@ class Vault(j.Vault):
         self.islanded = self.node(4)
         self.links = [island.link(port, inward=False) for index, port in enumerate(self.ports)
                       if index != self.islanded]
+        # Key ordering can put the sole exporter on the island. Its operator
+        # listens in the outer namespace, even when the exporter does not.
+        if operator is not None and self.islanded == 0:
+            self.links.append(island.link(operator.server_port, inward=False))
         self.links.append(island.link(self.ports[self.islanded], inward=True))
 
     def wrap(self, spawned):
