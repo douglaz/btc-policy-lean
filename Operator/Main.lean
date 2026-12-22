@@ -95,6 +95,13 @@ private def watch (args : Args) : Run (String × Bool) := do
     log := ← args.opt "log", hook := ← args.opt "on-alert", hookSecs := ← number "hook-secs" 10,
     journal := ← args.opt "journal" }
 
+/-- `OPS-26`: Recovery needs the descriptor backup. Its `vault_descriptor` and `network` must be
+    the sealed set's before Bitcoin Core is contacted (`OPS-23`). -/
+private def recoverySet (args : Args) : Run Sealed := do
+  let vault ← Sealed.load (← args.one "sealed")
+  let _ ← vault.descriptorBackup
+  return vault
+
 private def backupVerify (args : Args) : Run (String × Bool) := do
   args.only 3 ["expect-generation", "cold-proof", "max-age-secs", "core", "core-auth", "escape-wallet"]
   let directory ← need (item? args.words 2) "backup verify needs the backup folder"
@@ -141,12 +148,12 @@ private def dispatch (args : Args) : Run String := do
     Coordinator.freeze vault key (← args.one "request") route
   | ["recover", "plan"] =>
     args.only 2 ["sealed", "core", "core-auth", "coin", "to", "fee", "out"]
-    let vault ← Sealed.load (← args.one "sealed")
+    let vault ← recoverySet args
     let core ← Core.open args
     Recovery.plan vault core (← core.chosen vault args) (← args.one "to") (← args.nat "fee") (← args.one "out")
   | ["recover", "finalize"] =>
     args.only 2 ["sealed", "core", "core-auth", "psbt", "out", "broadcast"]
-    let vault ← Sealed.load (← args.one "sealed")
+    let vault ← recoverySet args
     Recovery.finalize vault (← Core.open args) (← args.one "psbt") (← args.opt "out")
       ((← args.opt "broadcast") == some "yes")
   | ["escape-wallet", "init"] =>

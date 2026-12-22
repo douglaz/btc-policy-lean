@@ -486,7 +486,7 @@ def create(root, inventory, *, backends=(), listen_ports=None, refresh_interval=
     files = {"descriptor.txt": vault_desc + "\n", "wallet-id.txt": manifest["wallet_id"] + "\n",
              "manifest-hash.txt": manifest["manifest_hash"] + "\n",
              "coordinator-auth.pubkey": coordinator_point.hex() + "\n", "manifest.json": dump(manifest),
-             "descriptor-backup.json": dump({"descriptor": vault_desc, "network": "regtest"}),
+             "descriptor-backup.json": dump({"vault_descriptor": vault_desc, "network": "regtest"}),
              "independence.txt": report}
     sealed = root / "sealed"
     insist(not sealed.exists(), "sealed set already exists")

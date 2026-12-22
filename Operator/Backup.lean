@@ -93,15 +93,7 @@ private def publicSet (directory : String) (expected : Option String) : Run (Sea
   if let some expected := expected then
     unless expected == hash do
       throw s!"manifest.json: this backup is generation {hash}, not the expected {expected}. Fix: find the backup of the vault that is funded"
-  let backupName := "descriptor-backup.json"
-  let backup ← Json.parse (← readText s!"{directory}/{backupName}") backupName
-  let network := ((Json.field backup "network").bind Json.text).getD ""
-  if network == "" then
-    throw s!"{backupName}: it names no network. Fix: write the descriptor backup again with ceremony seal; a descriptor without its network is not a usable backup"
-  unless network == vault.vault.network do
-    throw s!"{backupName}: it names network {network}, the manifest {vault.vault.network}. {again}"
-  unless (Json.field backup "descriptor").bind Json.text == some vault.manifest.vaultDescriptor do
-    throw s!"{backupName}: its descriptor is not the manifest's. {again}"
+  let network ← vault.descriptorBackup
   let count := vault.nodes.length
   for id in [:count] do
     let name := s!"node-{id}.toml"
@@ -114,7 +106,7 @@ private def publicSet (directory : String) (expected : Option String) : Run (Sea
     let _ ← scriptAt destination 0
   return (vault, [s!"ok: {listed.size} files match {indexName}, generation {hash}",
     s!"ok: the public artifacts verify as one {vault.threshold}-of-{count} vault on network {network}",
-    s!"ok: {backupName} names the descriptor and network {network}",
+    s!"ok: descriptor-backup.json names the vault_descriptor and network {network}",
     s!"ok: {count} guardian templates hold no secret; the escape and Hot descriptors derive"])
 
 def verify (directory : String) (expected proof : Option String) (maxAge : Nat)

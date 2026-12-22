@@ -29,6 +29,32 @@ def Sealed.load (directory : String) : Run Sealed := do
   let witness ← need (decodeTemplate vault.template) "the vault template has no witness script"
   return { directory, vault, manifest, witness, script := p2wsh witness }
 
+/-- `OPS-23` and `WIR-43`: `descriptor-backup.json` is one JSON object of exactly two members,
+    `vault_descriptor` and `network`, and both are this vault's. Any other member is refused, the
+    earlier spelling `descriptor` included. Returns the network it names. -/
+def Sealed.descriptorBackup (vault : Sealed) : Run String := do
+  let name := "descriptor-backup.json"
+  let again := "Fix: restore it from a copy of this generation, or write the sealed set again with ceremony seal"
+  let backup ← Json.parse (← readText s!"{vault.directory}/{name}") name
+  let .object members := backup | throw s!"{name}: it is not a JSON object. {again}"
+  for (member, _) in members do
+    if member == "descriptor" then
+      throw (s!"{name}: it names the descriptor under the retired member descriptor, and OPS-23 requires " ++
+        s!"vault_descriptor. Fix: write the file again with the members vault_descriptor (the text of " ++
+        s!"descriptor.txt) and network ({vault.vault.network}), then record its new SHA-256 in backup-index.json")
+    unless member == "vault_descriptor" || member == "network" do
+      throw s!"{name}: it has the member {member}; OPS-23 allows only vault_descriptor and network. {again}"
+  let some descriptor := (Json.field backup "vault_descriptor").bind Json.text
+    | throw s!"{name}: it names no vault_descriptor, so it cannot locate the coins. {again}"
+  let network := ((Json.field backup "network").bind Json.text).getD ""
+  if network == "" then
+    throw s!"{name}: it names no network. {again}; a descriptor without its network is not a usable backup"
+  unless network == vault.vault.network do
+    throw s!"{name}: it names network {network}, the manifest {vault.vault.network}. {again}"
+  unless descriptor == vault.manifest.vaultDescriptor do
+    throw s!"{name}: its vault_descriptor is not the manifest's. {again}"
+  return network
+
 def Sealed.threshold (s : Sealed) : Nat := s.vault.template.threshold
 
 def Sealed.lock (s : Sealed) : Nat := s.vault.template.recoveryTimelock

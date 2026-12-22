@@ -207,7 +207,8 @@ ceremony needs that wallet's public values.
    sealed folder holds `manifest.json`, `descriptor.txt`, `wallet-id.txt`,
    `manifest-hash.txt`, `coordinator-auth.pubkey`, `descriptor-backup.json`,
    `backup-index.json` and `node-0.toml` to `node-4.toml`. None holds a secret. Every command
-   below takes it as `--sealed`.
+   below takes it as `--sealed`. `descriptor-backup.json` is one JSON object of exactly two
+   members: `vault_descriptor`, the full descriptor, and `network`.
 
 6. Everyone checks the same set. Send the sealed folder to each guardian, the user and each
    cold key holder. Each runs the offline verifier and reads the `manifest_hash` aloud. They
@@ -594,7 +595,9 @@ stopped. A run that ends exits 0 when it raised no alert and 3 when it raised on
 ## 8. Recovery
 
 Recovery moves every coin with two of the three cold keys and no guardian. It needs the
-sealed folder and the operator's own Bitcoin Core, nothing else. Each coin can move once the
+sealed folder and the operator's own Bitcoin Core, nothing else. Both `recover` commands first
+hold the folder's `descriptor-backup.json` to its two members and to the manifest, before they
+contact Bitcoin Core: they refuse it the way `backup verify` does (section 9). Each coin can move once the
 chain's median time past is `(recovery_timelock − 4194304) × 512` seconds beyond the median
 time past of the block before the coin's own.
 
@@ -710,7 +713,7 @@ and again whenever a copy is moved.
    ```text
    ok: 11 files match backup-index.json, generation ef2d68818dc886457cd346f9f2ac97327fef932a8e85158f6e268be9232a14b7
    ok: the public artifacts verify as one 3-of-5 vault on network regtest
-   ok: descriptor-backup.json names the descriptor and network regtest
+   ok: descriptor-backup.json names the vault_descriptor and network regtest
    ok: 5 guardian templates hold no secret; the escape and Hot descriptors derive
    ok: recovery keys at positions [0, 1] signed a challenge made 0 s ago
    ok: escape wallet escape holds the sealed escape addresses at indexes 0 to 8
@@ -733,7 +736,9 @@ A failed check exits 1 and names the file and the fix:
 | `backup-index.json: it records generation …, but the manifest hashes to …: two generations are mixed` | Restore every file from one generation |
 | `<file>: not part of the sealed set` | Keep only the sealed files in the backup folder |
 | `manifest.json: this backup is generation …, not the expected …` | Find the backup of the vault that is funded |
-| `descriptor-backup.json: it names no network` | Write the descriptor backup again with `ceremony seal`: a descriptor without its network is not a usable backup |
+| `descriptor-backup.json: it names no network` | Restore it from a copy of this generation, or seal the set again with `ceremony seal`: a descriptor without its network is not a usable backup |
+| `descriptor-backup.json: it names the descriptor under the retired member descriptor, and OPS-23 requires vault_descriptor` | Write the file again with the members `vault_descriptor` (the text of `descriptor.txt`) and `network`, then record its new SHA-256 in `backup-index.json`. `recover plan` and `recover finalize` refuse it too |
+| `descriptor-backup.json: it has the member …` or `its vault_descriptor is not the manifest's` | Restore it from a copy of this generation |
 | `<file>: N of the recovery branch's three keys signed the challenge; two must` | The cold keys in hand are not this vault's, or one did not sign. Find the right ones before relying on Recovery |
 | `<file>: the challenge is older than … s` | Make a fresh challenge and sign it again |
 | `escape wallet <name>: it is watch-only and holds no private key` | Name the wallet that holds the escape descriptor's private keys. A watch-only wallet sees the coins and cannot move them |

@@ -758,6 +758,12 @@ controls = ["ceremony-seal-fixed-staging", "ceremony-shared-parent-admitted", "c
 full = "The ceremony desk, test signer and watch hook controls rebuild the installed programs in isolation."
 
 [[entry]]
+patterns = ["Operator/Vault.lean", "Operator/Backup.lean", "Operator/Main.lean", "tests/node/ceremony_desk.py",
+            "tests/node/kit.py"]
+controls = ["backup-retired-member-admitted"]
+full = "The descriptor backup control rebuilds the installed programs in isolation."
+
+[[entry]]
 patterns = ["tests/regtest/drill.py", "tests/regtest/drill.sh", "tests/node/kit.py", "docs/operator-guide.md"]
 full = "The operator drill runs live against the exact candidate."
 

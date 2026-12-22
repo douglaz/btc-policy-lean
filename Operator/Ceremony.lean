@@ -343,7 +343,8 @@ def sealSet (assembly : System.FilePath) (allowShared : Bool := false) : Run Str
   let m ← spec.manifest endorsements
   let templates ← spec.guardians.zipIdx.mapM fun (guardian, id) =>
     return (s!"node-{id}.toml", ← template spec m id guardian)
-  let backup := Json.object [("descriptor", Json.quote m.vaultDescriptor), ("network", Json.quote m.network)] ++ "\n"
+  -- `OPS-23` and `WIR-43`: exactly `vault_descriptor` and `network`.
+  let backup := Json.object [("vault_descriptor", Json.quote m.vaultDescriptor), ("network", Json.quote m.network)] ++ "\n"
   let files := artifacts m true ++ templates ++ [("descriptor-backup.json", backup)]
   let final := assembly / "sealed"
   if ← final.pathExists then throw s!"{final} exists already"

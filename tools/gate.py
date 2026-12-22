@@ -56,7 +56,7 @@ NODE_CONTROLS = {
     "node-mainnet-without-pilot", "operator-test-signer-signs-mainnet", "escape-wallet-admits-unbound",
     "escape-child-fee-unbounded", "sign-pin-bound-widened", "ceremony-seal-fixed-staging",
     "ceremony-shared-parent-admitted", "ceremony-read-auth-not-boolean", "ceremony-budget-ignored",
-    "test-sign-group-unchecked", "watch-hook-inherits-streams",
+    "test-sign-group-unchecked", "watch-hook-inherits-streams", "backup-retired-member-admitted",
     "receive-chunk-unwiped",
     "read-member-certificate", "read-unauthenticated",
     "receive-head-unwiped", "relay-un-stretched-identity", "revision-five-relay-compared-after-wipe",
@@ -1693,6 +1693,18 @@ def node_controls(plant):
         replace_once(scratch / "Operator/Ceremony.lean", "  let budget := spec.pinBudget", "  let budget : PinBudget := {}")
         command(("lake", "build", "btc-policy-node", "btc-policy-operator", "btc-policy-verify"), scratch)
         expect_failure((sys.executable, "-I", "tests/node/kit.py"), scratch, "kit: the requested budget block")
+
+    @plant("backup-retired-member-admitted")
+    def run(scratch):
+        vault = scratch / "Operator/Vault.lean"
+        replace_once(vault, '    if member == "descriptor" then', "    if false then")
+        replace_once(vault, 'unless member == "vault_descriptor" || member == "network" do',
+                     'unless member == "vault_descriptor" || member == "network" || member == "descriptor" do')
+        replace_once(vault, '(Json.field backup "vault_descriptor").bind Json.text',
+                     '((Json.field backup "vault_descriptor").orElse fun _ => Json.field backup "descriptor").bind Json.text')
+        command(("lake", "build", "btc-policy-node", "btc-policy-operator", "btc-policy-verify"), scratch)
+        expect_failure((sys.executable, "-I", "tests/node/kit.py"), scratch,
+                       "kit: backup verify took a descriptor backup without vault_descriptor")
 
     @plant("test-sign-group-unchecked")
     def run(scratch):

@@ -412,7 +412,15 @@ def backup(drill, a, b):
 
     def without_network(folder):
         saved = json.loads((folder / "descriptor-backup.json").read_text())
-        (folder / "descriptor-backup.json").write_text(json.dumps({"descriptor": saved["descriptor"]}))
+        (folder / "descriptor-backup.json").write_text(json.dumps({"vault_descriptor": saved["vault_descriptor"]}))
+        reindexed(folder)
+
+    def retired_member(folder):
+        """OPS-23 names the member vault_descriptor; a file that names it descriptor is refused."""
+        saved = json.loads((folder / "descriptor-backup.json").read_text())
+        insist(set(saved) == {"vault_descriptor", "network"}, f"the sealed descriptor backup's members: {sorted(saved)}")
+        (folder / "descriptor-backup.json").write_text(
+            json.dumps({"descriptor": saved["vault_descriptor"], "network": saved["network"]}))
         reindexed(folder)
 
     def other_generation(folder):
@@ -434,13 +442,26 @@ def backup(drill, a, b):
         (folder / "manifest.json").read_bytes()[:-40]), "manifest.json: altered or truncated")
     broken("mixed", other_generation, "manifest.json:")
     broken("network", without_network, "descriptor-backup.json: it names no network")
+    retired = ("descriptor-backup.json: it names the descriptor under the retired member descriptor",
+               "OPS-23 requires vault_descriptor")
+    broken("retired-member", retired_member, *retired)
+    damaged = a.folder / "backup-retired-member"
+    shutil.copytree(copy, damaged)
+    retired_member(damaged)
+    for words in (("recover", "plan", "--to", drill.chain.address, "--fee", 10000, "--out", a.desk / "retired.psbt"),
+                  ("recover", "finalize", "--psbt", a.desk / "retired.psbt")):
+        refusal = drill.op(*words[:2], "--sealed", damaged, *drill.desk.flags, *words[2:], expect=1)
+        insist(all(word in refusal for word in (*retired, "Fix:")), f"{' '.join(words[:2])} on the retired member: {refusal}")
+    insist(not (a.desk / "retired.psbt").exists(), "recover plan wrote a packet from a refused descriptor backup")
+    shutil.rmtree(damaged)
     broken("stray", lambda folder: (folder / "notes.txt").write_text("x"), "notes.txt: not part of the sealed set")
     broken("filled", with_filled_template, "node-0.toml: it holds a secret")
     broken("wallet", lambda folder: None, "escape wallet escape-b", args=(*full, "escape-b"))
     broken("generation", lambda folder: None, "not the expected", args=("--expect-generation", "00" * 32))
     drill.step("backup-refusals", "refused, naming the file and the fix: a missing, altered or truncated artifact, "
-               "two generations mixed, a stray file, no network, one cold key, a wallet without the escape keys, "
-               "another vault's backup", "refused-as-expected")
+               "two generations mixed, a stray file, no network, the descriptor under descriptor rather than "
+               "vault_descriptor (also refused by recover plan and recover finalize), one cold key, a wallet without "
+               "the escape keys, another vault's backup", "refused-as-expected")
 
 
 def retire(drill, a, cv, shorter, reused):

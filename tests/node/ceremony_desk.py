@@ -7,6 +7,9 @@ the loopback form (`MAN-46`), and the optional `pin_attempt_budget` is written w
 into every template (`MAN-35`), with `MAN-23`'s default for each omitted key. The default block is
 the one every kit node starts with.
 
+`OPS-23`: the sealed `descriptor-backup.json` holds exactly `vault_descriptor` and `network`, and
+`backup verify` and `recover` refuse one that names the descriptor `descriptor`.
+
 `test-sign` (`OPR-30`) on the vault's backup challenges: the group is validated and displayed before
 the key is opened, a key of the wrong role is refused, and one bad member leaves every file as it
 was. The Spend, Refresh and Recovery groups it signs run in the regtest drill."""
@@ -144,9 +147,41 @@ def check(root, node, operator, inventory):
     insist(staging(open_assembly) == [] and not (open_assembly / "sealed").exists(),
            "seal wrote into an other-writable assembly folder")
     insist(open_assembly.stat().st_mode & 0o777 == 0o757, "the ceremony changed an operator-made folder's mode")
+    descriptor_backup(root, operator, vault)
     test_sign(root, operator, vault)
-    print("ceremony desk: per-invocation staging, shared-parent refusal, the ceremony input's budget "
-          "and test-sign's group check: PASS")
+    print("ceremony desk: per-invocation staging, shared-parent refusal, the ceremony input's budget, "
+          "the descriptor backup's members and test-sign's group check: PASS")
+
+
+def descriptor_backup(root, operator, vault):
+    """`OPS-23` and `WIR-43`: the seal writes `descriptor-backup.json` as exactly `vault_descriptor` and
+    `network`. `backup verify`, `recover plan` and `recover finalize` refuse a copy that names the
+    descriptor under the retired member `descriptor`, re-indexed so that only the member name differs,
+    before any Bitcoin Core is contacted."""
+    written = json.loads((vault.sealed / "descriptor-backup.json").read_text())
+    insist(written == {"vault_descriptor": vault.manifest["vault_descriptor"], "network": "regtest"},
+           f"the sealed descriptor backup is not vault_descriptor and network: {sorted(written)}")
+    verified = operate(operator, ["backup", "verify", vault.sealed], root)
+    insist(verified.returncode == 3 and
+           b"ok: descriptor-backup.json names the vault_descriptor and network regtest\n" in verified.stdout,
+           f"backup verify on the sealed set: exit {verified.returncode}, {verified.stderr.decode()[:300]!r}")
+    copy = root / "retired-member"
+    shutil.copytree(vault.sealed, copy)
+    backup = copy / "descriptor-backup.json"
+    backup.write_text(c.dump({"descriptor": written["vault_descriptor"], "network": written["network"]}))
+    index = json.loads((copy / "backup-index.json").read_text())
+    index["files"]["descriptor-backup.json"] = c.sha256(backup.read_bytes()).hex()
+    (copy / "backup-index.json").write_text(json.dumps(index))
+    needle = "descriptor-backup.json: it names the descriptor under the retired member descriptor"
+    packet = root / "retired-member.psbt"
+    sealed = ["--sealed", copy]
+    refused(operator, ["backup", "verify", copy], "backup verify took a descriptor backup without vault_descriptor",
+            needle, root)
+    refused(operator, ["recover", "plan", *sealed, "--to", "bcrt1qabsent", "--fee", "1000", "--out", packet],
+            "recover plan took a descriptor backup without vault_descriptor", needle, root)
+    refused(operator, ["recover", "finalize", *sealed, "--psbt", packet],
+            "recover finalize took a descriptor backup without vault_descriptor", needle, root)
+    insist(not packet.exists(), "recover plan wrote a packet from a refused descriptor backup")
 
 
 def tampered(path, target):
