@@ -797,12 +797,20 @@ def connection_limits(endpoint):
              "sign method check did not precede the remaining headers")
     c.insist(raw_exchange(endpoint, b"GET /unknown HTTP/1.1\r\n").startswith(b"HTTP/1.1 404 "),
              "route lookup did not precede the remaining headers")
+    # RFC 9112 5: a field line is a token, a colon directly after it and a value on that one line.
+    for field in (b"X : v", b"X\t: v", b" X: v", b"\tX: v", b"X Y: v", b": v", b":", b"X", b"X: v\n", b"X: v\nY: w",
+                  b"X\n: v"):
+        c.insist(raw_exchange(endpoint, b"GET /healthz HTTP/1.1\r\n" + field + end).startswith(b"HTTP/1.1 400 "),
+                 f"malformed header line was accepted: {field!r}")
+    for field in (b"X:v", b"X: \t v w:\t", b"!#$%&'*+-.^_`|~09azAZ: v", b"X:"):
+        c.insist(raw_exchange(endpoint, b"GET /healthz HTTP/1.1\r\n" + field + end).startswith(b"HTTP/1.1 200 "),
+                 f"well-formed header line was refused: {field!r}")
     start = b"POST /sign HTTP/1.1\r\nContent-Length: 128\r\n"
     for label, part in (("header", start), ("body", start + b"\r\n{")):
         stalled_connections(endpoint, label, part)
     c.insist(raw_exchange(endpoint, head + b"a" + end).startswith(b"HTTP/1.1 200 "),
              "body timeout did not release the connection slots")
-    print("Installed node: 128 connections, 16 KiB headers, five-second header and /sign body deadlines")
+    print("Installed node: 128 connections, 16 KiB headers, header line grammar, five-second header and /sign body deadlines")
 
 
 def stalled_connections(endpoint, label, part):
@@ -849,7 +857,7 @@ def receive_heap(root, inventory):
         malformed = b'{"spend":{"ignored":"' + first + b"A"*9000 + second
         c.insist(request(endpoint, "POST", "/sign", malformed)[0] == 400, "heap request was not malformed")
         # Body bytes before any header delimiter, ended by the client or by the header bound,
-        # and body bytes framed as a header line.
+        # and body bytes framed as a header line, first where a name goes and then as a value.
         start = b"POST /sign HTTP/1.1\r\nContent-Length: 90\r\n"
         refusal = b"HTTP/1.1 400 "
         c.insist(raw_exchange(endpoint, start + b'{"spend":{"pin":"' + unframed + b'"}}').startswith(refusal),
@@ -858,8 +866,12 @@ def receive_heap(root, inventory):
         clear({"unframed header buffer": [unframed]})
         c.insist(raw_exchange(endpoint, start + b'{"spend":{"pin":"' + overflow + b"A"*17000).startswith(refusal),
                  "unbounded header was not refused")
-        framed = b'GET /healthz HTTP/1.1\r\n{"spend":{"pin":"' + header + b'"}}\r\n\r\n'
-        c.insist(raw_exchange(endpoint, framed).startswith(b"HTTP/1.1 200 "), "header-framed body not served")
+        framed = b'{"spend":{"pin":"' + header + b'"}}\r\n\r\n'
+        c.insist(raw_exchange(endpoint, b"GET /healthz HTTP/1.1\r\n" + framed).startswith(refusal),
+                 "header-framed body was not refused")
+        clear({"refused header text": [header]})
+        c.insist(raw_exchange(endpoint, b"GET /healthz HTTP/1.1\r\nX: " + framed).startswith(b"HTTP/1.1 200 "),
+                 "body framed as a header value was not served")
         clear({"receive buffers": [first, second], "unframed header buffer": [unframed],
                "bounded header buffer": [overflow], "header text": [header]})
         # A later body chunk arrives on its own, then the client stalls until the node gives up.

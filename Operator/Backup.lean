@@ -69,9 +69,10 @@ private def sha (bytes : ByteArray) : String := hexEncode (sha256 bytes)
     against the verifier's reader. -/
 private def publicSet (directory : String) (expected : Option String) : Run (Sealed × List String) := do
   let indexName := "backup-index.json"
-  let indexText ← attempt (IO.FS.readFile s!"{directory}/{indexName}")
+  let indexBytes ← readRegular s!"{directory}/{indexName}"
     s!"{indexName}: missing. Fix: copy the whole sealed folder again; the index is written by ceremony seal"
-  let index ← Json.parse indexText indexName
+    s!"{indexName}: not a regular file. Fix: copy the whole sealed folder again"
+  let index ← Json.parse (← need (String.fromUTF8? indexBytes) s!"{indexName} is not UTF-8 text") indexName
   let generation ← Json.str index "generation"
   let (some (.object listed)) := Json.field index "files" | throw s!"{indexName}: lists no files. Fix: copy the sealed folder again"
   let again := s!"Fix: restore it from another copy of generation {generation}"
@@ -79,7 +80,8 @@ private def publicSet (directory : String) (expected : Option String) : Run (Sea
     unless listed.any (·.1 == name) do throw s!"{indexName}: does not list {name}. {again}"
   for (name, digest) in listed.toList do
     if name.contains '/' || begins name "." then throw s!"{indexName}: lists the unsafe name {name}. {again}"
-    let bytes ← attempt (IO.FS.readBinFile s!"{directory}/{name}") s!"{name}: missing from the backup. {again}"
+    let bytes ← readRegular s!"{directory}/{name}" s!"{name}: missing from the backup. {again}"
+      s!"{name}: not a regular file. {again}"
     unless Json.text digest == some (sha bytes) do
       throw s!"{name}: altered or truncated: its SHA-256 is not the one {indexName} records. {again}"
   for entry in ← attempt (System.FilePath.readDir directory) s!"cannot list {directory}" do

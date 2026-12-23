@@ -197,6 +197,11 @@ private def lineEnd (bytes : @& ByteArray) (start : Nat) : Option Nat := Id.run 
 private def asciiLower (byte : UInt8) : UInt8 :=
   if 65 ≤ byte && byte ≤ 90 then byte + 32 else byte
 
+/-- RFC 9110 5.6.2: a byte of a field name. -/
+private def tokenByte (byte : UInt8) : Bool :=
+  let lower := asciiLower byte
+  (97 ≤ lower && lower ≤ 122) || (48 ≤ byte && byte ≤ 57) || "!#$%&'*+-.^_`|~".toUTF8.data.contains byte
+
 private def matchesAscii (bytes : @& ByteArray) (start : Nat) (text : @& ByteArray)
     (foldCase := false) : Bool := Id.run do
   for i in [:text.size] do
@@ -308,7 +313,8 @@ private def sameSlice (bytes : @& ByteArray) (start stop : Nat) (text : @& ByteA
     seen := seen ||| (Secret.byteAt bytes (start + i) ^^^ Secret.byteAt text i)
   return seen == 0
 
-/-- Parse a request head without copying bytes into a string. Transfer-Encoding and
+/-- Parse a request head without copying bytes into a string. A field line without a token
+    directly before its colon, or with a bare line feed (RFC 9112 5), Transfer-Encoding and
     duplicate Content-Length are refused. The length saturates at `limit + 1`. `credential`
     is the exact `Authorization` value that authenticates a read; empty matches nothing. -/
 def request (bytes : @& ByteArray) (limit : Nat) (credential : @& ByteArray := .empty) : Option Request := do
@@ -324,11 +330,13 @@ def request (bytes : @& ByteArray) (limit : Nat) (credential : @& ByteArray := .
   while index ≤ stop do
     let finish := lineStop index
     let mut colon := index
-    while colon < finish && Secret.byteAt bytes colon != 58 do colon := colon + 1
-    unless index < colon && colon < finish do none
+    while colon < finish && tokenByte (Secret.byteAt bytes colon) do colon := colon + 1
+    unless index < colon && colon < finish && Secret.byteAt bytes colon == 58 do none
+    for offset in [colon:finish] do
+      if Secret.byteAt bytes offset == 10 then none
     let nameIs := fun (name : String) => name.utf8ByteSize == colon - index &&
       matchesAscii bytes index name.toUTF8 true
-    let blank := fun i => let b := Secret.byteAt bytes i; b == 32 || b == 9 || b == 13 || b == 10
+    let blank := fun i => let b := Secret.byteAt bytes i; b == 32 || b == 9 || b == 13
     let mut start := colon + 1
     let mut end_ := finish
     while start < end_ && blank start do start := start + 1

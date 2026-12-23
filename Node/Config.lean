@@ -826,11 +826,7 @@ def Loaded.prepare (cfg : Loaded) : Except Error Prepared := do
   check (routable || (cfg.listenAddr.isNone && cfg.readCredential.isNone)) .routableOnly
   let listenHost ← match cfg.listenAddr with
     | none => pure (((own.peer.endpoints.head?.bind SocketAddress.parse).map (·.host)).getD "")
-    | some addr =>
-      let bind ← require (SocketAddress.parse addr) .listenAddr
-      check (bind.port == cfg.listenPort && bind.kind != .name &&
-        (bind.wildcard || SocketAddress.form addr == some .routable)) .listenAddr
-      pure bind.host
+    | some addr => pure (← require (SocketAddress.bindable addr cfg.listenPort) .listenAddr).host
   return { channel, members, own, routable, listenHost }
 
 /-- V9: a mainnet configuration runs only under the explicit pilot setting. -/

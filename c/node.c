@@ -1061,9 +1061,56 @@ static bool tls_binding_valid(const unsigned char key[33], const unsigned char d
         secp256k1_ecdsa_verify(secp256k1_context_static, proof, digest, &point);
 }
 
-/* Which sealed key, if any, a certificate is bound to. `tls_key` receives its Ed25519 key. */
+/* Whether every element of one ASN.1 encoding, at every depth, has the definite, shortest
+ * header DER requires, and every string and boolean its one DER form. The bit strings of a
+ * certificate are a key and a signature, whole octets with no unused bits. */
+static bool der_elements(const unsigned char *at, const unsigned char *end, int depth)
+{
+    while (at < end) {
+        const unsigned char *body = at;
+        long size;
+        int tag, class;
+        int form = ASN1_get_object(&body, &size, &tag, &class, end - at);
+        bool nested = (form & V_ASN1_CONSTRUCTED) != 0;
+        if ((form & 0x80) != 0 || (form & 1) != 0 || ASN1_object_size(nested, (int)size, tag) != body - at + size)
+            return false;
+        if (class == V_ASN1_UNIVERSAL && nested != (tag == V_ASN1_SEQUENCE || tag == V_ASN1_SET))
+            return false;
+        if (class == V_ASN1_UNIVERSAL && tag == V_ASN1_BOOLEAN && (size != 1 || (*body != 0 && *body != 0xff)))
+            return false;
+        if (class == V_ASN1_UNIVERSAL && tag == V_ASN1_BIT_STRING && (size == 0 || *body != 0))
+            return false;
+        if (nested && (depth == 0 || !der_elements(body, body + size, depth - 1)))
+            return false;
+        at = body + size;
+    }
+    return true;
+}
+
+/* WIR-39 step 1: whether the bytes are exactly one certificate in DER. OpenSSL's decoder also
+ * takes BER. Encoding the certificate again finds what it normalizes: a stated default and
+ * trailing bytes. It keeps the received bytes of the signed part and of each name, so the
+ * signed part is encoded afresh and `der_elements` reads the names. */
+static bool der_certificate(const unsigned char *der, size_t size)
+{
+    if (size == 0 || size > SSL_MAX_CERT_LIST_DEFAULT || !der_elements(der, der + size, 16))
+        return false;
+    const unsigned char *at = der;
+    X509 *cert = d2i_X509(NULL, &at, (long)size);
+    unsigned char *again = NULL;
+    bool same = cert != NULL && i2d_re_X509_tbs(cert, NULL) > 0 && i2d_X509(cert, &again) == (long)size &&
+        memcmp(again, der, size) == 0;
+    OPENSSL_free(again);
+    X509_free(cert);
+    return same;
+}
+
+/* Which sealed key, if any, a certificate of `der_size` bytes is bound to: 0 when it is not
+ * usable, a size of 0 marking one that is not DER. `tls_key` receives its Ed25519 key. */
 static uint32_t tls_classify(const struct tls *tls, X509 *cert, size_t der_size, unsigned char tls_key[32])
 {
+    if (der_size == 0)
+        return 0;
     X509_ALGOR *algorithm = NULL;
     int parameter_type;
     if (!X509_PUBKEY_get0_param(NULL, NULL, NULL, &algorithm, X509_get_X509_PUBKEY(cert)))
@@ -1079,8 +1126,7 @@ static uint32_t tls_classify(const struct tls *tls, X509 *cert, size_t der_size,
         return TLS_ANONYMOUS;
     X509_EXTENSION *extension = X509_get_ext(cert, at);
     if (der_size != TLS_BINDING_CERT_BYTES || X509_get_version(cert) != X509_VERSION_3 ||
-        X509_get_ext_count(cert) != 1 || X509_EXTENSION_get_critical(extension) ||
-        i2d_X509(cert, NULL) != TLS_BINDING_CERT_BYTES)
+        X509_get_ext_count(cert) != 1 || X509_EXTENSION_get_critical(extension))
         return TLS_ANONYMOUS;
     const ASN1_OCTET_STRING *value = X509_EXTENSION_get_data(extension);
     secp256k1_ecdsa_signature proof;
@@ -1098,9 +1144,9 @@ static uint32_t tls_classify(const struct tls *tls, X509 *cert, size_t der_size,
     return TLS_ANONYMOUS;
 }
 
-/* Record the original leaf width: X509 re-encoding can normalize the outer ASN.1 length.
- * Initial TLS 1.3 certificates have an empty request context. OpenSSL validates the list,
- * entry framing, DER consumption and proof of possession. */
+/* Record the width of a leaf received in DER, and 0 for any other: only here are its bytes at
+ * hand as they were sent. Initial TLS 1.3 certificates have an empty request context. OpenSSL
+ * validates the list, entry framing, consumption and proof of possession. */
 static void tls_certificate_message(int writing, int version, int type, const void *data,
                                     size_t size, SSL *ssl, void *arg)
 {
@@ -1112,12 +1158,15 @@ static void tls_certificate_message(int writing, int version, int type, const vo
         bytes[0] != SSL3_MT_CERTIFICATE || bytes[SSL3_HM_HEADER_LENGTH] != 0)
         return;
     struct link *link = SSL_get_app_data(ssl);
-    link->certificate_size = ((size_t)bytes[entry] << 16) | ((size_t)bytes[entry + 1] << 8) | bytes[entry + 2];
+    size_t leaf = ((size_t)bytes[entry] << 16) | ((size_t)bytes[entry + 1] << 8) | bytes[entry + 2];
+    ERR_set_mark();
+    link->certificate_size = leaf <= size - der && der_certificate(bytes + der, leaf) ? leaf : 0;
+    ERR_pop_to_mark();
 }
 
-/* Replaces chain validation. A listener lets any caller finish the handshake and records who
- * it is. A dialer fails the handshake unless the endpoint is the one identity it expects, so
- * no request byte is written to anyone else. */
+/* Replaces chain validation. A listener lets any caller with a usable certificate finish the
+ * handshake and records who it is. A dialer fails the handshake unless the endpoint is the one
+ * identity it expects, so no request byte is written to anyone else. */
 static int tls_verify(X509_STORE_CTX *store, void *arg)
 {
     const struct tls *tls = arg;
@@ -1130,9 +1179,9 @@ static int tls_verify(X509_STORE_CTX *store, void *arg)
     if (link->expect == TLS_PINNED && found != 0 && CRYPTO_memcmp(tls_key, link->pin, 32) == 0)
         found = TLS_PINNED;
     link->peer = found == 0 ? TLS_ANONYMOUS : found;
-    if (link->expect == TLS_ANONYMOUS || link->expect == found)
+    if (found != 0 && (link->expect == TLS_ANONYMOUS || link->expect == found))
         return 1;
-    X509_STORE_CTX_set_error(store, X509_V_ERR_APPLICATION_VERIFICATION);
+    X509_STORE_CTX_set_error(store, found == 0 ? X509_V_ERR_CERT_REJECTED : X509_V_ERR_APPLICATION_VERIFICATION);
     return 0;
 }
 
@@ -1393,11 +1442,10 @@ LEAN_EXPORT lean_obj_res btc_policy_node_tls_public(b_lean_obj_arg seed)
 LEAN_EXPORT uint32_t btc_policy_node_tls_classify(b_lean_obj_arg context, b_lean_obj_arg der)
 {
     const unsigned char *data = lean_sarray_cptr(der);
-    X509 *cert = d2i_X509(NULL, &data, (long)lean_sarray_size(der));
     unsigned char tls_key[32];
     size_t size = lean_sarray_size(der);
-    uint32_t found = cert == NULL || data != lean_sarray_cptr(der) + size
-        ? 0 : tls_classify(lean_get_external_data(context), cert, size, tls_key);
+    X509 *cert = der_certificate(data, size) ? d2i_X509(NULL, &data, (long)size) : NULL;
+    uint32_t found = cert == NULL ? 0 : tls_classify(lean_get_external_data(context), cert, size, tls_key);
     X509_free(cert);
     ERR_clear_error();
     return found;

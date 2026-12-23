@@ -481,6 +481,10 @@ def wallet_network_and_nodes(c):
            edit_files=lambda files: files.update({"coordinator-auth.pubkey": BAD_POINT}))
     c.case("coordinator-mismatch", "coordinator-mismatch", sign_for_control=True,
            edit_files=lambda files: files.update({"coordinator-auth.pubkey": c.points[41]}))
+    c.case("coordinator-uppercase", "coordinator-point", sign_for_control=True,
+           edit_files=lambda files: files.update({"coordinator-auth.pubkey": c.points[25].upper()}))
+    c.case("coordinator-recovery-key", "coordinator-role-collision", sign_for_control=True,
+           edit=lambda m: m.update(coordinator_auth_pubkey=c.points[23]))
     c.case("node-id", "node-id:0", sign_for_control=True, edit=lambda m: m["nodes"][0].update(node_id=9))
     c.case("node-signing-key", "node-signing-key:0",
            edit=lambda m: m["nodes"][0].update(signing_pubkey=c.points[42]))

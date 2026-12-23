@@ -78,6 +78,14 @@ def Args.only (args : Args) (words : Nat) (names : List String) : Run Unit := do
 def readText (path : String) : Run String :=
   attempt (IO.FS.readFile path) s!"cannot read {path}"
 
+/-- The bytes of a regular file. A link, a folder or a named pipe is refused before it is opened,
+    since opening a pipe waits for its writer. `missing` is the refusal of a file that is not there
+    or cannot be read. -/
+def readRegular (path : System.FilePath) (missing irregular : String) : Run ByteArray := do
+  let info ← attempt path.symlinkMetadata missing
+  unless info.type == .file do throw irregular
+  attempt (IO.FS.readBinFile path) missing
+
 /-- A file's one line, without its line end. -/
 def readLine (path : String) : Run String :=
   return (← readText path).trimAscii.toString
@@ -116,6 +124,10 @@ def parse (input what : String) : Run Value :=
 
 def str (value : Value) (name : String) : Run String :=
   need ((field value name).bind text) s!"missing text member {name}"
+
+/-- An optional text member. One of another type is refused, never read as absent. -/
+def optStr (value : Value) (name : String) : Run (Option String) :=
+  (field value name).mapM fun item => need (text item) s!"{name} must be text"
 
 def num (value : Value) (name : String) : Run Nat :=
   need ((field value name).bind nat) s!"missing number member {name}"

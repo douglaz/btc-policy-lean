@@ -26,6 +26,12 @@
   "coordinator-mismatch": {
     "refusal": "coordinator-mismatch"
   },
+  "coordinator-recovery-key": {
+    "refusal": "coordinator-role-collision"
+  },
+  "coordinator-uppercase": {
+    "refusal": "coordinator-point"
+  },
   "descriptor-checksum": {
     "refusal": "descriptor:bad-checksum"
   },

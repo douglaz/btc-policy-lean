@@ -144,7 +144,9 @@ ceremony needs that wallet's public values.
    `"escape_operator"` names the escape wallet (section 6), and `"pin_attempt_budget"` sets
    any of `max_attempts`, `window_secs`, `backoff_schedule` and `lockout_secs`. Every
    template gets the whole `[pin_attempt_budget]` block, with the default for each key the
-   spec leaves out. A guardian entry may add `listen_addr`.
+   spec leaves out. A guardian entry may add `listen_addr` with routable endpoints: `0.0.0.0`,
+   `[::]` or a routable IP literal, with the port of the entry's first endpoint. An optional
+   member of the wrong type is refused, never treated as left out.
    [Configuration keys](cli-reference.md#node-configuration-and-keys)
 
 3. Assemble.
@@ -162,7 +164,7 @@ ceremony needs that wallet's public values.
    `desk/assembly` now holds the unendorsed `manifest.json`, the other public artifacts and
    `node-0.unsigned.toml` to `node-4.unsigned.toml`. A spec with a member the tool does not
    know, a secret or a key-derivation or PIN slot member of the earlier format among them
-   included, is refused.
+   included, is refused. A refused `assemble` leaves no folder behind.
 
    The folder that holds `desk/assembly` must be writable by its owner only: `assemble`
    refuses a parent that group or other can write, and `seal` the same of the assembly folder,
@@ -732,6 +734,7 @@ A failed check exits 1 and names the file and the fix:
 | Refusal | Fix |
 | --- | --- |
 | `<file>: missing from the backup` | Restore it from another copy of the same generation |
+| `<file>: not a regular file` | Put the file itself in place of the link, folder or named pipe, from another copy of the same generation |
 | `<file>: altered or truncated: its SHA-256 is not the one backup-index.json records` | Restore it from another copy of the same generation |
 | `backup-index.json: it records generation …, but the manifest hashes to …: two generations are mixed` | Restore every file from one generation |
 | `<file>: not part of the sealed set` | Keep only the sealed files in the backup folder |

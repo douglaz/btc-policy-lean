@@ -7,6 +7,7 @@ import argparse
 import json
 import os
 from pathlib import Path
+import ssl
 import subprocess
 import sys
 
@@ -58,12 +59,18 @@ def build():
     other = ed25519.Ed25519PrivateKey.from_private_bytes(scalar("tls other-tls-key"))
     r, s = (int.from_bytes(half, "big") for half in (member.proof[:32], member.proof[32:]))
     again = ed25519.Ed25519PrivateKey.from_private_bytes(scalar("tls member-0"))
+    insist(t.written(again, member.proof) == member.der, "the harness writes another certificate than its library")
     for name, kind, der in (
             ("other-tls-key", 1, t.certificate(other, member.proof).public_bytes(DER)),
             ("der-proof", 1, t.certificate(again, c.utils.encode_dss_signature(r, s)).public_bytes(DER)),
             ("p256-key", 0, t.certificate(c.ec.derive_private_key(int.from_bytes(scalar("tls p256"), "big"),
                                                                   c.ec.SECP256R1()), None, c.hashes.SHA256(),
                                           ecdsa_deterministic=True).public_bytes(DER)),
+            # WIR-39 step 1: 324 bytes that decode, with the proof in place, but are BER and not DER.
+            ("critical-false", 0, t.written(again, member.proof, "btc-policy-n", critical=b"\1\1\0")),
+            ("long-form-key", 0, t.written(again, member.proof, "btc-policy-nod", long="key")),
+            ("long-form-subject", 0, t.written(again, member.proof, "btc-policy-nod", long="subject")),
+            ("unused-bits", 0, t.written(again, member.proof, unused=True)),
             ("truncated", 0, member.der[:-1]), ("trailing-byte", 0, member.der + b"\0")):
         cases.append({"name": name, "class": kind, "certificate": der.hex()})
     party = lambda name: {"scalar": keys[name].hex(), "pubkey": c.public(keys[name]).hex()}
@@ -114,8 +121,7 @@ def published(data):
            "the published TLS binding block names other keys, tags or manifest hash")
     named = {0: "refused", 1: "unbound", 2: "coordinator"} | {4 + i: f"member-{i}" for i in range(len(data["members"]))}
     ours = {case["certificate"]: named[case["class"]] for case in data["cases"]}
-    insist(len(binding["cases"]) == len(ours) and
-           all(ours.get(case["certificate"]) == case["class"] for case in binding["cases"]),
+    insist(all(ours.get(case["certificate"]) == case["class"] for case in binding["cases"]),
            "a published TLS binding certificate is missing here or carries another class")
     operator = published["escape_operator"]
     request = {key: operator[key] for key in ("wallet_id", "recipient", "txid", "challenge")}
@@ -146,8 +152,18 @@ def listener(root, data, host=l.HOST, wrap=list):
     sign = (b'{"spend":{"spend":"cHNidP8=","escape":"cHNidP8=","pin":"1' + os.urandom(8).hex().encode() +
             b'","nonce":"00","expiry":1,"policy_version":1,"coord_sig":"00"}}')
     worker = [l.BIN / "node-test", "lifecycle", path, f"{host}:{port}", "sign", VECTORS]
+    # The key of the vectors below, beside a certificate the client's library sends as it is given.
+    key = ed25519.Ed25519PrivateKey.from_private_bytes(scalar("tls member-0")).private_bytes(
+        t.serialization.Encoding.PEM, t.serialization.PrivateFormat.PKCS8, t.serialization.NoEncryption()).decode()
+    ber = {case["name"]: ssl.DER_cert_to_PEM_cert(bytes.fromhex(case["certificate"])) for case in data["cases"]
+           if case["name"] in ("critical-false", "long-form-key", "long-form-subject")}
+    for name, certificate in ber.items():
+        c.write_private(root / f"{name}.pem", certificate + key)
     with l.Node(wrap(worker), root) as child:
         insist(child.line() == b"adopted clear\n" and child.line() == b"ready\n", "TLS fault worker readiness")
+        for name in ber:
+            insist(t.dropped(t.context(root / f"{name}.pem"), address, b"GET /healthz HTTP/1.1\r\n\r\n"),
+                   f"a caller whose certificate is not DER finished its handshake: {name}")
         idle = t.unauthenticated(connect)
         t.admission(address, contexts, data["bearer"])
         for who, headers in readers:
@@ -164,7 +180,7 @@ def listener(root, data, host=l.HOST, wrap=list):
             l.check_health(json.loads(t.exchange(connect(who), "GET", "/healthz", headers=headers)[1]), True)
         insist(t.dropped(contexts[None], address, t.POST.format("/sign", f"Authorization: Bearer {data['bearer']}\r\n")
                          .encode()), "the read credential reached /sign under poison")
-    print("TLS listener: admission by certificate, one empty 401 for every other reader, the same under poison")
+    print("TLS listener: admission by certificate, no handshake with a certificate in BER, one empty 401 for every other reader, the same under poison")
 
 
 def forms(root, data):

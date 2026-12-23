@@ -10,12 +10,16 @@ the one every kit node starts with.
 `OPS-23`: the sealed `descriptor-backup.json` holds exactly `vault_descriptor` and `network`, and
 `backup verify` and `recover` refuse one that names the descriptor `descriptor`.
 
+`MAN-27`: a ceremony input member of the wrong type, a `listen_addr` no listener could bind
+(`MAN-45`) or a recipient over 32 bits (`MAN-42`) is refused, and a refused assembly leaves no folder.
+
 `test-sign` (`OPR-30`) on the vault's backup challenges: the group is validated and displayed before
 the key is opened, a key of the wrong role is refused, and one bad member leaves every file as it
 was. The Spend, Refresh and Recovery groups it signs run in the regtest drill."""
 
 import base64
 import json
+import os
 from pathlib import Path
 import shutil
 import subprocess
@@ -147,9 +151,11 @@ def check(root, node, operator, inventory):
     insist(staging(open_assembly) == [] and not (open_assembly / "sealed").exists(),
            "seal wrote into an other-writable assembly folder")
     insist(open_assembly.stat().st_mode & 0o777 == 0o757, "the ceremony changed an operator-made folder's mode")
+    refused_inputs(root, operator, spec)
     descriptor_backup(root, operator, vault)
+    irregular_backup(root, operator, vault)
     test_sign(root, operator, vault)
-    print("ceremony desk: per-invocation staging, shared-parent refusal, the ceremony input's budget, "
+    print("ceremony desk: per-invocation staging, shared-parent refusal, the ceremony input's refusals and budget, "
           "the descriptor backup's members and test-sign's group check: PASS")
 
 
@@ -182,6 +188,72 @@ def descriptor_backup(root, operator, vault):
     refused(operator, ["recover", "finalize", *sealed, "--psbt", packet],
             "recover finalize took a descriptor backup without vault_descriptor", needle, root)
     insist(not packet.exists(), "recover plan wrote a packet from a refused descriptor backup")
+
+
+def refused_inputs(root, operator, spec):
+    """Each input is refused with its reason before the assembly folder exists, and the nearest valid
+    one is assembled: a `listen_addr` its guardian can bind, the largest recipient, `--out folder/`."""
+    desk = root / "inputs"
+    desk.mkdir(mode=0o700)
+    guardians = spec["guardians"]
+    routable = [guardian | {"endpoints": [f"10.25.0.{index}:19001"]} for index, guardian in enumerate(guardians, 1)]
+
+    def assemble(edit, out="assembly"):
+        (desk / "ceremony.json").write_text(c.dump(spec | edit))
+        return operate(operator, ["ceremony", "assemble", "--spec", "ceremony.json", "--out", out], desk)
+
+    def listening(addr, members=routable):
+        return {"guardians": [members[0] | {"listen_addr": addr}, *members[1:]]}
+
+    session = lambda recipient, **more: {"escape_operator": {"endpoint": "127.0.0.1:9000", "recipient": recipient} | more}
+    bind = "must be 0.0.0.0, [::] or a routable IP literal, with the first endpoint's port"
+    cases = [(listening("0.0.0.0:19001", guardians), "listen_addr needs routable endpoints")]
+    cases += [(listening(addr), bind) for addr in ("0.0.0.0:19002", "127.0.0.1:19001", "[::1]:19001", "0.0.0.0", "",
+                                                  "node0.vault.test:19001", "[0:0::0]:19001")]
+    cases += [(listening(value), "listen_addr must be text") for value in (True, 19001, None)]
+    cases += [(session(2**32), "recipient must be 0 to 4294967295"), (session(2**53 - 1), "recipient must be 0 to"),
+              (session(1, tls_pubkey_hex=0), "tls_pubkey_hex must be text")]
+    cases += [({"policy": spec["policy"] | {name: value}}, f"policy {name} must be a whole number")
+              for name, value in (("delivery_horizon_secs", "x"), ("combine_slack_secs", True), ("duress_delay_secs", -1),
+                                  ("epsilon_secs", None), ("hold_secs", "x"))]
+    # The last guardian's address is text no configuration file can state.
+    cases += [({"guardians": [*guardians[:-1], guardians[-1] | {"chain_backend": "a\x7fb"}]}, "refusing to write node-4")]
+    for edit, needle in cases:
+        result = assemble(edit)
+        insist(result.returncode == 1 and needle in result.stderr.decode(),
+               f"a ceremony input was not refused with {needle!r}: exit {result.returncode}, {result.stderr[:300]!r}")
+        insist(not (desk / "assembly").exists(), f"an assembly refused with {needle!r} left its folder")
+
+    # A folder path so long that one artifact's name does not fit: the write fails after the first.
+    deep = "./" * ((4095 - len("assembly/manifest-hash.txt")) // 2) + "assembly"
+    insist(b"cannot write" in assemble({}, deep).stderr and not (desk / "assembly").exists(),
+           "an assembly that failed midway left its folder")
+
+    for edit, line in ((listening("0.0.0.0:19001"), 'listen_addr = "0.0.0.0:19001"\n'),
+                       (listening("[::]:19001"), 'listen_addr = "[::]:19001"\n'),
+                       (session(2**32 - 1), "recipient = 4294967295\n")):
+        made = assemble(edit, "assembly/")
+        insist(made.returncode == 0 and line in (desk / "assembly" / "node-0.unsigned.toml").read_text(),
+               f"assembly into a folder named with a slash, stating {line!r}: {made.stderr[:300]!r}")
+        shutil.rmtree(desk / "assembly")
+
+
+def irregular_backup(root, operator, vault):
+    """`backup verify` refuses a file of the set that is a named pipe, a link or a folder, and does not
+    wait for a pipe's writer."""
+    for name in ("backup-index.json", "manifest.json", "descriptor-backup.json", "node-0.toml"):
+        for kind, make in (("pipe", os.mkfifo), ("link", lambda path, name=name: path.symlink_to(vault.sealed / name)),
+                           ("folder", Path.mkdir)):
+            copy = root / f"irregular-{name}-{kind}"
+            shutil.copytree(vault.sealed, copy)
+            (copy / name).unlink()
+            make(copy / name)
+            try:
+                result = subprocess.run([operator, "backup", "verify", copy], cwd=root, env={}, capture_output=True, timeout=10)
+            except subprocess.TimeoutExpired:
+                raise ValueError(f"backup verify waited on a {kind} in place of {name}")
+            insist(result.returncode == 1 and f"{name}: not a regular file" in result.stderr.decode(),
+                   f"backup verify took a {kind} in place of {name}: exit {result.returncode}, {result.stderr[:300]!r}")
 
 
 def tampered(path, target):

@@ -177,7 +177,9 @@ def manifest_cases(root):
         ("independence:unranged-cosigner", lambda x: x.update(escape_descriptor=c.checksum(
             f"wpkh({POINTS[20]})"))),
         ("coordinator-point", lambda x: x.update(coordinator_auth_pubkey="02" + "ff"*32)),
-        ("coordinator-role-collision", lambda x: x.update(coordinator_auth_pubkey=POINTS[0])),
+        # The user key, a node key and a recovery key.
+        *(("coordinator-role-collision", lambda x, key=key: x.update(coordinator_auth_pubkey=key))
+          for key in (POINTS[0], POINTS[1], POINTS[4])),
         ("node-id:0", lambda x: x["nodes"][0].update(node_id=2)),
         ("node-signing-key:0", lambda x: x["nodes"][0].update(signing_pubkey=POINTS[10])),
         ("node-endpoint:0", lambda x: x["nodes"][0].update(transport_endpoints=["127.0.0.1:0"])),

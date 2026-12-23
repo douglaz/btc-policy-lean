@@ -83,7 +83,8 @@ NODE_CONTROLS = {
     "s25-tick-skips-volatile-latch",
     "s25-watch-active-stepback", "s25-watch-unlinked-range", "s25-watched-counts-mempool-spends",
     "s25-watched-omits-authorized-outputs", "sign-body-unbounded", "signature-hex-boxed", "surfaces-health-arm",
-    "surfaces-pending-queue", "tls-arrival-unpinned", "tls-binding-unverified", "tls-drop-skipped",
+    "surfaces-pending-queue", "tls-arrival-unpinned", "tls-ber-default-admitted",
+    "tls-ber-header-admitted", "tls-binding-unverified", "tls-drop-skipped",
     "tls-shared-binding-tag",
 }
 # Quick stops itself this long after tools/gate.sh starts, which leaves the launcher's own
@@ -493,6 +494,12 @@ def reader_controls(plant):
          "network-escape-flavor", "destination:escape:expected-xpub:got-tpub", "accepted"),
         ("condition-6", "  checkCoordinator m coordinator\n", "",
          "coordinator-mismatch", "coordinator-mismatch", "accepted"),
+        ("coordinator-uppercase-admitted", "  unless sibling == hexEncode key do throw .coordinatorPoint\n"
+         "  unless manifest.coordinatorAuthPubkey == sibling do", "  unless manifest.coordinatorAuthPubkey == hexEncode key do",
+         "coordinator-uppercase", "coordinator-point", "accepted"),
+        ("coordinator-recovery-key-admitted", "template.nodeKeys ++ template.recoveryKeys).contains coordinator",
+         "template.nodeKeys).contains coordinator",
+         "coordinator-recovery-key", "coordinator-role-collision", "accepted"),
         ("condition-7", "  checkNodes m template\n", "",
          "node-id", "node-id:0", "accepted"),
         ("condition-8", "  checkManifestHash m hash checked.manifestHash\n", "",
@@ -1611,7 +1618,14 @@ def node_controls(plant):
             ("tls-shared-binding-tag", "c/node.c",
              'tls_coordinator_tag[] = "btc-policy/tls-coordinator-binding/v0"',
              'tls_coordinator_tag[] = "btc-policy/tls-channel-binding/v0"',
-             "F74 vector coordinator: class 1, expected 2")):
+             "F74 vector coordinator: class 1, expected 2"),
+            ("tls-ber-header-admitted", "c/node.c",
+             "!der_elements(der, der + size, 16)", "!der_elements(der, der, 16)",
+             "F74 vector long-form-subject: class 4, expected 0"),
+            ("tls-ber-default-admitted", "c/node.c",
+             "i2d_X509(cert, &again) == (long)size &&\n        memcmp(again, der, size) == 0;",
+             "i2d_X509(cert, &again) > 0;",
+             "F74 vector critical-false: class 4, expected 0")):
         @plant(name)
         def run(scratch, source=source, original=original, mutant=mutant, diagnostic=diagnostic):
             replace_once(scratch / source, original, mutant)

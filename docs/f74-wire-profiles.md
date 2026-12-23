@@ -57,7 +57,8 @@ with these settings.
 | Socket options | `TCP_NODELAY` on every TLS socket; a listener corks the socket across a response |
 
 A listener asks every caller for a certificate and lets a caller without one finish the
-handshake as a caller bound to no sealed key. An accepted connection has five seconds for its
+handshake as a caller bound to no sealed key. A certificate that is not exactly one DER
+encoding, or whose key is not Ed25519, fails the handshake. An accepted connection has five seconds for its
 handshake, five for its request header, five for a `/sign` or `/channel` body and five for the
 response write. An outbound link has one deadline, set when it is dialed, for its connect,
 handshake, request and reply.
@@ -267,7 +268,7 @@ threshold belongs to the operator's poll and is not part of the node.
 The vectors are in `tests/vectors/f74_tls.json`. `tests/node/tls_checks.py --write` derives
 the file from fixed test keys: each key is the SHA-256 of a label, and none guards anything.
 The file holds the extension OID, both tags, a manifest hash, the coordinator's key pair,
-three members' key pairs, a read credential and fourteen certificates. Each certificate
+three members' key pairs, a read credential and eighteen certificates. Each certificate
 carries the class a node with that manifest gives it.
 
 | Class | Meaning |
@@ -291,6 +292,10 @@ carries the class a node with that manifest gives it.
 | `other-tls-key` | 1 | Member 0's signature for one TLS key, carried by a certificate for another |
 | `der-proof` | 1 | Member 0's signature in DER instead of 64 bytes |
 | `p256-key` | 0 | A P-256 key in place of Ed25519 |
+| `critical-false` | 0 | Member 0's proof, with the extension's default `critical` flag stated |
+| `long-form-key` | 0 | Member 0's proof, with the key's length in the long form |
+| `long-form-subject` | 0 | Member 0's proof, with the subject's length in the long form |
+| `unused-bits` | 0 | Member 0's proof, with one bit of the signature declared unused, and set |
 | `truncated` | 0 | `member-0` without its last byte |
 | `trailing-byte` | 0 | `member-0` followed by one zero byte |
 

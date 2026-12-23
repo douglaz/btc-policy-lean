@@ -19,6 +19,7 @@ import ceremony as c
 from ceremony import insist
 
 BINDING = x509.ObjectIdentifier("2.25.270205548249704595419336065827323936178")
+BINDING_DER = "0614698396c7d985c6d48ac9f088ccc6a29b8ad9fb32"
 CHANNEL = "btc-policy/tls-channel-binding/v0"
 COORDINATOR = "btc-policy/tls-coordinator-binding/v0"
 RAW = (serialization.Encoding.Raw, serialization.PublicFormat.Raw)
@@ -44,6 +45,28 @@ def certificate(key, proof=None, algorithm=None, **options):
     if proof is not None:
         builder = builder.add_extension(x509.UnrecognizedExtension(BINDING, proof), critical=False)
     return builder.sign(key, algorithm, **options)
+
+
+def tlv(tag, *parts, long=False):
+    """One DER element. `long` gives a length below 128 the long form, which DER refuses."""
+    body = b"".join(parts)
+    size = len(body).to_bytes(1 if len(body) < 256 else 2, "big")
+    return bytes([tag]) + (size if len(body) < 128 and not long else bytes([0x80 + len(size)]) + size) + body
+
+
+def written(key, proof, name="btc-policy-node", critical=b"", long=None, unused=False):
+    """The bound certificate of `key` written out by hand, so that a caller can spell one element
+    in BER: a stated `critical` flag, a `long` length of the subject or the key, an `unused` bit in the
+    signature that is set. A shorter subject `name` keeps it at 324 bytes."""
+    algorithm = tlv(0x30, bytes.fromhex("06032b6570"))
+    named = lambda text, long=False: tlv(0x30, tlv(0x31, tlv(0x30, bytes.fromhex("0603550403"), tlv(0x0c, text.encode()))),
+                                         long=long)
+    signed = tlv(0x30, bytes.fromhex("a003020102020101"), algorithm, named("btc-policy-node"),
+                 tlv(0x30, tlv(0x17, b"700101000000Z"), tlv(0x18, b"99991231235959Z")), named(name, long == "subject"),
+                 tlv(0x30, algorithm, tlv(0x03, b"\0", key.public_key().public_bytes(*RAW)), long=long == "key"),
+                 tlv(0xa3, tlv(0x30, tlv(0x30, bytes.fromhex(BINDING_DER), critical, tlv(0x04, proof)))))
+    *start, last = key.sign(signed)
+    return tlv(0x30, signed, algorithm, tlv(0x03, bytes([unused, *start, last | unused])))
 
 
 class Identity:

@@ -161,4 +161,11 @@ def Endpoint.form (endpoint : Endpoint) : Option Form := do
 def form (text : String) : Option Form :=
   (parse text).bind Endpoint.form
 
+/-- `MAN-45`: the address a `listen_addr` names for a listener on `port`: a wildcard or a
+    routable IP literal, never a host name, with that port. -/
+def bindable (text : String) (port : Nat) : Option Endpoint := do
+  let bind ← parse text
+  guard (bind.port == port && bind.kind != .name && (bind.wildcard || bind.form == some .routable))
+  return bind
+
 end Verifier.SocketAddress

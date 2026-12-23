@@ -347,10 +347,12 @@ private def checkNetwork (manifest : ArtifactSchema.Manifest) : Except Refusal N
   unless hot.all (· != escape) && ascending hot do throw .allowlistOrder
   return network
 
+/-- `WIR-2`: the sibling is the key's lowercase hex text. -/
 private def checkCoordinator (manifest : ArtifactSchema.Manifest) (sibling : String) :
     Except Refusal Unit := do
   let some key := DescriptorGrammar.compressedPoint sibling | throw .coordinatorPoint
-  unless manifest.coordinatorAuthPubkey == hexEncode key do throw .coordinatorMismatch
+  unless sibling == hexEncode key do throw .coordinatorPoint
+  unless manifest.coordinatorAuthPubkey == sibling do throw .coordinatorMismatch
 
 private def checkNodes (manifest : ArtifactSchema.Manifest) (template : VaultTemplate) :
     Except Refusal Unit := do
@@ -446,7 +448,9 @@ def validateAssembly (m : ArtifactSchema.Manifest) (descriptor wallet coordinato
   checkClaims m template
   let network ← checkNetwork m
   checkCoordinator m coordinator
-  if coordinator == template.userKey || template.nodeKeys.contains coordinator then throw .coordinatorRole
+  -- `MAN-10` names the user key and the node keys, `DOM-12` the recovery keys.
+  if (template.userKey :: template.nodeKeys ++ template.recoveryKeys).contains coordinator then
+    throw .coordinatorRole
   checkNodes m template
   checkPublicMembers m
   checkPublicRanges m

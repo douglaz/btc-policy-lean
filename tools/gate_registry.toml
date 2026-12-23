@@ -218,7 +218,8 @@ patterns = ["c/node.c", "Node/Http.lean", "Node/Server.lean", "Node/Routes.lean"
             "tests/vectors/f74_tls.json"]
 targets = ["node-test"]
 checks = ["node-tls"]
-controls = ["tls-binding-unverified", "tls-shared-binding-tag", "tls-drop-skipped", "tls-arrival-unpinned",
+controls = ["tls-binding-unverified", "tls-shared-binding-tag", "tls-ber-header-admitted",
+            "tls-ber-default-admitted", "tls-drop-skipped", "tls-arrival-unpinned",
             "read-unauthenticated", "read-member-certificate"]
 full = "The TLS controls rebuild the test binary in isolation. tests/regtest/multihost.sh runs the routable form on five hosts separately against the exact candidate."
 
@@ -519,6 +520,8 @@ controls = [
   "condition-4",
   "condition-5",
   "condition-6",
+  "coordinator-uppercase-admitted",
+  "coordinator-recovery-key-admitted",
   "condition-7",
   "condition-8",
   "endorsements-accepted",

@@ -69,14 +69,28 @@ private def canonical (descriptor : String) : Run String :=
   | .ok parsed => pure parsed.canonical
   | .error _ => throw s!"descriptor does not parse: {descriptor}"
 
+private def routable (endpoints : List String) : Bool :=
+  endpoints.all (Verifier.SocketAddress.form · == some .routable)
+
+/-- `MAN-9` and `MAN-45`: a guardian takes `listen_addr` under the routable form only, as an address
+    its listener can bind with the port of its first endpoint. -/
+private def checkListenAddr (endpoints : List String) (addr : String) : Run Unit := do
+  unless routable endpoints do throw "listen_addr needs routable endpoints: it is refused on loopback"
+  let port := (endpoints.head?.bind Verifier.SocketAddress.parse).map (·.port)
+  unless (port.bind (Verifier.SocketAddress.bindable addr)).isSome do
+    throw s!"listen_addr {addr} must be 0.0.0.0, [::] or a routable IP literal, with the first endpoint's port"
+
 private def guardian (value : Value) : Run Guardian := do
   members value ["signing_pubkey", "channel_pubkey", "endpoints", "chain_backend", "listen_addr"] "guardian"
+  let endpoints ← Json.strings value "endpoints"
+  let listenAddr ← Json.optStr value "listen_addr"
+  if let some addr := listenAddr then checkListenAddr endpoints addr
   return {
     signing := ← Json.str value "signing_pubkey"
     channel := ← Json.str value "channel_pubkey"
-    endpoints := ← Json.strings value "endpoints"
+    endpoints
     backend := ← Json.str value "chain_backend"
-    listenAddr := (Json.field value "listen_addr").bind Json.text }
+    listenAddr }
 
 /-- `WIR-14`'s optional `pin_attempt_budget`: `MAN-23`'s four keys, each optional, in its ranges. -/
 private def readPinBudget (value : Option Value) : Run PinBudget := do
@@ -114,8 +128,11 @@ def Spec.read (text : String) : Run Spec := do
   members policy (manifestNumbers ++ localNumbers) "policy"
   let escapeOperator ← (Json.field value "escape_operator").mapM fun entry => do
     members entry ["endpoint", "recipient", "tls_pubkey_hex"] "escape_operator"
-    return { endpoint := ← Json.str entry "endpoint", recipient := ← Json.num entry "recipient"
-             tlsKey := (Json.field entry "tls_pubkey_hex").bind Json.text : EscapeOperator }
+    let recipient ← Json.num entry "recipient"
+    -- `MAN-42`: the recipient is a 32-bit number.
+    unless recipient < 2 ^ 32 do throw "escape_operator recipient must be 0 to 4294967295"
+    return { endpoint := ← Json.str entry "endpoint", recipient
+             tlsKey := ← Json.optStr entry "tls_pubkey_hex" : EscapeOperator }
   let guardians ← (← Json.list value "guardians").mapM guardian
   -- `WIR-14`: `read_auth` is a boolean; omission is false.
   let readAuth ← match Json.field value "read_auth" with
@@ -208,7 +225,6 @@ def template (spec : Spec) (m : ArtifactSchema.Manifest) (id : Nat) (guardian : 
   let text := Json.quote
   let port ← need ((guardian.endpoints.head?.bind Verifier.SocketAddress.parse).map (·.port))
     s!"guardian {id} has no valid first endpoint"
-  let routable := guardian.endpoints.all (Verifier.SocketAddress.form · == some .routable)
   let mut out := "# btc-policy-node configuration template. It holds no secret.\n" ++
     "# Replace each REPLACE-ON-THE-GUARDIAN value on the guardian.\n" ++
     line "protocol_version" (toString m.protocolVersion) ++ line "network" (text m.network) ++
@@ -219,8 +235,8 @@ def template (spec : Spec) (m : ArtifactSchema.Manifest) (id : Nat) (guardian : 
   for name in ["max_derivation_index", "hot_max_per_tx", "hot_max_per_window", "hot_window_secs",
       "refresh_min_interval_secs", "refresh_max_feerate", "escape_coverage_pct", "escape_feerate_floor"] ++
       localNumbers do
-    match (Json.field spec.policy name).bind Json.nat with
-    | some value => out := out ++ line name (toString value)
+    match Json.field spec.policy name with
+    | some value => out := out ++ line name (toString (← need (Json.nat value) s!"policy {name} must be a whole number"))
     | none => unless localNumbers.drop 2 |>.contains name do throw s!"policy lacks {name}"
   out := out ++ line "listen_port" (toString port)
   if let some addr := guardian.listenAddr then out := out ++ line "listen_addr" (text addr)
@@ -233,7 +249,7 @@ def template (spec : Spec) (m : ArtifactSchema.Manifest) (id : Nat) (guardian : 
   out := out ++ "\n[chain_backend]\n" ++ line "rpc_addr" (text guardian.backend) ++
     line "auth" (text (placeholder "auth"))
   -- `MAN-46` refuses `[read_auth]` under the loopback form.
-  if spec.readAuth && !routable then throw "read_auth needs routable endpoints: [read_auth] is refused on loopback"
+  if spec.readAuth && !routable guardian.endpoints then throw "read_auth needs routable endpoints: [read_auth] is refused on loopback"
   if spec.readAuth then
     out := out ++ "\n[read_auth]\n" ++ line "bearer_hex" (text (placeholder "bearer_hex"))
   if let some operator := spec.escapeOperator then
@@ -271,10 +287,14 @@ private def artifacts (m : ArtifactSchema.Manifest) (endorsed : Bool) : List (St
 @[extern "btc_policy_operator_write_artifact"]
 private opaque writeArtifact (path : @& String) (bytes : @& ByteArray) : BaseIO Bool := pure false
 
+/-- Every template's text must be a public one before the first file is written. -/
+private def checkTemplates (templates : List (String × String)) : Run Unit := do
+  for (name, text) in templates do
+    unless holdsNoSecret text do
+      throw s!"refusing to write {name}: it would hold a secret or a value no configuration can state"
+
 private def publish (directory : System.FilePath) (files : List (String × String)) : Run Unit := do
   for (name, text) in files do
-    if ".toml".toList.reverse.isPrefixOf name.toList.reverse && !holdsNoSecret text then
-      throw s!"refusing to write {name}: it would hold a secret"
     let path := directory / name
     unless ← writeArtifact path.toString text.toUTF8 do throw s!"cannot write {path}"
 
@@ -312,21 +332,36 @@ private def ownerWritable : IO.FileRight :=
   { user := { read := true, write := true, execution := true },
     group := { read := true, execution := true }, other := { read := true, execution := true } }
 
+/-- Fill the folder this invocation makes at `path`. A refusal on the way removes the folder. -/
+private def inNewFolder (path : System.FilePath) (fill : Run Unit) : Run Unit := do
+  unless ← createCeremonyDir path.toString do throw s!"cannot create {path}"
+  try fill catch reason => do
+    attempt (IO.FS.removeDirAll path) s!"cannot remove {path}"
+    throw reason
+
+/-- `folder/` names the same folder as `folder`, and only the second has the right parent. -/
+private def withoutTrailingSlash (path : System.FilePath) : System.FilePath :=
+  match path.toString.toList.reverse.dropWhile (· == '/') with
+  | [] => path
+  | kept => String.ofList kept.reverse
+
 /-- Round one: the unsigned manifest with its hash, and each member's unsigned template. -/
-def assemble (specPath : String) (out : System.FilePath) (allowShared : Bool := false) : Run String := do
+def assemble (specPath : String) (folder : System.FilePath) (allowShared : Bool := false) : Run String := do
+  let out := withoutTrailingSlash folder
   let notes ← checkNamespace (out.parent.getD ".") allowShared
   let specText ← readText specPath
   let spec ← Spec.read specText
   let m ← spec.manifest (spec.guardians.map fun _ => "")
   let templates ← spec.guardians.zipIdx.mapM fun (guardian, id) =>
     return (s!"node-{id}.unsigned.toml", ← template spec m id guardian)
-  unless ← createCeremonyDir out.toString do throw s!"cannot create {out}"
-  if notes.isEmpty then
-    attempt (IO.setAccessRights out ownerWritable) s!"cannot set the mode of {out}"
-  publish out (artifacts m false ++ templates ++ [("ceremony.json", specText)])
+  checkTemplates templates
+  inNewFolder out do
+    if notes.isEmpty then
+      attempt (IO.setAccessRights out ownerWritable) s!"cannot set the mode of {out}"
+    publish out (artifacts m false ++ templates ++ [("ceremony.json", specText)])
   return "\n".intercalate (notes ++
     [s!"manifest_hash {m.manifestHash}", s!"wallet_id {m.walletId}",
-     s!"assembled {spec.guardians.length} unsigned templates in {out}"])
+     s!"assembled {spec.guardians.length} unsigned templates in {folder}"])
 
 def backupIndex (generation : String) (files : List (String × String)) : String :=
   Json.object [("generation", Json.quote generation),
@@ -343,6 +378,7 @@ def sealSet (assembly : System.FilePath) (allowShared : Bool := false) : Run Str
   let m ← spec.manifest endorsements
   let templates ← spec.guardians.zipIdx.mapM fun (guardian, id) =>
     return (s!"node-{id}.toml", ← template spec m id guardian)
+  checkTemplates templates
   -- `OPS-23` and `WIR-43`: exactly `vault_descriptor` and `network`.
   let backup := Json.object [("vault_descriptor", Json.quote m.vaultDescriptor), ("network", Json.quote m.network)] ++ "\n"
   let files := artifacts m true ++ templates ++ [("descriptor-backup.json", backup)]
@@ -353,8 +389,7 @@ def sealSet (assembly : System.FilePath) (allowShared : Bool := false) : Run Str
   -- invocation ever removes it.
   let some draw ← Node.Secret.randomBytes 16 | throw "no randomness"
   let stage := assembly / s!".sealed-staging-{hexEncode draw}"
-  unless ← createCeremonyDir stage.toString do throw s!"cannot create {stage}"
-  let staged : Run Unit := do
+  inNewFolder stage do
     publish stage (files ++ [("backup-index.json", backupIndex m.manifestHash files)])
     match ← Verifier.readArtifacts stage with
     | .error refusal => throw s!"the verifier refuses the sealed set: {refusal.code}"
@@ -362,9 +397,6 @@ def sealSet (assembly : System.FilePath) (allowShared : Bool := false) : Run Str
       if notes.isEmpty then
         attempt (IO.setAccessRights stage ownerWritable) s!"cannot set the mode of {stage}"
       unless ← publishSeal stage.toString final.toString do throw s!"cannot publish {final}"
-  try staged catch reason => do
-    attempt (IO.FS.removeDirAll stage) s!"cannot remove {stage}"
-    throw reason
   return "\n".intercalate (notes ++
     [s!"manifest_hash {m.manifestHash}", s!"sealed {files.length + 1} public files in {final}"])
 
