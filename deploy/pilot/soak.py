@@ -4,7 +4,7 @@ keep running between commands, for as long as the soak lasts.
 Runs inside the desk namespace of a pilot that deploy/pilot/up.sh booted:
 
     deploy/pilot/desk.sh --state-dir DIR python3 -I deploy/pilot/soak.py init --state-dir DIR \\
-        [--network regtest|signet] [--unit-sats N] [--name survivor]
+        [--network regtest|signet] [--unit-sats N] [--name survivor] [--rust-members 0,1]
     deploy/pilot/desk.sh --state-dir DIR python3 -I deploy/pilot/soak.py check --state-dir DIR \\
         [--spend] [--refresh]
     deploy/pilot/desk.sh --state-dir DIR python3 -I deploy/pilot/soak.py status --state-dir DIR
@@ -15,7 +15,8 @@ single-session ceremony (each guardian draws its key and reads its PINs in one p
 its template and starts in that same process), funds it with three units and starts `watch`
 with its log and alert hook. A guardian reads its PINs from a FIFO on its VM's tmpfs, so they
 pass through no file, and it outlives the SSH session that started it. Everything init starts
-keeps running when it returns.
+keeps running when it returns. --rust-members picks the VMs that run btc-policy-node-rs, as in
+drills.py; the soak's record keeps the choice for the other commands.
 
 check reads every guardian process, `status`, the chain and the `watch` log, and fails on any
 alert `watch` raised since the previous checkpoint. --refresh sends one Refresh and --spend one Hot spend of a twentieth
@@ -122,7 +123,7 @@ class SoakGuardian(d.Guardian):
         pilot.ssh(vm, d.REMOTE_IDENTITY +
                   f"ulimit -c 0; umask 077; mkdir -p {folder} && cd {folder} && mkfifo pins || exit 1; "
                   "trap 'rm -f pins' EXIT; "
-                  f"nohup {d.NODE} --ceremony {folder} {' '.join(pilot.flags)} < pins > node.out 2> node.err & "
+                  f"nohup {pilot.node(vm)} --ceremony {folder} {' '.join(pilot.flags)} < pins > node.out 2> node.err & "
                   'pid=$!; token "$pid" > node.pid.start && printf "%s\\n" "$pid" > node.pid && '
                   "timeout 30 sh -c 'cat > pins'", stdin=typed)
         self.bundle = until(self.printed_bundle, 600, f"guardian-{vm}'s public bundle")
@@ -200,7 +201,7 @@ class Soak:
         """Open the pilot and chain, and optionally attach to the completed ceremony."""
         facts = self.facts
         self.pilot = d.Pilot(self.state, facts["network"], [], facts["network"] == "regtest", facts["unit"],
-                             desk=self.folder, keys=self.ram)
+                             desk=self.folder, keys=self.ram, rust=facts.get("rust_members", ()))
         self.chain = d.Chain(self.pilot)
         if not attach:
             return
@@ -376,6 +377,7 @@ def report(soak):
              f"Checkpoints: {sum(row['kind'] == 'check' for row in rows)}, of which "
              f"{sum(row['kind'] == 'check' and row['outcome'] != 'ok' for row in rows)} failed. "
              f"Hot spends: {facts['spends']}. Refreshes: {facts['refreshes']}.", "",
+             *d.mixed_report(facts).splitlines(),
              "| At (UTC) | Kind | Outcome | Guardians up | New alerts | Desk height | Spend | Refresh | Detail |",
              "| --- | --- | --- | --- | --- | --- | --- | --- | --- |"]
     for row in rows:
@@ -396,15 +398,19 @@ def init(args):
            "the soak needs tmpfs on /dev/shm")
     swaps = Path("/proc/swaps").read_text().splitlines()[1:]
     insist(all(line.split()[0].startswith("/dev/zram") for line in swaps), "the soak needs RAM-backed swap or no swap")
+    d.need_rust(args.state_dir, args.rust_members)
     insist(not soak.folder.exists(), f"{soak.folder} exists: keep its record elsewhere and remove it first")
     soak.folder.mkdir(mode=0o700)
     soak.facts = {"network": args.network, "unit": unit, "name": args.name, "port": PORT, "spends": 0,
                   "refreshes": 0, "watch_lines": 0, "stopped": None, "created": int(time.time()), "phase": "initializing"}
+    if args.rust_members:
+        soak.facts["rust_members"] = args.rust_members
     soak.save()
     soak.ram.mkdir(mode=0o700)
     soak.open()
     pilot, chain = soak.pilot, soak.chain
     try:
+        soak.facts.update(pilot.mixed())
         for vm in range(5):
             pilot.prepare(vm)
             pilot.reset(vm)
@@ -584,6 +590,8 @@ def main():
             command.add_argument("--network", choices=("regtest", "signet"), default="regtest")
             command.add_argument("--unit-sats", type=int)
             command.add_argument("--name", default="survivor")
+            command.add_argument("--rust-members", type=d.rust_members, default=(), metavar="VM,...",
+                                 help="VMs, 0 to 4, whose guardians run btc-policy-node-rs --v2 (default none)")
         if name == "check":
             command.add_argument("--spend", action="store_true", help="send one Hot spend and wait until it is mined")
             command.add_argument("--refresh", action="store_true", help="send one Refresh and wait until it is mined")

@@ -4,7 +4,7 @@ Runs inside the desk namespace of a pilot that deploy/pilot/up.sh booted:
 
     deploy/pilot/desk.sh --state-dir DIR python3 -I deploy/pilot/drills.py --state-dir DIR \\
         [--network regtest|signet] [--drills 1,2,...|smoke] [--unit-sats N] [--sync-only] \\
-        [--record FILE] [--report FILE]
+        [--rust-members 0,1] [--record FILE] [--report FILE]
 
 The desk is the coordinator's place on lan0 (10.77.0.2): its Bitcoin Core, the coordinator
 key, the journal, `watch` with its hook, and the escape wallet. Every guardian step runs on
@@ -24,6 +24,11 @@ and a Hot spend moves a tenth or three tenths of one. The unit is 100,000,000 sa
 and 100,000 on signet, where all eleven drills need 0.0199 sBTC. --sync-only starts and
 syncs the six Bitcoin Core instances, opens the desk wallet and prints its funding address and
 what the selected drills need, then stops.
+
+--rust-members names the VMs, 0 to 4, whose guardians run `btc-policy-node-rs --v2` in place of
+btc-policy-node, from the binary up.sh --rust-bin installed. Everything else stays the same: the
+flags, the ceremony and the desk's programs. The record and the report then name each VM's guardian
+program and the SHA-256 of every program the run used.
 
   1  Hot spend and Refresh; a Hot whose accepting guardian dies in Hold is released by the
      four survivors on its schedule
@@ -48,6 +53,7 @@ from concurrent.futures import ThreadPoolExecutor
 import fcntl
 from contextlib import ExitStack, contextmanager
 from decimal import Decimal
+import hashlib
 import http.client
 import json
 import math
@@ -71,7 +77,8 @@ from journey import COIN, log, until  # noqa: E402
 
 LAN = "10.77.0."
 DESK = LAN + "2"
-NODE = "/pilot/bin/btc-policy-node"
+GUEST_BIN = "/pilot/bin/"
+NODE, RUST_NODE = "btc-policy-node", "btc-policy-node-rs"
 # 0x00400000 | 4: four 512-second units, a 2,048 s relative lock for the sacrificial vaults.
 LOCK = 0x00400000 | 4
 TIMING = {
@@ -120,6 +127,20 @@ def address(vm):
     return f"{LAN}1{vm}"
 
 
+def rust_members(text):
+    """The VM indices of --rust-members, in order."""
+    parts = [part.strip() for part in text.split(",")]
+    if any(part not in {"0", "1", "2", "3", "4"} for part in parts) or len(set(parts)) != len(parts):
+        raise ValueError(text)
+    return tuple(sorted(map(int, parts)))
+
+
+def need_rust(state, members):
+    binary = state / "bin" / RUST_NODE
+    insist(not members or (binary.is_file() and os.access(binary, os.X_OK)),
+           f"--rust-members needs {RUST_NODE} in {state / 'bin'}: run up.sh with --rust-bin")
+
+
 @contextmanager
 def pilot_lock(state):
     """Serialize commands that share the pilot's processes and state."""
@@ -159,10 +180,11 @@ def remote_process(file, action):
 class Pilot:
     """The running pilot as the desk sees it."""
 
-    def __init__(self, state, network, inventory, weak, unit=None, desk=None, keys=None):
+    def __init__(self, state, network, inventory, weak, unit=None, desk=None, keys=None, rust=()):
         self.state, self.network, self.inventory = state, network, inventory
         self.tools = state / "tools/bin"
         self.bin = state / "bin"
+        self.rust = tuple(rust)
         # One folder per run, unless the caller keeps one (the soak). Everything in it but `keys`
         # and the desk's Bitcoin Core is public.
         (state / "desk").mkdir(mode=0o700, exist_ok=True)
@@ -185,6 +207,24 @@ class Pilot:
         self.record = []
         self.drill = 0
         self.vaults = []
+
+    def program(self, vm):
+        """The guardian program VM `vm` runs."""
+        return RUST_NODE if vm in self.rust else NODE
+
+    def node(self, vm):
+        """The start of every guardian command on VM `vm`."""
+        return GUEST_BIN + self.program(vm) + (" --v2" if vm in self.rust else "")
+
+    def mixed(self):
+        """What a record of a mixed federation adds: each VM's guardian program, and the SHA-256
+        of the programs the run uses. Empty when every guardian is pure Lean."""
+        if not self.rust:
+            return {}
+        members = {f"guardian-{vm}": self.program(vm) for vm in range(5)}
+        used = (*sorted(set(members.values())), self.operator.name, self.verifier.name)
+        return {"members": members,
+                "binaries": {name: hashlib.sha256((self.bin / name).read_bytes()).hexdigest() for name in used}}
 
     def step(self, name, detail, outcome="ok"):
         self.record.append({"drill": self.drill, "step": len(self.record) + 1, "name": name, "outcome": outcome,
@@ -641,7 +681,7 @@ class Guardian:
         pilot = vault.pilot
         command = (REMOTE_IDENTITY + f"umask 077; mkdir -p {self.folder} && cd {self.folder} && "
                    'token "$$" > node.pid.start && echo $$ > node.pid && '
-                   f"exec {NODE} --ceremony {self.folder} {' '.join(pilot.flags)} 2> {self.folder}/node.err")
+                   f"exec {pilot.node(vm)} --ceremony {self.folder} {' '.join(pilot.flags)} 2> {self.folder}/node.err")
         typed = b"".join(pin + b"\n" for pin in vault.pins)
         self.child = l.Node(pilot.ssh_args(vm, command), pilot.desk, typed, env=pilot.env)
         lines = [self.child.line(120)]
@@ -653,7 +693,8 @@ class Guardian:
 
     def call(self, mode, path, expect=0):
         """`--endorse` or `--start` to this guardian, as its operator types it on its VM."""
-        return self.vault.pilot.ssh(self.vm, f"{NODE} {mode} {self.folder} {path}", expect=expect)
+        pilot = self.vault.pilot
+        return pilot.ssh(self.vm, f"{pilot.node(self.vm)} {mode} {self.folder} {path}", expect=expect)
 
     def start(self, node, expect=0):
         result = self.call("--start", f"{self.folder}/config.toml", expect=expect)
@@ -699,12 +740,13 @@ class Hook:
 
 class Vault:
     """One sealed vault over the five VMs. Node ids follow the signing keys, which each guardian
-    draws on its VM, so node i runs on VM `vms[i]`."""
+    draws on its VM, so node i runs on VM `vms[i]`. With `programs`, the guardians draw again
+    until node i runs `programs[i]`."""
 
     count = 0
     guardian = Guardian
 
-    def __init__(self, pilot, chain, name, *, wallet=None, policy=None, port=None):
+    def __init__(self, pilot, chain, name, *, wallet=None, policy=None, port=None, programs=None):
         Vault.count += 1
         self.pilot, self.chain, self.name = pilot, chain, name
         self.port = port or 7000 + Vault.count
@@ -720,17 +762,27 @@ class Vault:
         self.log = self.folder / "watch.jsonl"
         self.guardians = {}
         pilot.vaults.append(self)
-        self.ceremony(wallet)
+        self.ceremony(wallet, programs)
 
-    def ceremony(self, wallet):
-        pilot, inventory = self.pilot, self.pilot.inventory
-        self.pins = (b"1" + c.secret(inventory, 8).hex().encode(), b"9" + c.secret(inventory, 8).hex().encode())
-        inventory.extend(self.pins)
+    def draw(self):
+        """Five guardians draw their keys, whose order numbers the nodes."""
         self.members = []
         for vm in range(5):
             self.members.append(self.guardian(self, vm))
         self.members.sort(key=lambda g: g.bundle["signing_pubkey"])
         self.vms = [member.vm for member in self.members]
+        self.programs = [self.pilot.program(vm) for vm in self.vms]
+
+    def ceremony(self, wallet, programs):
+        pilot, inventory = self.pilot, self.pilot.inventory
+        self.pins = (b"1" + c.secret(inventory, 8).hex().encode(), b"9" + c.secret(inventory, 8).hex().encode())
+        inventory.extend(self.pins)
+        self.draw()
+        while programs not in (None, self.programs):
+            for member in self.members:
+                member.kill()
+                pilot.ssh(member.vm, f"rm -rf {self.remote}")
+            self.draw()
 
         self.key = self.secrets / "coordinator.key"
         made = pilot.op("key", "new", "--out", self.key).split()
@@ -773,8 +825,10 @@ class Vault:
             pilot.ssh(vm, f"umask 077; cat > {self.remote}/config.toml && rm {self.remote}/unsigned.toml", filled.encode())
         self.user = self.holder("signer", self.user_scalar)
         self.cold = [self.holder(f"cold-{index}", scalar) for index, scalar in enumerate(self.recovery)]
+        rust = [node for node, vm in enumerate(self.vms) if vm in pilot.rust]
         pilot.step("ceremony", f"vault {self.name}: five guardians drew their keys and PIN slots in memory and "
-                   f"endorsed on their own VMs (nodes on VMs {self.vms}), sealed at the desk, btc-policy-verify "
+                   f"endorsed on their own VMs (nodes on VMs {self.vms}{f'; nodes {rust} run {RUST_NODE}' if rust else ''}), "
+                   "sealed at the desk, btc-policy-verify "
                    "accepts it; configurations stay on each VM's tmpfs")
 
     def holder(self, name, scalar):
@@ -1275,11 +1329,22 @@ def drill_11(pilot, chain):
 
 
 def write_record(pilot, path):
-    text = json.dumps({"drill": "signet-pilot", "network": pilot.network, "steps": pilot.record}, indent=1) + "\n"
+    text = json.dumps({"drill": "signet-pilot", "network": pilot.network, **pilot.mixed(), "steps": pilot.record},
+                      indent=1) + "\n"
     with open(path, "w", encoding="utf-8") as handle:
         handle.write(text)
         handle.flush()
         os.fsync(handle.fileno())
+
+
+def mixed_report(record):
+    """The guardian programs and binary hashes of a mixed federation's record, or nothing."""
+    if "members" not in record:
+        return ""
+    return ("| VM | Guardian program |\n| --- | --- |\n"
+            + "".join(f"| {vm} | {name} |\n" for vm, name in record["members"].items())
+            + "\n| Binary | SHA-256 |\n| --- | --- |\n"
+            + "".join(f"| {name} | `{digest}` |\n" for name, digest in record["binaries"].items()) + "\n")
 
 
 def report(record, path):
@@ -1289,7 +1354,7 @@ def report(record, path):
     ended = max((row["at"] for row in record["steps"]), default=0)
     text = (f"# Pilot drill report\n\nNetwork: {record['network']}. Steps: {len(record['steps'])}. "
             f"Window: {time.strftime('%Y-%m-%dT%H:%M:%SZ', time.gmtime(started))} to "
-            f"{time.strftime('%Y-%m-%dT%H:%M:%SZ', time.gmtime(ended))}.\n\n"
+            f"{time.strftime('%Y-%m-%dT%H:%M:%SZ', time.gmtime(ended))}.\n\n{mixed_report(record)}"
             "| Drill | Step | Outcome | Detail |\n| --- | --- | --- | --- |\n" + rows + "\n")
     Path(path).write_text(text, encoding="utf-8")
 
@@ -1328,7 +1393,9 @@ def soaking(state):
 def run(args):
     inventory = []
     insist(not soaking(args.state_dir), "a soak vault serves in this pilot: run soak.py stop first")
-    pilot = Pilot(args.state_dir, args.network, inventory, args.network == "regtest", args.unit_sats)
+    need_rust(args.state_dir, args.rust_members)
+    pilot = Pilot(args.state_dir, args.network, inventory, args.network == "regtest", args.unit_sats,
+                  rust=args.rust_members)
     for vm in range(5):
         pilot.prepare(vm)
         pilot.reset(vm)
@@ -1381,6 +1448,8 @@ def main():
                              f"{UNIT['signet']} on signet; at least {MIN_UNIT})")
     parser.add_argument("--sync-only", action="store_true",
                         help="sync the backends, open the desk wallet, print what the drills need, run no drill")
+    parser.add_argument("--rust-members", type=rust_members, default=(), metavar="VM,...",
+                        help="VMs, 0 to 4, whose guardians run btc-policy-node-rs --v2 (default none)")
     parser.add_argument("--record", type=Path)
     parser.add_argument("--report", type=Path)
     args = parser.parse_args()

@@ -8,7 +8,9 @@ guardians crosses the desk's port. A trial ends, and its guardians die, before T
 Per trial it records the coordinator's round trip for the accepted spend and the TCP payload
 bytes of every guardian-to-guardian link on the vault's port, keyed by node ids so trials on
 different VMs compare. A link's bytes count each sequence range once, so a retransmission does
-not count twice. The check fails on any byte difference between the arms of a pair, on any
+not count twice. In a mixed federation the two guardian programs frame their messages in different
+lengths, so the second arm's guardians draw keys until each node runs the program it ran in the
+first. The check fails on any byte difference between the arms of a pair, on any
 Mann-Whitney, Kolmogorov-Smirnov or paired-permutation p-value below 0.001 for the round
 trip, and on any capture that holds a PIN, as text or as hex.
 
@@ -96,8 +98,8 @@ def pin_markers(pins, buffers):
     return {pin for data in buffers for pin, forms in markers.items() if any(form in data for form in forms)}
 
 
-def trial(pilot, chain, Vault, name, arm):
-    vault = Vault(pilot, chain, name)
+def trial(pilot, chain, Vault, name, arm, programs):
+    vault = Vault(pilot, chain, name, programs=programs)
     vault.fund(pilot.unit)
     chain.mine()
     vault.start()
@@ -126,7 +128,8 @@ def trial(pilot, chain, Vault, name, arm):
     insist(sniffer.returncode == 0 and re.search(rb"(?m)^0 packets dropped by kernel$", capture_stats),
            "tcpdump failed or dropped packets")
     leaked = pin_markers(vault.pins, [capture.read_bytes(), *(data for _, data in streams(capture))])
-    return {"round_trip": round_trip, "links": link_bytes(capture, vault), "leaked": len(leaked), "psbt": lengths}
+    return {"round_trip": round_trip, "links": link_bytes(capture, vault), "leaked": len(leaked), "psbt": lengths,
+            "programs": vault.programs}
 
 
 def steady(vault):
@@ -149,7 +152,9 @@ def audit(pilot, chain, Vault):
     normal, duress, differences, leaks = [], [], [], 0
     for pair in range(pairs):
         arms = ("normal", "duress") if pair % 2 == 0 else ("duress", "normal")
-        results = {arm: trial(pilot, chain, Vault, f"f22-{pair}-{arm}", arm) for arm in arms}
+        first = trial(pilot, chain, Vault, f"f22-{pair}-{arms[0]}", arms[0], None)
+        second = trial(pilot, chain, Vault, f"f22-{pair}-{arms[1]}", arms[1], first["programs"])
+        results = dict(zip(arms, (first, second)))
         normal.append(results["normal"]["round_trip"])
         duress.append(results["duress"]["round_trip"])
         leaks += results["normal"]["leaked"] + results["duress"]["leaked"]

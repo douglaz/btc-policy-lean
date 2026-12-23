@@ -21,8 +21,8 @@ signet coins under disposable keys; it never touches mainnet.
 
 An x86-64 Linux host with Nix, `/dev/kvm` readable and writable by the user, unprivileged
 user namespaces, `/dev/net/tun` open to the user and about 8 GiB of free memory. The state
-folder needs a few GiB on regtest; public signet writes about 25 GiB per VM and as much again
-for the desk's chain. Every program comes from the Nix store.
+folder needs a few GiB on regtest. For public signet, budget space for six copies of the chain
+and its transaction index, five for the VMs and one for the desk. Every program comes from the Nix store.
 
 ## Layout
 
@@ -44,8 +44,8 @@ for the desk's chain. Every program comes from the Nix store.
 Each VM has 1 vCPU and 1,536 MiB by default (`--memory`, at most 2,048; `--cores 2`), so five
 take 7.5 GiB. It mounts the host's `/nix/store` read-only over 9p, the binaries from the state
 folder read-only, and keeps a qcow2 root for Bitcoin Core: 4 GiB by default, `--disk MIB` up
-to 65,536. The image is thin, so the host pays only for what the VM writes. Public signet with
-its transaction index needs about 25 GiB, so give it `--disk 32768`. A disk kept across
+to 65,536. The image is thin, so the host pays only for what the VM writes. Use `--disk 49152`
+for public signet with its transaction index. A disk kept across
 `down.sh` keeps its size: `up.sh` refuses another `--disk` until `down.sh --purge`. The guardian's configuration
 lives on `/guardian`, a tmpfs, and its key and PIN slots in the guardian process alone: a
 reboot wipes both, which is how the drills show that a guardian whose VM restarts is dead
@@ -62,6 +62,27 @@ nix develop --no-update-lock-file --command deploy/pilot/desk.sh --state-dir "$S
     --record "$HOME/pilot-record.json" --report "$HOME/pilot-report.md"
 deploy/pilot/down.sh --state-dir "$STATE" --purge
 ```
+
+### Mixed Rust and pure-Lean guardians
+
+Without the two options below every guardian is pure Lean. `up.sh --rust-bin DIR` also copies a
+built `btc-policy-node-rs` into the state folder, with `btc-policy-operator-rs` and
+`btc-policy-verify-rs` when `DIR` has them, and lists them in `STATE/bin/SHA256SUMS`. Then
+`--rust-members 0,1`, on `drills.py` or `soak.py init`, runs `btc-policy-node-rs --v2` on the VMs
+it names, 0 to 4; the desk's programs stay pure Lean. The record and the report name each VM's
+guardian program and the SHA-256 of every program the run used.
+
+```sh
+deploy/pilot/up.sh --state-dir "$STATE" --rust-bin ../btc-policy-rust/target/release
+nix develop --no-update-lock-file --command deploy/pilot/desk.sh --state-dir "$STATE" \
+    python3 -I deploy/pilot/drills.py --state-dir "$STATE" --network regtest --drills smoke \
+    --rust-members 0,1 --record "$HOME/pilot-record.json" --report "$HOME/pilot-report.md"
+```
+
+Build the Rust programs on this host in their own repository's `nix develop`: the VMs load their
+libraries from the host's `/nix/store`.
+
+### State and networks
 
 The state folder must be outside any git checkout. It holds the VM disks, the SSH key, the
 sockets and PID files, a copy of the binaries with their `SHA256SUMS`, and the desk's folders;
@@ -131,7 +152,10 @@ its drill, outcome and detail; `--report` writes the same rows as the markdown t
 | 11 | Equal serialized PSBT lengths and TCP payload bytes per link, paired timing, and a PIN-marker scan of the captures |
 
 Drill 11's default four pairs exercise the capture and byte comparisons and provide a small
-timing sample. Use the 32-pair mTLS audit in `tests/regtest/f22.sh` for the timing gate.
+timing sample. With `--rust-members` the second arm of a pair redraws its keys until each node runs
+the same guardian program as in the first, about ten draws a pair with two Rust members, because
+the two programs frame their messages in different lengths. Use the 32-pair mTLS audit in
+`tests/regtest/f22.sh` for the timing gate.
 
 ## The Survivor soak
 

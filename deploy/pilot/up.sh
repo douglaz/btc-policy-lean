@@ -1,16 +1,20 @@
 #!/usr/bin/env bash
 # Boot the five guardian VMs of the pilot, their LAN and the desk, with no root at any step.
 #
-#   deploy/pilot/up.sh [--state-dir DIR] [--bin DIR] [--memory MIB] [--cores N] [--disk MIB]
+#   deploy/pilot/up.sh [--state-dir DIR] [--bin DIR] [--rust-bin DIR] [--memory MIB] [--cores N]
+#                      [--disk MIB]
 #
 # DIR (default $XDG_STATE_HOME/btc-policy-pilot, else
 # ~/.local/state/btc-policy-pilot) receives everything the run changes: the VM disks,
 # the disposable SSH key, sockets, PID files, the binaries the VMs run and the desk's folders.
 # It must be outside any git checkout. --bin names the folder of the built btc-policy-node,
 # btc-policy-operator and btc-policy-verify (default .lake/build/bin of this checkout); they
-# are copied into DIR/bin, which every VM mounts read-only. --disk sizes each VM's qcow2 root,
-# 4096 MiB by default and at most 65536: public signet with its transaction index needs about
-# 25 GiB, so give it --disk 32768. The image is thin, so the host pays only for what is written.
+# are copied into DIR/bin, which every VM mounts read-only. --rust-bin names the folder of a built
+# btc-policy-node-rs, copied there too, with btc-policy-operator-rs and btc-policy-verify-rs when
+# they are present: drills.py and soak.py --rust-members run it. Its libraries must be in this
+# host's /nix/store, the only one the VMs have. --disk sizes each VM's qcow2 root,
+# 4096 MiB by default and at most 65536. Use --disk 49152 for public signet with its transaction
+# index. The image is thin, so the host pays only for what is written.
 #
 # Each VM has two NICs. lan0 joins a vde_switch that runs as this user: 10.77.0.10 to
 # 10.77.0.14, and the desk at 10.77.0.2. wan0 is QEMU user networking: outbound TCP for
@@ -24,6 +28,7 @@ here=$(cd -- "$(dirname -- "$0")" && pwd)
 repo=$(cd -- "$here/../.." && pwd)
 state=${XDG_STATE_HOME:-$HOME/.local/state}/btc-policy-pilot
 bin=$repo/.lake/build/bin
+rust_bin=
 memory=1536
 cores=1
 disk=4096
@@ -31,10 +36,13 @@ while [ $# -gt 0 ]; do
     case $1 in
         --state-dir) state=$2; shift 2 ;;
         --bin) bin=$2; shift 2 ;;
+        --rust-bin)
+            [ "$#" -ge 2 ] && [ -n "$2" ] || { echo "--rust-bin requires a directory" >&2; exit 2; }
+            rust_bin=$2; shift 2 ;;
         --memory) memory=$2; shift 2 ;;
         --cores) cores=$2; shift 2 ;;
         --disk) disk=$2; shift 2 ;;
-        *) echo "usage: $0 [--state-dir DIR] [--bin DIR] [--memory MIB] [--cores N] [--disk MIB]" >&2; exit 2 ;;
+        *) echo "usage: $0 [--state-dir DIR] [--bin DIR] [--rust-bin DIR] [--memory MIB] [--cores N] [--disk MIB]" >&2; exit 2 ;;
     esac
 done
 case $memory in ''|*[!0-9]*) echo "--memory must be MiB" >&2; exit 2 ;; esac
@@ -43,6 +51,18 @@ case $cores in 1|2) ;; *) echo "--cores must be 1 or 2" >&2; exit 2 ;; esac
 case $disk in ''|0*|*[!0-9]*) echo "--disk must be MiB" >&2; exit 2 ;; esac
 [ "${#disk}" -le 5 ] && [ "$disk" -ge 4096 ] && [ "$disk" -le 65536 ] ||
     { echo "--disk is 4096 to 65536 MiB per VM" >&2; exit 2; }
+rust_names=(btc-policy-node-rs btc-policy-operator-rs btc-policy-verify-rs)
+if [ -n "$rust_bin" ]; then
+    [ -f "$rust_bin/btc-policy-node-rs" ] && [ -x "$rust_bin/btc-policy-node-rs" ] ||
+        { echo "--rust-bin $rust_bin has no executable btc-policy-node-rs" >&2; exit 2; }
+    for name in "${rust_names[@]:1}"; do
+        source=$rust_bin/$name
+        if [ -e "$source" ] || [ -L "$source" ]; then
+            [ -f "$source" ] && [ -x "$source" ] ||
+                { echo "--rust-bin $source must be an executable file" >&2; exit 2; }
+        fi
+    done
+fi
 state=$(realpath -m -- "$state")
 [[ $state =~ ^[a-zA-Z0-9_./+-]+$ ]] ||
     { echo "--state-dir must use letters, digits, dots, underscores, dashes or plus signs" >&2; exit 2; }
@@ -109,10 +129,22 @@ nix-build "$here/vm.nix" -A tools -o "$state/tools" >/dev/null
 tools=$state/tools/bin
 
 install -d -m 0700 "$state/bin" "$state/ssh" "$state/run"
-for name in btc-policy-node btc-policy-operator btc-policy-verify; do
-    install -m 0755 "$bin/$name" "$state/bin/$name"
+names=(btc-policy-node btc-policy-operator btc-policy-verify)
+for name in "${names[@]}"; do
+    install -m 0755 -- "$bin/$name" "$state/bin/$name"
 done
-(cd "$state/bin" && sha256sum btc-policy-node btc-policy-operator btc-policy-verify > SHA256SUMS)
+for name in "${rust_names[@]}"; do
+    if [ -n "$rust_bin" ] && [ -e "$rust_bin/$name" ]; then
+        if [ ! "$rust_bin/$name" -ef "$state/bin/$name" ]; then
+            install -m 0755 -- "$rust_bin/$name" "$state/bin/$name"
+        fi
+        names+=("$name")
+    else
+        # A run without --rust-bin keeps none from an earlier one.
+        rm -f "$state/bin/$name"
+    fi
+done
+(cd "$state/bin" && sha256sum "${names[@]}" > SHA256SUMS)
 if [ ! -e "$state/ssh/id_ed25519" ]; then
     "$tools/ssh-keygen" -q -t ed25519 -N '' -C pilot -f "$state/ssh/id_ed25519"
 fi

@@ -2,12 +2,15 @@
 """The parts of the pilot kit (deploy/pilot) that run without a VM.
 
 The scripts parse, vm.nix parses, the drills and the soak import, the F22 byte count reads a
-pcap the way the drill needs, the report renders a record, up.sh refuses what it must before it
+pcap the way the drill needs, the report renders a record, --rust-members changes the guardian
+program of the VMs it names and nothing else, up.sh refuses what it must before it
 builds or boots anything, down.sh signals no process its PID files name unless that process runs
 the program the file belongs to, the signet configurations carry their caches and LAN peers, the
 funding estimate and fees follow the unit, and the signet sync stops at once on a dead bitcoind. Booting the five VMs is the separate smoke run of
 deploy/pilot/README.md."""
 
+import hashlib
+import json
 from pathlib import Path
 import os
 import socket
@@ -98,6 +101,81 @@ def report(folder):
            "the report's table is not the template's")
 
 
+def mixed_members(folder):
+    """--rust-members changes the guardian program of the VMs it names, and only then does a record
+    name the programs."""
+    insist(drills.rust_members("4, 0") == (0, 4), "--rust-members parsing")
+    for text in ("5", "-1", "0,0", "one", "", "0,", ",1", "0,,1"):
+        try:
+            drills.rust_members(text)
+            raise AssertionError(f"--rust-members {text} was accepted")
+        except ValueError:
+            pass
+    state = folder / "mixed"
+    (state / "bin").mkdir(parents=True)
+    for name in ("btc-policy-node", "btc-policy-operator", "btc-policy-verify"):
+        (state / "bin" / name).write_text(name)
+    lean = drills.Pilot(state, "regtest", [], False, desk=state / "desk")
+    insist({lean.node(vm) for vm in range(5)} == {"/pilot/bin/btc-policy-node"} and lean.mixed() == {},
+           "a pilot without --rust-members is not pure Lean")
+    try:
+        drills.need_rust(state, (0, 1))
+        raise AssertionError("--rust-members ran without the Rust guardian")
+    except ValueError as error:
+        insist("--rust-bin" in str(error), f"missing Rust guardian: {error}")
+    binary = state / "bin/btc-policy-node-rs"
+    binary.write_text("btc-policy-node-rs")
+    binary.chmod(0o700)
+    drills.need_rust(state, (0, 1))
+    mixed = drills.Pilot(state, "regtest", [], False, desk=state / "desk", rust=(0, 1))
+    commands = []
+    mixed.ssh = lambda vm, command, **_: commands.append((vm, command))
+    for vm in (1, 2):
+        guardian = drills.Guardian.__new__(drills.Guardian)
+        guardian.vault, guardian.vm, guardian.folder = SimpleNamespace(pilot=mixed), vm, "/guardian/a"
+        guardian.call("--start", "/guardian/a/config.toml")
+    insist(commands == [(1, "/pilot/bin/btc-policy-node-rs --v2 --start /guardian/a /guardian/a/config.toml"),
+                        (2, "/pilot/bin/btc-policy-node --start /guardian/a /guardian/a/config.toml")],
+           f"guardian commands: {commands}")
+    # Two draws put the Rust guardians on nodes 0 and 1, the third on nodes 3 and 4.
+    keys = iter([*range(5), *range(5), *(4, 3, 2, 1, 0)])
+    killed = []
+
+    class Drawn(drills.Vault):
+        def guardian(self, _vault, vm):
+            return SimpleNamespace(vm=vm, bundle={"signing_pubkey": next(keys)}, kill=lambda: killed.append(vm))
+
+    vault = Drawn.__new__(Drawn)
+    vault.pilot, vault.remote, vault.secrets = mixed, "/guardian/a", folder
+    mixed.op = lambda *_, **__: (_ for _ in ()).throw(StopIteration)
+    try:
+        vault.ceremony(None, ["btc-policy-node"] * 3 + ["btc-policy-node-rs"] * 2)
+    except StopIteration:
+        pass
+    insist(vault.vms == [4, 3, 2, 1, 0] and killed == [*range(5)] * 2
+           and commands[2:] == [(vm, "rm -rf /guardian/a") for vm in range(5)] * 2,
+           f"the redraw for a node order: {vault.vms}, {killed}, {commands[2:]}")
+    mixed.step("hot-spend", "mined")
+    for pilot, name in ((mixed, "mixed"), (lean, "lean")):
+        pilot.record = mixed.record
+        drills.write_record(pilot, folder / f"{name}.json")
+        record = json.loads((folder / f"{name}.json").read_text())
+        drills.report(record, folder / f"{name}.md")
+        text = (folder / f"{name}.md").read_text()
+        if pilot is lean:
+            insist(set(record) == {"drill", "network", "steps"} and "Guardian program" not in text,
+                   "a pure-Lean record or report changed")
+            continue
+        digest = hashlib.sha256(b"btc-policy-node-rs").hexdigest()
+        insist(record["binaries"]["btc-policy-node-rs"] == digest and len(record["binaries"]) == 4
+               and [vm for vm, program in record["members"].items() if program.endswith("-rs")]
+               == ["guardian-0", "guardian-1"], f"mixed record: {record}")
+        insist("| guardian-1 | btc-policy-node-rs |\n| guardian-2 | btc-policy-node |\n" in text
+               and f"| btc-policy-node-rs | `{digest}` |\n" in text, f"mixed report: {text}")
+    all_rust = drills.Pilot(state, "regtest", [], False, desk=state / "desk", rust=range(5))
+    insist(drills.NODE not in all_rust.mixed()["binaries"], "an all-Rust federation lists a Lean guardian")
+
+
 def run(args, expect, phrase, **named):
     result = subprocess.run([str(a) for a in args], capture_output=True, text=True, timeout=60, **named)
     insist(result.returncode == expect and phrase in result.stdout + result.stderr,
@@ -111,6 +189,20 @@ def up_refusals(folder):
     run((up, "--cores", 3), 2, "--cores must be 1 or 2")
     for disk in (2048, 65537, "032768", "4g"):
         run((up, "--disk", disk), 2, "--disk")
+    run((up, "--rust-bin"), 2, "requires a directory")
+    run((up, "--rust-bin", ""), 2, "requires a directory")
+    run((up, "--rust-bin", folder), 2, "has no executable btc-policy-node-rs")
+    (folder / "btc-policy-node-rs").mkdir()
+    run((up, "--rust-bin", folder), 2, "has no executable btc-policy-node-rs")
+    release = folder / "-release build"
+    release.mkdir()
+    guardian = release / "btc-policy-node-rs"
+    guardian.touch()
+    guardian.chmod(0o700)
+    run((up, "--rust-bin", release.name, "--state-dir", folder / "ambiguous path"), 2,
+        "--state-dir", cwd=folder)
+    (release / "btc-policy-operator-rs").mkdir()
+    run((up, "--rust-bin", release.name), 2, "must be an executable file", cwd=folder)
     run((up, "--state-dir", folder / "ambiguous path"), 2, "--state-dir")
     refused = ROOT / ".lake" / "pilot-in-checkout-with-a-long-name"
     run((up, "--state-dir", refused), 1, "inside a git checkout")
@@ -313,6 +405,7 @@ def main():
         folder = Path(directory)
         byte_count(folder)
         report(folder)
+        mixed_members(folder)
         up_refusals(folder)
         down_spares_strangers(folder)
         rollback_after_error()
@@ -321,7 +414,7 @@ def main():
         sync_stops_on_a_dead_daemon()
         soak_safety(folder)
         stop_after_partial_soak_init(folder)
-    print("pilot kit: scripts and vm.nix parse, byte count, report, up.sh refusals, down.sh spares strangers, "
+    print("pilot kit: scripts and vm.nix parse, byte count, report, mixed members, up.sh refusals, down.sh spares strangers, "
           "signet configurations, amounts, sync fail-fast: PASS")
 
 
