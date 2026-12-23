@@ -3,8 +3,10 @@
 import argparse
 import json
 from pathlib import Path
+import shutil
 import subprocess
 import sys
+import tempfile
 
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -95,6 +97,23 @@ def run_cli(cases, selected):
             result = subprocess.run([EXE, *args], capture_output=True, env={})
         check_cli(name, expected, result.returncode, result.stdout or b"", result.stderr)
     print(f"command-line cases: {len(names)} passed")
+    if not selected:
+        manifest_whitespace()
+
+
+def manifest_whitespace():
+    with tempfile.TemporaryDirectory() as path:
+        directory = Path(path) / "artifact"
+        shutil.copytree(SETS / "good-bitcoin", directory)
+        manifest = directory / "manifest.json"
+        contents = manifest.read_bytes()
+        for name, data, refusal in (("leading vertical tab", b"\x0b" + contents, b"json:syntax"),
+                                    ("trailing form feed", contents + b"\x0c", b"json:trailing-data")):
+            manifest.write_bytes(data)
+            result = subprocess.run([EXE, "verify", directory], capture_output=True, env={})
+            expected = (1, b"", refusal + b"\n" + REFUSAL_EXPLANATION)
+            check_cli(name, expected, result.returncode, result.stdout, result.stderr)
+    print("manifest whitespace: 2 cases passed")
 
 
 if __name__ == "__main__":

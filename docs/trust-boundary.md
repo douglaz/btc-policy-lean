@@ -38,6 +38,10 @@ negative zero, integers outside ±(2⁵³ − 1) and lone UTF-16 surrogate escap
 leading zeros, trailing data and values more than 64 levels below the root.
 The schema requires the WIR-12 member names and types at both object levels.
 
+`btc-policy-operator recover` reads a revision-5 set sealed before the integer, depth and descriptor
+backup limits existed. It retains the earlier 64-bit integer and descriptor parsers and reads
+`descriptor-backup.json` without the new byte limit.
+
 The byte conversion checks bounds before narrowing and has a preservation proof.
 The manifest and endorsement preimages use local revision-5 encoders, checked against an
 independent Python encoder and a fixed manifest-hash vector. The gate checks
@@ -203,8 +207,9 @@ The output forms are bare `pk`, `pkh`, `multi` and `sortedmulti`, `wpkh`, `sh(wp
 subset supports top-level `sortedmulti` and typed Miniscript using `pk`, `pkh`, `multi`,
 `older`, `after`, `and_v`, `or_i` and the `v` wrapper. It also accepts the
 `c:pk_k` and `c:pk_h` aliases, including their `v:c:` and `vc:` forms. Conjunctions
-reject incompatible height- and time-based locks of the same kind. The parser limits
-script nesting to 32 recursive levels. Descriptor bodies contain no whitespace.
+reject incompatible height- and time-based locks of the same kind. A descriptor is at
+most 32 expressions deep, counted on its canonical rendering from the outer function to the deepest
+leaf: each function, fragment and wrapper letter counts one, and keys, numbers and hashes none. Descriptor bodies contain no whitespace.
 
 Any supplied checksum is checked over the input body before normalization. The vault
 sidecar may omit it. Destination descriptors must include it and exactly match their

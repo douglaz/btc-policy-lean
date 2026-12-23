@@ -455,7 +455,7 @@ def backup(drill, a, b):
     insist(not (a.desk / "retired.psbt").exists(), "recover plan wrote a packet from a refused descriptor backup")
     shutil.rmtree(damaged)
     broken("stray", lambda folder: (folder / "notes.txt").write_text("x"), "notes.txt: not part of the sealed set")
-    broken("filled", with_filled_template, "node-0.toml: it holds a secret")
+    broken("filled", with_filled_template, "node-0.toml: the endorsement template holds a credential")
     broken("wallet", lambda folder: None, "escape wallet escape-b", args=(*full, "escape-b"))
     broken("generation", lambda folder: None, "not the expected", args=("--expect-generation", "00" * 32))
     drill.step("backup-refusals", "refused, naming the file and the fix: a missing, altered or truncated artifact, "

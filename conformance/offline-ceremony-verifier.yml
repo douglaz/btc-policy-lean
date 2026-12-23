@@ -3,7 +3,7 @@
 # tests/revision_five.py exercise the revision-5 seal, endorsements, public ranges, independence and
 # recovery sequence. Lean proof references to the retired formal package were removed with that package.
 schema_version: 1
-specification_commit: 34b332acaf9ca8b448a96ebf9f2d644e638ae527
+specification_commit: 3d205930a535938dec48ae93e72c311de4d511c2
 implementation_commit: null
 profile: offline-ceremony-verifier
 related_profiles: [transaction-group-validator.yml]
@@ -22,7 +22,7 @@ requirements:
     negative_controls: []
     evidence_refs: ["docs/trust-boundary.md | Descriptor coverage"]
     premises: []
-    excluded_cases: ["Taproot and tap trees","Uncompressed and x-only keys","Legacy Miniscript outside the documented forms","Miniscript fragments, wrappers and aliases outside the documented witness-script subset","Scripts beyond 32 recursive levels"]
+    excluded_cases: ["Taproot and tap trees","Uncompressed and x-only keys","Legacy Miniscript outside the documented forms","Miniscript fragments, wrappers and aliases outside the documented witness-script subset","Descriptors more than 32 expressions deep"]
     findings: ["Unsupported MAN-39 forms fail closed in condition (1) or (5).","The CHN-8 derivation-path refusal is shadowed by condition (1). See the CHN-8 record."]
   - id: OPR-4
     status: partial
@@ -80,16 +80,16 @@ requirements:
     excluded_cases: []
     findings: []
   - id: OPR-12
-    status: unassessed
+    status: partial
     owning_clause: 17-operator-program.md#OPR-12
-    source_paths: []
+    source_paths: ["Verifier/Reader.lean","Verifier/StrictJson.lean","Operator/Vault.lean"]
     proof_refs: []
-    test_refs: []
-    negative_controls: []
-    evidence_refs: []
+    test_refs: ["tests/reader_sets/cases.json | revision cases","tests/node/ceremony_files.py | recover on sets sealed before the integer, depth and byte limits"]
+    negative_controls: ["recovery-reads-live-limits"]
+    evidence_refs: ["docs/trust-boundary.md | JSON profile and byte limits"]
     premises: []
-    excluded_cases: []
-    findings: []
+    excluded_cases: ["A manifest of revision 4","A cold path from the descriptor backup alone (OPR-74)"]
+    findings: ["The reader of recover keeps the wider integer range, descriptor depth and descriptor backup size of the revision-5 sets sealed before those limits. It has no revision-4 manifest reader."]
   - id: OPR-13
     status: partial
     owning_clause: 17-operator-program.md#OPR-13
@@ -304,8 +304,8 @@ requirements:
     owning_clause: 09-manifest-config-ceremony.md#MAN-41
     source_paths: ["Verifier/Reader.lean","Verifier/ArtifactSchema.lean","Verifier/Seal.lean","Verifier/ManifestIndependence.lean"]
     proof_refs: []
-    test_refs: ["tests/revision_five.py | sealed policy ranges, including policy-range:escape_coverage_pct at 50 and policy-range:escape_feerate_floor for coverage 100 with a positive floor","tests/revision_five.py | template, network, identity, endpoint, coordinator, hash and endorsement refusals of the endorsed phase","tests/reader_sets/cases.json | destination-coverage-floor, a sealed coverage of 51"]
-    negative_controls: []
+    test_refs: ["tests/revision_five.py | sealed policy ranges, including policy-range:escape_coverage_pct at 50 and policy-range:escape_feerate_floor for coverage 100 with a positive floor","tests/revision_five.py | template, network, identity, endpoint, coordinator, hash and endorsement refusals of the endorsed phase","tests/reader_sets/cases.json | destination-coverage-floor, a sealed coverage of 51","tests/reader_sets/cases.json | good-wide seals 2^53 - 1 in seven fields, integer-hot-window-secs and integer-max-msg-bytes one more"]
+    negative_controls: ["integer-range-widened"]
     evidence_refs: ["docs/local-gate.md | Local gate"]
     premises: ["The specification and published vector sources resolve to the locked revisions"]
     excluded_cases: ["The unsigned phase (ceremony assemble), ceremony seal and node startup","A node's local startup checks, including the listen_addr (MAN-45) and read_auth (MAN-46) checks"]
@@ -315,8 +315,8 @@ requirements:
     owning_clause: 09-manifest-config-ceremony.md#MAN-39
     source_paths: ["Verifier/DescriptorGrammar.lean","Verifier/Descriptor.lean","Verifier/Base58.lean"]
     proof_refs: []
-    test_refs: ["tests/reader_sets/cases.json | normalized vault, destination, descriptor and allowlist cases","tests/run_vectors.py | BIP380, WIR-34 and BIP32 vectors"]
-    negative_controls: ["condition-1","condition-5","prefix-only"]
+    test_refs: ["tests/reader_sets/cases.json | normalized vault, destination, descriptor and allowlist cases, good-nested-32 and destination-nested-33","tests/run_vectors.py | BIP380, WIR-34 and BIP32 vectors"]
+    negative_controls: ["condition-1","condition-5","prefix-only","descriptor-depth-widened"]
     evidence_refs: ["docs/trust-boundary.md | Descriptor coverage"]
     premises: ["The specification and published vector sources resolve to the locked revisions"]
     excluded_cases: ["Forms, fragments, wrappers and aliases under OVR-17"]
@@ -337,8 +337,8 @@ requirements:
     owning_clause: 08-wire-contract.md#WIR-1
     source_paths: ["Verifier/StrictJson.lean","Verifier/Reader.lean"]
     proof_refs: []
-    test_refs: ["tests/reader_sets/cases.json | strict JSON and UTF-8 cases"]
-    negative_controls: []
+    test_refs: ["tests/reader_sets/cases.json | strict JSON and UTF-8 cases, and the integer cases at 2^53 - 1 and 2^53"]
+    negative_controls: ["integer-range-widened"]
     evidence_refs: ["docs/trust-boundary.md | JSON profile and byte limits"]
     premises: []
     excluded_cases: ["HTTP uses of the wire profile"]

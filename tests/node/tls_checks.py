@@ -8,6 +8,7 @@ import json
 import os
 from pathlib import Path
 import ssl
+import socket
 import subprocess
 import sys
 
@@ -18,6 +19,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parent))
 import ceremony as c
 import escape_operator
 import lifecycle as l
+import raw_tls
 import tls as t
 from ceremony import insist
 
@@ -25,6 +27,32 @@ VECTORS = Path(__file__).resolve().parents[1] / "vectors/f74_tls.json"
 # WIR-42's published blocks: `tls_binding` holds these vectors' certificates under named classes.
 PUBLISHED = Path(__file__).resolve().parents[1] / "vectors/protocol-vectors.json"
 DER = t.serialization.Encoding.DER
+
+
+FIRST, LAST = (0x17, b"700101000000Z"), (0x18, b"99991231235959Z")
+# `WIR-42`'s three cases: the date bytes alone differ from member 0's certificate.
+PUBLISHED_DATES = (("impossible-not-before", 0, (b"701301000000Z", LAST[1])),
+                   ("impossible-not-after", 0, (FIRST[1], b"99990230235959Z")),
+                   ("past-and-reversed-dates", 4, (b"990101000000Z", b"19710101000000Z")))
+# WIR-39 step 1's other limits, each under a fresh signature.
+DATES = tuple((name, kind, (date, LAST)) for name, kind, date in (
+    ("date-first-year", 4, (0x18, b"00010101000000Z")), ("date-year-zero", 0, (0x18, b"00000101000000Z")),
+    ("date-generalized-in-utc-years", 4, (0x18, b"20250101000000Z")),
+    ("date-leap-day", 4, (0x17, b"000229235959Z")), ("date-utc-year-50", 0, (0x17, b"500229000000Z")),
+    ("date-utc-year-48", 4, (0x17, b"480229000000Z")),
+    ("date-century-not-leap", 0, (0x18, b"19000229000000Z")), ("date-month-zero", 0, (0x17, b"700001000000Z")),
+    ("date-day-zero", 0, (0x17, b"700100000000Z")), ("date-day-31", 0, (0x17, b"700431000000Z")),
+    ("date-hour-24", 0, (0x17, b"700101240000Z")), ("date-minute-60", 0, (0x17, b"700101006000Z")),
+    ("date-second-60", 0, (0x17, b"700101000060Z")), ("date-no-seconds", 0, (0x17, b"7001010000Z")),
+    ("date-offset", 0, (0x17, b"700101000000+0000")), ("date-fraction", 0, (0x18, b"19700101000000.5Z")),
+    ("date-lowercase-zone", 0, (0x17, b"700101000000z")), ("date-utc-with-century", 0, (0x17, b"19700101000000Z")),
+    ("date-generalized-without-century", 0, (0x18, b"700101000000Z"))))
+
+
+def redated(der, first, last):
+    """`der` with its two date texts replaced and its signature left as it was."""
+    insist(der.count(FIRST[1] + b"\x18\x0f" + LAST[1]) == 1, "the member certificate's dates are not where expected")
+    return der.replace(FIRST[1] + b"\x18\x0f" + LAST[1], first + b"\x18\x0f" + last)
 
 
 def scalar(label):
@@ -71,6 +99,10 @@ def build():
             ("long-form-key", 0, t.written(again, member.proof, "btc-policy-nod", long="key")),
             ("long-form-subject", 0, t.written(again, member.proof, "btc-policy-nod", long="subject")),
             ("unused-bits", 0, t.written(again, member.proof, unused=True)),
+            *((name, kind, redated(member.der, *dates)) for name, kind, dates in PUBLISHED_DATES),
+            *((name, kind, t.written(again, member.proof, "btc-policy-node"[:15 - extra], dates=dates))
+              for name, kind, dates in DATES
+              for extra in [sum(len(text) for _, text in dates) - 28]),
             ("truncated", 0, member.der[:-1]), ("trailing-byte", 0, member.der + b"\0")):
         cases.append({"name": name, "class": kind, "certificate": der.hex()})
     party = lambda name: {"scalar": keys[name].hex(), "pubkey": c.public(keys[name]).hex()}
@@ -83,8 +115,8 @@ def build():
 def classed(der, data):
     """The class the profile gives a certificate, by this harness's own reading of it."""
     try:
-        usable = isinstance(x509.load_der_x509_certificate(der).public_key(), ed25519.Ed25519PublicKey)
-    except ValueError:
+        usable = t.dated(der) and isinstance(x509.load_der_x509_certificate(der).public_key(), ed25519.Ed25519PublicKey)
+    except (ValueError, IndexError):
         usable = False
     if not usable:
         return 0
@@ -133,6 +165,55 @@ def published(data):
     print(f"published vectors: {len(binding['cases'])} TLS binding classes match; " + result.stdout.strip())
 
 
+def member_key():
+    """The TLS key of the vectors' member 0 certificate."""
+    return ed25519.Ed25519PrivateKey.from_private_bytes(scalar("tls member-0"))
+
+
+def leaf_alone(root, address, data):
+    """WIR-38: the Certificate message holds the leaf and nothing else. A listener serves a caller that
+    sends exactly that, and ends the handshake of one that adds a certificate or a byte."""
+    ders = {case["name"]: bytes.fromhex(case["certificate"]) for case in data["cases"]}
+    leaf, other = ders["member-0"], ders["coordinator"]
+    read = lambda listed: raw_tls.answer(address, listed, member_key(), b"GET /healthz HTTP/1.1\r\n\r\n")
+    one = raw_tls.entry(leaf)
+    insist(read(raw_tls.sized(3, one)).startswith(b"HTTP/1.1 401 "), "a caller that sent its leaf alone was not answered")
+    for name, listed in (("another certificate", raw_tls.sized(3, one + raw_tls.entry(other))),
+                         ("the leaf twice", raw_tls.sized(3, one + one)),
+                         ("an empty entry", raw_tls.sized(3, one + raw_tls.entry(b""))),
+                         ("a byte in the list", raw_tls.sized(3, one + b"\0")),
+                         ("a byte after the list", raw_tls.sized(3, one) + b"\0"),
+                         ("a byte in the entry", raw_tls.sized(3, raw_tls.entry(leaf + b"\0")))):
+        insist(read(listed) == b"", f"a caller that sent its leaf and {name} finished its handshake")
+
+
+def dialer(root, data):
+    """The same rule for a node that dials: the endpoint proves member 0's key and sends its leaf alone."""
+    ders = {case["name"]: bytes.fromhex(case["certificate"]) for case in data["cases"]}
+    leaf, other = (ssl.DER_cert_to_PEM_cert(ders[name]) for name in ("member-0", "coordinator"))
+    key = member_key().private_bytes(t.serialization.Encoding.PEM, t.serialization.PrivateFormat.PKCS8,
+                                     t.serialization.NoEncryption()).decode()
+    for name, chain, expected in (("its leaf alone", leaf, b"authenticated\n"),
+                                  ("its leaf and another certificate", leaf + other, b"refused\n"),
+                                  ("its leaf twice", leaf + leaf, b"refused\n")):
+        c.write_private(root / "endpoint.pem", chain + key)
+        served = t.context(root / "endpoint.pem", server=True)
+        served.verify_mode = ssl.CERT_NONE
+        with socket.create_server((l.HOST, 0)) as endpoint:
+            endpoint.settimeout(10)
+            address = f"{l.HOST}:{endpoint.getsockname()[1]}"
+            with l.Node([l.BIN / "node-test", "tls-dial", VECTORS, address], root) as child:
+                plain, _ = endpoint.accept()
+                with plain:
+                    try:
+                        served.wrap_socket(plain, server_side=True).close()
+                    except (ssl.SSLError, ConnectionError):
+                        pass
+                insist(child.line() == expected, f"a dialed endpoint that sent {name} was not {expected.decode().strip()}")
+        (root / "endpoint.pem").unlink()
+    print("WIR-38: a listener and a dialer take a leaf alone and end the handshake on a second certificate or a byte more")
+
+
 def listener(root, data, host=l.HOST, wrap=list):
     """One signer behind TLS: who it serves, and that poison changes nothing a caller without
     a credential sees. `wrap` turns the worker's command into one that runs where `host` is."""
@@ -153,7 +234,7 @@ def listener(root, data, host=l.HOST, wrap=list):
             b'","nonce":"00","expiry":1,"policy_version":1,"coord_sig":"00"}}')
     worker = [l.BIN / "node-test", "lifecycle", path, f"{host}:{port}", "sign", VECTORS]
     # The key of the vectors below, beside a certificate the client's library sends as it is given.
-    key = ed25519.Ed25519PrivateKey.from_private_bytes(scalar("tls member-0")).private_bytes(
+    key = member_key().private_bytes(
         t.serialization.Encoding.PEM, t.serialization.PrivateFormat.PKCS8, t.serialization.NoEncryption()).decode()
     ber = {case["name"]: ssl.DER_cert_to_PEM_cert(bytes.fromhex(case["certificate"])) for case in data["cases"]
            if case["name"] in ("critical-false", "long-form-key", "long-form-subject")}
@@ -166,6 +247,8 @@ def listener(root, data, host=l.HOST, wrap=list):
                    f"a caller whose certificate is not DER finished its handshake: {name}")
         idle = t.unauthenticated(connect)
         t.admission(address, contexts, data["bearer"])
+        leaf_alone(root, address, data)
+        l.read_bodies(lambda request: t.raw_exchange(connect("coordinator"), request), large=False)
         for who, headers in readers:
             insist(t.exchange(connect(who), "GET", "/pending", headers=headers) == (200, b'{"pending":[]}'),
                    "authenticated read before the fault")
@@ -239,6 +322,7 @@ def main():
     with c.ram_folder("policy-tls-") as root:
         data = vectors()
         listener(root, data)
+        dialer(root, data)
         forms(root, data)
     print("TLS: PASS")
 

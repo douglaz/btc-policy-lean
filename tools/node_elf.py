@@ -13,7 +13,6 @@ NATIVE_SYMBOLS = {
     "btc_policy_operator_isolate_hook",
     "btc_policy_operator_seal_publish",
     "btc_policy_operator_create_ceremony_dir",
-    "btc_policy_operator_write_artifact",
     "btc_policy_node_key_load",
     "btc_policy_node_key_generate",
     "btc_policy_node_key_public",

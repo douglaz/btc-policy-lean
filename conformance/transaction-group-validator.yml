@@ -2,7 +2,7 @@
 # claw-back arm. Clause names and texts are those of the pinned specification commit; revision-5
 # manifest and wire vectors run separately under the revision-five gate stage.
 schema_version: 1
-specification_commit: 34b332acaf9ca8b448a96ebf9f2d644e638ae527
+specification_commit: 3d205930a535938dec48ae93e72c311de4d511c2
 implementation_commit: null
 profile: transaction-group-validator
 related_profiles:

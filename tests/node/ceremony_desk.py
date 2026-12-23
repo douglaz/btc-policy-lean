@@ -27,6 +27,7 @@ import sys
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 import ceremony as c
+import ceremony_files
 import kit as k
 import lifecycle as l
 from ceremony import insist
@@ -87,8 +88,6 @@ def check(root, node, operator, inventory):
     (again / ".sealed-staging-decoy" / "manifest.json").write_text("{}")
     beside = operate(operator, ["ceremony", "seal", "--assembly", again], root, umask=0)
     insist(beside.returncode == 0, "the seal refused beside a staging directory it did not make")
-    insist(all(path.stat().st_mode & 0o022 == 0 for path in (again / "sealed").iterdir()),
-           "the seal wrote a group- or other-writable artifact")
     insist(staging(again) == [".sealed-staging-decoy"]
            and (again / ".sealed-staging-decoy" / "manifest.json").read_text() == "{}",
            "the seal adopted, removed or left a staging directory")
@@ -112,8 +111,6 @@ def check(root, node, operator, inventory):
     assembled = operate(operator, ["ceremony", "assemble", "--spec", budget / "ceremony.json",
                                    "--out", budget / "assembly"], budget, umask=0)
     insist(assembled.returncode == 0, f"assembly refused the requested budget: {assembled.stderr!r}")
-    insist(all(path.stat().st_mode & 0o022 == 0 for path in (budget / "assembly").iterdir()),
-           "the assembly wrote a group- or other-writable artifact")
     expected = {"[pin_attempt_budget]\nmax_attempts = 7\nwindow_secs = 3600\nbackoff_schedule = [0, 30]\n"
                 "lockout_secs = 900\n"}
     insist(budget_blocks(budget / "assembly", "node-*.unsigned.toml") == expected, "the requested budget block")
@@ -155,6 +152,7 @@ def check(root, node, operator, inventory):
     descriptor_backup(root, operator, vault)
     irregular_backup(root, operator, vault)
     test_sign(root, operator, vault)
+    ceremony_files.check(root, operator, vault)
     print("ceremony desk: per-invocation staging, shared-parent refusal, the ceremony input's refusals and budget, "
           "the descriptor backup's members and test-sign's group check: PASS")
 

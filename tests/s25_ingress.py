@@ -46,13 +46,21 @@ def member_bytes(outputs):
     return tx, point, sequence, digest
 
 
-def psbt(outputs, extra=PSBT_MARKER):
+# SPN-8: input fields a member may not carry, and the one witness script it may.
+WITNESS_FIELDS = {"script-empty": (5, b""), "script-other": (5, b"\x52"), "script-longer": (5, b"\x51\x51"),
+                  "scriptsig-empty": (7, b""), "scriptsig": (7, b"\1\x51"),
+                  "scriptwitness-empty": (8, b""), "scriptwitness": (8, b"\1\1\x51")}
+
+
+def psbt(outputs, extra=PSBT_MARKER, field=None):
     tx, _, _, digest = member_bytes(outputs)
     user = c.public((1).to_bytes(32, "big"))
     sig = bytes.fromhex(low_s_sign((1).to_bytes(32, "big"), digest)) + b"\1"
     return base64.b64encode(b"psbt\xff" + encode_field(b"\0", tx) + encode_field(b"\xfc", extra) + b"\0" +
                             encode_field(b"\1", struct.pack("<QB", 10000, 1) + b"\x51") +
-                            encode_field(b"\2" + user, sig) + bytes(1 + len(outputs))).decode()
+                            encode_field(b"\2" + user, sig) +
+                            (encode_field(bytes([field[0]]), field[1]) if field else b"") +
+                            bytes(1 + len(outputs))).decode()
 
 
 def alternate_signature(digest):
@@ -197,6 +205,16 @@ def fixtures(root):
         "duplicate.json": b'{"refresh":{"refresh":"","refresh":""}}',
     }
     payloads.update({f"resend-{i}.json": request(hot, f"resend-{i}", escape)[0] for i in range(6)})
+    for name, field in WITNESS_FIELDS.items():
+        payloads[f"field-refresh-{name}.json"] = request(psbt([(0x51, 9500)], field=field), f"r-{name}")[0]
+        payloads[f"field-hot-{name}.json"] = request(psbt([(0x52, 8000), (0x51, 1500)], field=field), f"h-{name}", escape)[0]
+        payloads[f"field-escape-{name}.json"] = request(hot, f"e-{name}", psbt([(0x53, 9500)], field=field))[0]
+    sealed = (5, b"\x51")
+    payloads["field-refresh-sealed.json"] = request(psbt([(0x51, 9500)], field=sealed), "r-sealed")[0]
+    payloads["field-spend-sealed.json"] = request(psbt([(0x52, 8000), (0x51, 1500)], field=sealed), "s-sealed",
+                                                  psbt([(0x53, 9500)], field=sealed))[0]
+    payloads["field-bad-pin.json"] = request(psbt([(0x52, 8000), (0x51, 1500)], field=(8, b"")), "f-pin", escape,
+                                             PIN_INVALID)[0]
     for file, data in payloads.items():
         (root / file).write_bytes(data)
     pins = [PIN_NORMAL, PIN_DURESS, PIN_INVALID]

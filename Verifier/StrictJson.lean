@@ -131,7 +131,10 @@ private def number : Parser String := do
     return ← requiredDigits signed
   return result
 
-def integer (spelling : String) (limit := 9007199254740991) : Except Error Int := do
+/-- `WIR-1`: the largest integer a JSON artifact or a sealed value may hold, 2^53 - 1. -/
+def maxInteger : Nat := 9007199254740991
+
+def integer (spelling : String) (limit := maxInteger) : Except Error Int := do
   if spelling.contains '.' then throw .fraction
   if spelling.contains 'e' || spelling.contains 'E' then throw .exponent
   if spelling == "-0" then throw .negativeZero
@@ -146,7 +149,7 @@ private def literal (spelling : String) : Parser Unit := do
 
 private inductive Mode where
   | full
-  | manifestFive
+  | cold
   | request
   | envelope
   | skip
@@ -157,7 +160,7 @@ private def value : Nat → Mode → Parser Value
   | 0, _ => fail .depth
   | fuel + 1, mode => do
     whitespace
-    let keep := mode == .full || mode == .manifestFive || mode == .request
+    let keep := mode == .full || mode == .cold || mode == .request
     match ← peek with
     | some '"' => return .string (← quoted keep keep)
     | some 'n' => literal "null"; return .null
@@ -199,8 +202,8 @@ private def value : Nat → Mode → Parser Value
     | some c =>
       unless c == '-' || c.isDigit do fail
       let spelling ← number
-      if mode == .full || mode == .manifestFive then
-        match integer spelling (if mode == .manifestFive then 2^64 - 1 else 9007199254740991) with
+      if mode == .full || mode == .cold then
+        match integer spelling (if mode == .cold then 2^64 - 1 else maxInteger) with
         | .ok _ => pure ()
         | .error reason => fail reason
       return .number spelling
@@ -215,7 +218,9 @@ private def document (mode : Mode) (input : String) : Except Error Value :=
 
 def parse (input : String) : Except Error Value := document .full input
 
-def parseManifestFive (input : String) : Except Error Value := document .manifestFive input
+/-- The artifact profile cold Recovery keeps: any unsigned 64-bit integer, as sets sealed before
+    `WIR-1`'s bound may hold. -/
+def parseCold (input : String) : Except Error Value := document .cold input
 
 /-- The request schema has no numeric fields. Preserve valid JSON numbers for type checking. -/
 def parseRequest (input : String) : Except Error Value := document .request input

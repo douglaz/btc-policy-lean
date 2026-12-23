@@ -9,50 +9,129 @@ inductive Error where
   | descriptor | unranged | fingerprint | derivation | intersection
   deriving Repr
 
+/-- One key expression as the check scanned it: the public ancestors it discloses, in path order,
+    and the child keys derived over the sealed range on every branch. -/
+structure Scan where
+  expression : String
+  fingerprint : Option String
+  /-- Each branch's steps after the supplied key, as numbers. -/
+  branches : List (List UInt32)
+  ranged : Bool
+  ancestors : List String
+  derived : Nat
+  private points : Std.HashSet String
+
+/-- `MAN-28`'s evidence. It exists only for a set the check accepted. -/
+structure Report where
+  maxIndex : Nat
+  cosigners : List Scan
+  roles : List (String × String)
+  /-- The Hot keys, each with the position of its descriptor in the sealed allowlist. -/
+  hot : List (Nat × Scan)
+
+/-- The descriptors reaching this check passed `checkDestination`, which owns `MAN-39`'s depth. -/
 private def parse (text : String) : Except Error Output :=
-  (DescriptorGrammar.parse text).map (·.output) |>.mapError (fun _ => .descriptor)
+  (DescriptorGrammar.parse text (cold := true)).map (·.output) |>.mapError (fun _ => .descriptor)
 
-private def inventory (output : Output) (maxIndex : Nat) : Except Error (Std.HashSet String) := do
-  let mut points := {}
-  for path in expand output do
-    for key in output.keys do
-      if !key.isExtended then
-        points := points.insert key.material
-      else
-        let some steps := path.steps key | throw .derivation
-        let some root := decodeExtendedPublicKey key.material | throw .descriptor
-        let mut parent := root
-        points := points.insert (hexEncode root.key)
-        for step in steps do
-          parent ← (parent.deriveChild step).mapError (fun _ => .derivation)
-          points := points.insert (hexEncode parent.key)
-        if key.wildcard == .hardened then throw .derivation
-        if key.wildcard == .unhardened then
-          for index in [:min (maxIndex + 1) (2^31)] do
-            match parent.deriveChild index.toUInt32 with
-            | .ok child => points := points.insert (hexEncode child.key)
-            | .error .notDerivable => pure ()
-            | .error _ => throw .derivation
-  return points
+private def scan (output : Output) (key : Key) (maxIndex : Nat) : Except Error Scan := do
+  let expression := key.spelling
+  let fingerprint := key.origin.map (hexEncode ⟨·.fingerprint⟩)
+  let ranged := key.wildcard != .none
+  if !key.isExtended then
+    return { expression, fingerprint, branches := [], ranged, ancestors := [key.material], derived := 0
+             points := Std.HashSet.ofList [key.material] }
+  let some root := decodeExtendedPublicKey key.material | throw .descriptor
+  if key.wildcard == .hardened then throw .derivation
+  let mut branches := []
+  let mut ancestors := [hexEncode root.key]
+  let mut derived := 0
+  let mut points := Std.HashSet.ofList ancestors
+  for branch in [:key.multipathLength.getD 1] do
+    let some steps := (Path.mk output branch).steps key | throw .derivation
+    branches := branches ++ [steps.toList]
+    let mut parent := root
+    for step in steps do
+      parent ← (parent.deriveChild step).mapError (fun _ => .derivation)
+      let point := hexEncode parent.key
+      unless ancestors.contains point do ancestors := ancestors ++ [point]
+      points := points.insert point
+    if key.wildcard == .unhardened then
+      for index in [:min (maxIndex + 1) (2^31)] do
+        match parent.deriveChild index.toUInt32 with
+        | .ok child =>
+          derived := derived + 1
+          points := points.insert (hexEncode child.key)
+        | .error .notDerivable => pure ()
+        | .error _ => throw .derivation
+  return { expression, fingerprint, branches, ranged, ancestors, derived, points }
 
-/-- MAN-28 compares available public points over every branch and the entire sealed range.
+/-- `MAN-26`: repeated uses of one key expression name one key, in first-occurrence order. -/
+private def distinctKeys (output : Output) : List Key :=
+  output.keys.foldl (fun keys key => if keys.any (·.spelling == key.spelling) then keys else keys ++ [key]) []
+
+/-- `MAN-28` compares available public points over every branch and the entire sealed range.
     A shared origin fingerprint is sufficient for refusal. -/
-def check (escape : String) (hot : Array String) (roles : List String) (maxIndex : Nat) :
-    Except Error Unit := do
+def report (escape : String) (hot : Array String) (roles : List (String × String)) (maxIndex : Nat) :
+    Except Error Report := do
   let escape ← parse escape
-  let hot ← hot.mapM parse
-  let cosigners := escape.keys
+  let hot ← hot.toList.mapM parse
+  let cosigners := distinctKeys escape
   if cosigners.isEmpty || cosigners.any (fun key =>
       !key.isExtended || key.wildcard != .unhardened || !key.hasOrigin) then
     throw .unranged
   let fingerprints := cosigners.filterMap (fun key => key.origin.map (·.fingerprint))
-  let hotOrigins := hot.toList.flatMap (fun output =>
+  let hotOrigins := hot.flatMap (fun output =>
     output.keys.filterMap (fun key => key.origin.map (·.fingerprint)))
   if fingerprints.eraseDups != fingerprints || fingerprints.any hotOrigins.contains then
     throw .fingerprint
-  let points ← inventory escape maxIndex
-  if roles.any points.contains then throw .intersection
-  for output in hot do
-    if (← inventory output maxIndex).toList.any points.contains then throw .intersection
+  let cosigners ← cosigners.mapM (scan escape · maxIndex)
+  let held := fun (point : String) => cosigners.any (·.points.contains point)
+  if roles.any (held ·.2) then throw .intersection
+  let mut scanned := []
+  for (output, index) in hot.zipIdx do
+    for key in distinctKeys output do
+      let found ← scan output key maxIndex
+      if found.points.toList.any held then throw .intersection
+      scanned := scanned ++ [(index, found)]
+  return { maxIndex, cosigners, roles, hot := scanned }
+
+def check (escape : String) (hot : Array String) (roles : List (String × String)) (maxIndex : Nat) :
+    Except Error Unit :=
+  discard (report escape hot roles maxIndex)
+
+private def Scan.lines (scan : Scan) (maxIndex : Nat) : List String :=
+  let branch := fun (steps : List UInt32) =>
+    "/".intercalate ("<key>" :: steps.map (toString ·.toNat) ++ if scan.ranged then ["*"] else [])
+  let derived := (scan.points.toList.filter (!scan.ancestors.contains ·)).mergeSort (· ≤ ·)
+  [s!"  key_expression {scan.expression}",
+   s!"  master_fingerprint {scan.fingerprint.getD "none supplied"}"] ++
+  scan.branches.zipIdx.map (fun (steps, index) => s!"  branch[{index}] {branch steps}" ++
+    if scan.ranged then s!", indexes 0 to {maxIndex}" else "") ++
+  scan.ancestors.map (s!"  supplied_or_ancestor_key {·}") ++
+  [s!"  derived_keys {scan.derived}"] ++ derived.map (s!"  derived_key {·}")
+
+/-- What the check cannot establish (`MAN-28`). -/
+private def limits : List String :=
+  ["This check does not establish seed independence or physical device separation.",
+   "Keys of one seed at unrelated paths cannot be linked from public data.",
+   "Origins and fingerprints are supplied by the Operator. They are not proof of where a key was made.",
+   "Ancestor keys that an extended public key does not disclose cannot be recovered or compared.",
+   "Whether two keys are held on separate devices cannot be verified.",
+   "The fingerprint comparison is defence in depth, not proof of independent custody."]
+
+/-- The text of `independence.txt`. -/
+def Report.render (report : Report) (generation : String) : String :=
+  let cosigners := report.cosigners.zipIdx.flatMap fun (scan, index) =>
+    s!"cosigner[{index}]" :: scan.lines report.maxIndex ++
+      ["  verdict pass: no equal key and no shared master fingerprint"]
+  let hot := report.hot.zipIdx.flatMap fun ((descriptor, scan), index) =>
+    s!"hot_key[{index}] of hot_allowlist[{descriptor}]" :: scan.lines report.maxIndex
+  let body := ["Escape wallet independence check", s!"manifest_hash {generation}",
+      s!"scanned_range 0 to {report.maxIndex} inclusive, on every branch", "", "Escape cosigners"] ++ cosigners ++
+    ["", "Keys compared with every cosigner"] ++ report.roles.map (fun (role, key) => s!"{role} {key}") ++
+    (if hot.isEmpty then ["hot_key none"] else hot) ++
+    ["", s!"overall_verdict pass: {report.cosigners.length} cosigners checked", "", "Residual limits"] ++
+    limits.map ("- " ++ ·)
+  "\n".intercalate body ++ "\n"
 
 end Verifier.ManifestIndependence

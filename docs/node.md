@@ -9,7 +9,7 @@ one `S25Core` state and steps it through thin adapters for
 HTTP, the authenticated channel, its clocks and Bitcoin Core. The conformance record maps
 each specification requirement to the runtime assertions, planted controls and theorems that
 check it against specification commit
-[`34b332a`](https://github.com/douglaz/btc-policy-spec/tree/34b332acaf9ca8b448a96ebf9f2d644e638ae527).
+[`3d20593`](https://github.com/douglaz/btc-policy-spec/tree/3d205930a535938dec48ae93e72c311de4d511c2).
 [Node conformance record](../conformance/minimal-node.yml)
 
 ## Build and run
@@ -44,7 +44,9 @@ All five routes share one HTTP listener. The coordinator signs `/sign` requests,
 peer envelope authenticates `/channel`. Bodies use `application/json`. An unknown path gives
 an empty 404 and a wrong method an empty 405. The listener admits 128 connections, reads at
 most 16 KiB of headers and closes a header read or a `/sign` or `/channel` body read after
-five seconds. Each connection carries one request.
+five seconds. Each connection carries one request. Only `/events` takes a query: on another path any
+`?` answers 404. A `GET` ignores a request body, whatever its size, and the connection closes after
+the response.
 
 Under the loopback form the listener is plaintext on `127.0.0.1`, and the three read routes
 answer any local caller. Under the routable form it is TLS 1.3 only, and the caller's
@@ -52,7 +54,7 @@ certificate decides what is served. [Routable listener](#routable-listener)
 
 | Method | Path | Behavior |
 | --- | --- | --- |
-| POST | `/sign` | Submit a tagged Spend (`spend`, `escape`, `pin`, `nonce`, `expiry`, `policy_version`, `coord_sig`) or a PIN-less Refresh (`refresh`, `nonce`, `expiry`, `policy_version`, `coord_sig`). The coordinator signs the revision-5 digest of the canonical fields. HTTP 200 carries `accepted` (`commitment_id`, `first_seen`, `remaining_secs`) or `refusal` (`code`, `check`, `detail`). Oversize returns 413 before the body is read, malformed input 400 and an unfinished body 408. Two signing permits govern jobs; saturation returns 429. A 408 can leave its job running and holding its permit. |
+| POST | `/sign` | Submit a tagged Spend (`spend`, `escape`, `pin`, `nonce`, `expiry`, `policy_version`, `coord_sig`) or a PIN-less Refresh (`refresh`, `nonce`, `expiry`, `policy_version`, `coord_sig`). The coordinator signs the revision-5 digest of the canonical fields. HTTP 200 carries `accepted` (`commitment_id`, `first_seen`, `remaining_secs`) or `refusal` (`code`, `check`, `detail`). Oversize returns 413 before the body is read, malformed input 400, a finalized input or a witness script other than the sealed one included, and an unfinished body 408. Two signing permits govern jobs; saturation returns 429. A 408 can leave its job running and holding its permit. |
 | POST | `/channel` | Receive a padded revision-5 envelope from a peer: a relayed coordinator request or one partial signature. A poisoned node answers 500 before parsing. The receiver checks the envelope, freshness, replay and quota, then the canonical inner payload. Replies carry `ACCEPTED`, `REJECTED` with a reason, `UNKNOWN_CANDIDATE`, or `RATE_LIMITED` with a retry interval. |
 | GET | `/events` | Pull the retained alerts after `since=<u64>`. The response carries `alerts` and the highest assigned `cursor`. The read takes the alert queue's own lock and never the sign lock, so a running signature does not delay it, and a poisoned node still answers. |
 | GET | `/healthz` | Read `serving`, `locked_down`, `last_deadline_tick`, `generation_claimed` and `vault_wallet_serving`. The heartbeat is a nondecreasing Unix-time bucket of ten seconds. `vault_wallet_serving` is `true` while the node's own watch-only descriptor wallet serves its vault reads, and `false` while it falls back to full UTXO-set scans. [Vault cache](#vault-cache) Under the routable form the reply also carries `peers`. |
@@ -415,9 +417,8 @@ delta walk: a read without a ready wallet is a full scan.
   Separate physical machines, public links between guardians and address translation are untested.
   Host names are resolved from a hosts file only: no name server is exercised, and a name
   whose resolution stalls delays that dial by the resolver's own timeouts.
-- The certificate, read-credential, escape-operator, listen-address and peer-report
-  encodings are this implementation's choices for the open `F74` items. No interoperation
-  with another implementation is claimed.
+- The certificate, read-credential, escape-operator, listen-address and peer-report encodings follow
+  the specification's published vectors. No interoperation with another implementation is claimed.
 - The node conformance evidence covers regtest. The pilot kit also supports public signet.
   Mainnet and real funds are outside the test profile.
 - The journey runs every node against one Bitcoin Core. The five-backend federation adds the

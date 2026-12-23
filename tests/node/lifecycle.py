@@ -329,7 +329,11 @@ def witness(vault):
 def refusal_checks(port_number, vault, txid, n, value, *, refresh_signs):
     for method, path, expected in (("GET", "/unknown", 404), ("GET", "/sign", 405),
                                    ("GET", "/channel", 405), ("POST", "/events", 405),
-                                   ("POST", "/healthz", 405), ("POST", "/pending", 405)):
+                                   ("POST", "/healthz", 405), ("POST", "/pending", 405),
+                                   # API-3: only /events takes a query, and an empty one is a query.
+                                   ("GET", "/healthz?", 404), ("GET", "/healthz?x=1", 404),
+                                   ("GET", "/pending?x=1", 404), ("POST", "/sign?x=1", 404),
+                                   ("POST", "/channel?x=1", 404)):
         c.insist(request(port_number, method, path) == (expected, b""), "route or method refusal")
     c.insist(request(port_number, "POST", "/sign", b"{")[0] == 400, "malformed request")
     status, _ = request(port_number, "POST", "/sign", b"", {"Content-Length": "1048577"})
@@ -769,7 +773,8 @@ def fault_checks(root, inventory):
 
 def raw_exchange(endpoint, data):
     with socket.create_connection((HOST, endpoint), timeout=15) as client:
-        client.sendall(data)
+        with suppress(BrokenPipeError, ConnectionResetError):
+            client.sendall(data)
         # The node may have refused and closed already, which resets the connection. Its reply
         # still arrives first, and every caller checks that reply.
         try:
@@ -782,6 +787,21 @@ def raw_exchange(endpoint, data):
             while chunk := client.recv(65536):
                 reply += chunk
         return bytes(reply)
+
+
+def read_bodies(exchange, large=True):
+    """API-5: a read route ignores the content of a request body, answers once and closes. `exchange`
+    sends the bytes and reads to the end of the connection."""
+    second = b"GET /pending HTTP/1.1\r\n\r\n"
+    for label, length, sent in (("announced and never sent", 5, b""), ("sent", 2, b"{}"), ("not JSON", 3, b"\xff\0x"),
+                                ("another request", len(second), second), ("a pipelined request", 0, second),
+                                ("over 1 MiB", 2 << 20, b"a" * (2 << 20 if large else 0))):
+        head = f"GET /healthz HTTP/1.1\r\nHost: x\r\nContent-Length: {length}\r\n\r\n".encode()
+        reply = exchange(head + sent)
+        header, _, answer = reply.partition(b"\r\n\r\n")
+        c.insist(header.startswith(b"HTTP/1.1 200 ") and reply.count(b"HTTP/1.1 ") == 1 and
+                 b"\r\nConnection: close" in header and json.loads(answer)["serving"] is True,
+                 f"a read with a body {label} was not answered once and closed: {reply[:200]!r}")
 
 
 def connection_limits(endpoint):
@@ -797,6 +817,7 @@ def connection_limits(endpoint):
              "sign method check did not precede the remaining headers")
     c.insist(raw_exchange(endpoint, b"GET /unknown HTTP/1.1\r\n").startswith(b"HTTP/1.1 404 "),
              "route lookup did not precede the remaining headers")
+    read_bodies(lambda data: raw_exchange(endpoint, data))
     # RFC 9112 5: a field line is a token, a colon directly after it and a value on that one line.
     for field in (b"X : v", b"X\t: v", b" X: v", b"\tX: v", b"X Y: v", b": v", b":", b"X", b"X: v\n", b"X: v\nY: w",
                   b"X\n: v"):

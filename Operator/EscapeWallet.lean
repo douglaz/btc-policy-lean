@@ -219,7 +219,7 @@ private def exchange (wallet : Wallet) (link : Node.Http.Link) : Run String := d
 
 /-- What the sealed templates tell every guardian about this wallet. -/
 private def provisioned (vault : Sealed) : Run (String × Nat × Option String) := do
-  let bytes ← attempt (IO.FS.readBinFile s!"{vault.directory}/node-0.toml") "cannot read node-0.toml"
+  let bytes ← readArtifact s!"{vault.directory}/node-0.toml" "node-0.toml"
   let doc ← need (Node.Toml.parse bytes).toOption "node-0.toml does not parse"
   let table ← need doc.escapeOperator "the sealed templates provision no escape operator"
   let value : String → Option Node.Toml.Value := fun name => (table.find? (·.1 == name)).map (·.2)

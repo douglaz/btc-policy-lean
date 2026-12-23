@@ -121,6 +121,7 @@ inductive Error where
   | guardianUnreachable
   | ceremonyRequest
   | templateSecret
+  | oversized
   deriving Repr, BEq
 
 def Error.diagnostic : Error → UInt32 × String
@@ -231,6 +232,7 @@ def Error.diagnostic : Error → UInt32 × String
   | .guardianUnreachable => (141, "no running guardian answered on the ceremony socket")
   | .ceremonyRequest => (142, "malformed ceremony request")
   | .templateSecret => (144, "the endorsement template holds a credential: it must be the public unsigned template")
+  | .oversized => (145, "a configuration or template holds at most 262144 bytes")
 
 private def check (test : Bool) (reason : Error) : Except Error Unit :=
   unless test do throw reason
@@ -463,7 +465,8 @@ private def chainBackend (table : Toml.Table) : Except Error ChainBackend := do
   fields table ["rpc_addr", "auth"]
   let rpcAddr ← str table "rpc_addr"
   let auth ← str table "auth"
-  check (SocketAddress.valid rpcAddr) .backendAddress
+  -- `MAN-8`: the one spelling `WIR-14` gives an IP literal and its port.
+  check (SocketAddress.isLiteral rpcAddr) .backendAddress
   check (!(auth.toList.any Char.isWhitespace)) .backendAuth
   let decoded ← require (Request.decodeBase64 auth.toUTF8) .backendAuth
   check (decoded.data.any (· == 58)) .backendAuth
@@ -611,15 +614,20 @@ private def checkPublic (doc : Toml.Document) : Except Error Unit := do
   checkRetired doc
   check doc.isPublic .templateSecret
 
+/-- `MAN-33`: the most bytes a node configuration or its template may hold. -/
+def maxBytes : Nat := 262144
+
 /-- `MAN-43`: the requester sends only parsed, credential-free templates. -/
 def templateFault (input : ByteArray) : Option Error :=
+  if input.size > maxBytes then some .oversized else
   match Toml.parse input with
   | .error error => some (tomlError error)
   | .ok doc => match checkPublic doc with
     | .error error => some error
     | .ok () => none
 
-private def parseDocument (doc : Toml.Document) (pinSlots : PinSlots) (expected : Nat) : Except Error Loaded := do
+/-- The node's local checks of one document. The PIN slots are never in it. -/
+private def parseDocument (doc : Toml.Document) (expected : Nat) : Except Error (PinSlots → Loaded) := do
   let top := doc.top
   let version ← (uint 32 top "protocol_version").mapError (fun _ => .version)
   check (version == expected) .version
@@ -688,7 +696,7 @@ private def parseDocument (doc : Toml.Document) (pinSlots : PinSlots) (expected 
   check (coordinator != vault.user) .coordinatorUser
   check (!vault.signingKeys.contains coordinator) .coordinatorNode
   let channel ← doc.channel.mapM (readChannel · doc.nodes)
-  return {
+  return fun pinSlots => {
     vault, coordinator, network, policyVersion, channel, chainBackend, escapeOperator, listenPort
     listenAddr, readCredential := readAuth.map Prod.snd
     pinSlots, pinBudget, allowlist, escapeDescriptor, maxDerivationIndex
@@ -762,6 +770,7 @@ structure Unsigned where
 /-- The assembly-phase checks of the shared validator on a template without endorsements.
     The stated manifest hash must be the one the template's own fields give. -/
 def parseUnsigned (input : ByteArray) : Except Error Unsigned := do
+  check (input.size ≤ maxBytes) .oversized
   let doc ← (Toml.parse input).mapError tomlError
   checkPublic doc
   let (manifest, descriptor, walletId, coordinator, expected) ← statedManifest doc
@@ -780,7 +789,37 @@ def parseUnsigned (input : ByteArray) : Except Error Unsigned := do
 def parseRevisionFive (input : ByteArray) (pinSlots : PinSlots) : Except Error (Loaded × LiveVault) := do
   let doc ← (Toml.parse input).mapError tomlError
   let sealed ← publicSeal doc
-  return (← parseDocument doc pinSlots Encoding.wireRevision, sealed)
+  return ((← parseDocument doc Encoding.wireRevision) pinSlots, sealed)
+
+/-- `MAN-45` and `MAN-46`: only the routable form admits `listen_addr` and `[read_auth]`. Gives the
+    host the listener binds. -/
+private def listenHost (routable : Bool) (endpoints : List String) (port : Nat) (listenAddr : Option String)
+    (reads : Bool) : Except Error String := do
+  check (routable || (listenAddr.isNone && !reads)) .routableOnly
+  match listenAddr with
+  | none => pure (((endpoints.head?.bind SocketAddress.parse).map (·.host)).getD "")
+  | some addr => pure (← require (SocketAddress.bindable addr port) .listenAddr).host
+
+/-- A template with each placeholder replaced by a credential of the right form, so that the local
+    checks reach every other value. -/
+private def withSamples (doc : Toml.Document) : Toml.Document :=
+  let samples := [("auth", "dTpw"), ("bearer_hex", String.join (List.replicate 32 "11")),
+    ("credential_hex", String.join (List.replicate 32 "22"))]
+  let fill := fun (table : Toml.Table) => table.map fun (name, value) =>
+    (name, ((samples.lookup name).map Toml.Value.text).getD value)
+  { doc with chainBackend := doc.chainBackend.map fill, readAuth := doc.readAuth.map fill,
+             escapeOperator := doc.escapeOperator.map fill }
+
+/-- `MAN-35`'s template check, steps 3 and 4: each credential shows its placeholder, and every
+    node-local value passes the check its guardian makes at start. -/
+def checkTemplate (doc : Toml.Document) : Except Error Unit := do
+  checkPublic doc
+  let _ ← parseDocument (withSamples doc) Encoding.wireRevision
+  let channel ← require doc.channel .channelMissing
+  let own ← require ((← doc.nodes.mapM readPeer).drop (← uint 16 channel "node_id")).head? .ownId
+  let listenAddr ← (entry doc.top "listen_addr").mapM stringValue
+  discard <| listenHost (own.endpoints.all (SocketAddress.form · == some .routable)) own.endpoints
+    (← uint 16 doc.top "listen_port") listenAddr doc.readAuth.isSome
 
 structure Member where
   peer : Peer
@@ -823,10 +862,7 @@ def Loaded.prepare (cfg : Loaded) : Except Error Prepared := do
     used := peer.endpoints ++ used
   let own ← require (members.drop channel.id).head? .ownId
   let routable := forms == [.routable]
-  check (routable || (cfg.listenAddr.isNone && cfg.readCredential.isNone)) .routableOnly
-  let listenHost ← match cfg.listenAddr with
-    | none => pure (((own.peer.endpoints.head?.bind SocketAddress.parse).map (·.host)).getD "")
-    | some addr => pure (← require (SocketAddress.bindable addr cfg.listenPort) .listenAddr).host
+  let listenHost ← listenHost routable own.peer.endpoints cfg.listenPort cfg.listenAddr cfg.readCredential.isSome
   return { channel, members, own, routable, listenHost }
 
 /-- V9: a mainnet configuration runs only under the explicit pilot setting. -/

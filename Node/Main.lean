@@ -40,8 +40,11 @@ def run : List String → IO UInt32
   | "--ceremony" :: folder :: flags => ceremony folder flags
   | "--endorse" :: folder :: file :: flags => do
     let some pilot := pilot flags | IO.eprintln usage; return 2
-    match ← (IO.FS.readBinFile file).toBaseIO with
-    | .ok template =>
+    match ← (Verifier.readAtMost file Configuration.maxBytes).toBaseIO with
+    | .ok none =>
+      IO.eprintln Configuration.Error.oversized.diagnostic.2
+      return Configuration.Error.oversized.diagnostic.1
+    | .ok (some template) =>
       if let some fault := Configuration.templateFault template then
         IO.eprintln fault.diagnostic.2
         return fault.diagnostic.1

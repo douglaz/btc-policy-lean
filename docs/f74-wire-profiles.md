@@ -58,7 +58,9 @@ with these settings.
 
 A listener asks every caller for a certificate and lets a caller without one finish the
 handshake as a caller bound to no sealed key. A certificate that is not exactly one DER
-encoding, or whose key is not Ed25519, fails the handshake. An accepted connection has five seconds for its
+encoding, or whose key is not Ed25519, fails the handshake. So does a Certificate message that holds
+anything after the leaf: a second certificate, the leaf again or one byte more. A dialing node holds
+its endpoint to the same rule. An accepted connection has five seconds for its
 handshake, five for its request header, five for a `/sign` or `/channel` body and five for the
 response write. An outbound link has one deadline, set when it is dialed, for its connect,
 handshake, request and reply.
@@ -105,8 +107,10 @@ itself. The sealed key signs the TLS key instead, and the handshake proves posse
 TLS key. A verifier needs only the manifest: it reads the Ed25519 key and the extension from
 the peer's certificate and checks the signature under the sealed key it expects.
 
-A verifier trusts nothing else in the certificate. The names, the serial number, the validity
-period and the certificate's own signature are not checked. Because every field has a fixed
+A verifier trusts nothing else in the certificate. The names, the serial number and the
+certificate's own signature are not checked. The two validity dates are never compared with a clock or
+with each other, but each must be a real date in one of two forms, `YYMMDDHHMMSSZ` as a UTCTime or
+`YYYYMMDDHHMMSSZ` as a GeneralizedTime, from year 1 on and with no second 60. Because every field has a fixed
 length, every certificate has one length, and so does every handshake.
 
 A certificate is classified in this order: bound to the first member, in node order, whose

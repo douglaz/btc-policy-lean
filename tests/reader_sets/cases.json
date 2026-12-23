@@ -426,6 +426,9 @@
       ]
     }
   },
+  "destination-nested-33": {
+    "refusal": "destination:hot[0]:too-deep"
+  },
   "destination-no-checksum": {
     "refusal": "destination:escape:not-canonical"
   },
@@ -1584,6 +1587,55 @@
       ]
     }
   },
+  "good-nested-32": {
+    "report": {
+      "wallet_id": "3349b55dafa5aea3bfad2bc42624d5d38f44ebf581bfaea0d28719d60ea337b7",
+      "manifest_hash": "3131b6271726a2f463337e40583c5e5933588c17805325ff5e454b4180cc2f21",
+      "vault_descriptor": "wsh(or_i(and_v(v:pk(0279be667ef9dcbbac55a06295ce870b07029bfcdb2dce28d959f2815b16f81798),multi(2,02c6047f9441ed7d6d3045406e95c07cd85c778e4b8cef3ca7abac09b95c709ee5,02e493dbf1c10d80f3581e4904930b1404cc6c13900ee0758474fa94abe8c4cd13,02f9308a019258c31049344f85f89d5229b531c845836f99b08601f113bce036f9)),and_v(v:older(4224679),multi(2,03421f5fc9a21065445c96fdb91c0c1e2f2431741c72713b4b99ddcb316f31e9fc,032fa2104d6b38d11b0230010559879124e42ab8dfeff5ff29dc9cdadd4ecacc3f,03fe72c435413d33d48ac09c9161ba8b09683215439d62b7940502bda8b202e6ce))))#eqeul5s2",
+      "template": {
+        "user_key": "0279be667ef9dcbbac55a06295ce870b07029bfcdb2dce28d959f2815b16f81798",
+        "threshold": 2,
+        "node_keys": [
+          "02c6047f9441ed7d6d3045406e95c07cd85c778e4b8cef3ca7abac09b95c709ee5",
+          "02e493dbf1c10d80f3581e4904930b1404cc6c13900ee0758474fa94abe8c4cd13",
+          "02f9308a019258c31049344f85f89d5229b531c845836f99b08601f113bce036f9"
+        ],
+        "recovery_timelock": 4224679,
+        "recovery_keys": [
+          "03421f5fc9a21065445c96fdb91c0c1e2f2431741c72713b4b99ddcb316f31e9fc",
+          "032fa2104d6b38d11b0230010559879124e42ab8dfeff5ff29dc9cdadd4ecacc3f",
+          "03fe72c435413d33d48ac09c9161ba8b09683215439d62b7940502bda8b202e6ce"
+        ]
+      },
+      "allowlist": [
+        "wsh(or_i(pk(02fe8d1eb1bcb3432b1db5833ff5f2226d9cb5e65cee430558c18ed3a3c86ce1af),or_i(or_i(pk(02fe8d1eb1bcb3432b1db5833ff5f2226d9cb5e65cee430558c18ed3a3c86ce1af),or_i(or_i(pk(02fe8d1eb1bcb3432b1db5833ff5f2226d9cb5e65cee430558c18ed3a3c86ce1af),or_i(or_i(pk(02fe8d1eb1bcb3432b1db5833ff5f2226d9cb5e65cee430558c18ed3a3c86ce1af),or_i(or_i(pk(02fe8d1eb1bcb3432b1db5833ff5f2226d9cb5e65cee430558c18ed3a3c86ce1af),or_i(or_i(pk(02fe8d1eb1bcb3432b1db5833ff5f2226d9cb5e65cee430558c18ed3a3c86ce1af),or_i(or_i(pk(02fe8d1eb1bcb3432b1db5833ff5f2226d9cb5e65cee430558c18ed3a3c86ce1af),or_i(or_i(pk(02fe8d1eb1bcb3432b1db5833ff5f2226d9cb5e65cee430558c18ed3a3c86ce1af),or_i(or_i(pk(02fe8d1eb1bcb3432b1db5833ff5f2226d9cb5e65cee430558c18ed3a3c86ce1af),or_i(or_i(pk(02fe8d1eb1bcb3432b1db5833ff5f2226d9cb5e65cee430558c18ed3a3c86ce1af),or_i(or_i(pk(02fe8d1eb1bcb3432b1db5833ff5f2226d9cb5e65cee430558c18ed3a3c86ce1af),or_i(or_i(pk(02fe8d1eb1bcb3432b1db5833ff5f2226d9cb5e65cee430558c18ed3a3c86ce1af),or_i(or_i(pk(02fe8d1eb1bcb3432b1db5833ff5f2226d9cb5e65cee430558c18ed3a3c86ce1af),or_i(or_i(pk(02fe8d1eb1bcb3432b1db5833ff5f2226d9cb5e65cee430558c18ed3a3c86ce1af),or_i(and_v(v:pk(037a9375ad6167ad54aa74c6348cc54d344cc5dc9487d847049d5eabb0fa03c8fb),pk(0391de2f6bb67b11139f0e21203041bf080eacf59a33d99cd9f1929141bb0b4d0b)),pk(02fe8d1eb1bcb3432b1db5833ff5f2226d9cb5e65cee430558c18ed3a3c86ce1af))),pk(02fe8d1eb1bcb3432b1db5833ff5f2226d9cb5e65cee430558c18ed3a3c86ce1af))),pk(02fe8d1eb1bcb3432b1db5833ff5f2226d9cb5e65cee430558c18ed3a3c86ce1af))),pk(02fe8d1eb1bcb3432b1db5833ff5f2226d9cb5e65cee430558c18ed3a3c86ce1af))),pk(02fe8d1eb1bcb3432b1db5833ff5f2226d9cb5e65cee430558c18ed3a3c86ce1af))),pk(02fe8d1eb1bcb3432b1db5833ff5f2226d9cb5e65cee430558c18ed3a3c86ce1af))),pk(02fe8d1eb1bcb3432b1db5833ff5f2226d9cb5e65cee430558c18ed3a3c86ce1af))),pk(02fe8d1eb1bcb3432b1db5833ff5f2226d9cb5e65cee430558c18ed3a3c86ce1af))),pk(02fe8d1eb1bcb3432b1db5833ff5f2226d9cb5e65cee430558c18ed3a3c86ce1af))),pk(02fe8d1eb1bcb3432b1db5833ff5f2226d9cb5e65cee430558c18ed3a3c86ce1af))),pk(02fe8d1eb1bcb3432b1db5833ff5f2226d9cb5e65cee430558c18ed3a3c86ce1af))),pk(02fe8d1eb1bcb3432b1db5833ff5f2226d9cb5e65cee430558c18ed3a3c86ce1af))),pk(02fe8d1eb1bcb3432b1db5833ff5f2226d9cb5e65cee430558c18ed3a3c86ce1af))),pk(02fe8d1eb1bcb3432b1db5833ff5f2226d9cb5e65cee430558c18ed3a3c86ce1af))))#evlk0lvv",
+        "sh(wpkh([abad1dea/2]xpub661MyMwAqRbcFChHRbbvVMzNXEcyZGatrZHS1HpZ7rfWUQaHxSPt94XjwVyxmK77CtUpCBVSQZg9pdktsxTo4ggzfgKqapgsoA8KDQRT5Rn/2/*))#4hnn40nk"
+      ],
+      "escape_descriptor": "sh(wpkh([abad1dea/2]xpub661MyMwAqRbcFChHRbbvVMzNXEcyZGatrZHS1HpZ7rfWUQaHxSPt94XjwVyxmK77CtUpCBVSQZg9pdktsxTo4ggzfgKqapgsoA8KDQRT5Rn/2/*))#4hnn40nk",
+      "max_derivation_index": 5,
+      "hot_max_per_tx": 286331153,
+      "network": "bitcoin",
+      "escape_feerate_floor": 1,
+      "escape_coverage_pct": 95,
+      "max_msg_bytes": 1048576,
+      "policy_version": 1,
+      "refresh_min_interval_secs": 2592000,
+      "refresh_max_feerate": 100,
+      "coordinator_auth_pubkey": "029248279b09b4d68dab21a9b066edda83263c3d84e09572e269ca0cd7f5453714",
+      "pinned_endpoints": [
+        [
+          "127.0.0.1:19001",
+          "127.0.0.1:19011"
+        ],
+        [
+          "127.0.0.1:19002"
+        ],
+        [
+          "127.0.0.1:65535"
+        ]
+      ]
+    }
+  },
   "good-normalized": {
     "report": {
       "wallet_id": "3349b55dafa5aea3bfad2bc42624d5d38f44ebf581bfaea0d28719d60ea337b7",
@@ -1663,6 +1715,56 @@
       "max_derivation_index": 5,
       "hot_max_per_tx": 286331153,
       "network": "regtest",
+      "escape_feerate_floor": 1,
+      "escape_coverage_pct": 95,
+      "max_msg_bytes": 1048576,
+      "policy_version": 1,
+      "refresh_min_interval_secs": 2592000,
+      "refresh_max_feerate": 100,
+      "coordinator_auth_pubkey": "029248279b09b4d68dab21a9b066edda83263c3d84e09572e269ca0cd7f5453714",
+      "pinned_endpoints": [
+        [
+          "127.0.0.1:19001",
+          "127.0.0.1:19011"
+        ],
+        [
+          "127.0.0.1:19002"
+        ],
+        [
+          "127.0.0.1:65535"
+        ]
+      ]
+    }
+  },
+  "good-repeated-cosigner": {
+    "report": {
+      "wallet_id": "3349b55dafa5aea3bfad2bc42624d5d38f44ebf581bfaea0d28719d60ea337b7",
+      "manifest_hash": "199183b6b298a39e34c81268b0fd86bbc69b1ae76c73e40ef8e42e996022d3f1",
+      "vault_descriptor": "wsh(or_i(and_v(v:pk(0279be667ef9dcbbac55a06295ce870b07029bfcdb2dce28d959f2815b16f81798),multi(2,02c6047f9441ed7d6d3045406e95c07cd85c778e4b8cef3ca7abac09b95c709ee5,02e493dbf1c10d80f3581e4904930b1404cc6c13900ee0758474fa94abe8c4cd13,02f9308a019258c31049344f85f89d5229b531c845836f99b08601f113bce036f9)),and_v(v:older(4224679),multi(2,03421f5fc9a21065445c96fdb91c0c1e2f2431741c72713b4b99ddcb316f31e9fc,032fa2104d6b38d11b0230010559879124e42ab8dfeff5ff29dc9cdadd4ecacc3f,03fe72c435413d33d48ac09c9161ba8b09683215439d62b7940502bda8b202e6ce))))#eqeul5s2",
+      "template": {
+        "user_key": "0279be667ef9dcbbac55a06295ce870b07029bfcdb2dce28d959f2815b16f81798",
+        "threshold": 2,
+        "node_keys": [
+          "02c6047f9441ed7d6d3045406e95c07cd85c778e4b8cef3ca7abac09b95c709ee5",
+          "02e493dbf1c10d80f3581e4904930b1404cc6c13900ee0758474fa94abe8c4cd13",
+          "02f9308a019258c31049344f85f89d5229b531c845836f99b08601f113bce036f9"
+        ],
+        "recovery_timelock": 4224679,
+        "recovery_keys": [
+          "03421f5fc9a21065445c96fdb91c0c1e2f2431741c72713b4b99ddcb316f31e9fc",
+          "032fa2104d6b38d11b0230010559879124e42ab8dfeff5ff29dc9cdadd4ecacc3f",
+          "03fe72c435413d33d48ac09c9161ba8b09683215439d62b7940502bda8b202e6ce"
+        ]
+      },
+      "allowlist": [
+        "wpkh(03605bdb019981718b986d0f07e834cb0d9deb8360ffb7f61df982345ef27a7479)#ykzvpt8e",
+        "wpkh([deadbeef/0']xpub661MyMwAqRbcFChHRbbvVMzNXEcyZGatrZHS1HpZ7rfWUQaHxSPt94XjwTzt2t2GPbSrmdCkcfadcCK2dssjATZNZHAXQNvobRgu4LsiVFS/<0;1>/*)#5wlmqnzf",
+        "wsh(or_i(and_v(v:pk([0badcafe]xpub661MyMwAqRbcFChHRbbvVMzNXEcyZGatrZHS1HpZ7rfWUQaHxSPt94XjwVXgPcXKxNhBFghBFuFEuH2dBQPdtrBJemP1gV4n2C4PNPdnMAw/*),older(1)),pk([0badcafe]xpub661MyMwAqRbcFChHRbbvVMzNXEcyZGatrZHS1HpZ7rfWUQaHxSPt94XjwVXgPcXKxNhBFghBFuFEuH2dBQPdtrBJemP1gV4n2C4PNPdnMAw/*)))#u7n7w6lt"
+      ],
+      "escape_descriptor": "wsh(or_i(and_v(v:pk([0badcafe]xpub661MyMwAqRbcFChHRbbvVMzNXEcyZGatrZHS1HpZ7rfWUQaHxSPt94XjwVXgPcXKxNhBFghBFuFEuH2dBQPdtrBJemP1gV4n2C4PNPdnMAw/*),older(1)),pk([0badcafe]xpub661MyMwAqRbcFChHRbbvVMzNXEcyZGatrZHS1HpZ7rfWUQaHxSPt94XjwVXgPcXKxNhBFghBFuFEuH2dBQPdtrBJemP1gV4n2C4PNPdnMAw/*)))#u7n7w6lt",
+      "max_derivation_index": 5,
+      "hot_max_per_tx": 286331153,
+      "network": "bitcoin",
       "escape_feerate_floor": 1,
       "escape_coverage_pct": 95,
       "max_msg_bytes": 1048576,
@@ -1787,7 +1889,7 @@
   "good-wide": {
     "report": {
       "wallet_id": "3349b55dafa5aea3bfad2bc42624d5d38f44ebf581bfaea0d28719d60ea337b7",
-      "manifest_hash": "e78a43f70b6d9b08445423830b41ef14800d9bf3a5f93f39031b9bfcba93da27",
+      "manifest_hash": "125d658f016d3273aafda74ed46bc069ee00a7bbf292414b39298150edc6c3ff",
       "vault_descriptor": "wsh(or_i(and_v(v:pk(0279be667ef9dcbbac55a06295ce870b07029bfcdb2dce28d959f2815b16f81798),multi(2,02c6047f9441ed7d6d3045406e95c07cd85c778e4b8cef3ca7abac09b95c709ee5,02e493dbf1c10d80f3581e4904930b1404cc6c13900ee0758474fa94abe8c4cd13,02f9308a019258c31049344f85f89d5229b531c845836f99b08601f113bce036f9)),and_v(v:older(4224679),multi(2,03421f5fc9a21065445c96fdb91c0c1e2f2431741c72713b4b99ddcb316f31e9fc,032fa2104d6b38d11b0230010559879124e42ab8dfeff5ff29dc9cdadd4ecacc3f,03fe72c435413d33d48ac09c9161ba8b09683215439d62b7940502bda8b202e6ce))))#eqeul5s2",
       "template": {
         "user_key": "0279be667ef9dcbbac55a06295ce870b07029bfcdb2dce28d959f2815b16f81798",
@@ -1811,14 +1913,14 @@
       ],
       "escape_descriptor": "sh(wpkh([abad1dea/2]xpub661MyMwAqRbcFChHRbbvVMzNXEcyZGatrZHS1HpZ7rfWUQaHxSPt94XjwVyxmK77CtUpCBVSQZg9pdktsxTo4ggzfgKqapgsoA8KDQRT5Rn/2/*))#4hnn40nk",
       "max_derivation_index": 5,
-      "hot_max_per_tx": 286331153,
+      "hot_max_per_tx": 9007199254740991,
       "network": "bitcoin",
-      "escape_feerate_floor": 1,
+      "escape_feerate_floor": 9007199254740991,
       "escape_coverage_pct": 95,
-      "max_msg_bytes": 18446744073709551615,
+      "max_msg_bytes": 9007199254740991,
       "policy_version": 1,
-      "refresh_min_interval_secs": 2592000,
-      "refresh_max_feerate": 100,
+      "refresh_min_interval_secs": 9007199254740991,
+      "refresh_max_feerate": 9007199254740991,
       "coordinator_auth_pubkey": "029248279b09b4d68dab21a9b066edda83263c3d84e09572e269ca0cd7f5453714",
       "pinned_endpoints": [
         [
@@ -1843,8 +1945,20 @@
   "hash-sibling": {
     "refusal": "manifest-hash-mismatch"
   },
+  "independence-hot-key": {
+    "refusal": "independence:key-intersection"
+  },
+  "independence-shared-fingerprint": {
+    "refusal": "independence:fingerprint"
+  },
   "independence-unranged-cosigner": {
     "refusal": "independence:unranged-cosigner"
+  },
+  "integer-hot-window-secs": {
+    "refusal": "json:unsafe-integer"
+  },
+  "integer-max-msg-bytes": {
+    "refusal": "json:unsafe-integer"
   },
   "json-bad-escape": {
     "refusal": "json:syntax"

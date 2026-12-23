@@ -13,6 +13,7 @@ inductive Error where
   | invalidExtendedKey
   | wrongFlavor (actual : ExtendedKeyFlavor)
   | notCanonical
+  | tooDeep
   deriving Repr
 
 structure Child where
@@ -352,7 +353,24 @@ def Output.keys : Output → List Key
   | .wpkh key | .shWpkh key => [key]
   | .shSortedmulti _ keys => keys
 
-def parse (input : String) : Except Error Parsed := do
+/-- `MAN-39`: the expressions on the longest path of the rendering, both ends included. Each
+    fragment and each wrapper letter counts one; keys and integers count none. -/
+def Script.depth : Script → Nat
+  | .verify child => child.depth + 1
+  | .andV left right | .orI left right => max left.depth right.depth + 1
+  | _ => 1
+
+def Output.depth : Output → Nat
+  | .bare script => script.depth
+  | .wsh script => script.depth + 1
+  | .shWsh script => script.depth + 2
+  | .wpkh _ => 1
+  | .shWpkh _ | .shSortedmulti .. => 2
+
+def maxDepth : Nat := 32
+
+/-- A `cold` parse serves the reader Recovery keeps, which predates `MAN-39`'s depth limit. -/
+def parse (input : String) (cold := false) : Except Error Parsed := do
   let (body, hadChecksum) ← match input.splitOn "#" with
     | [body] => pure (body, false)
     | [body, checksum] =>
@@ -363,6 +381,7 @@ def parse (input : String) : Except Error Parsed := do
   unless rest.isEmpty do throw .unsupported
   if let first :: rest := tree.keys.filterMap (·.multipathLength) then
     unless rest.all (· == first) do throw .unsupported
+  unless cold || tree.depth ≤ maxDepth do throw .tooDeep
   let normalized := tree.render
   let some checksum := descriptorChecksum normalized | throw .unsupported
   return { output := tree, canonical := normalized ++ "#" ++ checksum, hadChecksum }
@@ -380,8 +399,9 @@ def checkDefinite (parsed : Parsed) : Except Error Unit := do
       unless (Secp.checkPoint extended.key).isOk do throw .invalidPoint
     else unless (compressedPoint key.material).isSome do throw .invalidPoint
 
-def checkDestination (input : String) (expected : ExtendedKeyFlavor) : Except Error Unit := do
-  let parsed ← parse input
+def checkDestination (input : String) (expected : ExtendedKeyFlavor) (cold := false) :
+    Except Error Unit := do
+  let parsed ← parse input cold
   unless parsed.hadChecksum && parsed.canonical == input do throw .notCanonical
   for key in parsed.output.keys do
     if key.isExtended then

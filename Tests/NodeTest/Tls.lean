@@ -1,4 +1,6 @@
 import Node.Http
+import Node.Poison
+import Verifier.SocketAddress
 import Verifier.Bytes
 import Lean.Data.Json
 import Node.S25.Operator
@@ -39,6 +41,17 @@ def vectors (file : String) : IO UInt32 := do
     unless found.toNat == expected do
       throw (IO.userError s!"F74 vector {name}: class {found}, expected {expected}")
   IO.println s!"F74 certificate vectors: {cases.size} classed"
+  return 0
+
+/-- One dial of `endpoint` that expects member 0, and whether it authenticated. The caller's
+    certificate is member 0's too. -/
+def dial (file endpoint : String) : IO UInt32 := do
+  let (_, tls) ← identity file
+  let some address := Verifier.SocketAddress.parse endpoint | throw (IO.userError "invalid dial endpoint")
+  let guard ← Poison.create false false (pure true)
+  let link ← guard.linker (some tls) ⟨address.host, address.port.toUInt16, .member 0⟩ 5000
+  if let some link := link then link.close
+  IO.println (if link.isSome then "authenticated" else "refused")
   return 0
 
 /-- `WIR-42`: the node's three escape-operator proofs from the published values, byte for byte. -/

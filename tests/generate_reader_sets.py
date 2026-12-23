@@ -469,6 +469,27 @@ def wallet_network_and_nodes(c):
     ):
         c.case(f"good-{name}", ACCEPTED,
                edit=lambda m: m.update(hot_allowlist=[c.checksummed(f"wsh({script})")]))
+    # MAN-39: 32 expressions deep on the rendering, wrappers included. The deepest path here is
+    # wsh, each or_i, and_v, v and pk.
+    def nested(depth):
+        script = f"and_v(v:pk({c.points[41]}),pk({key}))"
+        for index in range(depth - 4):
+            script = f"or_i(pk({c.points[42]}),{script})" if index % 2 else f"or_i({script},pk({c.points[42]}))"
+        return c.checksummed(f"wsh({script})")
+
+    c.case("good-nested-32", ACCEPTED, edit=lambda m: m.update(hot_allowlist=[nested(32)]))
+    c.case("destination-nested-33", "destination:hot[0]:too-deep", sign_for_control=True,
+           edit=lambda m: m.update(hot_allowlist=[nested(33)]))
+    # MAN-26 and MAN-28: one key expression used twice is one cosigner. Two expressions under one
+    # master fingerprint are refused, and so is a Hot key under a cosigner's own extended key.
+    cosigner = f"[0badcafe]{c.extended('bitcoin', 36)}/*"
+    c.case("good-repeated-cosigner", ACCEPTED, edit=lambda m: m.update(
+        escape_descriptor=c.checksummed(f"wsh(or_i(and_v(v:pk({cosigner}),older(1)),pk({cosigner})))")))
+    c.case("independence-shared-fingerprint", "independence:fingerprint", sign_for_control=True, edit=lambda m: m.update(
+        escape_descriptor=c.checksummed(f"wsh(sortedmulti(2,{cosigner},[0badcafe]{c.extended('bitcoin', 37)}/*))")))
+    c.case("independence-hot-key", "independence:key-intersection", edit=lambda m: m.update(
+        escape_descriptor=c.checksummed(f"wpkh({cosigner})"),
+        hot_allowlist=[c.checksummed(f"wpkh({c.extended('bitcoin', 36)}/7/*)")]))
     c.case("independence-unranged-cosigner", "independence:unranged-cosigner", sign_for_control=True,
            edit=lambda m: m.update(escape_descriptor=c.checksummed(f"wpkh({c.points[40]})")))
     for name, alter in (
@@ -632,7 +653,13 @@ def generate(output):
     c.case("good-bitcoin", ACCEPTED)
     c.case("good-signet", ACCEPTED, network="signet", force_ascii=True)
     c.case("good-regtest", ACCEPTED, network="regtest")
-    c.case("good-wide", ACCEPTED, edit=lambda m: m.update(max_msg_bytes=2**64 - 1))
+    # WIR-1: every sealed integer may reach 2^53 - 1 and none may pass it.
+    sealed = ("max_msg_bytes", "hot_max_per_tx", "hot_max_per_window", "hot_window_secs", "refresh_min_interval_secs",
+              "refresh_max_feerate", "escape_feerate_floor")
+    c.case("good-wide", ACCEPTED, edit=lambda m: m.update(dict.fromkeys(sealed, 2**53 - 1)))
+    for field in ("max_msg_bytes", "hot_window_secs"):
+        c.case(f"integer-{field.replace('_', '-')}", "json:unsafe-integer", sign_for_control=True,
+               edit=lambda m: m.update({field: 2**53}))
     for name, lock, expected in (("template-zero-lock", 0x400000, "template:zero-lock"),
                                  ("good-max-units", 0x40FFFF, ACCEPTED)):
         c.case(name, expected, body=c.vault(recovery=c.recovery(lock=lock)), sign_for_control=True,

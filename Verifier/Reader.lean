@@ -18,7 +18,8 @@ def Artifact.filename : Artifact → String
   | .manifestHash => "manifest-hash.txt"
   | .coordinatorKey => "coordinator-auth.pubkey"
 
-private def Artifact.limit : Artifact → Nat
+/-- `MAN-33`: the most bytes each file may hold, a final newline included. -/
+def Artifact.limit : Artifact → Nat
   | .manifest => 128 * 1024
   | .descriptor => 16 * 1024
   | .walletId | .manifestHash | .coordinatorKey => 256
@@ -124,6 +125,7 @@ private def descriptorReason : DescriptorGrammar.Error → String
   | .invalidPoint => "invalid-point"
   | .invalidExtendedKey => "invalid-extended-key"
   | .notCanonical => "not-canonical"
+  | .tooDeep => "too-deep"
   | .wrongFlavor flavor => "wrong-flavor-" ++ flavorName flavor
 
 private def revisionReason : RevisionError → String
@@ -224,22 +226,26 @@ structure LiveVault where
   pinnedEndpoints : Array (Array String)
   protocolVersion : Nat := 5
 
+/-- A file's bytes, or none when it holds more than `limit`. It never reads further than that. -/
+def readAtMost (path : System.FilePath) (limit : Nat) : IO (Option ByteArray) := do
+  let handle ← IO.FS.Handle.mk path .read
+  let bytes ← handle.read (limit + 1).toUSize
+  return if bytes.size > limit then none else some bytes
+
 private def artifactIO (file : Artifact) (action : IO α) : ExceptT Refusal IO α := do
   match ← action.toBaseIO with
   | .ok value => return value
   | .error (.noFileOrDirectory ..) => throw (.artifact file .missing)
   | .error _ => throw (.artifact file .inaccessible)
 
-private def readText (directory : System.FilePath) (file : Artifact) : ExceptT Refusal IO String := do
+private def readText (directory : System.FilePath) (file : Artifact) (trim := true) : ExceptT Refusal IO String := do
   let path := directory / file.filename
   let metadata ← artifactIO file path.metadata
   unless metadata.type == .file do throw (.artifact file .notRegular)
   if metadata.byteSize.toNat > file.limit then throw (.artifact file .oversized)
-  let bytes ← artifactIO file do
-    let handle ← IO.FS.Handle.mk path .read
-    handle.read (file.limit + 1).toUSize
-  if bytes.size > file.limit then throw (.artifact file .oversized)
+  let some bytes ← artifactIO file (readAtMost path file.limit) | throw (.artifact file .oversized)
   let some contents := String.fromUTF8? bytes | throw (.artifact file .invalidUtf8)
+  unless trim do return contents
   let asciiWhitespace (c : Char) := c.isWhitespace || c.toNat == 11 || c.toNat == 12
   return (contents.toSlice.dropWhile asciiWhitespace |>.dropEndWhile asciiWhitespace).toString
 
@@ -261,10 +267,13 @@ private def checkRevision (text : String) : Except Refusal Unit := do
   let .ok version := StrictJson.integer spelling | throw (.revision .invalidInteger)
   requireRevision version Encoding.wireRevision
 
-private def decodeManifest (text : String) (phase : ArtifactSchema.Phase) :
+/-- `cold` is the reader Recovery keeps (`OPR-12`, `ADR-0030` decision 5): a set sealed before the
+    integer bound of `WIR-1` and the nesting limit of `MAN-39` stays recoverable. Assembly, seal,
+    offline verification, startup and every live command read with both limits. -/
+def decodeManifest (text : String) (phase : ArtifactSchema.Phase) (cold := false) :
     Except Refusal ArtifactSchema.Manifest := do
-  let value ← (StrictJson.parseManifestFive text).mapError Refusal.json
-  (ArtifactSchema.decode value phase).mapError Refusal.schema
+  let value ← (if cold then StrictJson.parseCold text else StrictJson.parse text).mapError Refusal.json
+  (ArtifactSchema.decode value phase (if cold then 2^64 - 1 else StrictJson.maxInteger)).mapError Refusal.schema
 
 private def checkDescriptor (text expected : String) : Except Refusal DescriptorGrammar.Parsed := do
   let parsed ← (DescriptorGrammar.parse text).mapError Refusal.descriptor
@@ -327,21 +336,21 @@ private def ascending : List (List Nat) → Bool
   | a :: b :: rest => lexLt a b && ascending (b :: rest)
   | _ => true
 
-private def checkDestination (role : Destination) (text : String) (flavor : ExtendedKeyFlavor) :
-    Except Refusal Unit :=
-  (DescriptorGrammar.checkDestination text flavor).mapError fun
+private def checkDestination (role : Destination) (text : String) (flavor : ExtendedKeyFlavor)
+    (cold : Bool) : Except Refusal Unit :=
+  (DescriptorGrammar.checkDestination text flavor cold).mapError fun
     | .wrongFlavor actual => .destinationFlavor role flavor actual
     | reason => .destination role reason
 
-private def checkNetwork (manifest : ArtifactSchema.Manifest) : Except Refusal Nat := do
+private def checkNetwork (manifest : ArtifactSchema.Manifest) (cold : Bool) : Except Refusal Nat := do
   let (network, flavor) ← match manifest.network with
     | "bitcoin" => pure (1, ExtendedKeyFlavor.xpub)
     | "signet" => pure (2, ExtendedKeyFlavor.tpub)
     | "regtest" => pure (3, ExtendedKeyFlavor.tpub)
     | _ => throw .network
-  checkDestination .escape manifest.escapeDescriptor flavor
+  checkDestination .escape manifest.escapeDescriptor flavor cold
   for (descriptor, index) in manifest.hotAllowlist.toList.zipIdx do
-    checkDestination (.hot index) descriptor flavor
+    checkDestination (.hot index) descriptor flavor cold
   let hot := manifest.hotAllowlist.toList.map utf8
   let escape := utf8 manifest.escapeDescriptor
   unless hot.all (· != escape) && ascending hot do throw .allowlistOrder
@@ -408,7 +417,17 @@ structure Assembly where
   walletId : ByteArray
   manifestHash : ByteArray
 
-private def checkPublicRanges (m : ArtifactSchema.Manifest) : Except Refusal Unit := do
+/-- `WIR-1`: every sealed integer is at most 2^53 - 1, a guardian's TOML included. The values not
+    listed here have a narrower width or equal a descriptor's. -/
+private def boundedIntegers (m : ArtifactSchema.Manifest) : List (String × Bool) :=
+  [("max_msg_bytes", m.maxMsgBytes), ("hot_max_per_tx", m.hotMaxPerTx),
+   ("hot_max_per_window", m.hotMaxPerWindow), ("hot_window_secs", m.hotWindowSecs),
+   ("escape_feerate_floor", m.escapeFeerateFloor),
+   ("refresh_min_interval_secs", m.refreshMinIntervalSecs),
+   ("refresh_max_feerate", m.refreshMaxFeerate)].map fun (field, value) =>
+    (field, decide (value ≤ Int.ofNat StrictJson.maxInteger))
+
+private def checkPublicRanges (m : ArtifactSchema.Manifest) (cold : Bool) : Except Refusal Unit := do
   let ranges : List (String × Bool) := [
     ("max_msg_bytes", m.maxMsgBytes ≥ 511),
     ("hot_max_per_tx", m.hotMaxPerTx > 0 && m.hotMaxPerTx ≤ m.hotMaxPerWindow),
@@ -418,7 +437,7 @@ private def checkPublicRanges (m : ArtifactSchema.Manifest) : Except Refusal Uni
       (m.escapeCoveragePct < 100 || m.escapeFeerateFloor == 0)),
     ("refresh_min_interval_secs", m.refreshMinIntervalSecs > 0),
     ("refresh_max_feerate", m.refreshMaxFeerate > 0)]
-  for (field, valid) in ranges do
+  for (field, valid) in (if cold then [] else boundedIntegers m) ++ ranges do
     unless valid do throw (.policyRange field)
 
 /-- Every endpoint has one form, loopback or routable. Host names are pinned as written.
@@ -437,33 +456,46 @@ private def checkPublicMembers (m : ArtifactSchema.Manifest) : Except Refusal Un
       pinned := address :: pinned
       forms := [form]
 
+/-- The definite keys `MAN-28` compares with the escape wallet's, each with its role. -/
+private def namedRoles (template : VaultTemplate) (coordinator : String) : List (String × String) :=
+  let numbered := fun (role : String) (keys : List String) =>
+    keys.zipIdx.map fun (key, index) => (s!"{role}[{index}]", key)
+  ("user", template.userKey) :: ("coordinator", coordinator) ::
+    numbered "node" template.nodeKeys ++ numbered "recovery" template.recoveryKeys
+
 /-- Shared revision-5 public checks, with the local timing parameters absent from the input. -/
-def validateAssembly (m : ArtifactSchema.Manifest) (descriptor wallet coordinator : String) :
-    Except Refusal Assembly := do
+def validateAssembly (m : ArtifactSchema.Manifest) (descriptor wallet coordinator : String)
+    (cold := false) : Except Refusal Assembly := do
   requireRevision m.protocolVersion Encoding.wireRevision
   let parsed ← checkDescriptor descriptor m.vaultDescriptor
   let template ← checkTemplate parsed
   let walletId := sha256 template.descriptor.toUTF8
   checkWalletId m wallet walletId
   checkClaims m template
-  let network ← checkNetwork m
+  let network ← checkNetwork m cold
   checkCoordinator m coordinator
   -- `MAN-10` names the user key and the node keys, `DOM-12` the recovery keys.
   if (template.userKey :: template.nodeKeys ++ template.recoveryKeys).contains coordinator then
     throw .coordinatorRole
   checkNodes m template
   checkPublicMembers m
-  checkPublicRanges m
+  checkPublicRanges m cold
   let some manifestHash := Seal.digest m network | throw .manifestWidths
-  let roles := template.userKey :: coordinator :: template.nodeKeys ++ template.recoveryKeys
+  let roles := namedRoles template coordinator
   (ManifestIndependence.check m.escapeDescriptor m.hotAllowlist roles m.maxDerivationIndex.toNat).mapError
     Refusal.independence
   return ⟨template, walletId, manifestHash⟩
 
+/-- `MAN-28`'s evidence for an assembly this validator accepted. -/
+def Assembly.independence (checked : Assembly) (m : ArtifactSchema.Manifest) :
+    Except Refusal ManifestIndependence.Report :=
+  (ManifestIndependence.report m.escapeDescriptor m.hotAllowlist
+    (namedRoles checked.template m.coordinatorAuthPubkey) m.maxDerivationIndex.toNat).mapError Refusal.independence
+
 /-- Round two, offline verification and startup verify the same recomputed seal. -/
-def validateEndorsed (m : ArtifactSchema.Manifest) (descriptor wallet coordinator hash : String) :
-    Except Refusal LiveVault := do
-  let checked ← validateAssembly m descriptor wallet coordinator
+def validateEndorsed (m : ArtifactSchema.Manifest) (descriptor wallet coordinator hash : String)
+    (cold := false) : Except Refusal LiveVault := do
+  let checked ← validateAssembly m descriptor wallet coordinator cold
   checkManifestHash m hash checked.manifestHash
   for (entry, i) in m.nodes.toList.zipIdx do
     let hex := entry.channelEndorsement
@@ -488,21 +520,22 @@ def readAssembly (text : String) : Except Refusal Assembly := do
   return checked
 
 /-- Read the five named files and construct the live vault after the shared endorsed checks. -/
-private def readRevisionFive (directory : System.FilePath) (text : String) : IO (Except Refusal LiveVault) :=
+private def readRevisionFive (directory : System.FilePath) (text : String) (cold : Bool) : IO (Except Refusal LiveVault) :=
   (do
     fromCheck (checkRevision text)
-    let manifest ← fromCheck (decodeManifest text .endorsed)
+    let manifest ← fromCheck (decodeManifest text .endorsed cold)
     let descriptor ← readText directory .descriptor
     let wallet ← readText directory .walletId
     let coordinator ← readText directory .coordinatorKey
     let hash ← readText directory .manifestHash
-    fromCheck (validateEndorsed manifest descriptor wallet coordinator hash) :
+    fromCheck (validateEndorsed manifest descriptor wallet coordinator hash cold) :
       ExceptT Refusal IO LiveVault).run
 
-def readArtifacts (directory : System.FilePath) : IO (Except Refusal LiveVault) := do
-  match ← (readText directory .manifest).run with
+def readArtifacts (directory : System.FilePath) (cold := false) : IO (Except Refusal LiveVault) := do
+  -- `WIR-1`: only the JSON parser decides which whitespace is accepted in a current manifest.
+  match ← (readText directory .manifest (trim := cold)).run with
   | .error refusal => return .error refusal
   | .ok text =>
-    readRevisionFive directory text
+    readRevisionFive directory text cold
 
 end Verifier

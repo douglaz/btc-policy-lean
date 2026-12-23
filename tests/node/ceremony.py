@@ -672,6 +672,14 @@ def reseal_local(vault, node_changes, endpoints=(), **manifest_changes):
             peers(nodes), backend)
 
 
+def nested(depth, points, checked=checksum):
+    """A destination `depth` expressions deep on `MAN-39`'s count: wsh, each or_i, and_v, v and pk."""
+    script = f"and_v(v:pk({points[0]}),pk({points[1]}))"
+    for index in range(depth - 4):
+        script = f"or_i(pk({points[2]}),{script})" if index % 2 else f"or_i({script},pk({points[2]}))"
+    return checked(f"wsh({script})")
+
+
 def config_cases(dirpath, vault, inventory):
     insist(not names_pin_role('[chain_backend]\nauth = "AnormalA"\n'), "a value looks like a PIN role label")
     insist(names_pin_role('pin_normal_hash = "00"\n') and names_pin_role('[[duress_slot]]\n'),
@@ -890,6 +898,31 @@ def config_cases(dirpath, vault, inventory):
     ):
         add(name, status, diagnostic, budget=ATTEMPT_BUDGET | {field_name: value})
     add("channel-missing", 80, "channel configuration is required to reach the serving point", channel=None)
+    # WIR-14 and MAN-8: rpc_addr is the one spelling of an IP literal and a nonzero port.
+    for name, value in (("name", "localhost:8332"), ("host-name", "node0.vault.test:8332"), ("zero-port", "127.0.0.1:0"),
+                        ("port-zeros", "127.0.0.1:08332"), ("octet-zeros", "127.0.0.01:8332"), ("no-port", "127.0.0.1"),
+                        ("ipv6-uncompressed", "[fd00:0::9]:8332"), ("ipv6-uppercase", "[FD00::9]:8332"),
+                        ("ipv6-zone", "[fe80::1%eth0]:8332"), ("ipv6-unbracketed", "fd00::9:8332"),
+                        ("space", " 127.0.0.1:8332"), ("empty", "")):
+        add(f"backend-address-{name}", 75, "invalid chain backend RPC socket address", rpc=backend | {"rpc_addr": value})
+    for name, value in (("ipv6", "[fd00::9]:8332"), ("ipv6-loopback", "[::1]:65535"), ("ipv4", "10.25.0.9:1")):
+        add(f"backend-address-{name}", 0, "", rpc=backend | {"rpc_addr": value})
+    # WIR-1: a sealed integer is at most 2^53 - 1 here as in the manifest.
+    for field_name in ("hot_window_secs", "refresh_min_interval_secs"):
+        for value, outcome in ((2**53 - 1, (0, "")),
+                               (2**53, (115, f"sealed public manifest refused: policy-range:{field_name}"))):
+            add(f"{field_name.replace('_', '-')}-{value}", *outcome,
+                full=config_text(*reseal_local(vault, {}, **{field_name: value})))
+    # MAN-39: a destination 32 expressions deep parses, and a later rule of the sealed manifest refuses it.
+    points = [public(secret(inventory)).hex() for _ in range(3)]
+    for role, status, later in (("escape", 55, "independence:unranged-cosigner"),
+                                ("allowlist", 56, "manifest-hash-mismatch")):
+        for depth, outcome in ((32, (115, f"sealed public manifest refused: {later}")),
+                               (33, (status, f"invalid {role} destination descriptor"))):
+            deep = nested(depth, points)
+            add(f"{role}-nested-{depth}", *outcome, top_values=top | (
+                {"allowlist": [*top["allowlist"], deep]} if role == "allowlist" else
+                {"escape_descriptor": deep, "allowlist": [deep]}))
     add("backend-missing", 74, "channel configuration requires a chain backend", rpc=None)
     add("coordinator-node", 115, "sealed public manifest refused: coordinator-role-collision", top_values=top | {"coordinator_auth_pubkey": signing})
     user_key = manifest["vault_descriptor"].split("pk(", 1)[1].split(")", 1)[0]
@@ -1093,6 +1126,12 @@ def native_input_checks(node_test, root, evidence):
             refused = (101, b"", b"configuration file open or read failed\n")
             insist((run.returncode, run.stdout, run.stderr) == ((0, expected, b"") if mode == 0o600 else refused),
                    f"a configuration file with mode {mode:o} was not refused")
+        # MAN-33: a configuration of 262144 bytes is read, and one byte more is not.
+        for size, code, out in ((262144, 0, b"configuration file read (262144 bytes)\n"), (262145, 101, b"")):
+            write_private(volatile, "#" * size)
+            run = subprocess.run([node_test, "storage-check", volatile], capture_output=True, timeout=10)
+            insist((run.returncode, run.stdout) == (code, out), f"a configuration of {size} bytes: exit {run.returncode}")
+        write_private(volatile, payload)
         for path, extra, code, out, warning in (
             (volatile, [], 0, expected, b""),
             (durable, [], 102, b"", b"configuration filesystem must be tmpfs or ramfs\n"),

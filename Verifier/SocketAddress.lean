@@ -68,17 +68,6 @@ private def renderIPv6 (values : List Nat) : String :=
     if length < 2 then join values
     else join (values.take start) ++ "::" ++ join (values.drop (start + length))
 
-/-- Check textual socket syntax without resolving a name or opening a socket. -/
-def valid (text : String) : Bool :=
-  if text.toList.head? == some '[' then
-    match (text.drop 1).toString.splitOn "]:" with
-    | [address, port] => (ipv6Groups address).isSome && decimal port 65535
-    | _ => false
-  else
-    match text.splitOn ":" with
-    | [address, port] => ipv4 address && decimal port 65535
-    | _ => false
-
 private def label (text : String) : Bool :=
   let chars := text.toList
   !chars.isEmpty && chars.length ≤ 63 && chars.head? != some '-' && chars.getLast? != some '-' &&
@@ -127,6 +116,9 @@ def parse (text : String) : Option Endpoint := do
       | _ => none
   guard (decimal digits 65535 && digits != "0")
   return ⟨host, ← digits.toNat?, kind⟩
+
+/-- `WIR-14`: the form of a chain backend's address, an IP literal and a port. -/
+def isLiteral (text : String) : Bool := (parse text).any (·.kind != .name)
 
 /-- Whether a parsed host is the IPv4 or the IPv6 wildcard address. -/
 def Endpoint.wildcard (endpoint : Endpoint) : Bool :=

@@ -77,7 +77,6 @@ private def allowedExtern (moduleName name : Name) (data : ExternAttrData) : Boo
     | `Operator.Ceremony, `Operator.Ceremony.publishSeal, [.standard `all "btc_policy_operator_seal_publish"]
     | `Operator.Ceremony, `Operator.Ceremony.createCeremonyDir,
         [.standard `all "btc_policy_operator_create_ceremony_dir"]
-    | `Operator.Ceremony, `Operator.Ceremony.writeArtifact, [.standard `all "btc_policy_operator_write_artifact"]
     | `Operator.Ceremony, `Operator.Ceremony.directoryNamespace,
         [.standard `all "btc_policy_node_directory_namespace"] => true
     | _, _, _ => false

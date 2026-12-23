@@ -296,6 +296,7 @@ def startup(root, node, operator, verifier, inventory):
 def main():
     parser = argparse.ArgumentParser()
     parser.add_argument("--bin", type=Path, default=BIN)
+    parser.add_argument("--only", choices=("echo", "start", "refuse", "watch", "escape", "desk"))
     args = parser.parse_args()
     inventory = []
     with c.ram_folder("btc-policy-kit-") as root, l.stopping_guardians():
@@ -312,8 +313,9 @@ def main():
                             ("watch", lambda folder: watch.check(folder, node, operator, inventory)),
                             ("escape", lambda folder: escape_wallet.check(folder, node, operator, inventory)),
                             ("desk", lambda folder: ceremony_desk.check(folder, node, operator, inventory))):
-            (root / name).mkdir()
-            check(root / name)
+            if args.only in (None, name):
+                (root / name).mkdir()
+                check(root / name)
     print("kit: PASS")
 
 

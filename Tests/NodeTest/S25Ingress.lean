@@ -231,6 +231,24 @@ private def carrier (dir : System.FilePath) : IO Unit := do
   check (field (← json rejected) ["refusal", "faults", "entries"] == some (.arr #[fault]))
     "S25 Refresh missing replacement input fault"
 
+/-- `SPN-8`: a finalized script or witness, even an empty one, and a witness script that is not the
+    sealed one are refused HTTP 400 in every member. The refusal comes after the PIN gates, consumes
+    the nonce and leaves no candidate, replay entry or relay. -/
+private def witnessFields (dir : System.FilePath) : IO Unit := do
+  let service ← fixture dir
+  for role in ["refresh", "hot", "escape"] do
+    for name in ["script-empty", "script-other", "script-longer", "scriptsig-empty", "scriptsig",
+        "scriptwitness-empty", "scriptwitness"] do
+      let file := s!"field-{role}-{name}.json"
+      check ((← send service dir file).status == 400) s!"S25 a refused input field was decoded: {role} {name}"
+      refusal (← send service dir file) "NONCE_REPLAYED" "coord_nonce"
+  let left ← snapshot service
+  check (left.candidates.isEmpty && left.replayKeys.isEmpty && left.effectJournal.relays.isEmpty)
+    s!"S25 a refused input field left {left.candidates.length} candidates, {left.replayKeys.length} replay entries, {left.effectJournal.relays.length} relays"
+  refusal (← send service dir "field-bad-pin.json") "BAD_PIN" "pin"
+  sent (← fixture dir) dir "field-refresh-sealed.json"
+  sent (← fixture dir) dir "field-spend-sealed.json"
+
 private def ruling (dir : System.FilePath) : IO Unit := do
   let entered ← IO.Promise.new
   let unblock ← IO.Promise.new
@@ -750,6 +768,7 @@ def run (directory : String) (hold := false) : IO UInt32 := do
   spend dir
   carrier dir
   ruling dir
+  witnessFields dir
   resendWorkers dir
   alternateCapacity dir
   if hold then heldBody dir else IO.println "S25 ingress fixtures passed"

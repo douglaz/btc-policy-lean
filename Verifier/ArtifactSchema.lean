@@ -59,7 +59,7 @@ private def string (members : Members) (name : String) : Except Error String := 
   let .string value ← member members name | throw (.memberType name)
   return value
 
-private def integer (members : Members) (name : String) (limit := 9007199254740991) : Except Error Int := do
+private def integer (members : Members) (name : String) (limit : Nat) : Except Error Int := do
   let .number spelling ← member members name | throw (.memberType name)
   let .ok value := StrictJson.integer spelling limit | throw (.memberType name)
   return value
@@ -81,18 +81,18 @@ private def unsignedString (phase : Phase) (members : Members) (name : String) :
     Except Error String :=
   if phase == .assembly && !members.any (·.1 == name) then pure "" else string members name
 
-private def node (phase : Phase) (value : Value) : Except Error Node := do
+private def node (phase : Phase) (limit : Nat) (value : Value) : Except Error Node := do
   let members ← object value ["node_id", "signing_pubkey", "channel_pubkey", "transport_endpoints",
     "channel_endorsement"]
   return {
-    nodeId := ← integer members "node_id" (2^64 - 1)
+    nodeId := ← integer members "node_id" limit
     signingPubkey := ← string members "signing_pubkey"
     channelPubkey := ← string members "channel_pubkey"
     endpoints := ← strings members "transport_endpoints"
     channelEndorsement := ← unsignedString phase members "channel_endorsement"
   }
 
-def decode (value : Value) (phase : Phase) : Except Error Manifest := do
+def decode (value : Value) (phase : Phase) (limit := StrictJson.maxInteger) : Except Error Manifest := do
   let keys := [
     "wallet_id", "vault_descriptor", "manifest_hash", "coordinator_auth_pubkey", "network",
     "escape_descriptor", "hot_allowlist", "protocol_version", "t", "n", "recovery_timelock",
@@ -100,7 +100,7 @@ def decode (value : Value) (phase : Phase) : Except Error Manifest := do
     "max_derivation_index", "escape_feerate_floor", "escape_coverage_pct",
     "policy_version", "refresh_min_interval_secs", "refresh_max_feerate", "nodes"]
   let members ← object value keys
-  let number := fun name => integer members name (2^64 - 1)
+  let number := fun name => integer members name limit
   return {
     walletId := ← string members "wallet_id"
     vaultDescriptor := ← string members "vault_descriptor"
@@ -123,7 +123,7 @@ def decode (value : Value) (phase : Phase) : Except Error Manifest := do
     policyVersion := ← number "policy_version"
     refreshMinIntervalSecs := ← number "refresh_min_interval_secs"
     refreshMaxFeerate := ← number "refresh_max_feerate"
-    nodes := ← (← array members "nodes").mapM (node phase)
+    nodes := ← (← array members "nodes").mapM (node phase limit)
   }
 
 end Verifier.ArtifactSchema

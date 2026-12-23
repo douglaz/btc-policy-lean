@@ -1087,6 +1087,34 @@ static bool der_elements(const unsigned char *at, const unsigned char *end, int 
     return true;
 }
 
+/* WIR-39 step 1: one validity date, UTCTime as YYMMDDHHMMSSZ or GeneralizedTime as YYYYMMDDHHMMSSZ,
+ * naming a real Gregorian date from year 1 and a time of day without a leap second. It is compared
+ * with no clock and no other date. */
+static bool validity_date(const ASN1_TIME *time)
+{
+    static const unsigned char month_days[12] = {31, 28, 31, 30, 31, 30, 31, 31, 30, 31, 30, 31};
+    int type = time == NULL ? V_ASN1_UNDEF : ASN1_STRING_type(time);
+    int length = type == V_ASN1_UTCTIME ? 13 : type == V_ASN1_GENERALIZEDTIME ? 15 : 0;
+    if (length == 0 || ASN1_STRING_length(time) != length)
+        return false;
+    const unsigned char *text = ASN1_STRING_get0_data(time);
+    unsigned pair[7];
+    int pairs = length / 2;
+    for (int i = 0; i < length - 1; ++i)
+        if (text[i] < '0' || text[i] > '9')
+            return false;
+    for (int i = 0; i < pairs; ++i)
+        pair[i] = (text[2 * i] - '0') * 10u + (text[2 * i + 1] - '0');
+    const unsigned *rest = pair + pairs - 5;
+    unsigned year = type == V_ASN1_GENERALIZEDTIME ? pair[0] * 100 + pair[1] : pair[0] + (pair[0] < 50 ? 2000 : 1900);
+    unsigned month = rest[0], day = rest[1];
+    if (text[length - 1] != 'Z' || year == 0 || month < 1 || month > 12)
+        return false;
+    bool leap = year % 4 == 0 && (year % 100 != 0 || year % 400 == 0);
+    unsigned days = month_days[month - 1] + (month == 2 && leap ? 1u : 0u);
+    return day >= 1 && day <= days && rest[2] <= 23 && rest[3] <= 59 && rest[4] <= 59;
+}
+
 /* WIR-39 step 1: whether the bytes are exactly one certificate in DER. OpenSSL's decoder also
  * takes BER. Encoding the certificate again finds what it normalizes: a stated default and
  * trailing bytes. It keeps the received bytes of the signed part and of each name, so the
@@ -1098,7 +1126,8 @@ static bool der_certificate(const unsigned char *der, size_t size)
     const unsigned char *at = der;
     X509 *cert = d2i_X509(NULL, &at, (long)size);
     unsigned char *again = NULL;
-    bool same = cert != NULL && i2d_re_X509_tbs(cert, NULL) > 0 && i2d_X509(cert, &again) == (long)size &&
+    bool same = cert != NULL && validity_date(X509_get0_notBefore(cert)) &&
+        validity_date(X509_get0_notAfter(cert)) && i2d_re_X509_tbs(cert, NULL) > 0 && i2d_X509(cert, &again) == (long)size &&
         memcmp(again, der, size) == 0;
     OPENSSL_free(again);
     X509_free(cert);
@@ -1144,23 +1173,39 @@ static uint32_t tls_classify(const struct tls *tls, X509 *cert, size_t der_size,
     return TLS_ANONYMOUS;
 }
 
-/* Record the width of a leaf received in DER, and 0 for any other: only here are its bytes at
- * hand as they were sent. Initial TLS 1.3 certificates have an empty request context. OpenSSL
- * validates the list, entry framing, consumption and proof of possession. */
+/* WIR-38: the width of the certificate in a list that holds exactly one entry, and 0 when a second
+ * entry or any other byte follows it. `list` starts at the list's 3-byte length. */
+static size_t only_leaf(const unsigned char *list, size_t size)
+{
+    enum { widths = 3 + 3 + 2 };
+    if (size < widths)
+        return 0;
+    size_t held = ((size_t)list[0] << 16) | ((size_t)list[1] << 8) | list[2];
+    size_t leaf = ((size_t)list[3] << 16) | ((size_t)list[4] << 8) | list[5];
+    if (held != size - 3 || leaf > size - widths)
+        return 0;
+    size_t extensions = ((size_t)list[6 + leaf] << 8) | list[7 + leaf];
+    return extensions == size - widths - leaf ? leaf : 0;
+}
+
+/* Record the width of a leaf received alone and in DER, and 0 for any other message: only here are
+ * its bytes at hand as they were sent. Initial TLS 1.3 certificates have an empty request context.
+ * OpenSSL validates the entry's extensions and the proof of possession. A caller without a
+ * certificate sends an empty list, which is not verified. */
 static void tls_certificate_message(int writing, int version, int type, const void *data,
                                     size_t size, SSL *ssl, void *arg)
 {
     (void)version;
     (void)arg;
-    enum { entry = SSL3_HM_HEADER_LENGTH + 1 + 3, der = entry + 3 };
+    enum { list = SSL3_HM_HEADER_LENGTH + 1, der = list + 3 + 3 };
     const unsigned char *bytes = data;
-    if (writing || type != SSL3_RT_HANDSHAKE || size < der ||
+    if (writing || type != SSL3_RT_HANDSHAKE || size < list ||
         bytes[0] != SSL3_MT_CERTIFICATE || bytes[SSL3_HM_HEADER_LENGTH] != 0)
         return;
     struct link *link = SSL_get_app_data(ssl);
-    size_t leaf = ((size_t)bytes[entry] << 16) | ((size_t)bytes[entry + 1] << 8) | bytes[entry + 2];
+    size_t leaf = only_leaf(bytes + list, size - list);
     ERR_set_mark();
-    link->certificate_size = leaf <= size - der && der_certificate(bytes + der, leaf) ? leaf : 0;
+    link->certificate_size = leaf != 0 && der_certificate(bytes + der, leaf) ? leaf : 0;
     ERR_pop_to_mark();
 }
 
@@ -1830,16 +1875,26 @@ LEAN_EXPORT uint8_t btc_policy_node_create_private(b_lean_obj_arg path)
     return (uint8_t)(close(fd) == 0);
 }
 
-/* Write a new file without following links or replacing names. */
-static uint8_t write_new_file(b_lean_obj_arg path, b_lean_obj_arg bytes, mode_t mode)
+/* MAN-40: the filesystem keeps no meaningful mode bits, so setting them may fail there. */
+static bool modeless(int fd)
+{
+    struct statfs fs;
+    return fstatfs(fd, &fs) == 0 &&
+           (fs.f_type == MSDOS_SUPER_MAGIC || fs.f_type == EXFAT_SUPER_MAGIC);
+}
+
+/* Write a new owner-only file, whatever the umask, without following links or replacing names. */
+static uint8_t write_new_file(b_lean_obj_arg path, b_lean_obj_arg bytes)
 {
     const char *name = lean_string_cstr(path);
-    int fd = open(name, O_WRONLY | O_CREAT | O_EXCL | O_NOFOLLOW | O_CLOEXEC, mode);
+    int fd = open(name, O_WRONLY | O_CREAT | O_EXCL | O_NOFOLLOW | O_CLOEXEC,
+                  S_IRUSR | S_IWUSR);
     if (fd < 0)
         return 0;
     const unsigned char *data = lean_sarray_cptr(bytes);
     size_t size = lean_sarray_size(bytes), written = 0;
-    while (written < size) {
+    bool owned = fchmod(fd, S_IRUSR | S_IWUSR) == 0 || modeless(fd);
+    while (owned && written < size) {
         ssize_t count = write(fd, data + written, size - written);
         if (count < 0 && errno == EINTR)
             continue;
@@ -1847,7 +1902,7 @@ static uint8_t write_new_file(b_lean_obj_arg path, b_lean_obj_arg bytes, mode_t 
             break;
         written += (size_t)count;
     }
-    bool done = written == size;
+    bool done = owned && written == size;
     if (close(fd) != 0)
         done = false;
     if (!done)
@@ -1857,12 +1912,7 @@ static uint8_t write_new_file(b_lean_obj_arg path, b_lean_obj_arg bytes, mode_t 
 
 LEAN_EXPORT uint8_t btc_policy_node_write_private(b_lean_obj_arg path, b_lean_obj_arg bytes)
 {
-    return write_new_file(path, bytes, S_IRUSR | S_IWUSR);
-}
-
-LEAN_EXPORT uint8_t btc_policy_operator_write_artifact(b_lean_obj_arg path, b_lean_obj_arg bytes)
-{
-    return write_new_file(path, bytes, S_IRUSR | S_IWUSR | S_IRGRP | S_IROTH);
+    return write_new_file(path, bytes);
 }
 
 static bool secret_space(unsigned char c)
@@ -2056,10 +2106,23 @@ LEAN_EXPORT uint8_t btc_policy_node_directory_namespace(b_lean_obj_arg path)
     return (info.st_mode & 022) != 0 ? 1 : 0;
 }
 
-/* The ceremony owns the new directory before it changes the public read mode. */
+/* MAN-32: a new owner-only directory, whatever the umask. The mode is set through the path because
+   a umask that hides the owner's bits also stops an open. Nobody else can replace the name: the
+   parent is not writable by group or other (MAN-40). */
 LEAN_EXPORT uint8_t btc_policy_operator_create_ceremony_dir(b_lean_obj_arg path)
 {
-    return mkdir(lean_string_cstr(path), S_IRWXU) == 0;
+    const char *name = lean_string_cstr(path);
+    if (mkdir(name, S_IRWXU) != 0)
+        return 0;
+    if (chmod(name, S_IRWXU) == 0)
+        return 1;
+    int fd = open(name, O_RDONLY | O_DIRECTORY | O_NOFOLLOW | O_CLOEXEC);
+    bool made = fd >= 0 && modeless(fd);
+    if (fd >= 0)
+        close(fd);
+    if (!made)
+        rmdir(name);
+    return (uint8_t)made;
 }
 
 /* MAN-32: publish atomically, leaving any existing destination entry untouched. */
@@ -2076,6 +2139,9 @@ LEAN_EXPORT lean_obj_res btc_policy_node_close_config(b_lean_obj_arg file)
     close((int)lean_unbox(file));
     return lean_box(0);
 }
+
+/* MAN-33: the most bytes a node configuration or its template may hold. */
+enum { CONFIG_MAX = 256 * 1024 };
 
 LEAN_EXPORT lean_obj_res btc_policy_node_open_config(b_lean_obj_arg path, uint8_t allow_durable)
 {
@@ -2096,7 +2162,7 @@ LEAN_EXPORT lean_obj_res btc_policy_node_open_config(b_lean_obj_arg path, uint8_
     /* MAN-33: the file carries the backend credential, so it must be owner-only and this user's. */
     struct stat info;
     if (fstat(fd, &info) != 0 || !S_ISREG(info.st_mode) ||
-        info.st_size < 0 || info.st_size > 4 * 1024 * 1024)
+        info.st_size < 0 || info.st_size > CONFIG_MAX)
         goto fail;
     if ((info.st_mode & 077) != 0 || info.st_uid != geteuid())
         goto fail;
@@ -2328,7 +2394,7 @@ LEAN_EXPORT lean_obj_res btc_policy_node_read_pin_lines(void)
 /* The ceremony socket: one owner-only Unix stream socket, DIR/ceremony.sock, through which the
    guardian that holds its keys in this process takes endorsement and start requests. Its name
    is removed when the guardian closes it, and also when a signal ends the process first. */
-enum { CEREMONY_REQUEST_MAX = 4 * 1024 * 1024 + 2, CEREMONY_REPLY_MAX = 64 * 1024 };
+enum { CEREMONY_REQUEST_MAX = CONFIG_MAX + 2, CEREMONY_REPLY_MAX = 64 * 1024 };
 static char ceremony_path[sizeof(((struct sockaddr_un *)0)->sun_path)];
 static volatile sig_atomic_t ceremony_bound;
 static int ceremony_fd = -1;

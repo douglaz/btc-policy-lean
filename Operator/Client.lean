@@ -62,7 +62,7 @@ def Net.read (net : Net) (index : Nat) (path : String) : BaseIO (Except String S
 
 /-- A node-local number the sealed templates state, such as the commitment age. -/
 def Sealed.localNumber (vault : Sealed) (name : String) : Run Nat := do
-  let bytes ← attempt (IO.FS.readBinFile s!"{vault.directory}/node-0.toml") "cannot read node-0.toml"
+  let bytes ← readArtifact s!"{vault.directory}/node-0.toml" "node-0.toml"
   let doc ← need (Node.Toml.parse bytes).toOption "node-0.toml does not parse"
   let stated : Option Node.Toml.Value := (doc.top.find? (·.1 == name)).map (·.2)
   match stated with

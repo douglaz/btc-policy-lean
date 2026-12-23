@@ -69,21 +69,30 @@ private def sha (bytes : ByteArray) : String := hexEncode (sha256 bytes)
     against the verifier's reader. -/
 private def publicSet (directory : String) (expected : Option String) : Run (Sealed × List String) := do
   let indexName := "backup-index.json"
-  let indexBytes ← readRegular s!"{directory}/{indexName}"
+  let indexBytes ← readRegular s!"{directory}/{indexName}" indexName
     s!"{indexName}: missing. Fix: copy the whole sealed folder again; the index is written by ceremony seal"
     s!"{indexName}: not a regular file. Fix: copy the whole sealed folder again"
   let index ← Json.parse (← need (String.fromUTF8? indexBytes) s!"{indexName} is not UTF-8 text") indexName
+  let .object top := index | throw s!"{indexName}: it is not a JSON object. Fix: copy the sealed folder again"
+  for (member, _) in top do
+    unless member == "generation" || member == "files" do
+      throw s!"{indexName}: it has the member {member}; MAN-33 allows only generation and files. Fix: copy the sealed folder again"
   let generation ← Json.str index "generation"
   let (some (.object listed)) := Json.field index "files" | throw s!"{indexName}: lists no files. Fix: copy the sealed folder again"
   let again := s!"Fix: restore it from another copy of generation {generation}"
   for name in Ceremony.artifactNames ++ ["descriptor-backup.json"] do
     unless listed.any (·.1 == name) do throw s!"{indexName}: does not list {name}. {again}"
+  let mut templates := []
   for (name, digest) in listed.toList do
     if name.contains '/' || begins name "." then throw s!"{indexName}: lists the unsafe name {name}. {again}"
-    let bytes ← readRegular s!"{directory}/{name}" s!"{name}: missing from the backup. {again}"
+    let member := (List.range Ceremony.maxGuardians).find? (s!"node-{·}.toml" == name)
+    unless member.isSome || (Ceremony.artifactNames ++ ["descriptor-backup.json"]).contains name do
+      throw s!"{indexName}: lists {name}, which is no other file of the sealed set. {again}"
+    let bytes ← readRegular s!"{directory}/{name}" name s!"{name}: missing from the backup. {again}"
       s!"{name}: not a regular file. {again}"
     unless Json.text digest == some (sha bytes) do
       throw s!"{name}: altered or truncated: its SHA-256 is not the one {indexName} records. {again}"
+    if let some id := member then templates := (id, bytes) :: templates
   for entry in ← attempt (System.FilePath.readDir directory) s!"cannot list {directory}" do
     unless entry.fileName == indexName || listed.any (·.1 == entry.fileName) do
       throw s!"{entry.fileName}: not part of the sealed set. Fix: keep only the sealed files in the backup folder"
@@ -97,19 +106,21 @@ private def publicSet (directory : String) (expected : Option String) : Run (Sea
       throw s!"manifest.json: this backup is generation {hash}, not the expected {expected}. Fix: find the backup of the vault that is funded"
   let network ← vault.descriptorBackup
   let count := vault.nodes.length
+  if let some (id, _) := templates.find? (·.1 ≥ count) then
+    throw s!"{indexName}: lists node-{id}.toml, and the manifest has {count} members. {again}"
   for id in [:count] do
     let name := s!"node-{id}.toml"
-    unless listed.any (·.1 == name) do throw s!"{indexName}: does not list {name}. {again}"
-    let text ← readText s!"{directory}/{name}"
-    unless Ceremony.holdsNoSecret text do
-      throw s!"{name}: it holds a secret value or a retired key-derivation or PIN slot field. Fix: remove it from the backup, keep the template from ceremony seal, and replace the secret it exposed"
+    let some (_, bytes) := templates.find? (·.1 == id) | throw s!"{indexName}: does not list {name}. {again}"
+    tryCatch (Ceremony.checkTemplate vault.manifest id bytes) fun reason =>
+      throw (s!"{name}: {reason}. {again}. If it held a secret or a retired key-derivation or PIN slot field, " ++
+        "remove it from the backup and replace the secret it exposed")
   let _ ← scriptAt vault.vault.escapeDescriptor 0
   for destination in vault.vault.allowlist do
     let _ ← scriptAt destination 0
   return (vault, [s!"ok: {listed.size} files match {indexName}, generation {hash}",
     s!"ok: the public artifacts verify as one {vault.threshold}-of-{count} vault on network {network}",
     s!"ok: descriptor-backup.json names the vault_descriptor and network {network}",
-    s!"ok: {count} guardian templates hold no secret; the escape and Hot descriptors derive"])
+    s!"ok: {count} guardian templates hold no secret and match the manifest; the escape and Hot descriptors derive"])
 
 def verify (directory : String) (expected proof : Option String) (maxAge : Nat)
     (escape : Option (Core × String)) : Run (String × Bool) := do

@@ -136,6 +136,8 @@ private structure InputFields where
   userSignature : Option ParentPresence.Span := none
   sighash : Option Nat := none
 
+/-- `SPN-8`: an input may state the witness script only as the sealed one, byte for byte, and carries
+    no finalized script or witness, not even an empty one. -/
 private def inputFields (bytes : ByteArray) (keys : Keys) (entries : Array ParentPresence.Entry) :
     Except Binary.Error InputFields := do
   let mut fields : InputFields := {}
@@ -151,6 +153,9 @@ private def inputFields (bytes : ByteArray) (keys : Keys) (entries : Array Paren
     | 3 =>
       unless entry.keyData.size == 0 do throw .framing
       fields := { fields with sighash := some (← readValue bytes entry.value (Binary.uint 4)) }
+    | 5 =>
+      unless entry.keyData.size == 0 && spanMatches bytes entry.value keys.witnessScript do throw .framing
+    | 7 | 8 => throw .framing
     | _ => pure ()
   return fields
 

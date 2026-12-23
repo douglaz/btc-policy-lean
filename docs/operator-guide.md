@@ -147,6 +147,11 @@ ceremony needs that wallet's public values.
    spec leaves out. A guardian entry may add `listen_addr` with routable endpoints: `0.0.0.0`,
    `[::]` or a routable IP literal, with the port of the entry's first endpoint. An optional
    member of the wrong type is refused, never treated as left out.
+
+   `chain_backend` is an IP literal in canonical spelling and a port, `127.0.0.1:8332` or
+   `[fd00::9]:8332`: never a host name. `tls_pubkey_hex` is 64 lowercase hex characters, required
+   when the escape wallet's endpoint is not on loopback and refused when it is. No integer
+   exceeds 2⁵³ − 1. `hot_allowlist` must not hold the escape descriptor.
    [Configuration keys](cli-reference.md#node-configuration-and-keys)
 
 3. Assemble.
@@ -161,8 +166,18 @@ ceremony needs that wallet's public values.
    assembled 5 unsigned templates in desk/assembly
    ```
 
-   `desk/assembly` now holds the unendorsed `manifest.json`, the other public artifacts and
-   `node-0.unsigned.toml` to `node-4.unsigned.toml`. A spec with a member the tool does not
+   Three notes follow: the escape wallet's custody, what `duress_delay_secs` does and does not
+   promise, and the recovery timelock in days. Read them before anyone endorses.
+
+   `desk/assembly` now holds the unendorsed `manifest.json`, the other public artifacts,
+   `node-0.unsigned.toml` to `node-4.unsigned.toml` and `independence.txt`. That last file records
+   every key the escape wallet was compared with, the range scanned, each verdict and what the check
+   cannot show. It stays in the assembly folder and is no part of the sealed set.
+
+   Every folder the ceremony makes has mode 0700 and every file 0600, whatever the umask. The files
+   are public and no command refuses a copy for its mode. `assemble` and `seal` run each guardian's
+   own checks on its template before they write anything, so a hold longer than the commitment age
+   fails here and not on the guardian. A spec with a member the tool does not
    know, a secret or a key-derivation or PIN slot member of the earlier format among them
    included, is refused. A refused `assemble` leaves no folder behind.
 
@@ -211,6 +226,10 @@ ceremony needs that wallet's public values.
    `backup-index.json` and `node-0.toml` to `node-4.toml`. None holds a secret. Every command
    below takes it as `--sealed`. `descriptor-backup.json` is one JSON object of exactly two
    members: `vault_descriptor`, the full descriptor, and `network`.
+
+   Do not edit or reformat a sealed file. `backup verify` compares every template byte for byte
+   with the one text the ceremony writes for that manifest and member, and refuses a file over its
+   size limit or an index that lists anything but the set.
 
 6. Everyone checks the same set. Send the sealed folder to each guardian, the user and each
    cold key holder. Each runs the offline verifier and reads the `manifest_hash` aloud. They
@@ -716,7 +735,7 @@ and again whenever a copy is moved.
    ok: 11 files match backup-index.json, generation ef2d68818dc886457cd346f9f2ac97327fef932a8e85158f6e268be9232a14b7
    ok: the public artifacts verify as one 3-of-5 vault on network regtest
    ok: descriptor-backup.json names the vault_descriptor and network regtest
-   ok: 5 guardian templates hold no secret; the escape and Hot descriptors derive
+   ok: 5 guardian templates hold no secret and match the manifest; the escape and Hot descriptors derive
    ok: recovery keys at positions [0, 1] signed a challenge made 0 s ago
    ok: escape wallet escape holds the sealed escape addresses at indexes 0 to 8
    backup: verified
@@ -746,7 +765,10 @@ A failed check exits 1 and names the file and the fix:
 | `<file>: the challenge is older than … s` | Make a fresh challenge and sign it again |
 | `escape wallet <name>: it is watch-only and holds no private key` | Name the wallet that holds the escape descriptor's private keys. A watch-only wallet sees the coins and cannot move them |
 | `escape wallet <name>: it does not hold the sealed escape address …` | Import the escape descriptor's private keys into that wallet, or name the wallet that holds them |
-| `node-<id>.toml: it holds a secret value` | Remove it from the backup, keep the template from `ceremony seal`, and replace the secret it exposed |
+| `node-<id>.toml: the endorsement template holds a credential: …` | Remove it from the backup, restore the template from another copy of the same generation, and replace the secret it exposed |
+| `node-<id>.toml: it is not the canonical template of this manifest for this member (WIR-15)` | The template was edited, saved with other line ends or belongs to another vault. Restore it from another copy of the same generation |
+| `<file>: larger than the … bytes MAN-33 allows` | It is not the file the ceremony wrote. Restore it from another copy of the same generation |
+| `backup-index.json: it has the member …`, `lists …, which is no other file of the sealed set` or `does not list …` | The index is not the one `ceremony seal` wrote. Copy the sealed folder again |
 
 ## 10. Retire a vault
 

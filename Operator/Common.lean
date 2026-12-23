@@ -1,4 +1,4 @@
-import Node.Secret
+import Node.Config
 import Verifier.Reader
 import Verifier.StrictJson
 
@@ -78,13 +78,37 @@ def Args.only (args : Args) (words : Nat) (names : List String) : Run Unit := do
 def readText (path : String) : Run String :=
   attempt (IO.FS.readFile path) s!"cannot read {path}"
 
-/-- The bytes of a regular file. A link, a folder or a named pipe is refused before it is opened,
-    since opening a pipe waits for its writer. `missing` is the refusal of a file that is not there
-    or cannot be read. -/
-def readRegular (path : System.FilePath) (missing irregular : String) : Run ByteArray := do
+/-- `MAN-33`: the most bytes a listed artifact may hold, by its name in the set. -/
+def artifactLimit (name : String) : Option Nat :=
+  let shared : List Verifier.Artifact := [.manifest, .descriptor, .walletId, .manifestHash, .coordinatorKey]
+  match shared.find? (·.filename == name) with
+  | some file => some file.limit
+  | none =>
+    if name == "ceremony.json" || begins name "node-" then some Node.Configuration.maxBytes
+    else if name == "descriptor-backup.json" || name == "backup-index.json" then some 16384
+    else if begins name "endorsement-" then some 256 else none
+
+/-- Refuses the bytes of a listed artifact over its limit, before they are parsed or written. -/
+def withinLimit (name : String) (bytes : Option ByteArray) : Run ByteArray := do
+  let limit := (artifactLimit name).getD 0
+  let some bytes := bytes | throw s!"{name}: larger than the {limit} bytes MAN-33 allows"
+  if (artifactLimit name).any (bytes.size > ·) then throw s!"{name}: larger than the {limit} bytes MAN-33 allows"
+  return bytes
+
+/-- The bytes of the listed artifact `name`, which may be read from a copy under another path. -/
+def readArtifact (path : System.FilePath) (name : String) (missing := s!"cannot read {path}") : Run ByteArray := do
+  withinLimit name (← attempt (Verifier.readAtMost path ((artifactLimit name).getD 0)) missing)
+
+def readArtifactText (path : System.FilePath) (name : String) : Run String := do
+  need (String.fromUTF8? (← readArtifact path name)) s!"{name} is not UTF-8 text"
+
+/-- The bytes of a listed artifact in a regular file. A link, a folder or a named pipe is refused
+    before it is opened, since opening a pipe waits for its writer. `missing` is the refusal of a
+    file that is not there or cannot be read. -/
+def readRegular (path : System.FilePath) (name missing irregular : String) : Run ByteArray := do
   let info ← attempt path.symlinkMetadata missing
   unless info.type == .file do throw irregular
-  attempt (IO.FS.readBinFile path) missing
+  readArtifact path name missing
 
 /-- A file's one line, without its line end. -/
 def readLine (path : String) : Run String :=

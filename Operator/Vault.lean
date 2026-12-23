@@ -18,24 +18,26 @@ structure Sealed where
   witness : ByteArray
   script : ByteArray
 
-/-- Every command starts from a set the offline verifier's reader accepts. -/
-def Sealed.load (directory : String) : Run Sealed := do
-  let vault ← match ← readArtifacts directory with
+/-- Every command starts from a set the offline verifier's reader accepts. `cold` is for Recovery
+    alone, which keeps the reader that predates revision 5's later limits (`OPR-12`). -/
+def Sealed.load (directory : String) (cold := false) : Run Sealed := do
+  let vault ← match ← readArtifacts directory cold with
     | .ok vault => pure vault
     | .error refusal => throw s!"the sealed set in {directory} is refused: {refusal.code}"
-  let text ← readText s!"{directory}/manifest.json"
-  let value ← need (StrictJson.parseManifestFive text).toOption "manifest.json is not strict JSON"
-  let manifest ← need (ArtifactSchema.decode value .endorsed).toOption "manifest.json lacks a member"
+  let text ← readArtifactText s!"{directory}/manifest.json" "manifest.json"
+  let manifest ← need (decodeManifest text .endorsed cold).toOption "manifest.json changed while it was read"
   let witness ← need (decodeTemplate vault.template) "the vault template has no witness script"
   return { directory, vault, manifest, witness, script := p2wsh witness }
 
 /-- `OPS-23` and `WIR-43`: `descriptor-backup.json` is one JSON object of exactly two members,
     `vault_descriptor` and `network`, and both are this vault's. Any other member is refused, the
-    earlier spelling `descriptor` included. Returns the network it names. -/
-def Sealed.descriptorBackup (vault : Sealed) : Run String := do
+    earlier spelling `descriptor` included. Returns the network it names. `cold` reads it without
+    `MAN-33`'s size limit, as `OPR-74` keeps Recovery's reader. -/
+def Sealed.descriptorBackup (vault : Sealed) (cold := false) : Run String := do
   let name := "descriptor-backup.json"
   let again := "Fix: restore it from a copy of this generation, or write the sealed set again with ceremony seal"
-  let backup ← Json.parse (← readText s!"{vault.directory}/{name}") name
+  let path := s!"{vault.directory}/{name}"
+  let backup ← Json.parse (← if cold then readText path else readArtifactText path name) name
   let .object members := backup | throw s!"{name}: it is not a JSON object. {again}"
   for (member, _) in members do
     if member == "descriptor" then

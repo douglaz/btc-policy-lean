@@ -204,7 +204,8 @@ checks = ["s25-agreement", "s25-state", "s25-assembly"]
 [[entry]]
 patterns = ["Node/Poison.lean", "Node/Locks.lean", "Node/Server.lean", "tests/node/lifecycle.py",
             "tools/gate.py"]
-controls = ["receive-head-unwiped", "receive-chunk-unwiped", "connection-cap-exceeded", "sign-body-unbounded"]
+controls = ["receive-head-unwiped", "receive-chunk-unwiped", "connection-cap-exceeded", "sign-body-unbounded",
+            "read-body-bounded"]
 full = "These conformance controls rebuild the node in isolation."
 
 [[entry]]
@@ -215,12 +216,13 @@ full = "The health controls rebuild the node in isolation."
 [[entry]]
 patterns = ["c/node.c", "Node/Http.lean", "Node/Server.lean", "Node/Routes.lean", "Tests/NodeTest/Tls.lean",
             "Tests/NodeTest/Lifecycle.lean", "tests/node/tls.py", "tests/node/tls_checks.py",
-            "tests/vectors/f74_tls.json"]
+            "tests/node/raw_tls.py", "tests/vectors/f74_tls.json"]
 targets = ["node-test"]
 checks = ["node-tls"]
 controls = ["tls-binding-unverified", "tls-shared-binding-tag", "tls-ber-header-admitted",
             "tls-ber-default-admitted", "tls-drop-skipped", "tls-arrival-unpinned",
-            "read-unauthenticated", "read-member-certificate"]
+            "read-unauthenticated", "read-member-certificate", "tls-second-certificate-admitted",
+            "tls-date-day-unchecked", "query-ignored-everywhere"]
 full = "The TLS controls rebuild the test binary in isolation. tests/regtest/multihost.sh runs the routable form on five hosts separately against the exact candidate."
 
 [[entry]]
@@ -531,6 +533,18 @@ controls = [
 ]
 
 [[entry]]
+patterns = ["Verifier/StrictJson.lean", "Verifier/ArtifactSchema.lean"]
+controls = ["integer-range-widened"]
+
+[[entry]]
+patterns = ["Verifier/DescriptorGrammar.lean"]
+controls = ["descriptor-depth-widened"]
+
+[[entry]]
+patterns = ["Verifier/ManifestIndependence.lean"]
+controls = ["independence-shared-origin-admitted"]
+
+[[entry]]
 patterns = ["Verifier/Request.lean"]
 controls = ["wallet-hint-ignored", "base64-trailing-bits-accepted"]
 
@@ -699,7 +713,7 @@ controls = ["s25-partial-first-endpoint-only", "s25-partial-send-past-deadline",
 
 [[entry]]
 patterns = ["Node/Config.lean"]
-controls = ["config-accepts-revision-four", "config-operator-horizon"]
+controls = ["config-accepts-revision-four", "config-operator-horizon", "config-backend-host-name"]
 
 [[entry]]
 patterns = ["Node/Budget.lean"]
@@ -709,7 +723,8 @@ controls = ["pin-budget-correct-resets", "pin-budget-forgets-failures"]
 
 [[entry]]
 patterns = ["Node/Request.lean", "tests/node/lifecycle.py"]
-controls = ["coordinator-signature-unverified"]
+controls = ["coordinator-signature-unverified", "request-witness-script-unmatched",
+            "request-finalized-input-admitted"]
 full = "The coordinator-signature control rebuilds the installed node in isolation."
 
 [[entry]]
@@ -739,7 +754,7 @@ full = "The operator kit's walk, replay and drill run against the exact candidat
 [[entry]]
 patterns = ["Node/Enroll.lean", "Node/Guardian.lean", "Node/Main.lean", "Node/Config.lean", "tests/node/kit.py",
             "tests/node/watch.py", "tests/node/escape_wallet.py", "tests/node/ceremony_desk.py",
-            "Operator/EscapeWallet.lean", "Operator/Ceremony.lean", "Operator/TestSign.lean", "Operator/Watch.lean"]
+            "tests/node/ceremony_files.py", "tests/vectors/ceremony/**", "Operator/EscapeWallet.lean", "Operator/Ceremony.lean", "Operator/TestSign.lean", "Operator/Watch.lean"]
 targets = ["btc-policy-operator", "btc-policy-node", "btc-policy-verify"]
 checks = ["node-kit"]
 
@@ -765,6 +780,14 @@ patterns = ["Operator/Vault.lean", "Operator/Backup.lean", "Operator/Main.lean",
             "tests/node/kit.py"]
 controls = ["backup-retired-member-admitted"]
 full = "The descriptor backup control rebuilds the installed programs in isolation."
+
+[[entry]]
+patterns = ["Operator/Ceremony.lean", "Operator/Backup.lean", "Operator/Common.lean", "Operator/Main.lean", "Node/Config.lean",
+            "c/node.c", "tests/node/ceremony_files.py"]
+controls = ["template-spelling-unchecked", "template-local-values-unchecked", "template-operator-unpinned",
+            "backup-index-open", "backup-index-any-name", "artifact-limit-widened", "ceremony-file-mode-from-umask",
+            "recovery-reads-live-limits", "independence-record-unwritten", "config-size-unbounded"]
+full = "The ceremony file controls rebuild the installed programs in isolation."
 
 [[entry]]
 patterns = ["tests/regtest/drill.py", "tests/regtest/drill.sh", "tests/node/kit.py", "docs/operator-guide.md"]

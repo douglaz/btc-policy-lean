@@ -4,6 +4,7 @@ one extension."""
 import datetime
 import http.client
 import os
+import re
 import shutil
 import socket
 import ssl
@@ -54,19 +55,54 @@ def tlv(tag, *parts, long=False):
     return bytes([tag]) + (size if len(body) < 128 and not long else bytes([0x80 + len(size)]) + size) + body
 
 
-def written(key, proof, name="btc-policy-node", critical=b"", long=None, unused=False):
+DATES = ((0x17, b"700101000000Z"), (0x18, b"99991231235959Z"))
+
+
+def written(key, proof, name="btc-policy-node", critical=b"", long=None, unused=False, dates=DATES):
     """The bound certificate of `key` written out by hand, so that a caller can spell one element
     in BER: a stated `critical` flag, a `long` length of the subject or the key, an `unused` bit in the
-    signature that is set. A shorter subject `name` keeps it at 324 bytes."""
+    signature that is set. `dates` gives each validity date's tag and text. A shorter subject `name`
+    keeps it at 324 bytes."""
     algorithm = tlv(0x30, bytes.fromhex("06032b6570"))
     named = lambda text, long=False: tlv(0x30, tlv(0x31, tlv(0x30, bytes.fromhex("0603550403"), tlv(0x0c, text.encode()))),
                                          long=long)
     signed = tlv(0x30, bytes.fromhex("a003020102020101"), algorithm, named("btc-policy-node"),
-                 tlv(0x30, tlv(0x17, b"700101000000Z"), tlv(0x18, b"99991231235959Z")), named(name, long == "subject"),
+                 tlv(0x30, *(tlv(*date) for date in dates)), named(name, long == "subject"),
                  tlv(0x30, algorithm, tlv(0x03, b"\0", key.public_key().public_bytes(*RAW)), long=long == "key"),
                  tlv(0xa3, tlv(0x30, tlv(0x30, bytes.fromhex(BINDING_DER), critical, tlv(0x04, proof)))))
     *start, last = key.sign(signed)
     return tlv(0x30, signed, algorithm, tlv(0x03, bytes([unused, *start, last | unused])))
+
+
+def elements(body):
+    """The (tag, contents) of each DER element of `body` in turn."""
+    found = []
+    while body:
+        size, at = body[1], 2
+        if size >= 0x80:
+            at += size - 0x80
+            size = int.from_bytes(body[2:at], "big")
+        found.append((body[0], body[at:at + size]))
+        body = body[at + size:]
+    return found
+
+
+def dated(der):
+    """Whether both validity dates of a certificate are `WIR-39` step 1's: one of two exact forms, a
+    real Gregorian date from year 1 and a time of day with no second 60."""
+    signed = elements(elements(elements(der)[0][1])[0][1])
+    for tag, text in elements(signed[4][1]):
+        form = {0x17: rb"[0-9]{12}Z", 0x18: rb"[0-9]{14}Z"}.get(tag)
+        if form is None or not re.fullmatch(form, text):
+            return False
+        digits = text[:-1].decode()
+        if tag == 0x17:
+            digits = ("20" if digits[:2] < "50" else "19") + digits
+        try:
+            datetime.datetime(*(int(digits[a:b]) for a, b in ((0, 4), (4, 6), (6, 8), (8, 10), (10, 12), (12, 14))))
+        except ValueError:
+            return False
+    return True
 
 
 class Identity:
@@ -211,9 +247,14 @@ def callers(folder, manifest, coordinator, member):
 
 def raw_read(connection, path, header=""):
     """The exact response bytes of one GET on a fresh connection."""
+    return raw_exchange(connection, f"GET {path} HTTP/1.1\r\n{header}\r\n".encode())
+
+
+def raw_exchange(connection, request):
+    """The exact bytes that answer `request` on a fresh connection, until the node ends it."""
     try:
         connection.connect()
-        connection.sock.sendall(f"GET {path} HTTP/1.1\r\n{header}\r\n".encode())
+        connection.sock.sendall(request)
         chunks = []
         while data := connection.sock.recv(65536):
             chunks.append(data)

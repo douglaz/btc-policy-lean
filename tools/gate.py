@@ -86,6 +86,11 @@ NODE_CONTROLS = {
     "surfaces-pending-queue", "tls-arrival-unpinned", "tls-ber-default-admitted",
     "tls-ber-header-admitted", "tls-binding-unverified", "tls-drop-skipped",
     "tls-shared-binding-tag",
+    "artifact-limit-widened", "backup-index-any-name", "backup-index-open", "ceremony-file-mode-from-umask",
+    "config-backend-host-name", "config-size-unbounded", "independence-record-unwritten", "query-ignored-everywhere",
+    "read-body-bounded", "recovery-reads-live-limits", "request-finalized-input-admitted",
+    "request-witness-script-unmatched", "template-local-values-unchecked", "template-operator-unpinned",
+    "template-spelling-unchecked", "tls-date-day-unchecked", "tls-second-certificate-admitted",
 }
 # Quick stops itself this long after tools/gate.sh starts, which leaves the launcher's own
 # 117-second limit room for the report, the workers' exit and the scratch cleanup.
@@ -464,7 +469,7 @@ def validator_control_build(scratch, name):
 
 def reader_controls(plant):
     revision = "    fromCheck (checkRevision text)\n"
-    schema = "    let manifest ← fromCheck (decodeManifest text .endorsed)\n"
+    schema = "    let manifest ← fromCheck (decodeManifest text .endorsed cold)\n"
     descriptor = "    let descriptor ← readText directory .descriptor\n"
     endorsed = ("  for (entry, i) in m.nodes.toList.zipIdx do\n"
                 "    let hex := entry.channelEndorsement\n")
@@ -490,7 +495,7 @@ def reader_controls(plant):
          "wallet-sibling", "wallet-id-mismatch", "accepted"),
         ("condition-4", "  checkClaims m template\n", "",
          "claim-t", "template-claims-mismatch", "accepted"),
-        ("condition-5", "  let network ← checkNetwork m\n", "  let network := 1\n",
+        ("condition-5", "  let network ← checkNetwork m cold\n", "  let network := 1\n",
          "network-escape-flavor", "destination:escape:expected-xpub:got-tpub", "accepted"),
         ("condition-6", "  checkCoordinator m coordinator\n", "",
          "coordinator-mismatch", "coordinator-mismatch", "accepted"),
@@ -522,6 +527,21 @@ def reader_controls(plant):
             command(("lake", "build", "readerCases"), scratch)
             expect_failure((sys.executable, "-I", "tests/run_reader_cases.py", case), scratch,
                            f"reader mismatch: {case}: expected {expected}, got {observed}")
+    limits = (
+        ("integer-range-widened", "StrictJson", "def maxInteger : Nat := 9007199254740991",
+         "def maxInteger : Nat := 18446744073709551615", "integer-hot-window-secs", "json:unsafe-integer"),
+        ("descriptor-depth-widened", "DescriptorGrammar", "def maxDepth : Nat := 32", "def maxDepth : Nat := 33",
+         "destination-nested-33", "destination:hot[0]:too-deep"),
+        ("independence-shared-origin-admitted", "ManifestIndependence", "fingerprints.eraseDups != fingerprints || ", "",
+         "independence-shared-fingerprint", "independence:fingerprint"),
+    )
+    for name, module, original, mutant, case, expected in limits:
+        @plant(name)
+        def run(scratch, module=module, original=original, mutant=mutant, case=case, expected=expected):
+            replace_once(scratch / f"Verifier/{module}.lean", original, mutant)
+            command(("lake", "build", "readerCases"), scratch)
+            expect_failure((sys.executable, "-I", "tests/run_reader_cases.py", case), scratch,
+                           f"reader mismatch: {case}: expected {expected}, got accepted")
     # MAN-4 and MAN-11: each mutant admits one routable endpoint the manifest must not carry.
     forms = (
         ("endpoint-ipv6-loopback-admitted", 'host != "::" && host != "::1" && ', 'host != "::" && ', "ipv6-loopback"),
@@ -1212,6 +1232,35 @@ def node_controls(plant):
         expect_failure((sys.executable, "-I", "tests/node/lifecycle.py", "--only", "connection-limits"),
                        scratch, "no timeout on a stalled body")
 
+    @plant("query-ignored-everywhere")
+    def run(scratch):
+        replace_once(scratch / "Node/Http.lean", '    if !prefixed bytes start stop "/events?" then ("/", 0)\n',
+                     '    if prefixed bytes start stop "/healthz?" then ("/healthz", 0)\n'
+                     '    else if !prefixed bytes start stop "/events?" then ("/", 0)\n')
+        command(("lake", "build", "btc-policy-node"), scratch)
+        expect_failure((sys.executable, "-I", "tests/node/lifecycle.py", "--only", "installed"), scratch,
+                       "route or method refusal")
+
+    @plant("read-body-bounded")
+    def run(scratch):
+        replace_once(scratch / "Node/Server.lean", 'if request.method == "GET" then Secret.wipe frame.tail',
+                     'if request.method == "GET" && request.length > bound then return .error 413 "request too large"')
+        command(("lake", "build", "btc-policy-node"), scratch)
+        expect_failure((sys.executable, "-I", "tests/node/lifecycle.py", "--only", "connection-limits"), scratch,
+                       "a read with a body over 1 MiB was not answered once and closed")
+
+    for name, original, mutant, role, case in (
+            ("request-witness-script-unmatched", "spanMatches bytes entry.value keys.witnessScript do", "true do",
+             "refresh", "script-empty"),
+            ("request-finalized-input-admitted", "    | 7 | 8 => throw .framing\n", "    | 7 | 8 => pure ()\n",
+             "refresh", "scriptsig-empty")):
+        @plant(name)
+        def run(scratch, original=original, mutant=mutant, role=role, case=case):
+            replace_once(scratch / "Node/Request.lean", original, mutant)
+            command(("lake", "build", "node-test"), scratch)
+            expect_failure((sys.executable, "-IB", "tests/s25_ingress.py", "--unit"), scratch,
+                           f"S25 a refused input field was decoded: {role} {case}")
+
     @plant("receive-head-unwiped")
     def run(scratch):
         replace_once(scratch / "Node/Server.lean", "finally Secret.wipe head", "finally pure ()")
@@ -1566,6 +1615,22 @@ def node_controls(plant):
         expect_failure(node_config_command(scratch / ".lake/config-evidence"), scratch,
                        "config combineSlack: expected 44 combine slack must be at least 20 seconds, got 0", exact=True)
 
+    @plant("config-backend-host-name")
+    def run(scratch):
+        replace_once(scratch / "Node/Config.lean", "check (SocketAddress.isLiteral rpcAddr) .backendAddress",
+                     "check (SocketAddress.parse rpcAddr).isSome .backendAddress")
+        command(("lake", "build", "node-test"), scratch)
+        expect_failure(node_config_command(scratch / ".lake/config-evidence"), scratch,
+                       "config backend-address-name: expected 75 invalid chain backend RPC socket address, got 0",
+                       exact=True)
+
+    @plant("config-size-unbounded")
+    def run(scratch):
+        replace_once(scratch / "c/node.c", "info.st_size > CONFIG_MAX)", "info.st_size > 2 * CONFIG_MAX)")
+        command(("lake", "build", "node-test"), scratch)
+        expect_failure(node_config_command(scratch / ".lake/config-evidence"), scratch,
+                       "a configuration of 262145 bytes: exit 0")
+
     @plant("config-operator-horizon")
     def run(scratch):
         replace_once(scratch / "Node/Config.lean",
@@ -1625,7 +1690,12 @@ def node_controls(plant):
             ("tls-ber-default-admitted", "c/node.c",
              "i2d_X509(cert, &again) == (long)size &&\n        memcmp(again, der, size) == 0;",
              "i2d_X509(cert, &again) > 0;",
-             "F74 vector critical-false: class 4, expected 0")):
+             "F74 vector critical-false: class 4, expected 0"),
+            ("tls-second-certificate-admitted", "c/node.c",
+             "return extensions == size - widths - leaf ? leaf : 0;", "return extensions <= size ? leaf : 0;",
+             "a caller that sent its leaf and another certificate finished its handshake"),
+            ("tls-date-day-unchecked", "c/node.c", "day >= 1 && day <= days &&", "day >= 1 && day <= days + 31 &&",
+             "F74 vector impossible-not-after: class 4, expected 0")):
         @plant(name)
         def run(scratch, source=source, original=original, mutant=mutant, diagnostic=diagnostic):
             replace_once(scratch / source, original, mutant)
@@ -1707,6 +1777,35 @@ def node_controls(plant):
         replace_once(scratch / "Operator/Ceremony.lean", "  let budget := spec.pinBudget", "  let budget : PinBudget := {}")
         command(("lake", "build", "btc-policy-node", "btc-policy-operator", "btc-policy-verify"), scratch)
         expect_failure((sys.executable, "-I", "tests/node/kit.py"), scratch, "kit: the requested budget block")
+
+    canonical = "  unless (← template m id values).toUTF8 == bytes do throw differs\n"
+    judged = "  if let .error reason := Node.Configuration.checkTemplate doc then throw (fault reason)\n"
+    for name, source, original, mutant, diagnostic in (
+            ("template-spelling-unchecked", "Operator/Ceremony.lean", canonical, "",
+             "backup verify took a template with this change: CRLF"),
+            ("template-local-values-unchecked", "Operator/Ceremony.lean", judged, "",
+             "backup verify took a template with this change: timing"),
+            ("template-operator-unpinned", "Node/Config.lean",
+             "check (tlsKey.isSome == (form == .routable)) .operatorTlsKey", "pure ()", "assembly took a refused value"),
+            ("backup-index-open", "Operator/Backup.lean", 'unless member == "generation" || member == "files" do',
+             "unless true do", "backup verify took an index with an unknown member"),
+            ("backup-index-any-name", "Operator/Backup.lean",
+             '    unless member.isSome || (Ceremony.artifactNames ++ ["descriptor-backup.json"]).contains name do\n',
+             "    if false then\n", "backup verify took an index with itself"),
+            ("artifact-limit-widened", "Operator/Common.lean", "some file => some file.limit",
+             "some file => some (2 * file.limit)", "a file over its limit: manifest.json"),
+            ("ceremony-file-mode-from-umask", "c/node.c", "fchmod(fd, S_IRUSR | S_IWUSR) == 0 || modeless(fd);", "true;",
+             "modes are not 0700 and 0600: "),
+            ("recovery-reads-live-limits", "Operator/Main.lean", '(← args.one "sealed") (cold := true)',
+             '(← args.one "sealed")', "recover refused an older set: plan on integer-hot-window-secs"),
+            ("independence-record-unwritten", "Operator/Ceremony.lean", '[("independence.txt", independence), ',
+             '[("independence.txt", ""), ', "independence.txt lacks a compared key")):
+        @plant(name)
+        def run(scratch, source=source, original=original, mutant=mutant, diagnostic=diagnostic):
+            replace_once(scratch / source, original, mutant)
+            command(("lake", "build", "btc-policy-node", "btc-policy-operator", "btc-policy-verify"), scratch)
+            expect_failure((sys.executable, "-I", "tests/node/kit.py", "--only", "desk"), scratch,
+                           "kit: " + diagnostic)
 
     @plant("backup-retired-member-admitted")
     def run(scratch):

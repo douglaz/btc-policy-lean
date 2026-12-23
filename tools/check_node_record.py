@@ -10,18 +10,18 @@ import yaml
 
 RECORD = "conformance/minimal-node.yml"
 REFERENCE = "docs/node.md"
-SPECIFICATION_COMMIT = "34b332acaf9ca8b448a96ebf9f2d644e638ae527"
+SPECIFICATION_COMMIT = "3d205930a535938dec48ae93e72c311de4d511c2"
 REQUIRED = ({f"L{i}" for i in range(1, 7)} | {"routes", "bounds"} |
             {f"{area}-{number}" for area, numbers in {
                 "CHN": (2, 4, 9, 11, 12, 24, 29, 30, 31),
-                "SPN": (7, 16, 25, 33, 39, 45, 48),
+                "SPN": (7, 8, 16, 25, 33, 39, 45, 48),
                 "DUR": (9, 22, 24, 29, 31, 37, 38),
                 "NCH": (7, 8, 21, 22, 32, 41, 43),
-                "API": (4, 5, 6, 17, 18, 19, 21),
-                "WIR": (4, 7, 14, 21, 33, 34, 37, *range(38, 44)),
-                "MAN": (2, 3, 7, 8, 9, 11, *range(14, 24), 30, 32, 33, 35, 36, 38, 40, 41, 43, 44, 45, 46),
+                "API": (2, 4, 5, 6, 17, 18, 19, 21),
+                "WIR": (4, 7, 14, 15, 21, 33, 34, 37, *range(38, 44)),
+                "MAN": (2, 3, 7, 8, 9, 11, *range(14, 24), 28, 29, 30, 32, 33, 35, 36, 38, 40, 41, 42, 43, 44, 45, 46),
                 "WTC": (6,),
-                "OPR": (30, 86, 87, 88, 89, 91),
+                "OPR": (12, 30, 74, 86, 87, 88, 89, 91, 92),
                 "STO": (3, 4, 9, 10, 11, 15, 16),
                 "CNF": (18, 30, 42, 84, 85, 102, *range(169, 178), 179, 180, 181, 183),
             }.items() for number in numbers})
@@ -39,10 +39,11 @@ RUNS = {
     "node-config": {"tests/node/ceremony.py", "Tests/NodeTest/Config.lean"},
     "node-kdf-vectors": {"tests/node/kdf_vectors.py", "Tests/NodeTest/Kdf.lean"},
     "node-key-heap": {"tests/node/scan_key_heap.py", "Tests/NodeTest/Kdf.lean"},
-    "node-kit": {"tests/node/kit.py", "tests/node/ceremony_desk.py", "tests/node/watch.py", "tests/node/escape_wallet.py"},
+    "node-kit": {"tests/node/kit.py", "tests/node/ceremony_desk.py", "tests/node/ceremony_files.py", "tests/node/watch.py",
+                 "tests/node/escape_wallet.py"},
     "run": {"tests/regtest/federation.py"},
     "node-walk": {"tools/Walk.lean"},
-    "node-tls": {"tests/node/tls.py", "tests/node/tls_checks.py", "Tests/NodeTest/Tls.lean"},
+    "node-tls": {"tests/node/tls.py", "tests/node/tls_checks.py", "tests/node/lifecycle.py", "Tests/NodeTest/Tls.lean"},
     "multihost": {"tests/regtest/multihost.py"},
 }
 DRIVERS = {
@@ -112,7 +113,7 @@ def call_messages(tree, positions, bindings):
 
 def python_failures(source):
     tree = ast.parse(source)
-    yield from call_messages(tree, {"insist": 1, "until": 2, "refused": 2}, {})
+    yield from call_messages(tree, {"insist": 1, "until": 2, "refused": 2, "says": 3}, {})
     for node in ast.walk(tree):
         if isinstance(node, ast.Assert):
             yield from messages(node.msg, {})

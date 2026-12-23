@@ -111,7 +111,7 @@ chain backend and the channel manifest. It reads the TOML subset used by node co
 files. Assignments use bare keys, single-line strings, decimal integers and flat arrays. The
 required tables are `chain_backend`, `channel` and `[[channel.nodes]]`. The optional tables are
 `pin_attempt_budget`, `escape_operator` and `read_auth`. Duplicate keys, duplicate tables and unknown keys
-are fatal.
+are fatal. The file holds at most 262,144 bytes. An integer the manifest seals is at most 2⁵³ − 1.
 
 The file holds no secret of the guardian's own: no key, no key-derivation input and no PIN
 slot. A file that names one of the earlier format's keys `node_key_salt`, `node_key_ops`,
@@ -295,7 +295,7 @@ Each refusal prints the listed message on standard error and exits with the list
 | 72 | `attemptBackoff` | PIN attempt backoff schedule must be nonempty | Give `backoff_schedule` at least one entry; `[0]` means no backoff. |
 | 73 | `attemptLockout` | PIN attempt lockout must be positive | Set `lockout_secs` in `[pin_attempt_budget]` above zero. |
 | 74 | `backendMissing` | channel configuration requires a chain backend | Add `[chain_backend]` with the node's own Bitcoin Core. |
-| 75 | `backendAddress` | invalid chain backend RPC socket address | Set `rpc_addr` to `127.0.0.1:<port>` of the node's own Bitcoin Core. |
+| 75 | `backendAddress` | invalid chain backend RPC socket address | Set `rpc_addr` to the address of the node's own Bitcoin Core as an IP literal in canonical spelling and a port from 1 to 65535: `127.0.0.1:8332` or `[fd00::9]:8332`. A host name is refused. |
 | 76 | `backendAuth` | chain backend auth must encode user:password in base64 | Set `auth` to the base64 of `user:password` for that Bitcoin Core. |
 | 77 | `coordinatorUser` | coordinator public key equals user public key | The coordinator key must be its own key. Generate a new coordinator key and run the ceremony again. |
 | 78 | `coordinatorNode` | coordinator public key equals a node signing public key | The coordinator key must be its own key. Generate a new coordinator key and run the ceremony again. |
@@ -355,6 +355,7 @@ Each refusal prints the listed message on standard error and exits with the list
 | 142 | `ceremonyRequest` | malformed ceremony request | Run `--endorse` or `--start` from the installed `btc-policy-node` of the same build as the guardian. |
 | 143 | Start checks | start failed before the generation claim: `<fault>` | A start step failed on this host, such as a write to a full log. Remove the named fault and start again: the guardian still waits. |
 | 144 | `templateSecret` | the endorsement template holds a credential: it must be the public unsigned template | Endorse the unsigned template with every `REPLACE-ON-THE-GUARDIAN` value still in place. Write the credentials into the sealed configuration only. |
+| 145 | `oversized` | a configuration or template holds at most 262144 bytes | Take the template from the ceremony again. |
 
 ## Operator kit
 
