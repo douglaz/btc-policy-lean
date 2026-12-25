@@ -208,13 +208,14 @@ local endpoint.
 
 ### Chain backend
 
-Startup requires a numeric 127.0.0.1 RPC endpoint and checks chain identity, download
-status, the synced transaction index and incremental relay fee in that order. A failing check
-exits 120. Wallet creation failure warns and leaves the slow scan available. The test shell
-supplies Bitcoin Core 31.1.0. The client posts directly with a single deadline and refuses
-redirects. It checks transaction bytes, txids, block headers and merkle roots locally. Core
-supplies previous outputs, active membership, mempool state and acceptance policy. Every
-transaction handoff to Core goes through the node's poison guard.
+Startup requires a numeric 127.0.0.1 RPC endpoint and checks chain identity, download status, the
+synced transaction index and incremental relay fee in that order. A failing check exits 120. Without
+a wallet the guardian warns and serves from a scan and a walk of new blocks. [Vault
+cache](node.md#vault-cache) The test shell supplies Bitcoin Core 31.1.0. The client posts directly
+and refuses redirects. Every read has one 60 second deadline, except a scan, a wallet load and a
+wallet import, which run for as long as they advance. It checks transaction bytes, txids, block
+headers and merkle roots locally. Core supplies previous outputs, active membership, mempool state
+and acceptance policy. Every transaction handoff to Core goes through the node's poison guard.
 
 ### Listener and one-shot startup
 
@@ -359,11 +360,13 @@ Each refusal prints the listed message on standard error and exits with the list
 
 ## Operator kit
 
-`btc-policy-operator --help` prints every command. An unrecognized command or an argument
-list the parser cannot read prints usage on standard error and exits 2. A recognized command
-exits 1 with `refused: <reason>` on standard error when it refuses an option or operation.
-`status` exits 3 when something needs attention, `watch` exits 3 when it raised an alert,
-and `backup verify` exits 3 when a check was not run. The guide gives one flow per section, each step with its command and the output
+`btc-policy-operator --help` prints every command. An unrecognized command or an argument list the
+parser cannot read prints usage on standard error and exits 2. A recognized command exits 1 with
+`refused: <reason>` on standard error when it refuses an option or operation. `status` exits 3 when
+something needs attention, `watch` exits 3 when it raised an alert, and `backup verify` exits 3 when
+a check was not run. `spend plan`, `refresh plan`, `recover plan` and `recover finalize` wait for a
+full UTXO-set scan with no time limit, print its progress on standard error, and exit 1 on an
+interrupt during it. The guide gives one flow per section, each step with its command and the output
 to expect. [Operator guide](operator-guide.md)
 
 ```text

@@ -9,7 +9,7 @@ one `S25Core` state and steps it through thin adapters for
 HTTP, the authenticated channel, its clocks and Bitcoin Core. The conformance record maps
 each specification requirement to the runtime assertions, planted controls and theorems that
 check it against specification commit
-[`3d20593`](https://github.com/douglaz/btc-policy-spec/tree/3d205930a535938dec48ae93e72c311de4d511c2).
+[`1912181`](https://github.com/douglaz/btc-policy-spec/tree/19121818fc75e62ecd8ecb52693b9bbbbf15588b).
 [Node conformance record](../conformance/minimal-node.yml)
 
 ## Build and run
@@ -57,7 +57,7 @@ certificate decides what is served. [Routable listener](#routable-listener)
 | POST | `/sign` | Submit a tagged Spend (`spend`, `escape`, `pin`, `nonce`, `expiry`, `policy_version`, `coord_sig`) or a PIN-less Refresh (`refresh`, `nonce`, `expiry`, `policy_version`, `coord_sig`). The coordinator signs the revision-5 digest of the canonical fields. HTTP 200 carries `accepted` (`commitment_id`, `first_seen`, `remaining_secs`) or `refusal` (`code`, `check`, `detail`). Oversize returns 413 before the body is read, malformed input 400, a finalized input or a witness script other than the sealed one included, and an unfinished body 408. Two signing permits govern jobs; saturation returns 429. A 408 can leave its job running and holding its permit. |
 | POST | `/channel` | Receive a padded revision-5 envelope from a peer: a relayed coordinator request or one partial signature. A poisoned node answers 500 before parsing. The receiver checks the envelope, freshness, replay and quota, then the canonical inner payload. Replies carry `ACCEPTED`, `REJECTED` with a reason, `UNKNOWN_CANDIDATE`, or `RATE_LIMITED` with a retry interval. |
 | GET | `/events` | Pull the retained alerts after `since=<u64>`. The response carries `alerts` and the highest assigned `cursor`. The read takes the alert queue's own lock and never the sign lock, so a running signature does not delay it, and a poisoned node still answers. |
-| GET | `/healthz` | Read `serving`, `locked_down`, `last_deadline_tick`, `generation_claimed` and `vault_wallet_serving`. The heartbeat is a nondecreasing Unix-time bucket of ten seconds. `vault_wallet_serving` is `true` while the node's own watch-only descriptor wallet serves its vault reads, and `false` while it falls back to full UTXO-set scans. [Vault cache](#vault-cache) Under the routable form the reply also carries `peers`. |
+| GET | `/healthz` | Read `serving`, `locked_down`, `last_deadline_tick`, `generation_claimed`, `vault_wallet_serving` and `vault_chain_sync`. The heartbeat is a nondecreasing Unix-time bucket of ten seconds. `vault_wallet_serving` is `true` while the node's own watch-only descriptor wallet serves its vault reads. `vault_chain_sync` says whether the vault's coins are known at the chain tip, which Automatic Escape needs. [Vault cache](#vault-cache) Under the routable form the reply also carries `peers`. |
 | GET | `/pending` | Read the unsettled Spend commitments still before their expiry, as sorted lowercase IDs. A concurrent snapshot receives 429; a poisoned node 500. |
 
 With matched inputs and delivery, the core gives equal public observations for the Normal
@@ -389,22 +389,62 @@ citations, including commented-out assertions and unused diagnostic strings.
 
 ## Vault cache
 
-The Escape's evidence counts the vault's confirmed coins at one tip. Each node keeps its own
-watch-only descriptor wallet in its Bitcoin Core for that read (`WTC-6` to `WTC-8`). The wallet is
-blank, holds no private key and is not loaded when Core starts. Its name is a hash of the vault,
-the node id and the vault script. One full UTXO-set scan
-and a walk of the ten settled blocks give the import's birthday, the earliest block that holds a
-vault output. The node imports `raw(<vault script>)` from that block and then an inert
-`raw(OP_RETURN …)` marker that names the settled block. A read is one `listunspent` (immature
-coinbase outputs included) and one `listsinceblock` at the captured tip. It counts only when that
-tip is still the tip afterwards and a marker's block is still on the active chain.
+The Escape needs the vault's confirmed coins at the chain tip. A background refresher keeps them
+in a cache bound to one block, and the release driver only reads it (`WTC-5`). An Escape that is
+due while the cache is behind the tip waits and is tried again. No release makes a scan call.
 
-The node builds the wallet in the background when it starts and reads it every ten seconds.
-`/healthz` reports `vault_wallet_serving: true` only while those reads succeed. When Core has no
-wallet RPC (`disablewallet=1`), when the wallet holds anything else or a call fails, the node
-reads with a full UTXO-set scan, reports `false`, and tries a rebuild a minute later. A moved tip
-makes one read stale and changes nothing else. There is no cache between reads and no bounded
-delta walk: a read without a ready wallet is a full scan.
+Every pass, ten seconds apart, takes the first source that serves (`WTC-6`):
+
+1. **The node's own watch-only descriptor wallet.** It is blank, holds no private key and is not
+   loaded when Core starts. Its name is a hash of the vault, the node id and the vault script. A
+   read is one `listunspent` and one `listsinceblock` at the captured tip.
+2. **A walk of the new blocks**, at most 32 in one step, each linked to the one before it. A walk
+   that meets a reorganization is discarded whole.
+3. **A full UTXO-set scan**, in a job of its own. The two sources above are tried again on every
+   pass meanwhile. A finished scan is published at its own block while that block is on the
+   active chain, however many blocks arrived since, and a walk brings it to the tip.
+
+**Long operations.** The scan, a wallet load and each range of a wallet import have no total time
+limit (`WTC-4`). A quick poll every ten seconds asks Core how far the operation is. While it
+advances, the node waits for as long as it takes. After ten minutes without progress the node
+reports a stall and keeps waiting. It starts an operation again only when Core shows that it is no
+longer running, with a pause that doubles from one second to a minute. Every other read keeps its
+60 second deadline, and a failed one is tried again on a later pass.
+
+**The wallet import** runs in the background and nothing waits for it (`WTC-7`, `WTC-8`). The node
+registers `raw(<vault script>)` without a rescan, then rescans in ranges of at most 144 blocks and
+records each finished range in a label inside the wallet. A restart or a lost connection resumes
+after the last recorded range. An inert `raw(OP_RETURN …)` marker that names the settled block is
+imported last, so a wallet that has it is complete. A completed wallet that Core has lost track of,
+for example after a deep reorganization, is imported again from a new scan, and the cache waits for
+that scan.
+
+`/healthz` reports both. `vault_wallet_serving` is `true` while the wallet serves the reads.
+`vault_chain_sync` has three members (`API-19`): `state`, `percent` (a number while a scan reports
+one, else `null`) and `automatic_escape_chain_ready`, which is `true` in state `ready` only.
+
+| `state` | Meaning |
+| --- | --- |
+| `ready` | The cache is at the tip that the last check saw |
+| `scanning` | A scan of this node is running, or waits for another scan on the same Core |
+| `stalled` | The scan stopped advancing, or ended without a result and is about to start again |
+| `catching_up` | There is a cache, it is behind the tip, and no scan runs |
+| `never_synced` | There is no cache and no scan runs |
+
+The guardian also writes a warning on standard error while Automatic Escape has no coins to work
+with, and a line when it does. The report depends on the chain alone and never on a PIN or an
+arm state.
+
+With Core's wallet support off (`disablewallet=1`) the node serves from the scan and the walk, and
+`vault_wallet_serving` stays `false`.
+
+A watch pass covers at most 144 blocks and moves its place once all of them are proved. A long gap
+is closed over several passes, one directly after the other, and a new block on top does not
+discard one (`WTC-14`). The watch starts at the tip of the first start, not at the vault's first block.
+
+`tests/node/chain_sync.sh` checks this against a real Bitcoin Core on a private regtest. A proxy
+holds the scan's reply longer than the quick deadline, blocks arrive meanwhile and one connection
+is dropped. The run ends with a current cache and a mined Escape.
 
 ## What the tests do not cover
 
@@ -425,6 +465,9 @@ delta walk: a read without a ready wallet is a full scan.
   2-of-3 Recovery after its timelock and the crash, outage, partition and unavailable-signer
   faults. [Regtest federation](regtest-federation.md) The `s25-state` and lifecycle fixtures
   check injected poison on the same guard and server code.
+- No test runs a scan or an import for hours. The scripted tests move a clock instead, and the
+  live run shortens the limits. A wallet load whose connection is lost without a sign cannot be told
+  from one that is still running until the wallet answers.
 - Memory wiping is checked by scanning backed writable pages at sampled points. A clean scan
   does not exclude every transient copy.
 - The PIN slot rules are checked on the test binary at test cost, on slots the test builds:

@@ -295,10 +295,15 @@ A guardian that stops is gone with its key, and its file is gone after a reboot.
 guardian hosts reboot or update themselves. [Startup refusals](cli-reference.md#startup-refusals)
 
 Before funding a vault, require `status` (section 7) to report all five guardians and `status: ok`.
-Each guardian reads the vault from its own watch-only descriptor wallet in its Bitcoin Core;
-`status` reports `VAULT SCAN FALLBACK` and `ATTENTION` for a guardian whose Core has no wallet
-support, which then serves with slower full UTXO-set scans.
-Its address is the one address of the sealed descriptor:
+A new guardian first scans its Bitcoin Core's whole UTXO set for the vault's coins, which can take
+from minutes to hours. Until that ends, `status` shows `SCANNING` and **its Automatic Escape does
+not work**: a freeze still locks the guardian down, and its Escape leaves only after the scan. The
+scan goes on for as long as it takes, and blocks that arrive meanwhile are added to its result.
+After that each guardian follows new blocks from its own watch-only descriptor wallet, or block by
+block when its Core has no wallet support, which `status` reports as `VAULT SCAN FALLBACK`.
+[Vault cache](node.md#vault-cache)
+
+The vault's address is the one address of the sealed descriptor:
 
 ```sh
 bitcoin-cli deriveaddresses "$(cat desk/assembly/sealed/descriptor.txt)"
@@ -309,6 +314,13 @@ bitcoin-cli deriveaddresses "$(cat desk/assembly/sealed/descriptor.txt)"
 The coordinator plans, the user reads and signs, the coordinator submits. `--core` is the
 coordinator's own Bitcoin Core on `127.0.0.1`, and `--core-auth` a file that holds
 `user:password`.
+
+`spend plan`, `refresh plan`, `recover plan` and `recover finalize` first scan that Core's whole
+UTXO set for the vault's coins. On mainnet this takes minutes, and hours on a slow disk. The
+command waits for as long as it takes and shows progress on standard error. It then adds the blocks
+that arrived meanwhile and checks each coin against its own block. A command that says
+`Bitcoin Core did not answer` is trying again. Ctrl-C during this step ends the command with exit 1
+and nothing composed or sent. Bitcoin Core may still finish that scan, and the next run waits for it.
 
 ### A Hot spend
 
@@ -523,11 +535,11 @@ btc-policy-operator status --sealed desk/assembly/sealed --key desk/coordinator.
 ```
 
 ```text
-guardian 0 127.0.0.1:41840: serving, not locked down, heartbeat 1 s ago, generation claimed, descriptor wallet serving, pending 1
-guardian 1 127.0.0.1:41841: serving, not locked down, heartbeat 1 s ago, generation claimed, descriptor wallet serving, pending 0
-guardian 2 127.0.0.1:41842: serving, not locked down, heartbeat 1 s ago, generation claimed, descriptor wallet serving, pending 0
-guardian 3 127.0.0.1:41843: serving, not locked down, heartbeat 1 s ago, generation claimed, descriptor wallet serving, pending 0
-guardian 4 127.0.0.1:41844: serving, not locked down, heartbeat 1 s ago, generation claimed, descriptor wallet serving, pending 0
+guardian 0 127.0.0.1:41840: serving, not locked down, heartbeat 1 s ago, generation claimed, descriptor wallet serving, vault coins at the tip, pending 1
+guardian 1 127.0.0.1:41841: serving, not locked down, heartbeat 1 s ago, generation claimed, descriptor wallet serving, vault coins at the tip, pending 0
+guardian 2 127.0.0.1:41842: serving, not locked down, heartbeat 1 s ago, generation claimed, descriptor wallet serving, vault coins at the tip, pending 0
+guardian 3 127.0.0.1:41843: serving, not locked down, heartbeat 1 s ago, generation claimed, descriptor wallet serving, vault coins at the tip, pending 0
+guardian 4 127.0.0.1:41844: serving, not locked down, heartbeat 1 s ago, generation claimed, descriptor wallet serving, vault coins at the tip, pending 0
 guardians lost 0 of 5; 2 more can be lost before quorum is gone
 hot bound: each guardian releases at most 100000000 sat per 172800 s of its own window; across the federation one window releases at most 5 x 100000000 / 3 = 166666666 sat
 hot bound with 1 guardian key(s) extracted: at most 4 x 100000000 / 2 = 200000000 sat per window
@@ -547,7 +559,14 @@ their own read credential. A monitoring host without the coordinator key passes
 | `UNREACHABLE`, `UNREACHABLE (HTTP 401)` | No answer on the guardian's endpoint, or it refused the read | Check the host and the network. If the process is gone, the guardian is lost: it does not start again |
 | `heartbeat N s ago STALE`, `NO HEARTBEAT` | The guardian's deadline clock has not ticked for `--stale-secs` (60) | Treat it as lost until it ticks again |
 | `LOCKED DOWN` | The guardian saw a freeze. It signs only an Escape | See `FROZEN` and `PARTIAL FREEZE` |
-| `VAULT SCAN FALLBACK` | The guardian's descriptor wallet is not serving: its Core has no wallet support, or a wallet read failed and a rebuild is pending, so it reads with full UTXO-set scans | Allow for slower vault reads. Check that the guardian's Core runs with wallet support; the guardian rebuilds its wallet by itself |
+| `VAULT SCAN FALLBACK` | The guardian's descriptor wallet is not serving: its Core has no wallet support, or a wallet read failed and a rebuild is pending, so it follows new blocks one at a time | It still protects the vault. Check that the guardian's Core runs with wallet support; the guardian rebuilds its wallet by itself |
+| `vault coins at the tip` | Automatic Escape has the vault's coins | Nothing |
+| `vault coins catching up; …` | A block arrived and the guardian has not added it yet | Nothing, unless it stays for minutes. Then check the guardian's Core |
+| `SCANNING N%: AUTOMATIC ESCAPE UNAVAILABLE until the scan ends` | The guardian is scanning its Core for the vault's coins | Wait, for hours if need be. Do not fund the vault and do not count on this guardian for an Escape until it ends |
+| `SCAN STALLED…: AUTOMATIC ESCAPE UNAVAILABLE` | The scan has not advanced for ten minutes, or Core ended it without a result. The guardian keeps trying | Check that the guardian's Core runs, answers and has disk bandwidth |
+| `NEVER SYNCED: AUTOMATIC ESCAPE UNAVAILABLE` | The guardian has no view of the vault's coins and no scan runs | Normal for a moment after a start. If it stays, check the guardian's Core |
+| `VAULT CHAIN SYNC NOT SERVED…` | The guardian runs a version that does not report this. Its Automatic Escape may or may not have its coins | Compare the versions of the guardian and of this desk |
+| `VAULT CHAIN SYNC UNREADABLE` | The guardian's report contradicts itself or has a state this desk does not know | The same |
 | `VAULT SOURCE UNKNOWN` | The health reply lacks the wallet-source flag | Check that the guardian and operator use the same wire revision |
 | `PENDING UNREAD (…)`, `EVENTS UNREAD (…)` | The guardian answered its health check and refused or failed the next read, so its pending spends or its alerts are unknown | Check the credential this desk reads with (`--key` or `--bearers`), then run `status` again. An unread guardian is never counted as clean |
 | `pending unreadable: POISONED` | The guardian met a fault it does not recover from | Count it as lost |

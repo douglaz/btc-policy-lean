@@ -152,6 +152,10 @@ and checks that it detects a deliberately retained draw.
 `tests/node/journey.sh` runs the cumulative 3-of-5 regtest journey against the installed
 node and verifier. [Cumulative journey](node.md#cumulative-regtest-journey)
 
+`tests/node/chain_sync.sh` holds a scan's reply longer than the quick deadline, mines blocks
+meanwhile and drops one connection, and ends in a mined Escape. It takes under a minute.
+[Vault cache](node.md#vault-cache)
+
 `tests/regtest/run.sh` runs the same binaries as a 3-of-5 federation over five Bitcoin Core
 regtest backends, with Recovery, crash, outage and partition faults.
 [Regtest federation](regtest-federation.md)
