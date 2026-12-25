@@ -53,7 +53,9 @@ private def health (reads : S25Http.Reads) (locked : Bool) (heartbeat : Option N
   let response ← request reads "/healthz"
   return response.status == 200 && (← body response) == Json.mkObj
     [("serving", toJson true), ("locked_down", toJson locked), ("last_deadline_tick", toJson heartbeat),
-      ("generation_claimed", toJson true), ("vault_wallet_serving", toJson wallet)]
+      ("generation_claimed", toJson true), ("vault_wallet_serving", toJson wallet),
+      ("vault_chain_sync", .mkObj [("state", "never_synced"), ("percent", .null),
+        ("automatic_escape_chain_ready", toJson false)])]
 
 /-- Public PIN slots for fixtures that parse a configuration and classify no PIN. -/
 def fixtureSlots : IO Configuration.PinSlots :=

@@ -42,7 +42,7 @@ from ceremony import insist
 from journey import COIN, HOST, TIMING, log, until
 from s25_ingress import envelope
 
-# The daemon started without its wallet: its signers serve the vault cache from cold scans.
+# The daemon started without its wallet: its signers follow each block after one cold scan.
 WALLETLESS = 3
 # Canonical BIP68 time lock of 4 x 512 s: short enough to mature on regtest.
 LOCK = 0x00400000 | 4
@@ -309,7 +309,7 @@ def scenario_a(a, chain, binary, cwd, deposit, spare):
     with a.nodes(binary, cwd):
         j.health(a.ports, False)
         # WTC-6: four signers serve the vault cache from their descriptor wallets; the one beside
-        # the walletless daemon falls back to cold scans and says so.
+        # the walletless daemon follows each block and says so.
         walletless = a.node(WALLETLESS)
         j.wallet_serving(a.ports, [node != walletless for node in range(5)])
         cold = [j.scans(daemon) for daemon in chain.daemons]
@@ -327,14 +327,13 @@ def scenario_a(a, chain, binary, cwd, deposit, spare):
         j.lockdown_escape(a, chain, coin, deadline, hot_txid, escape_txid)
         log(f"outage: node {node} latched at T and refused /sign with FRAUD_SUSPECTED while its backend was down")
         after = [j.scans(daemon) for daemon in chain.daemons]
-        insist(all(after[i] == cold[i] for i in range(4) if i != WALLETLESS) and after[WALLETLESS] > cold[WALLETLESS],
-               f"cold scans by daemon before and after the Escape: {cold} {after}")
+        insist(after[:4] == cold[:4], f"cold scans by daemon before and after the Escape: {cold} {after}")
         # Node `node` lost its backend, daemon 4, at the outage: its flag is not read here.
         insist([l.read_surface(port, "/healthz")["vault_wallet_serving"] for index, port in enumerate(a.ports)
                 if index != node] == [index != walletless for index in range(5) if index != node],
                "vault_wallet_serving after the Escape")
-        log(f"vault cache: the Escape released on descriptor wallets, with no full UTXO-set scan on daemons 0 to 2, "
-            f"while node {walletless} beside the walletless daemon {WALLETLESS} served it from cold scans")
+        log(f"vault cache: the Escape released with no full UTXO-set scan on daemons 0 to 3; node {walletless} "
+            f"beside the walletless daemon {WALLETLESS} followed the blocks")
         chain.daemons[4].start()
         chain.synced()
         insist(chain.daemons[4].confirmed(escape_txid), "restarted daemon 4 did not confirm the Escape")

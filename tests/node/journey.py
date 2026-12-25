@@ -303,6 +303,7 @@ class Vault:
     unset = ()
     # Spawn indexes whose guardians run on keys the test holds, for a test that signs as them.
     held = ()
+    limits = ()
     env = ENV
     flags = ("--allow-weak-kdf",)
 
@@ -318,7 +319,7 @@ class Vault:
             candidate = l.port()
             listen += [candidate] if candidate not in listen else []
         spawn = l.guardians(folder, binary, inventory, held=self.held, env=self.env, wrap=self.wrap,
-                            flags=self.flags)
+                            flags=self.flags, limits=self.limits)
         self.v = c.create(folder, inventory, backends=backends, listen_ports=listen, refresh_interval=60,
                           spawn=spawn, **create)
         # Node i is the guardian spawned spawned[i]-th; the test holds the keys of nodes `held_nodes`.

@@ -11,15 +11,14 @@ open Node.BackendJson (field array str bool)
 open Psbt (Coin Packet)
 
 /-- BIP68: a time lock of `units` matures when the tip's median time past reaches that of the
-    block before the coin's, plus 512 seconds a unit. -/
-private def maturity (vault : Sealed) (core : Core) (coins : List Coin) : Run (List String × Bool) := do
-  let (height, now) ← core.tip
+    block before the coin's, plus 512 seconds a unit. Both times are the inventory's evidence. -/
+private def maturity (vault : Sealed) (accepted : Accepted) (coins : List Row) : List String × Bool := Id.run do
+  let now := accepted.time
   let span := (vault.lock - 0x00400000) * 512
   let mut rows := []
   let mut mature := true
-  for coin in coins do
-    unless 0 < coin.height && coin.height ≤ height do throw s!"coin {coin.name} is not confirmed on this chain"
-    let due := (← core.medianTime (coin.height - 1)) + span
+  for ⟨coin, since⟩ in coins do
+    let due := since + span
     if now < due then mature := false
     rows := rows ++ [s!"coin {coin.name} {coin.amount} sat: spendable at median time past {due}, " ++
       (if now < due then s!"{due - now} s after the tip's {now}" else s!"reached at the tip's {now}")]
@@ -37,10 +36,12 @@ private def destination (core : Core) (address : String) : Run ByteArray := do
     throw s!"{address} is not an address of this Bitcoin Core's network"
   read (field reply "scriptPubKey" >>= Node.BackendJson.hex) "scriptPubKey"
 
-def plan (vault : Sealed) (core : Core) (coins : List Coin) (address : String) (fee : Nat)
+def plan (vault : Sealed) (core : Core) (args : Args) (address : String) (fee : Nat)
     (out : String) : Run String := do
-  let funds := coins.foldl (· + ·.amount) 0
   let script ← destination core address
+  let (accepted, chosen) ← core.chosen vault args
+  let coins := chosen.map (·.coin)
+  let funds := coins.foldl (· + ·.amount) 0
   -- `CHN-19`: the one output must reach its own script's dust threshold.
   let floor := S25.dustThreshold script.data.toList
   unless fee + floor ≤ funds do
@@ -49,7 +50,7 @@ def plan (vault : Sealed) (core : Core) (coins : List Coin) (address : String) (
     [⟨script.data.toList, funds - fee⟩]
   let packet ← need (Packet.build tx coins vault.witness) "the Recovery transaction does not encode"
   writeText out (packet.text ++ "\n")
-  let (rows, _) ← maturity vault core coins
+  let (rows, _) := maturity vault accepted chosen
   return "\n".intercalate ([s!"recovery {packet.txid} version {tx.version} sequence {vault.lock} on " ++
     s!"{coins.length} input(s), {funds - fee} sat to {address}, fee {fee} sat"] ++ rows ++
     ["unsigned: two of the three recovery keys sign it before recover finalize"])
@@ -74,18 +75,19 @@ def finalize (vault : Sealed) (core : Core) (path : String) (out : Option String
   unless (← composed vault (tx.inputs.map (·.point)) tx.outputs) == tx do
     throw "the packet is not a Recovery transaction of this vault: version 2 and the descriptor's lock on every input"
   let amounts ← need packet.amounts "an input lacks its witness UTXO or the vault's witness script"
-  let coins := (← core.coins vault)
-  let mut spent := []
   let mut stacks := []
-  for (input, index) in packet.tx.inputs.toList.zipIdx do
-    let coin ← need (coins.find? fun coin => coin.txid == input.txid && coin.vout == input.vout)
-      s!"input {index} is not an unspent confirmed vault coin"
-    unless item? amounts index == some coin.amount do throw s!"input {index} states the wrong amount"
-    spent := spent ++ [coin]
+  for index in [:packet.tx.inputs.size] do
     stacks := stacks ++ [[.empty] ++ (← coldPair vault packet index) ++ [.empty, vault.witness]]
+  let accepted ← core.inventory vault.script
+  let mut spent := []
+  for (input, index) in packet.tx.inputs.toList.zipIdx do
+    let coin ← need (accepted.rows.find? fun row => row.coin.txid == input.txid && row.coin.vout == input.vout)
+      s!"input {index} is not an unspent confirmed vault coin"
+    unless item? amounts index == some coin.coin.amount do throw s!"input {index} states the wrong amount"
+    spent := spent ++ [coin]
   let final := hexEncode (packet.final stacks)
   if let some out := out then writeText out (final ++ "\n")
-  let (rows, mature) ← maturity vault core spent
+  let (rows, mature) := maturity vault accepted spent
   let verdict ← read ((← core.call "testmempoolaccept" s!"[\"{final}\"]") |> array) "testmempoolaccept"
   let row ← need (item? verdict 0) "testmempoolaccept gave no result"
   let allowed ← read (field row "allowed" >>= bool) "allowed"

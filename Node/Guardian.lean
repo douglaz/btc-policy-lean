@@ -24,6 +24,8 @@ structure Held where
   channelPublic : ByteArray
   pinSlots : Configuration.PinSlots
   allowDurable : Bool
+  /-- The backend's timing. Only a test names another. -/
+  limits : Rpc.Limits
 
 /-- A request on the ceremony socket. `pilot` is the mainnet pilot setting the operator typed
     with it. A start names the sealed configuration by its absolute path, so no configuration
@@ -141,8 +143,6 @@ private def openListener (ready : Ready) (pins : List (String × String)) :
 private def runtime (held : Held) (ready : Ready) (client : Rpc.Client)
     (backend : Configuration.ChainBackend) : IO (S25Runtime.Runtime × S25Runtime.Running) := do
   let shared ← S25State.start ready.s25 (← Clock.system) ready.lifecycle ready.tls
-  -- `WTC-6`: the vault cache prefers the node's watch-only descriptor wallet and falls back to
-  -- the cold scan. The startup probe is only a writability check; the flag waits for a read.
   let identity := Envelope.Identity.ofConfig ready.config ready.prepared
   let limits := ready.prepared.channel
   let keys : Request.Keys := ⟨ready.config.coordinator, ready.config.vault.user, ready.witness⟩
@@ -157,12 +157,14 @@ private def runtime (held : Held) (ready : Ready) (client : Rpc.Client)
     (fun peer => do if let some peers := peers then peers.gaveUp peer (← shared.clock.unix))
   let port := S25Assembly.guarded shared client backend.rpcAddr backend.auth
     (S25Operator.openOperator shared ready.config.escapeOperator)
+  -- The startup probe is only a writability check: `vault_wallet_serving` waits for a wallet read.
+  let vault ← VaultCache.create client
+    (VaultWallet.Handle.create identity.wallet identity.id (Verifier.p2wsh ready.witness))
+    shared.setWalletServing (← VaultCache.notices) (return (← shared.latches).poisoned)
   let rt : S25Runtime.Runtime := {
-    shared, service, reads := ← S25Http.create shared peers, client, port, identity
-    channelKey := held.channel, limits, vaultScript := Verifier.p2wsh ready.witness
-    witness := ready.witness.data.toList, partialWaits := ← IO.mkRef [], peers
-    wallet := some (← VaultWallet.Handle.create identity.wallet identity.id (Verifier.p2wsh ready.witness)
-      ready.witness.data.toList) }
+    shared, service, reads := ← S25Http.create shared peers vault.report, client, port, identity
+    channelKey := held.channel, limits, witness := ready.witness.data.toList
+    partialWaits := ← IO.mkRef [], peers, vault }
   let tip ← IO.ofExcept ((← (Backend.tip client).run).mapError fun _ => IO.userError "backend tip")
   return (rt, ← S25Runtime.start rt tip)
 
@@ -177,7 +179,7 @@ private def prepareStart (held : Held) (path : String) (pilot : Bool) :
     wipeCredentials ready.config
     Secret.closeConfigFile ready.lifecycle.file) do
     let some backend := ready.config.chainBackend | throw Error.backendMissing.diagnostic
-    let client := Rpc.localCore backend.rpcAddr backend.auth
+    let client := Rpc.localCore backend.rpcAddr backend.auth held.limits
     match ← (Backend.startup client ready.config.network).run with
       | .error failure => throw (120, s!"backend check failed {repr failure}")
       | .ok false =>
@@ -285,8 +287,8 @@ def weakCostWarning : String :=
 /-- `btc-policy-node --ceremony DIR`: the socket first, so that a folder another guardian uses
     is refused before any PIN is typed; then the keys and the PIN slots; then the public bundle
     on standard output and in `DIR/bundle.json`; then requests until the start. -/
-def ceremony (folder : String) (draw : ExceptT Error IO Secret.Key) (weak allowDurable : Bool) :
-    IO UInt32 := do
+def ceremony (folder : String) (draw : ExceptT Error IO Secret.Key) (weak allowDurable : Bool)
+    (limits : Rpc.Limits := {}) : IO UInt32 := do
   Secret.abortOnPanic
   let fail := fun (error : Error) => do
     IO.eprintln error.diagnostic.2
@@ -309,7 +311,7 @@ def ceremony (folder : String) (draw : ExceptT Error IO Secret.Key) (weak allowD
         IO.println text
         (← IO.getStdout).flush
       let .ok () ← writeBundle.toBaseIO | throw .bundleFile
-      return { signing, channel, signingPublic, channelPublic, pinSlots, allowDurable }
+      return { signing, channel, signingPublic, channelPublic, pinSlots, allowDurable, limits }
     match ← prepared.run with
     | .error error => fail error
     | .ok held => try answer held listener finally Secret.wipeSlots held.pinSlots.first.store

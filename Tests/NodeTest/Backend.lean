@@ -1,6 +1,4 @@
 import Node.Backend
-import Node.S25.VaultWallet
-import Operator.Vault
 
 namespace Tests.NodeTest.Backend
 open Node Node.Http Node.Backend Node.BackendJson Node.Rpc
@@ -26,7 +24,7 @@ def fake (rows : List (String × String)) (elapsed := 0) : IO (Client × IO Unit
     now.modify (· + elapsed)
     let text := if result.startsWith "[" then result else "[" ++ reply result ++ "]"
     pure text.toUTF8
-  return (⟨fun p b l t _ => liftM (post p b l t), now.get⟩,
+  return ({ post := fun p b l t _ => liftM (post p b l t), now := now.get },
     do check (← queue.get).isEmpty "unconsumed RPC")
 
 def error (code : Int) := "[{\"jsonrpc\":\"2.0\",\"id\":0,\"error\":{\"code\":" ++ toString code ++ "}}]"
@@ -47,40 +45,18 @@ private def transactionBuffers : IO Unit := do
       "\",\"params\":[" ++ params ++ "]}]").toUTF8
     for timeout in [false, true] do
       let seen ← IO.mkRef ByteArray.empty
-      let client : Client := ⟨fun path body _ _ _ => do
+      let client : Client := { now := pure 0, post := fun path body _ _ _ => do
         liftM (check (path == "/" && body == expected) "transaction RPC framing")
         seen.set body
         if timeout then throw .timeout
-        return ("[" ++ reply "true" ++ "]").toUTF8, pure 0⟩
+        return ("[" ++ reply "true" ++ "]").toUTF8 }
       if timeout then check (← bad (callTx client ⟨#[1, 171]⟩ preflight .allow) .timeout) "transaction RPC timeout"
       else check ((← ok (callTx client ⟨#[1, 171]⟩ preflight .allow)) matches .bool true) "transaction RPC success"
       let body ← seen.get
       check (body.size == expected.size && body.data.all (· == 0)) "signed transaction RPC retained bytes"
 
-private def walletChecks : IO Unit := do
-  let script := ByteArray.mk #[0, 32] ++ ByteArray.mk (Array.replicate 32 1)
-  let wallet ← VaultWallet.Handle.create script 0 script []
-  let info := ("getwalletinfo", "{\"private_keys_enabled\":false,\"descriptors\":true,\"scanning\":false}")
-  let descriptors := fun hash =>
-    let marker := VaultWallet.descriptor (VaultWallet.marker wallet.owner 0 hash 1)
-    ("listdescriptors", s!"\{\"descriptors\":[\{\"desc\":\"{VaultWallet.descriptor script}\"},\{\"desc\":\"{marker}\"}]}")
-  let block := ("getblockhash", s!"\"{display 11}\"")
-  let (c, done) ← fake [info, descriptors 11, block, ("listunspent", "[" ++ reply "[]" ++ "]"),
-    ("listsinceblock", s!"\{\"lastblock\":\"{display 10}\"}"), tipReply 0 11]
-  check (← bad (VaultWallet.read c wallet ⟨0, 11⟩) .internal) "lagging wallet did not allow fallback"
-  done
-  let checksum := ("getdescriptorinfo", "{\"checksum\":\"fixture\"}")
-  let imported := ("importdescriptors", "[" ++ reply "[{\"success\":true}]" ++ "]")
-  let (c, done) ← fake [("createwallet", s!"\{\"name\":\"{wallet.name}\"}"), info, descriptors 10, block,
-    tipReply 0 11, block,
-    ("scantxoutset", s!"\{\"success\":true,\"bestblock\":\"{display 11}\",\"unspents\":[]}"),
-    block, block, ("getblockheader", "{\"time\":1}"), block, checksum, imported, block, checksum, imported]
-  ok (VaultWallet.build c wallet)
-  done
-
 def run : IO UInt32 := do
   transactionBuffers
-  walletChecks
   let response := fun header => (receive (fun _ => pure (String.toUTF8 header)) 16)
   check (← bad (response "HTTP/1.1 302 Found\r\nLocation: /\r\nContent-Length: 0\r\n\r\n") .redirect) "redirect"
   check (← bad (response "HTTP/1.1 200 OK\r\nContent-Length: 17\r\n\r\n") .oversized) "oversized"
@@ -104,18 +80,13 @@ def run : IO UInt32 := do
   check (← bad (startup c .regtest) .relay) "relay"
   let (c, _) ← fake [("getblockchaininfo","{\"chain\":\"regtest\",\"initialblockdownload\":true}")]
   check (← bad (startup c .regtest) .downloading) "ibd"
-  let (c, _) ← fake [("createwallet","{\"name\":\"w\"}")] 60001
-  check (← (createWallet c "w").run <&> Except.isOk) "wallet timeout"
-  let (c, _) ← fake [("createwallet","null")] 600000
-  check (← bad (createWallet c "w") .timeout) "wallet unbounded"
-  let (c, _) ← fake [tipReply 1 11] 60000
-  check (← bad (tip c) .timeout) "ordinary timeout"
-  let operator (method : String) (elapsed : Nat) : IO Bool := do
-    let (c, _) ← fake [(method, "{}")] elapsed
-    return (← (Operator.Core.call ⟨c⟩ method).run).isOk
-  check (← operator "scantxoutset" 60001) "operator scan refused past the ordinary deadline"
-  check (!(← operator "scantxoutset" 600000)) "operator scan unbounded"
-  check ((← operator "getblockchaininfo" 59999) && !(← operator "getblockchaininfo" 60000)) "operator read deadline"
+  -- Every call outside the closed set of long operations has the one quick deadline.
+  let (c, _) ← fake [tipReply 1 11] 59999
+  check ((← ok (tip c)) == ⟨1,11⟩) "quick deadline too early"
+  for (method, quick) in [("getblockchaininfo", (discard <| tip ·)), ("createwallet", (createWallet · "w")),
+      ("scantxoutset", (discard <| call · "scantxoutset" "\"status\""))] do
+    let (c, _) ← fake [(method, "null")] 60000
+    check (← bad (quick c) .timeout) s!"{method} outlived the quick deadline"
   let (c, done) ← fake [tipReply 1 11, tipReply 2 12]
   check ((← ok (tip c)) == ⟨1,11⟩ && (← ok (tip c)) == ⟨2,12⟩) "tip observations"
   done

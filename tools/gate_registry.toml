@@ -276,13 +276,31 @@ full = "These controls rebuild the node and its test binary in isolation."
 [[entry]]
 patterns = ["Node/S25/Http.lean", "Node/S25/Runtime.lean", "Node/Wire.lean"]
 controls = ["events-wait-on-sign-lock", "reply-unknown-member-refused", "sign-pin-bound-widened",
-            "wallet-down-reports-serving"]
+            "vault-escape-reads-behind-tip", "s25-watch-pass-unbounded"]
 full = "These controls rebuild the node and its test binary in isolation."
 
 [[entry]]
+patterns = ["Node/S25/VaultCache.lean"]
+controls = ["wallet-down-reports-serving", "vault-scan-needs-its-tip", "vault-older-scan-replaces",
+            "vault-repair-moves-cache"]
+full = "These controls rebuild the test binary in isolation."
+
+[[entry]]
+patterns = ["Node/Supervisor.lean"]
+controls = ["long-operation-deadline", "long-operation-window-fixed", "operator-unanswered-refuses"]
+full = "These controls rebuild the test binary in isolation."
+
+[[entry]]
+patterns = ["Operator/Inventory.lean", "Node/Backend.lean"]
+targets = ["node-test"]
+checks = ["node-backend"]
+controls = ["operator-walk-unlinked", "operator-walk-root-unchecked"]
+full = "These controls rebuild the test binary in isolation."
+
+[[entry]]
 patterns = ["Node/S25/VaultWallet.lean"]
-controls = ["wallet-down-reports-serving"]
-full = "This control rebuilds the node and its test binary in isolation; the journey and the federation run read the wallet live."
+controls = ["wallet-range-unbounded", "wallet-checkpoint-unrecorded"]
+full = "These controls rebuild the test binary in isolation; the journey and the federation run read the wallet live."
 
 [[entry]]
 patterns = ["Node/Argon2.lean"]
@@ -663,7 +681,7 @@ controls = [
 
 [[entry]]
 patterns = ["Node/Backend.lean"]
-controls = ["backend-order", "backend-txid"]
+controls = ["backend-order", "backend-txid", "backend-wallet-timeout"]
 full = "These packet controls rebuild the node in isolation."
 
 [[entry]]
@@ -674,11 +692,6 @@ full = "These packet controls rebuild the node in isolation."
 [[entry]]
 patterns = ["Node/Http.lean"]
 controls = ["backend-redirect"]
-full = "These packet controls rebuild the node in isolation."
-
-[[entry]]
-patterns = ["Node/Rpc.lean"]
-controls = ["backend-wallet-timeout"]
 full = "These packet controls rebuild the node in isolation."
 
 [[entry]]

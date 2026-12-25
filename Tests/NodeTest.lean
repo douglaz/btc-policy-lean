@@ -1,4 +1,5 @@
 import Tests.NodeTest.Backend
+import Tests.NodeTest.Chain
 import Tests.NodeTest.Config
 import Tests.NodeTest.Kdf
 import Tests.NodeTest.Lifecycle
@@ -35,6 +36,7 @@ def run : List String → IO UInt32
   | ["relay-reply-heap", endpoint] => S25Ingress.replyHeap endpoint
   | ["s25-relay-dispatch", directory, endpoint, mode] => S25Ingress.relayDispatch directory endpoint mode
   | ["backend"] => Backend.run
+  | ["chain"] => Chain.run
   | ["config", dir] => Config.run dir
   | ["config-wipes"] => Config.wipes
   | ["pin-check"] => Config.pins
@@ -47,6 +49,9 @@ def run : List String → IO UInt32
   | ["key-heap", "--positive"] => Kdf.keyHeap true
   | ["guardian", folder, keyFile] => Kdf.guardian folder keyFile false
   | ["guardian", folder, keyFile, "--allow-weak-kdf"] => Kdf.guardian folder keyFile true
+  | ["guardian", folder, keyFile, "--allow-weak-kdf", quick, poll, stall, retry, retryMax, refresh] =>
+    Kdf.guardian folder keyFile true
+      ⟨quick.toNat!, poll.toNat!, stall.toNat!, retry.toNat!, retryMax.toNat!, refresh.toNat!⟩
   | ["kdf-timing", file] => Kdf.timing file
   | _ => do
     IO.eprintln "Usage: node-test COMMAND ARGS"

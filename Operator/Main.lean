@@ -124,14 +124,18 @@ private def dispatch (args : Args) : Run String := do
   | ["spend", "plan"] =>
     args.only 2 ["sealed", "core", "core-auth", "coin", "amount", "fee", "escape-fee", "out", "hot-index", "escape-index"]
     let vault ← Sealed.load (← args.one "sealed")
-    let coins ← (← Core.open args).chosen vault args
+    -- The scan can take hours, so every option is read before it.
     let index := fun name => return (← args.optNat name).getD 0
-    Coordinator.planSpend vault coins (← args.nat "amount") (← args.nat "fee") (← args.nat "escape-fee")
-      (← index "hot-index") (← index "escape-index") (← args.one "out")
+    let (amount, fee, escapeFee) := (← args.nat "amount", ← args.nat "fee", ← args.nat "escape-fee")
+    let (hotIndex, escapeIndex, out) := (← index "hot-index", ← index "escape-index", ← args.one "out")
+    let coins := (← (← Core.open args).chosen vault args).2.map (·.coin)
+    Coordinator.planSpend vault coins amount fee escapeFee hotIndex escapeIndex out
   | ["refresh", "plan"] =>
     args.only 2 ["sealed", "core", "core-auth", "coin", "fee", "out"]
     let vault ← Sealed.load (← args.one "sealed")
-    Coordinator.planRefresh vault (← (← Core.open args).chosen vault args) (← args.nat "fee") (← args.one "out")
+    let (fee, out) := (← args.nat "fee", ← args.one "out")
+    let coins := (← (← Core.open args).chosen vault args).2.map (·.coin)
+    Coordinator.planRefresh vault coins fee out
   | ["test-sign"] =>
     args.only 1 ["sealed", "key", "psbt"]
     TestSign.run (← Sealed.load (← args.one "sealed")) (← args.one "key") (args.all "psbt")
@@ -150,8 +154,7 @@ private def dispatch (args : Args) : Run String := do
   | ["recover", "plan"] =>
     args.only 2 ["sealed", "core", "core-auth", "coin", "to", "fee", "out"]
     let vault ← recoverySet args
-    let core ← Core.open args
-    Recovery.plan vault core (← core.chosen vault args) (← args.one "to") (← args.nat "fee") (← args.one "out")
+    Recovery.plan vault (← Core.open args) args (← args.one "to") (← args.nat "fee") (← args.one "out")
   | ["recover", "finalize"] =>
     args.only 2 ["sealed", "core", "core-auth", "psbt", "out", "broadcast"]
     let vault ← recoverySet args

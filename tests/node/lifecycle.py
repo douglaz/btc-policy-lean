@@ -201,19 +201,21 @@ class Guardian(Node):
 
 class HeldGuardian(Guardian):
     """A guardian run by the test binary on a key the test holds, for a test that must also sign
-    as this member. The installed node has no such mode."""
+    as this member. The installed node has no such mode, and none that takes `limits`, the backend's
+    times in milliseconds."""
 
-    def __init__(self, folder, scalar, pins, weak=True, **options):
+    def __init__(self, folder, scalar, pins, weak=True, limits=(), **options):
         folder.mkdir(mode=0o700, exist_ok=True)
         c.write_private(folder / "held.key", scalar.hex() + "\n")
         self.scalar = scalar
         test = options.pop("test", BIN / "node-test")
         super().__init__(options.pop("binary"), folder, pins, command=[
-            test, "guardian", folder, folder / "held.key", *(["--allow-weak-kdf"] if weak else [])], **options)
+            test, "guardian", folder, folder / "held.key", *(["--allow-weak-kdf"] if weak else []),
+            *map(str, limits)], **options)
 
 
 def guardians(root, binary, inventory, *, held=(), env=None, wrap=lambda index: list, name="guardian",
-              flags=("--allow-weak-kdf",)):
+              flags=("--allow-weak-kdf",), limits=()):
     """`spawn` for `ceremony.create`: guardian processes in folders of their own. Spawn index
     `held` members run on keys the test holds."""
     def spawn(index, pins):
@@ -221,7 +223,8 @@ def guardians(root, binary, inventory, *, held=(), env=None, wrap=lambda index: 
         if index in held:
             scalar = c.secret(inventory)
             inventory.append(c.channel_scalar(scalar))
-            return HeldGuardian(folder, scalar, pins, binary=binary, env=env, wrap=wrap(index), weak=bool(flags))
+            return HeldGuardian(folder, scalar, pins, binary=binary, env=env, wrap=wrap(index), weak=bool(flags),
+                                limits=limits)
         return Guardian(binary, folder, pins, env=env, wrap=wrap(index), flags=flags)
     return spawn
 
@@ -249,7 +252,9 @@ def read_surface(port_number, path):
 
 
 # A routable node adds `peers`.
-HEALTH = {"serving", "locked_down", "last_deadline_tick", "generation_claimed", "vault_wallet_serving"}
+HEALTH = {"serving", "locked_down", "last_deadline_tick", "generation_claimed", "vault_wallet_serving",
+          "vault_chain_sync"}
+CHAIN_STATES = ("ready", "stalled", "scanning", "catching_up", "never_synced")
 
 
 def check_health(health, locked, wallet=None):
@@ -260,6 +265,12 @@ def check_health(health, locked, wallet=None):
              "health heartbeat or latch")
     c.insist(type(health["vault_wallet_serving"]) is bool and
              (wallet is None or health["vault_wallet_serving"] is wallet), "health wallet flag")
+    chain = health["vault_chain_sync"]
+    percent = chain.get("percent")
+    c.insist(set(chain) == {"state", "percent", "automatic_escape_chain_ready"} and chain["state"] in CHAIN_STATES and
+             chain["automatic_escape_chain_ready"] is (chain["state"] == "ready") and
+             (percent is None or type(percent) is int and 0 <= percent <= 100 and chain["state"] in ("scanning", "stalled")),
+             f"health chain sync {chain}")
 
 
 def low_s(scalar, digest):
@@ -449,6 +460,8 @@ class Fake(http.server.BaseHTTPRequestHandler):
         for row in request_rows:
             self.server.last_method = row["method"]
             if row["method"] == "getwalletinfo":
+                if gate := getattr(self.server, "wallet_gate", None):
+                    gate.wait(20)
                 self.server.wallet_checks = getattr(self.server, "wallet_checks", 0) + 1
             reply = {"jsonrpc": "2.0", "id": row["id"]}
             try:
@@ -547,6 +560,9 @@ def installed(root, count, inventory, surfaces=False, limits=False):
                              "a failed generation claim ended the ceremony")
                     os.removexattr(path, GENERATION)
                     checks = getattr(backend, "wallet_checks", 0)
+                    # The wallet driver's first read waits, so only the startup probe can have
+                    # set the flag before it.
+                    backend.wallet_gate = threading.Event()
                     child.start(path)
                     try:
                         lines = b"".join(child.line() for _ in expected.splitlines())
@@ -555,11 +571,9 @@ def installed(root, count, inventory, surfaces=False, limits=False):
                     c.insist(lines == expected, f"installed node {i} startup identity")
                     expected_port = vault.configs[i][0]["listen_port"]
                     health = read_surface(expected_port, "/healthz")
-                    # Read after the surface: an unchanged count means the wallet driver had not yet
-                    # asked for its wallet, so only the startup probe can have set the flag.
-                    probed_only = getattr(backend, "wallet_checks", 0) == checks
-                    c.insist(health["vault_wallet_serving"] is False or not probed_only,
+                    c.insist(health["vault_wallet_serving"] is False,
                              "the node advertised a vault wallet after only a write probe")
+                    backend.wallet_gate.set()
                     # The fake has no wallet RPC beyond createwallet, so the node's own wallet
                     # driver fails its first check and the flag must stay false after it.
                     deadline = monotonic() + 15

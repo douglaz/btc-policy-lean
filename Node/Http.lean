@@ -9,6 +9,8 @@ open Std.Internal.UV
 
 inductive Failure where
   | address | transport | timeout | framing | redirect | oversized | malformed
+  /-- HTTP 503: the backend can serve no call at the moment. -/
+  | unavailable
   | rpc (code : Int)
   | chain | downloading | index | relay | stale | internal | cancelled
   deriving BEq, Repr
@@ -225,6 +227,7 @@ private def responseHead (bytes : @& ByteArray) (limit : Nat) (onlyOk : Bool) : 
       (first == 12 || (first > 12 && Secret.byteAt bytes 12 == 32)) do throw .framing
   let some status := decimal bytes protocol.size 12 3 | throw .framing
   if 300 ≤ status && status < 400 then throw .redirect
+  if onlyOk && status == 503 then throw .unavailable
   if onlyOk && status != 200 then throw .framing
   let mut index := first + 2
   let mut length := none
@@ -370,7 +373,8 @@ private def receiveResponse (read : Nat → Call ByteArray) (limit : Nat) (onlyO
   let chunks ← IO.mkRef ([] : List ByteArray)
   let next : Nat → Call ByteArray := fun count => do
     let chunk ← read count
-    if chunk.isEmpty then throw .framing
+    -- The stream ended before the complete reply: the connection is lost.
+    if chunk.isEmpty then throw .transport
     chunks.modify (chunk :: ·)
     return chunk
   try
@@ -430,7 +434,7 @@ private def readChunk (socket : TCP.Socket) (alarm : IO.Promise Unit) (size : Na
     socket.cancelRecv
     if let some (.ok (some bytes)) ← IO.wait op.result? then Secret.wipe bytes
     throw failure
-  let some bytes := result | throw .framing
+  let some bytes := result | throw .transport
   return bytes
 
 /-- The fence starts the write under its locks. The rest of it completes after they are released. -/
@@ -455,13 +459,27 @@ private def postHead (endpoint path auth : String) (size : Nat) (keepAlive : Boo
   let connection := if keepAlive then "keep-alive" else "close"
   s!"POST {path} HTTP/1.1\r\nHost: {endpoint}\r\n{credentials}Content-Type: application/json\r\nContent-Length: {size}\r\nConnection: {connection}\r\n\r\n".toUTF8
 
+/-- One plaintext exchange on a new loopback socket. The alarm ends it at any point. -/
+private def loopbackExchange (port : UInt16) (header payload : ByteArray) (alarm : IO.Promise Unit)
+    (receive : (Nat → Call ByteArray) → Call α) (fence : WriteFence) : Call α := do
+  let socket ← TCP.Socket.new
+  try
+    timed alarm (← socket.connect (.v4 ⟨.ofParts 127 0 0 1, port⟩))
+    let some sent ← sendPayload socket header payload alarm fence
+      | if ← IO.hasFinished alarm.result? then throw .timeout else throw .cancelled
+    timed alarm sent
+    receive (readChunk socket alarm)
+  finally socket.cancelRecv
+
+private def checkHead (path auth : String) : Except Failure Unit :=
+  unless path.toList.head? == some '/' && (path ++ auth).toList.all (fun c => 33 ≤ c.toNat && c.toNat ≤ 126) do
+    throw .framing
+
 private def exchange (endpoint path auth : String) (payload : ByteArray) (millis : Nat)
     (receive : (Nat → Call ByteArray) → Call α) (fence : WriteFence) (link : Option Linker := none)
     (proof : Proof := .plain) : Call α := do
   let dial ← liftExcept (Dial.to endpoint proof)
-  let addr : Std.Net.SocketAddress := .v4 ⟨.ofParts 127 0 0 1, dial.port⟩
-  unless path.toList.head? == some '/' && (path ++ auth).toList.all (fun c => 33 ≤ c.toNat && c.toNat ≤ 126) do
-    throw .framing
+  liftExcept (checkHead path auth)
   let header := postHead endpoint path auth payload.size
   ExceptT.mk do
     try
@@ -473,18 +491,8 @@ private def exchange (endpoint path auth : String) (payload : ByteArray) (millis
       let .plain := dial.proof | return .error .transport
       let timer ← Timer.mk millis.toUInt64 false
       let alarm ← timer.next
-      let socket ← TCP.Socket.new
-      try
-        let call : Call α := do
-          timed alarm (← socket.connect addr)
-          let some sent ← sendPayload socket header payload alarm fence
-            | if ← IO.hasFinished alarm.result? then throw .timeout else throw .cancelled
-          timed alarm sent
-          receive (readChunk socket alarm)
-        call.run
-      finally
-        timer.stop
-        socket.cancelRecv
+      try (loopbackExchange dial.port header payload alarm receive fence).run
+      finally timer.stop
     catch _ => return .error .transport
 
 def postChannel (endpoint : String) (payload : ByteArray) (limit millis : Nat)
@@ -512,5 +520,16 @@ def post (endpoint path auth : String) (payload : ByteArray) (limit millis : Nat
     (link : Option Linker := none) : Call ByteArray :=
   exchange endpoint path auth payload millis
     (fun read => receiveResponse read limit true (fun _ body => pure body)) fence link
+
+/-- One exchange with no deadline, for `WTC-4`'s long operations alone. It ends with the complete
+    reply, a transport failure, or when its supervisor resolves `closed`. -/
+def postLong (endpoint path auth : String) (payload : ByteArray) (limit : Nat) (closed : IO.Promise Unit) :
+    Call ByteArray := do
+  let port ← liftExcept (loopbackPort endpoint)
+  liftExcept (checkHead path auth)
+  ExceptT.mk do
+    try (loopbackExchange port (postHead endpoint path auth payload.size) payload closed
+      (fun read => receiveResponse read limit true (fun _ body => pure body)) .allow).run
+    catch _ => return .error .transport
 
 end Node.Http

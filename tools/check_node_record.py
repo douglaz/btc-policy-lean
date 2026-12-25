@@ -10,7 +10,7 @@ import yaml
 
 RECORD = "conformance/minimal-node.yml"
 REFERENCE = "docs/node.md"
-SPECIFICATION_COMMIT = "3d205930a535938dec48ae93e72c311de4d511c2"
+SPECIFICATION_COMMIT = "19121818fc75e62ecd8ecb52693b9bbbbf15588b"
 REQUIRED = ({f"L{i}" for i in range(1, 7)} | {"routes", "bounds"} |
             {f"{area}-{number}" for area, numbers in {
                 "CHN": (2, 4, 9, 11, 12, 24, 29, 30, 31),
@@ -20,19 +20,20 @@ REQUIRED = ({f"L{i}" for i in range(1, 7)} | {"routes", "bounds"} |
                 "API": (2, 4, 5, 6, 17, 18, 19, 21),
                 "WIR": (4, 7, 14, 15, 21, 33, 34, 37, *range(38, 44)),
                 "MAN": (2, 3, 7, 8, 9, 11, *range(14, 24), 28, 29, 30, 32, 33, 35, 36, 38, 40, 41, 42, 43, 44, 45, 46),
-                "WTC": (6,),
-                "OPR": (12, 30, 74, 86, 87, 88, 89, 91, 92),
-                "STO": (3, 4, 9, 10, 11, 15, 16),
-                "CNF": (18, 30, 42, 84, 85, 102, *range(169, 178), 179, 180, 181, 183),
+                "WTC": (4, 5, 6, 7, 8, 9, 14),
+                "OPR": (12, 30, 50, 74, 82, 86, 87, 88, 89, 91, 92),
+                "STO": (3, 4, 9, 10, 11, 14, 15, 16),
+                "CNF": (18, 30, 42, 84, 85, 89, 91, 102, *range(169, 178), 179, 180, 181, 183, 185),
             }.items() for number in numbers})
 UNSUPPORTED = {"F22", "live-recovery", "live-faults", "separate-backends", "public-networks"}
-# The files each run executes. journey is tests/node/journey.sh and multihost is
-# tests/regtest/multihost.sh; the rest are gate stages.
+# The files each run executes. journey is tests/node/journey.sh, chain-sync is
+# tests/node/chain_sync.sh and multihost is tests/regtest/multihost.sh; the rest are gate stages.
 RUNS = {
     "journey": {"tests/node/journey.py"},
+    "chain-sync": {"tests/node/chain_sync.py"},
     "node-lifecycle": {"tests/node/lifecycle.py", "Tests/NodeTest/Lifecycle.lean"},
     "node-connection-limits": {"tests/node/lifecycle.py"},
-    "node-backend": {"Tests/NodeTest/Backend.lean"},
+    "node-backend": {"Tests/NodeTest/Backend.lean", "Tests/NodeTest/Chain.lean"},
     "s25-state": {"Tests/NodeTest/S25State.lean"},
     "s25-ingress": {"tests/s25_ingress.py", "Tests/NodeTest/S25Ingress.lean", "Tests/NodeTest/S25Assembly.lean"},
     "revision-five": {"tests/revision_five.py", "Tests/NodeTest/RevisionFive.lean"},
@@ -196,8 +197,9 @@ def plant_strings(tree):
 
 
 def registered_runs(root, tree):
-    runs = {"journey", "multihost", "run"}
+    runs = {"journey", "chain-sync", "multihost", "run"}
     for run, script, flags, shell in (("journey", "tests/node/journey", "", "tests/node/journey.sh"),
+                                      ("chain-sync", "tests/node/chain_sync", "--net ", "tests/node/chain_sync.sh"),
                                       ("multihost", "tests/regtest/multihost", "--net ", "tests/regtest/multihost.sh"),
                                       ("run", "tests/regtest/federation", "--net ", "tests/regtest/run.sh")):
         launcher = (root / shell).read_text()

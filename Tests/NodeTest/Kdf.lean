@@ -180,8 +180,9 @@ def keyHeap (positive : Bool) : IO UInt32 := do
   return 0
 
 /-- A guardian whose key the test holds, so a test can also sign as that member. The production
-    node has no such mode: its key is drawn in the process and never read from anywhere. -/
-def guardian (folder keyFile : String) (weak : Bool) : IO UInt32 := do
+    node has no such mode: its key is drawn in the process and never read from anywhere. `limits`
+    are the backend's times in milliseconds, scaled down so that a long scan takes seconds. -/
+def guardian (folder keyFile : String) (weak : Bool) (limits : Rpc.Limits := {}) : IO UInt32 := do
   let held : ExceptT Configuration.Error IO Secret.Key := do
     let some text ← Secret.readSecretFile keyFile | throw .keyLock
     let scalar ← decoded text 32
@@ -192,6 +193,6 @@ def guardian (folder keyFile : String) (weak : Bool) : IO UInt32 := do
     | .error _ => throw .keyLock
   let setting := fun name => return (← IO.getEnv name) == some "1"
   Guardian.ceremony folder held (weak || (← setting "BTC_POLICY_ALLOW_WEAK_KDF"))
-    (← setting "BTC_POLICY_ALLOW_DURABLE_STORAGE")
+    (← setting "BTC_POLICY_ALLOW_DURABLE_STORAGE") limits
 
 end Tests.NodeTest.Kdf

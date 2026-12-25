@@ -95,53 +95,21 @@ def lift (action : Node.Http.Call α) (what : String) : Run α := do
   | .ok value => return value
   | .error failure => throw s!"{what} failed: {repr failure}"
 
-/-- `OPR-50`: 60 seconds for an ordinary read, 600 for the full UTXO scan alone. -/
+/-- `OPR-50`'s cap on one reply. -/
+def replyLimit : Nat := 16 * 1024 * 1024
+
+/-- One ordinary read, under `WTC-4`'s quick deadline. The vault's coins come from
+    `Core.inventory` alone. -/
 def Core.call (core : Core) (method : String) (params := "") (wallet := "") : Run J :=
-  lift (Node.Rpc.call core.client method params wallet (build := method == "scantxoutset")) s!"Bitcoin Core {method}"
+  lift (Node.Rpc.call core.client method params wallet replyLimit) s!"Bitcoin Core {method}"
 
 def read (value : Node.BackendJson.Read α) (what : String) : Run α :=
   need value.toOption s!"unexpected Bitcoin Core reply: {what}"
-
-open Node.BackendJson in
-/-- Every confirmed coin on the vault script, from the UTXO set of the operator's own Core. -/
-def Core.coins (core : Core) (s : Sealed) : Run (List Coin) := do
-  let reply ← core.call "scantxoutset" s!"\"start\",[\"raw({hexEncode s.script})\"]"
-  let rows ← read (field reply "unspents" >>= array) "scantxoutset unspents"
-  rows.mapM fun row => do
-    let txid ← read (field row "txid" >>= hex) "txid"
-    unless txid.size == 32 do throw "unexpected txid"
-    return { txid := Psbt.reversed txid, vout := ← read (field row "vout" >>= nat) "vout"
-             amount := ← read (field row "amount" >>= amount) "amount"
-             height := ← read (field row "height" >>= nat) "height" }
-
-open Node.BackendJson in
-/-- The median time past of a block at one height of the active chain. -/
-def Core.medianTime (core : Core) (height : Nat) : Run Nat := do
-  let hash ← read (str (← core.call "getblockhash" (toString height))) "block hash"
-  let header ← core.call "getblockheader" s!"\"{hash}\""
-  read (field header "mediantime" >>= nat) "mediantime"
-
-open Node.BackendJson in
-def Core.tip (core : Core) : Run (Nat × Nat) := do
-  let info ← core.call "getblockchaininfo"
-  return (← read (field info "blocks" >>= nat) "blocks", ← read (field info "mediantime" >>= nat) "mediantime")
 
 /-- `TXID:VOUT` as Bitcoin Core prints it. -/
 def parseOutpoint (text : String) : Run (ByteArray × Nat) := do
   let [txid, vout] := text.splitOn ":" | throw s!"{text} is not TXID:VOUT"
   return (Psbt.reversed (← hexBytes txid 32 "txid"), ← need vout.toNat? s!"{text} is not TXID:VOUT")
-
-/-- Chosen coins from `--coin TXID:VOUT`, or every vault coin when none is named. -/
-def Core.chosen (core : Core) (s : Sealed) (args : Args) : Run (List Coin) := do
-  let coins ← core.coins s
-  let named ← (args.all "coin").mapM parseOutpoint
-  let mut chosen := if named.isEmpty then coins else []
-  for (txid, vout) in named do
-    let coin ← need (coins.find? fun coin => coin.txid == txid && coin.vout == vout)
-      s!"{hexEncode (Psbt.reversed txid)}:{vout} is not an unspent confirmed vault coin"
-    chosen := chosen ++ [coin]
-  if chosen.isEmpty then throw "the vault holds no confirmed coin"
-  return chosen
 
 /-- Writes the secret as one line of lowercase hex to a new owner-only file. It never replaces
     one. The text is made and written as bytes that are wiped, never as a string. -/

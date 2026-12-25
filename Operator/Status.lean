@@ -25,6 +25,22 @@ private def flag (value : StrictJson.Value) (name : String) : Option Bool :=
   | some (.bool b) => some b
   | _ => none
 
+/-- `API-19`'s chain sync report in words, and whether it needs the operator. Catching up is the
+    ordinary state for a moment after each block. -/
+private def chainSync (health : StrictJson.Value) : String × Bool :=
+  let unread := ("VAULT CHAIN SYNC NOT SERVED: this guardian does not say whether Automatic Escape has its coins", true)
+  match Json.field health "vault_chain_sync" with
+  | none => unread
+  | some sync =>
+    let part := (((Json.field sync "percent").bind Json.nat).map fun percent => s!" {percent}%").getD ""
+    match (Json.field sync "state").bind Json.text, flag sync "automatic_escape_chain_ready" with
+    | some "ready", some true => ("vault coins at the tip", false)
+    | some "catching_up", some false => ("vault coins catching up; Automatic Escape waits for them", false)
+    | some "scanning", some false => (s!"SCANNING{part}: AUTOMATIC ESCAPE UNAVAILABLE until the scan ends", true)
+    | some "stalled", some false => (s!"SCAN STALLED{part}: AUTOMATIC ESCAPE UNAVAILABLE", true)
+    | some "never_synced", some false => ("NEVER SYNCED: AUTOMATIC ESCAPE UNAVAILABLE", true)
+    | _, _ => ("VAULT CHAIN SYNC UNREADABLE", true)
+
 private def guardian (net : Net) (index now stale : Nat) : BaseIO Row := do
   let endpoint := ((item? net.vault.nodes index).bind (·.endpoints[0]?)).getD "?"
   let name := s!"guardian {index} {endpoint}"
@@ -61,16 +77,16 @@ private def guardian (net : Net) (index now stale : Nat) : BaseIO Row := do
     | some true => "descriptor wallet serving"
     | some false => "VAULT SCAN FALLBACK"
     | none => "VAULT SOURCE UNKNOWN"
+  let (chain, unsynced) := chainSync health
   let parts := [if serving then "serving" else "NOT SERVING",
     if locked then "LOCKED DOWN" else "not locked down", beat,
     if flag health "generation_claimed" == some true then "generation claimed" else "GENERATION UNCLAIMED",
-    vaultSource,
-    pendingText] ++ events ++
+    vaultSource, chain, pendingText] ++ events ++
     (if alerts.isEmpty then [] else [s!"ALERTS {alerts}"]) ++
     (if failing.isEmpty then [] else [s!"DELIVERY FAILING to members {failing}"])
   let live := serving && !unread && !old
   let healthy := live && !locked && !unread && events.isEmpty && alerts.isEmpty && failing.isEmpty &&
-    wallet == some true
+    wallet == some true && !unsynced
   let down := if poisoned then some "poisoned" else if !serving then some "not serving"
     else if old then some (if age.isSome then "stale heartbeat" else "no heartbeat")
     else if unread then some "pending unread"

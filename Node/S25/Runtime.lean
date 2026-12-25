@@ -1,7 +1,7 @@
 import Node.S25.Ingress
 import Node.S25.Assembly
 import Node.Drivers
-import Node.S25.VaultWallet
+import Node.S25.VaultCache
 
 namespace Node.S25Runtime
 
@@ -53,18 +53,6 @@ def standaloneRate (client : Rpc.Client) : Call Nat := do
   let relay ← liftExcept (field info "minrelaytxfee" >>= amount)
   return (max pool relay + 999) / 1000
 
-/-- Confirmed candidates from the UTXO set at one tip. The set ignores the
-    mempool, so `unspentCoins` rechecks them. -/
-private def scannedCoins (client : Rpc.Client) (script : ByteArray) (witness : Bytes) (stamp : Nat) :
-    Call (List InputFact) := do
-  let reply ← Rpc.call client "scantxoutset" s!"\"start\",[\"raw({hexEncode script})\"]"
-  unless ← liftExcept (field reply "success" >>= bool) do throw .stale
-  unless (← liftExcept (field reply "bestblock" >>= hash)) == stamp do throw .stale
-  let rows ← liftExcept (field reply "unspents" >>= array)
-  rows.mapM fun row => liftExcept do
-    let point : Outpoint := ⟨← field row "txid" >>= hash, ← field row "vout" >>= nat⟩
-    return ⟨point, ← field row "amount" >>= amount, script.data.toList, witness⟩
-
 /-- The candidates still unspent including the mempool, each confirmed or not as
     expected. A spent one is dropped; a changed one makes the read stale. -/
 private def unspentCoins (client : Rpc.Client) (candidates : List (InputFact × Bool)) :
@@ -95,12 +83,11 @@ structure Runtime where
   identity : Envelope.Identity
   channelKey : Secret.Key
   limits : Configuration.Channel
-  vaultScript : ByteArray
   witness : Bytes
   partialWaits : PartialWaits
   peers : Option Health.Peers := none
-  /-- The watch-only descriptor wallet that serves the vault cache when it is ready (`WTC-6`). -/
-  wallet : Option VaultWallet.Handle := none
+  /-- The vault's confirmed coins. The drivers of `VaultCache` keep it and the release pass reads it. -/
+  vault : VaultCache.Handle
 
 /-- Release evidence with the mempool sequence and the size of the accepted
     history it was read against (Escape only). -/
@@ -114,61 +101,19 @@ structure ReleaseView where
 def ReleaseView.valid (view : ReleaseView) (state : NodeState) : Bool :=
   view.authorizedCount.all (· == state.retainedHistory.accepted.length)
 
-/-- Takes the wallet out of use until its retry time; the cold scan serves meanwhile. -/
-private def Runtime.walletDown (rt : Runtime) (wallet : VaultWallet.Handle)
-    (observed : VaultWallet.Phase) : IO Unit := do
-  let retryAt := (← IO.monoMsNow) / 1000 + VaultWallet.retrySecs
-  wallet.phase.atomically do
-    unless (← get) == observed do return
-    set (VaultWallet.Phase.failed retryAt)
-    rt.shared.setWalletServing false
-
-/-- `WTC-6`: the confirmed candidates at `tip`, from the wallet while it is ready. A moved tip
-    makes the whole read stale; any other wallet failure takes the wallet out of use and the
-    cold scan answers this read. -/
-private def Runtime.confirmedCoins (rt : Runtime) (tip : Backend.Anchor) : Call (List InputFact) := do
-  if let some wallet := rt.wallet then
-    let phase ← wallet.phase.atomically get
-    if let .ready _ := phase then
-      let read : Call (Except Failure (List InputFact)) := do
-        try return .ok (← VaultWallet.read rt.client wallet tip) catch failure => return .error failure
-      match ← read with
-      | .ok coins => if (← wallet.phase.atomically get) == phase then return coins
-      | .error .stale => throw .stale
-      | .error _ => rt.walletDown wallet phase
-  scannedCoins rt.client rt.vaultScript rt.witness tip.hash
-
-/-- The wallet's own driver, outside the node's locks: it builds the wallet when it is out of use
-    and its retry time has come, and reads it on every pass, so `vault_wallet_serving` is true
-    only while a read through the wallet succeeds. A moved tip changes nothing until the next pass. -/
-def Runtime.walletPass (rt : Runtime) (wallet : VaultWallet.Handle) : IO Unit := do
-  let phase ← wallet.phase.atomically get
-  if let .failed retryAt := phase then
-    if (← IO.monoMsNow) / 1000 < retryAt then return
-  let attempt : Call Unit := do
-    unless phase matches .ready _ do VaultWallet.build rt.client wallet
-    discard <| VaultWallet.read rt.client wallet (← Backend.tip rt.client)
-  match ← attempt.run with
-  | .ok () =>
-    -- A routine read cannot undo a concurrent failure reported by the release driver.
-    unless phase matches .ready _ do
-      let since ← IO.monoMsNow
-      wallet.phase.atomically do
-        unless (← get) == phase do return
-        set (VaultWallet.Phase.ready since)
-        rt.shared.setWalletServing true
-  | .error .stale => pure ()
-  | .error _ => rt.walletDown wallet phase
-
 /-- WTC-10: confirmed vault coins still unspent, plus the vault outputs of
     authorized mempool transactions still unspent, on one tip and one mempool
-    sequence. Unconfirmed outside deposits are never counted. -/
+    sequence. Unconfirmed outside deposits are never counted. The confirmed coins come from the
+    cache alone (`WTC-5`): when it is not at the tip, the read refuses and scans nothing. -/
 private def Runtime.escapeView (rt : Runtime) (state : NodeState) (c : Candidate) : Call ReleaseView := do
   let tip ← Backend.tip rt.client
   let pool ← Backend.pool rt.client
   let resident : Std.HashSet Nat := Std.HashSet.ofList pool.ids
-  let confirmed ← rt.confirmedCoins tip
-  let script := rt.vaultScript.data.toList
+  let some cache ← rt.vault.held | throw .stale
+  unless cache.anchor == tip do throw .stale
+  let script := rt.vault.script.data.toList
+  let confirmed := cache.coins.map fun coin =>
+    (⟨⟨coin.point.1, coin.point.2⟩, coin.amount, script, rt.witness⟩ : InputFact)
   let unconfirmed := state.retainedHistory.accepted.flatMap fun tx =>
     if !resident.contains tx.txid then [] else
       tx.tx.outputs.zipIdx.filterMap fun (out, index) =>
@@ -312,24 +257,35 @@ def recoveryWitness (stack : List ByteArray) : Bool :=
   | _ :: selector :: _ => selector.isEmpty
   | _ => false
 
-/-- Scan active blocks after the cursor for spends of the vault script, then
-    record each as a checked alert and a checked settlement. -/
-def Runtime.watchPass (rt : Runtime) (cursor : IO.Ref Backend.Anchor) (worker : Locks.Section) : IO Unit := do
+/-- `WTC-14`'s longest watch pass. -/
+def watchLimit : Nat := 144
+
+/-- One watch pass over the active blocks after the cursor. Each spend of the vault script becomes
+    a checked alert and a checked settlement, and the cursor moves only when the whole pass is
+    proved. True when the pass ended below the tip it captured, so the next is due at once. -/
+def Runtime.watchPass (rt : Runtime) (cursor : IO.Ref Backend.Anchor) (worker : Locks.Section)
+    (halted : IO Bool := pure false) : IO Bool := do
   if let some peers := rt.peers then
     let wall ← rt.shared.clock.unix
     unless (← rt.shared.latches).poisoned do peers.expirePartials wall
   let read : Call (Backend.Anchor × List (VerifiedTx × Outpoint) × Backend.Anchor) := do
     let tip ← Backend.tip rt.client
     let mut from_ ← cursor.get
+    if tip.height < from_.height then return (tip, [], from_)
     -- Walk a reorganized cursor back along its own parents to the active chain,
     -- at most 100 blocks, so every active block above the fork gets scanned.
     for _ in [:100] do
       if from_.height == 0 || (← Backend.blockHash rt.client from_.height) == some from_.hash then break
       let some parent ← Backend.parent rt.client from_ | throw .stale
       from_ := parent
+    -- WTC-13: a deeper reorganization starts again from genesis.
+    unless (← Backend.blockHash rt.client from_.height) == some from_.hash do
+      let some genesis ← Backend.blockHash rt.client 0 | throw .stale
+      from_ := ⟨0, genesis⟩
     let mut found := []
     let mut last := from_
-    for height in [from_.height + 1:min (tip.height + 1) (from_.height + 51)] do
+    for height in [from_.height + 1:min tip.height (from_.height + watchLimit) + 1] do
+      if ← halted then throw .cancelled
       let some id ← Backend.blockHash rt.client height | throw .stale
       let data ← Backend.block rt.client ⟨height, id⟩
       -- WTC-12: each scanned block extends the last one.
@@ -337,18 +293,21 @@ def Runtime.watchPass (rt : Runtime) (cursor : IO.Ref Backend.Anchor) (worker : 
       for entry in data.entries do
         let tx := CoreTransaction.unpack entry.raw.tx
         for spent in entry.spends do
-          if spent.value.script == rt.vaultScript then
+          if spent.value.script == rt.vault.script then
             found := (⟨tx, tip.hash, true, recoveryWitness spent.witness⟩, ⟨spent.prev.1, spent.prev.2⟩) :: found
       last := ⟨height, id⟩
-    unless (← Backend.tip rt.client) == tip do throw .stale
+    -- A block on top is the next pass's range. A replaced tip discards the pass.
+    unless ← VaultWallet.active rt.client tip do throw .stale
+    unless ← VaultWallet.active rt.client last do throw .stale
     return (tip, found.reverse, last)
-  let .ok (tip, found, last) ← read.run | return
+  let .ok (tip, found, last) ← read.run | return false
   let view : ChainView := { stamp := tip.hash, fresh := true }
   for (tx, point) in found do
-    let _ ← rt.shared.recordAlert worker view tx point rt.vaultScript.data.toList
+    let _ ← rt.shared.recordAlert worker view tx point rt.vault.script.data.toList
     let _ ← rt.shared.observeSettlement worker view tx
   cursor.set last
   let _ ← rt.shared.prunePass worker view
+  return last.height < tip.height
 
 structure Running where
   stop : IO.Promise Unit
@@ -371,15 +330,15 @@ def start (rt : Runtime) (cursor : Backend.Anchor) : IO Running := do
     let (tid, deadline) ← rt.shared.startDeadline (Drivers.waitFor rt.shared.clock .deadline stop halted)
     let cursor ← IO.mkRef cursor
     let release ← schedule rt stop .release rt.releasePass
-    let watch ← schedule rt stop .watch (rt.watchPass cursor)
+    let ending := do return (← stop.isResolved) || (← halted)
+    let watch ← schedule rt stop .watch fun worker => do
+      while (← rt.watchPass cursor worker ending) && !(← ending) do pure ()
     for job in [deadline, release, watch] do
       if ← IO.hasFinished job then throw (IO.userError "driver exited at startup")
-    -- A wallet build may rescan for minutes, so this driver is not joined at stop: it ends
-    -- after its current pass.
-    if let some wallet := rt.wallet then
-      discard <| IO.asTask do
-        Drivers.loop .watch rt.shared.clock (Drivers.waitFor rt.shared.clock .watch stop halted) do
-          try rt.walletPass wallet catch _ => pure ()
+    -- These two only talk to the backend, where an operation can take hours, so stop does not
+    -- join them: they give up a long operation at its next progress read.
+    for driver in [rt.vault.run, rt.vault.runWallet] do
+      discard <| IO.asTask (prio := .dedicated) (driver stop)
     return ⟨stop, tid, [deadline, release, watch]⟩
   catch e =>
     stop.resolve ()

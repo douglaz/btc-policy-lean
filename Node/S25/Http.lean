@@ -1,5 +1,6 @@
 import Node.S25State
 import Node.Health
+import Node.S25.VaultCache
 import Node.Pending
 import Node.Events
 
@@ -10,9 +11,16 @@ structure Reads where
   shared : S25State.Shared
   private pendingActive : Std.Mutex Bool
   peers : Option Health.Peers
+  private chain : BaseIO VaultCache.Sync
 
-def create (shared : S25State.Shared) (peers : Option Health.Peers := none) : BaseIO Reads :=
-  return ⟨shared, ← Std.Mutex.new false, peers⟩
+def create (shared : S25State.Shared) (peers : Option Health.Peers := none)
+    (chain : BaseIO VaultCache.Sync := pure {}) : BaseIO Reads :=
+  return ⟨shared, ← Std.Mutex.new false, peers, chain⟩
+
+/-- `vault_chain_sync`: a projection of the cache refresher's last observation and nothing else. -/
+def chainReport (sync : VaultCache.Sync) : Lean.Json := .mkObj
+  [("state", .str sync.state.text), ("percent", Lean.toJson sync.percent),
+   ("automatic_escape_chain_ready", .bool (sync.state == .ready))]
 
 def healthObs (config : S25.Config) (view : Poison.Snapshot) (serving claimed : Bool) : S25.PublicObs :=
   (S25.Node.step config (view.applyTo (S25Config.initial config))
@@ -33,7 +41,7 @@ def pendingReply (obs : S25.PublicObs) : Routes.Reply :=
 def Reads.health (reads : Reads) : BaseIO Routes.Reply := do
   let shared := reads.shared
   return Health.reply (healthObs shared.config (← shared.latches) shared.serving shared.generationClaimed).body
-    (← reads.peers.mapM (·.report))
+    (chainReport (← reads.chain)) (← reads.peers.mapM (·.report))
 
 def Reads.pending (reads : Reads) : IO Routes.Reply := do
   if (← reads.shared.latches).poisoned then return Pending.failed

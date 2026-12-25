@@ -1,4 +1,4 @@
-import Operator.Vault
+import Operator.Inventory
 import Node.Poison
 import Node.Toml
 

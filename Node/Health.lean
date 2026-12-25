@@ -64,13 +64,14 @@ def Peers.report (peers : Peers) : BaseIO Json := do
   return .arr ((← peers.rows.get).map fun row => Json.mkObj [("member", toJson row.member),
     ("ok", toJson row.failingSince.isNone), ("failing_since", toJson row.failingSince)]).toArray
 
-/-- `peers` is present under the routable form only. -/
-def reply (body : S25.ObservationBody) (peers : Option Json := none) : Routes.Reply :=
+/-- `vault_chain_sync` is outside the core's observation. `peers` is present under the routable
+    form only. -/
+def reply (body : S25.ObservationBody) (chain : Json) (peers : Option Json := none) : Routes.Reply :=
   match body with
   | .health serving locked heartbeat claimed wallet =>
     .json 200 (.mkObj ([("serving", toJson serving), ("locked_down", toJson locked),
       ("last_deadline_tick", toJson heartbeat), ("generation_claimed", toJson claimed),
-      ("vault_wallet_serving", toJson wallet)] ++ peers.toList.map (("peers", ·))))
+      ("vault_wallet_serving", toJson wallet), ("vault_chain_sync", chain)] ++ peers.toList.map (("peers", ·))))
   | _ => .error 500 "health observation failed"
 
 end Node.Health

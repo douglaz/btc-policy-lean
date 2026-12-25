@@ -1,4 +1,5 @@
-"""Run the backend adapter cases against a fake Core."""
+"""Run the backend adapter cases and the long chain cases against a scripted Core."""
 import subprocess
 
-subprocess.run([".lake/build/bin/node-test", "backend"], check=True)
+for suite in ("backend", "chain"):
+    subprocess.run([".lake/build/bin/node-test", suite], check=True)

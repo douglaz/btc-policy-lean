@@ -148,6 +148,16 @@ private def parentFraming (bytes : ByteArray) : Except Binary.Error (Transaction
     else bytes
   return (tx, stripped, endOfOutputs)
 
+/-- The next transaction of a serialized block, with the digest of its stripped form. -/
+def next : Parser (Transaction × ByteArray) := do
+  let { bytes, pos := start } ← get
+  let witness := bytes[start + 4]? == some 0
+  let (tx, endOfOutputs) ← parseBody witness
+  let stop ← position
+  if !witness then return (tx, doubleSha256 (bytes.extract start stop))
+  return (tx, doubleSha256 (bytes.extract start (start + 4) ++ bytes.extract (start + 6) endOfOutputs ++
+    bytes.extract (stop - 4) stop))
+
 /-- Preserve the input stacks and exact stripped size for block inspection. -/
 def parseWithWitness (bytes : ByteArray) (keepStacks := true) :
     Except Binary.Error (Transaction × ByteArray × Nat × Array (List ByteArray)) := do

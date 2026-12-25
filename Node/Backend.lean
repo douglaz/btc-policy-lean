@@ -9,7 +9,7 @@ open Http BackendJson Rpc Verifier
 structure Anchor where
   height : Nat
   hash : Nat
-  deriving BEq, DecidableEq, Repr
+  deriving BEq, DecidableEq, Repr, Inhabited
 
 structure Block where
   height : Nat
@@ -30,7 +30,7 @@ def identity (network : Configuration.Network) (info : J) : Read Bool := do
   | _, _ => return false
 
 def createWallet (c : Client) (name : String) : Call Unit := do
-  let reply ← call c "createwallet" s!"\"{name}\",true,true,\"\",false,true,false" "" true
+  let reply ← call c "createwallet" s!"\"{name}\",true,true,\"\",false,true,false"
   unless (← liftExcept (field reply "name" >>= str)) == name do throw .malformed
 
 /-- Check writability by creating a blank watch-only wallet. A probe failure is advisory. -/
@@ -179,7 +179,7 @@ private def entry (coinbase : Bool) (r : J) : Read Entry := do
   unless incoming ≥ outgoing do throw .malformed
   return ⟨raw, spends.reverse, incoming - outgoing⟩
 
-private def merkle (ids : List Nat) : Read Nat := do
+def merkle (ids : List Nat) : Read Nat := do
   let mut layer := ids.map (le 32)
   while layer.length > 1 do
     let mut parents := []
@@ -206,8 +206,24 @@ def readBlock (anchor : Anchor) (r : J) : Read Data := do
   unless fromLE (doubleSha256 header) == anchor.hash do throw .malformed
   return ⟨⟨anchor.height,anchor.hash,prev⟩,entries⟩
 
+/-- A serialized block, checked against the hash it was asked for: its header hashes to `id` and
+    its transactions give the header's merkle root. Returns the parent's hash and the transactions
+    in block order. -/
+def readRawBlock (id : Nat) (bytes : ByteArray) : Read (Nat × List (Nat × Transaction)) := do
+  let parsed := Binary.exact (do
+    let header ← Binary.take 80
+    let mut txs := #[]
+    for _ in [:(← Binary.compactSize)] do
+      let (tx, digest) ← Transaction.next
+      txs := txs.push (fromLE digest, tx)
+    return (header, txs.toList)) bytes
+  let .ok (header, txs) := parsed | throw .malformed
+  unless fromLE (doubleSha256 header) == id && (← merkle (txs.map (·.1))) == fromLE (header.extract 36 68) do
+    throw .malformed
+  return (fromLE (header.extract 4 36), txs)
+
 def block (c : Client) (a : Anchor) (limit := 32 * 1024 * 1024) : Call Data := do
-  let r ← call c "getblock" s!"\"{display a.hash}\",3" "" false limit
+  let r ← call c "getblock" s!"\"{display a.hash}\",3" "" limit
   liftExcept (readBlock a r)
 
 def send (c : Client) (bytes : ByteArray) (fence : WriteFence) : Call Nat := do

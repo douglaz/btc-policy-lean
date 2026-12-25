@@ -1,3 +1,4 @@
+import Tests.NodeTest.Core
 import Tests.NodeTest.S25Ingress
 import Node.S25.Operator
 
@@ -277,14 +278,14 @@ private def runtime (service : S25Ingress.Service) (client : Rpc.Client) : IO S2
     port := S25Assembly.core client client (fun _ => pure none)
     identity := service.identity, channelKey := ← scalar 12,
     limits := ⟨1, [], "", 4096, 1024, 64 * 1024 * 1024, 600, 64, 65536, 5⟩,
-    vaultScript := ⟨#[0x51]⟩, witness := [0x51], partialWaits := ← IO.mkRef [] }
+    witness := [0x51], partialWaits := ← IO.mkRef []
+    vault := ← VaultCache.create client (.create .empty 0 ⟨#[0x51]⟩) }
 
 /-- Bitcoin Core over JSON-RPC batches. `answer` maps a method and its params to a
     result; an unknown call fails the request. Every call is logged in order. -/
 private def coreFixture (answer : String → Json → Option String) (log : IO.Ref (List String)) :
-    Rpc.Client where
-  now := pure 0
-  post _ body _ _ _ := do
+    Rpc.Client := Id.run do
+  let post := fun (body : ByteArray) => (do
     let .ok (.arr calls) := Json.parse (String.fromUTF8! body) | throw .malformed
     let rows ← calls.mapM fun call => do
       let some (.str method) := field call ["method"] | throw Http.Failure.malformed
@@ -293,7 +294,8 @@ private def coreFixture (answer : String → Json → Option String) (log : IO.R
       log.modify (· ++ [s!"{method} {args.compress}"])
       let some reply := answer method args | throw Http.Failure.malformed
       return "{\"jsonrpc\":\"2.0\",\"id\":" ++ id.compress ++ ",\"result\":" ++ reply ++ "}"
-    return ("[" ++ String.intercalate "," rows.toList ++ "]").toUTF8
+    return ("[" ++ String.intercalate "," rows.toList ++ "]").toUTF8 : Http.Call ByteArray)
+  return { now := pure 0, post := fun _ body _ _ _ => post body, long := fun _ body _ _ => post body }
 
 private def txout (value : String) (confirmations : Nat) : String :=
   s!"\{\"value\":{value},\"confirmations\":{confirmations},\"scriptPubKey\":\{\"hex\":\"51\"}}"
@@ -334,16 +336,35 @@ private def watchedCoverage (dir : System.FilePath) : IO Unit := do
         some s!"\{\"txids\":[\"{display parent.txid}\"],\"mempool_sequence\":1}"
       | "scantxoutset" =>
         let row := fun (fact : S25.InputFact) (amount : String) =>
-          s!"\{\"txid\":\"{display fact.point.txid}\",\"vout\":{fact.point.index},\"amount\":{amount}}"
-        some s!"\{\"success\":true,\"bestblock\":\"{display 17}\",\"unspents\":[{row target "0.00010000"},{row spent "0.00005500"}]}"
+          s!"\{\"txid\":\"{display fact.point.txid}\",\"vout\":{fact.point.index},\"amount\":{amount}," ++
+            "\"scriptPubKey\":\"51\",\"height\":1}"
+        some s!"\{\"success\":true,\"height\":1,\"bestblock\":\"{display 17}\",\"unspents\":[{row target "0.00010000"},{row spent "0.00005500"}]}"
       | "gettxout" =>
         if first == some (toJson (display spent.point.txid)) then some "null"
         else if first == some (toJson (display parent.txid)) then some (txout "0.00005000" 0)
         else some (txout "0.00010000" 1)
+      | "getblockhash" => some s!"\"{display 17}\""
       | _ => none
     let rt ← runtime service client
     let state ← snapshot service
+    -- WTC-5: without a cache at the tip the read refuses and scans nothing.
+    check (!(← rt.view state escape).chain.fresh && !(← log.get).any (·.startsWith "scantxoutset"))
+      "S25 Escape read served without a cache or scanned"
+    rt.vault.refresh
+    for job in ← rt.vault.running do IO.wait job
+    rt.vault.refresh
+    log.set []
     let view := (← rt.view state escape).chain
+    check (!(← log.get).any (·.startsWith "scantxoutset")) "S25 Escape read scanned"
+    let moved := coreFixture (log := log) fun method args => match method with
+      | "getblockchaininfo" => some s!"\{\"blocks\":2,\"bestblockhash\":\"{display 18}\"}"
+      | "getmempoolinfo" => some "{\"mempoolminfee\":0.00001000,\"minrelaytxfee\":0.00001000}"
+      | "getrawmempool" => some "{\"txids\":[],\"mempool_sequence\":1}"
+      | "gettxout" =>
+        some (if (args.getArrVal? 0).toOption == some (toJson (display spent.point.txid)) then "null" else txout "0.00010000" 2)
+      | _ => none
+    check (!(← ({ rt with client := moved } : S25Runtime.Runtime).view state escape).chain.fresh)
+      "S25 Escape read served a cache behind the tip"
     let expected := if authorized then 15000 else 10000
     check (view.fresh && state.protectedValue escape.checked view == some expected &&
       state.escapeCoverageOk cfg escape.checked view == !authorized)
@@ -424,13 +445,43 @@ private def watchFork (dir : System.FilePath) : IO Unit := do
     let rt ← runtime service client
     let old : Backend.Anchor := ⟨2, 22⟩
     let cursor ← IO.mkRef old
-    job (rt.watchPass cursor)
+    let again ← job (rt.watchPass cursor ·)
     let scanned := (← log.get).any (· == s!"getblock [{hash activeOne},3]")
     if broken then
-      check ((← cursor.get) == old) "S25 vault watch accepted a disconnected block range"
+      check (!again && (← cursor.get) == old) "S25 vault watch accepted a disconnected block range"
     else
-      check (scanned && (← cursor.get) == ⟨2, activeTwo⟩)
+      check (scanned && !again && (← cursor.get) == ⟨2, activeTwo⟩)
         "S25 vault watch skipped an active block below a reorganized cursor"
+
+/-- WTC-14: from genesis with one failed block read in every 300, each pass covers at most 144 blocks
+    and keeps them, and a spend in an early pass alerts before the last pass ends. -/
+private def watchGenesis (dir : System.FilePath) : IO Unit := do
+  let service ← fixture dir
+  -- The fixture's vault script is the scripted chain's other script, so this spends a vault coin.
+  let spend := fun (height : Nat) => ({ inputs := [({ outputs := [(5000000000, Core.other)] : Core.Tx }.id, 0)]
+                                        outputs := [(height, Core.vault)] } : Core.Tx)
+  let m ← Core.Model.create 1000 fun height => if height == 10 || height == 900 then [spend height] else []
+  let failures ← IO.mkRef 0
+  Core.put m.fault fun method _ => do
+    unless method == "getblock" && (← m.count "getblock [") % 300 == 0 do return none
+    failures.modify (· + 1)
+    return some (.error .transport)
+  let rt ← runtime service m.client
+  let some first := (← m.chain.get)[0]? | throw (IO.userError "S25 watch genesis fixture")
+  let cursor ← IO.mkRef first.anchor
+  let mut passes := 0
+  while (← cursor.get).height < 1000 && passes < 20 do
+    passes := passes + 1
+    let before := (← cursor.get).height
+    let failed ← failures.get
+    let again ← job (rt.watchPass cursor ·)
+    let after := (← cursor.get).height
+    check (after == (if (← failures.get) == failed then min 1000 (before + 144) else before) &&
+      again == (before < after && after < 1000)) s!"S25 watch pass from {before} ended at {after}"
+    if 144 ≤ after then
+      check ((← snapshot service).alerts.length == (if after < 900 then 1 else 2)) "S25 watch did not alert with the pass that found the spend"
+  check ((← cursor.get) == (← m.tip) && passes == 7 + (← failures.get) && 3 ≤ (← failures.get))
+    s!"S25 watch from genesis took {passes} passes"
 
 /-- Every fixture in order, or only the one named. -/
 def run (directory : String) (only : Option String := none) : IO UInt32 := do
@@ -438,7 +489,7 @@ def run (directory : String) (only : Option String := none) : IO UInt32 := do
   let fixtures : List (String × (System.FilePath → IO Unit)) := [
     ("hot", hot), ("stale", stale), ("escape", escape), ("settlement", settlement),
     ("watched-coverage", watchedCoverage), ("release-settlement", releaseSettlement),
-    ("watch-fork", watchFork)]
+    ("watch-fork", watchFork), ("watch-genesis", watchGenesis)]
   for (name, fixture) in fixtures do
     if only.all (· == name) then fixture dir
   IO.println "S25 assembly, handoff and settlement fixtures passed"

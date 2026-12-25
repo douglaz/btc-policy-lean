@@ -44,6 +44,9 @@ NODE_CONTROLS = {
     "read-credential-scalar-wiped-early",
     "events-wait-on-sign-lock", "pin-slots-unlocked", "reply-unknown-member-refused", "wallet-probe-reported-serving",
     "wallet-down-reports-serving",
+    "long-operation-deadline", "long-operation-window-fixed", "operator-unanswered-refuses", "operator-walk-root-unchecked",
+    "operator-walk-unlinked", "s25-watch-pass-unbounded", "vault-escape-reads-behind-tip", "vault-older-scan-replaces",
+    "vault-repair-moves-cache", "vault-scan-needs-its-tip", "wallet-checkpoint-unrecorded", "wallet-range-unbounded",
     "config-accepts-revision-four", "config-operator-horizon",
     "config-default-combine-slack", "config-retired-pin-table", "config-pin-first-match-returns",
     "config-pin-role-unchecked", "config-short-combine-slack",
@@ -1544,6 +1547,9 @@ def node_controls(plant):
 
     config = lambda scratch: node_config_command(scratch / ".lake/config-evidence")
     installed = lambda _: (sys.executable, "-I", "tests/node/lifecycle.py", "--only", "installed")
+    chain = lambda _: (".lake/build/bin/node-test", "chain")
+    watched = lambda _: (sys.executable, "-IB", "tests/s25_ingress.py", "--handoff-unit=watched-coverage")
+    genesis = lambda _: (sys.executable, "-IB", "tests/s25_ingress.py", "--handoff-unit=watch-genesis")
     for name, path, before, after, test, diagnostic in (
         ("config-mode-unchecked", "c/node.c", "if ((info.st_mode & 077) != 0 || info.st_uid != geteuid())",
          "if (info.st_uid != geteuid())", config, "a configuration file with mode 640 was not refused"),
@@ -1572,14 +1578,40 @@ def node_controls(plant):
          lambda _: (".lake/build/bin/node-test", "s25-state"),
          "node-test: S25 events waited on the sign lock while it was held"),
         ("wallet-probe-reported-serving", "Node/Guardian.lean",
-         "    wallet := some (← VaultWallet.Handle.create identity.wallet identity.id (Verifier.p2wsh ready.witness)\n"
-         "      ready.witness.data.toList) }\n",
-         "    wallet := none }\n  shared.setWalletServing true\n",
+         "    shared.setWalletServing (← VaultCache.notices) (return (← shared.latches).poisoned)\n",
+         "    (fun _ => pure ()) (← VaultCache.notices) (return (← shared.latches).poisoned)\n  shared.setWalletServing true\n",
          installed, "lifecycle: the node advertised a vault wallet after only a write probe"),
-        ("wallet-down-reports-serving", "Node/S25/Runtime.lean",
-         "    set (VaultWallet.Phase.failed retryAt)\n    rt.shared.setWalletServing false\n",
-         "    set (VaultWallet.Phase.failed retryAt)\n    rt.shared.setWalletServing true\n",
-         installed, "lifecycle: the node advertised a vault wallet after its wallet failed"),
+        ("wallet-down-reports-serving", "Node/S25/VaultCache.lean",
+         "    h.serving false\n", "    h.serving true\n",
+         chain, "node-test: a lagging wallet served"),
+        ("long-operation-window-fixed", "Node/Supervisor.lean", "limits.stall * 2 ^ pace.stalls", "limits.stall",
+         chain, "node-test: the stall window did not hold or double"),
+        ("vault-scan-needs-its-tip", "Node/S25/VaultCache.lean", "return (← VaultWallet.active h.client found.anchor, ",
+         "return ((← Backend.tip h.client) == found.anchor, ",
+         chain, "node-test: a scan of twelve hours: no cache"),
+        ("vault-older-scan-replaces", "Node/S25/VaultCache.lean", "unless further do h.publish", "if further || !further then h.publish",
+         chain, "node-test: an older scan replaced a further cache"),
+        ("vault-repair-moves-cache", "Node/S25/VaultCache.lean",
+         "{ · with latched := true, replace := true, seed := none })\n    down", "{ · with latched := true, seed := none })\n    down",
+         chain, "node-test: the held cache moved during a repair"),
+        ("vault-escape-reads-behind-tip", "Node/S25/Runtime.lean", "  unless cache.anchor == tip do throw .stale\n", "",
+         watched, "node-test: S25 Escape read served a cache behind the tip"),
+        ("wallet-range-unbounded", "Node/S25/VaultWallet.lean", "def rangeLimit : Nat := 144", "def rangeLimit : Nat := 1440",
+         chain, "node-test: history ranges [["),
+        ("wallet-checkpoint-unrecorded", "Node/S25/VaultWallet.lean",
+         "    plan := plan.advance ⟨last, id⟩\n    w.record plan\n", "    plan := plan.advance ⟨last, id⟩\n",
+         chain, "node-test: history ranges [["),
+        ("s25-watch-pass-unbounded", "Node/S25/Runtime.lean", "def watchLimit : Nat := 144", "def watchLimit : Nat := 14400",
+         genesis, "node-test: S25 watch from genesis took "),
+        ("operator-walk-unlinked", "Operator/Inventory.lean", "    unless parent == anchor.hash do\n",
+         "    unless parent == anchor.hash || (← core.holds anchor) do\n",
+         chain, "node-test: a block of another branch: "),
+        ("operator-walk-root-unchecked", "Node/Backend.lean",
+         " && (← merkle (txs.map (·.1))) == fromLE (header.extract 36 68) do", " do",
+         chain, "node-test: a missing transaction: "),
+        ("operator-unanswered-refuses", "Node/Supervisor.lean", "  | .timeout | .transport | .unavailable | .rpc (-28) => true",
+         "  | .timeout | .transport | .rpc (-28) => true",
+         chain, "node-test: four unanswered getblock calls: "),
         ("reply-unknown-member-refused", "Node/Wire.lean", "        | none => skipValue 63\n", "        | none => malformed\n",
          lambda _: (sys.executable, "-IB", "tests/s25_ingress.py", "--unit"),
          "node-test: S25 peer reply read differently: 200"),
@@ -1591,6 +1623,15 @@ def node_controls(plant):
             replace_once(scratch / path, before, after)
             command(("lake", "build", "btc-policy-node", "node-test"), scratch)
             expect_failure(test(scratch), scratch, diagnostic)
+
+    @plant("long-operation-deadline")
+    def run(scratch):
+        replace_once(scratch / "Node/Supervisor.lean", "  let mut lost := false\n",
+                     "  let mut lost := false\n  let begun ← client.now\n")
+        replace_once(scratch / "Node/Supervisor.lean", "      if ← halted then throw .cancelled\n      let read",
+                     "      if (← halted) || begun + 600000 ≤ (← client.now) then throw .cancelled\n      let read")
+        command(("lake", "build", "node-test"), scratch)
+        expect_failure(chain(scratch), scratch, "node-test: scan state in the middle")
 
     for name, path, before, after, label in (
         ("config-pin-input-unwiped", "Node/Config.lean",
@@ -1874,8 +1915,8 @@ def node_controls(plant):
          'unless ← liftExcept (identity network info) do\n    let _ ← call c "getindexinfo"\n    throw .chain', "unexpected RPC"),
         ("backend-txid", "Node/Backend.lean", 'unless raw.id == claimed do throw .malformed\n  return raw',
          'return {raw with id := claimed}', "recomputed txid"),
-        ("backend-wallet-timeout", "Node/Rpc.lean", 'if build then 600000',
-         'if build then 60000', "wallet timeout"),
+        ("backend-wallet-timeout", "Node/Backend.lean", 'let reply ← call c "createwallet"',
+         'let reply ← call { c with limits.quick := 600000 } "createwallet"', "createwallet outlived the quick deadline"),
     ):
         @plant(name)
         def run(scratch, path=path, old=old, new=new, reason=reason):

@@ -28,8 +28,13 @@ CLASSES = ("GUARDIAN_UNREACHABLE_OR_STALE", "QUORUM_LOSSES_REDUCED", "LOCKED_DOW
            "CHANNEL_FRESHNESS_REJECT_BURST", "UNREQUESTED_PENDING_COMMITMENT")
 
 
-def answer(health=True, locked=False, stale=False, pending=(), alerts=()):
-    return {"health": health, "locked": locked, "stale": stale, "pending": pending, "alerts": list(alerts)}
+def sync(state, percent=None):
+    return {"vault_chain_sync": {"state": state, "percent": percent, "automatic_escape_chain_ready": state == "ready"}}
+
+
+def answer(health=True, locked=False, stale=False, pending=(), alerts=(), chain=sync("ready")):
+    return {"health": health, "locked": locked, "stale": stale, "pending": pending, "alerts": list(alerts),
+            "chain": chain}
 
 
 def recovery(txid):
@@ -66,7 +71,7 @@ class Guardian(http.server.BaseHTTPRequestHandler):
         if self.path == "/healthz":
             tick = int(time.time()) - (600 if step["stale"] else 1)
             return self.reply(200, {"serving": True, "locked_down": step["locked"], "last_deadline_tick": tick,
-                                    "generation_claimed": True, "vault_wallet_serving": True})
+                                    "generation_claimed": True, "vault_wallet_serving": True, **step["chain"]})
         if self.path == "/pending":
             if step["pending"] is None:
                 return self.reply(503, {"error": "pending down"})
@@ -199,6 +204,19 @@ def check(root, node, operator, inventory):
         printed = watch(operator, vault.sealed, desk, *journal, "--once", "--log", quiet, "--on-alert",
                         hook(desk), expect=0)
     c.insist(printed.endswith("watch: ok\n") and quiet.read_text() == "", "a healthy poll wrote an alert")
+
+    # `status` says for each guardian whether its Automatic Escape has the vault's coins.
+    states = ((sync("ready"), "vault coins at the tip"), (sync("catching_up"), "vault coins catching up"),
+              (sync("scanning", 40), "SCANNING 40%: AUTOMATIC ESCAPE UNAVAILABLE"),
+              (sync("stalled"), "SCAN STALLED: AUTOMATIC ESCAPE UNAVAILABLE"), ({}, "VAULT CHAIN SYNC NOT SERVED"))
+    for chosen, calm in ((states, False), (states[:2] + states[:2] + states[:1], True)):
+        with ExitStack() as stack:
+            guardians(stack, ports, [[answer(chain=chain)] for chain, _ in chosen])
+            shown = subprocess.run([operator, "status", "--sealed", vault.sealed], env={}, cwd=desk, capture_output=True,
+                                   timeout=60)
+        lines = shown.stdout.decode().splitlines()
+        c.insist(all(text in line for (_, text), line in zip(chosen, lines)) and
+                 lines[-1] == ("status: ok" if calm else "status: ATTENTION"), f"status chain sync: {lines}")
 
     slow = desk / "slow-hook.sh"
     sleep = shlex.quote(shutil.which("sleep"))
