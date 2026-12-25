@@ -97,6 +97,7 @@ revision, follow [Build and run](docs/cli-reference.md#build-and-run). To check 
 | [TLS wire profiles](docs/f74-wire-profiles.md) | TLS parameters, certificates and who each route serves |
 | [Libraries](docs/libraries.md) | Every dependency, its role and the test oracles |
 | [Pilot report template](docs/pilot-signet-report.md) | What a public signet run records |
+| [December 2026 public signet pilot](docs/pilot-signet-2026-12-23.md) | Results and measurement limits for the eleven mixed Rust and Lean drills |
 
 Three conformance records map the specification's requirements to evidence. A row marked partial
 names what is missing.
