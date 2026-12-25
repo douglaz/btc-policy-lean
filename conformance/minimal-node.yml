@@ -303,7 +303,7 @@ evidence:
   peers-fresh: {run: multihost, source: tests/regtest/multihost.py, assertion: "a fresh signer reports a failing peer", plants: []}
   peers-raised: {run: multihost, source: tests/regtest/multihost.py, assertion: "a failing report for the unplugged signer on its four peers", plants: []}
   peers-cleared: {run: multihost, source: tests/regtest/multihost.py, assertion: "a clear report once the signer is plugged in again", plants: []}
-  peers-duress: {run: multihost, source: tests/regtest/multihost.py, assertion: "reads under the Duress PIN differ from the Normal outage, or the sample crossed T", plants: []}
+  peers-duress: {run: multihost, source: tests/regtest/multihost.py, assertion: "reads under the Duress PIN differ from the Normal outage: ", plants: []}
   wallet-flag-serving: {run: journey, source: tests/node/journey.py, assertion: "vault_wallet_serving ", plants: []}
   wallet-no-cold-scan: {run: journey, source: tests/node/journey.py, assertion: "a node ran a full UTXO-set scan while its descriptor wallet served", plants: []}
   wallet-fallback-scans: {run: run, source: tests/regtest/federation.py, assertion: "cold scans by daemon before and after the Escape: ", plants: []}

@@ -278,6 +278,9 @@ def outage(vault, coin, pin, idle):
     """Unplug signer 4, have a Spend accepted, and let one short-lived request expire undelivered.
     Returns the accepted row, the Hot's txid and what the connected signers then show a reader."""
     insist(reports(vault, range(5)) == [clear(index) for index in range(5)], "a fresh signer reports a failing peer")
+    # The reads of two fresh vaults are compared, so both vaults have ended their start.
+    until(lambda: all(j.settled(l.read_surface(port, "/healthz")) for port in vault.ports), 60,
+          "every fresh signer's wallet and cache")
     vault.hosts[4].cable(False)
     spend, hot_txid, _ = j.pair(vault.v, coin, 10_000_000, 4000)
     row = j.accepted(vault.ports[0], vault.request("spend", pin, **spend), vault.timing["hold_secs"])
@@ -376,8 +379,8 @@ def scenario_e(e, chain, binary, cwd, coin, idle, normal):
     with e.nodes(binary, cwd):
         row, _, duress = outage(e, coin, "duress", idle)
         deadline = row["first_seen"] + e.timing["duress_delay_secs"]
-        insist(duress == normal and time.time() < deadline - 1,
-               "reads under the Duress PIN differ from the Normal outage, or the sample crossed T")
+        insist(time.time() < deadline - 1, "the outage sample crossed T")
+        insist(duress == normal, f"reads under the Duress PIN differ from the Normal outage: {duress} {normal}")
         j.wait_lockdown(e.ports[:4], deadline)
         insist(unauthenticated(e, range(4)) == idle, "unauthenticated reads changed at Lockdown")
         e.hosts[4].cable(True)

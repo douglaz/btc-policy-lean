@@ -272,6 +272,11 @@ def wallet_serving(ports, expected, seconds=60):
           seconds, f"vault_wallet_serving {expected}")
 
 
+def settled(health):
+    """Whether a fresh node's start has ended. Until then its wallet flag and cache state still change."""
+    return health["vault_wallet_serving"] and health["vault_chain_sync"]["state"] == "ready"
+
+
 def scans(core):
     """The cold scans `core` has answered: its RPC log names each method it ran."""
     text = (core.path / "regtest" / "debug.log").read_text(errors="replace")
