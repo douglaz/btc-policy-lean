@@ -313,6 +313,12 @@ def read (c : Client) (h : Handle) (proved tip : Backend.Anchor) : Call (Except 
   let since ← call c "listsinceblock" (quoted (display tip.hash)) h.name
   unless (← Backend.tip c) == tip do throw .stale
   unless (← liftExcept (field since "lastblock" >>= hash)) == tip.hash do throw .internal
+  -- Core lists no coin that an unconfirmed transaction it knows spends, not even after that
+  -- transaction has left the mempool, and an Escape that left it needs the coin again (`DUR-31`).
+  -- Such a listing supplies nothing, and the walk serves.
+  let open_ ← liftExcept (field since "transactions" >>= array >>= (·.mapM fun row => do
+    return (← field row "category" >>= str) == "send" && (← field row "confirmations" >>= int) == 0))
+  if open_.any id then throw .stale
   let after ← standing c h proved
   unless after matches .usable do return .error after
   unless (← Backend.tip c) == tip do throw .stale

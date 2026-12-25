@@ -3,7 +3,7 @@
 Five guardians start beside proxies that drop the reply of the first scan and hold that of the
 second. While it is held the vault gets its only coin, blocks arrive and a Duress Escape falls due: no
 guardian fires it, and none scans for it. The reply then arrives, the caches walk to the tip and
-the same Escape leaves inside its window. The guardians run in the test binary with the backend's
+the same Escape leaves inside its window, and once more after Core evicts it. The guardians run in the test binary with the backend's
 times scaled down 30 times. The operator is the installed one, with its production times."""
 
 import argparse
@@ -132,6 +132,14 @@ def guardians(root, core, inventory, binary, operator, cwd):
             release.set()
             j.until(lambda: escape_txid in core.pool(), vault.timing["combine_slack_secs"] - 6, "the Escape after the scan")
             insist(hot_txid not in core.pool(), "the Duress Hot entered a mempool")
+            # Core drops the Escape as too old. Every wallet still knows it and hides the coin it spends.
+            j.until(lambda: all(proxy.calls.count("listsinceblock") for proxy in proxies), 15, "every wallet's first read")
+            sent = lambda: sum(proxy.calls.count("sendrawtransaction") for proxy in proxies)
+            before = sent()
+            core("setmocktime", int(time.time()) + 15 * 86400)
+            core("sendtoaddress", core.address, 1, wallet="miner")
+            j.until(lambda: sent() > before and escape_txid in core.pool(), 10, "the evicted Escape again")
+            core("setmocktime", 0)
             core.mine()
             j.witness_quorum(core, escape_txid, vault)
             j.until(lambda: all(row["state"] == "ready" for row in sync(vault.ports)), 15, "every cache at the tip")

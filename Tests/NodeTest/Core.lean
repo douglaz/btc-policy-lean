@@ -77,6 +77,9 @@ structure Wallet where
   label : String := ""
   /-- The blocks whose effects it holds. -/
   covered : Std.HashSet Nat := {}
+  /-- Coins that an unconfirmed transaction it knows spends. It lists none of them, not even after
+      that transaction has left the mempool. -/
+  spending : List Backend.Point := []
 
 structure Model where
   chain : IO.Ref (Array Mined)
@@ -246,11 +249,14 @@ private def Model.answer (m : Model) (method : String) (args : Array Json) : IO 
       put m.wallet { wallet with label := (arg 1).getStr?.toOption.getD "" }
       return .ok "null"
     | "listunspent" =>
-      let rows := (← m.coins wallet.covered.contains).map fun coin =>
+      let known := (← m.coins wallet.covered.contains).filter fun coin => !wallet.spending.contains coin.point
+      let rows := known.map fun coin =>
         s!"\{\"txid\":{shown coin.point.1},\"vout\":{coin.point.2},\"amount\":{coinText coin.amount}," ++
           s!"\"scriptPubKey\":\"{Verifier.hexEncode vault}\",\"confirmations\":{tip.height + 1 - coin.height}}"
       return .ok s!"[{",".intercalate rows}]"
-    | "listsinceblock" => return .ok s!"\{\"lastblock\":{shown tip.hash}}"
+    | "listsinceblock" =>
+      let rows := wallet.spending.map fun _ => "{\"category\":\"send\",\"confirmations\":0}"
+      return .ok s!"\{\"transactions\":[{",".intercalate rows}],\"lastblock\":{shown tip.hash}}"
     | _ => throw (IO.userError s!"the scripted backend has no {method}")
 
 private def calls (body : ByteArray) : IO (List (String × Array Json)) := do

@@ -227,10 +227,16 @@ private def walletImport : IO Unit := do
   b.pass
   b.current "a wallet read"
   check ((← b.serving.get) && (← scans m) == 1 && (← m.count "listunspent") == 1) "the wallet did not serve"
+  -- The wallet hides a coin once it knows an unconfirmed spend of it, evicted or not.
+  m.wallet.modify ({ · with spending := [(settledCoin.id, 0)] })
+  b.pass
+  b.current "a coin with an unconfirmed spend"
+  check (← b.serving.get) "an unconfirmed spend took the wallet out of use"
+  m.wallet.modify ({ · with spending := [] })
   -- A wallet that has not processed the tip is out of use, and the walk serves.
   m.mine [deposit 401 12]
   let before ← m.tip
-  put m.fault fun method _ => return if method == "listsinceblock" then some (.ok s!"\{\"lastblock\":{shown (before.hash + 1)}}") else none
+  put m.fault fun method _ => return if method == "listsinceblock" then some (.ok s!"\{\"transactions\":[],\"lastblock\":{shown (before.hash + 1)}}") else none
   b.pass
   b.current "a lagging wallet"
   check (!(← b.serving.get)) "a lagging wallet served"
