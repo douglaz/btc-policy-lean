@@ -141,7 +141,7 @@ private def openListener (ready : Ready) (pins : List (String × String)) :
 /-- Startup after the listener claims the generation: the S25 holder, ingress,
     reads and drivers, all over the node's one poison guard. -/
 private def runtime (held : Held) (ready : Ready) (client : Rpc.Client)
-    (backend : Configuration.ChainBackend) : IO (S25Runtime.Runtime × S25Runtime.Running) := do
+    (backend : Configuration.ChainBackend) (tip : Backend.Anchor) : IO (S25Runtime.Runtime × S25Runtime.Running) := do
   let shared ← S25State.start ready.s25 (← Clock.system) ready.lifecycle ready.tls
   let identity := Envelope.Identity.ofConfig ready.config ready.prepared
   let limits := ready.prepared.channel
@@ -165,14 +165,13 @@ private def runtime (held : Held) (ready : Ready) (client : Rpc.Client)
     shared, service, reads := ← S25Http.create shared peers vault.report, client, port, identity
     channelKey := held.channel, limits, witness := ready.witness.data.toList
     partialWaits := ← IO.mkRef [], peers, vault }
-  let tip ← IO.ofExcept ((← (Backend.tip client).run).mapError fun _ => IO.userError "backend tip")
   return (rt, ← S25Runtime.start rt tip)
 
 /-- Everything a start checks while the ceremony socket stays open, so that a refusal leaves
     the guardian waiting for a corrected start: the configuration, the chain backend, and the
     host names its pinned endpoints resolve to. -/
 private def prepareStart (held : Held) (path : String) (pilot : Bool) :
-    ExceptT StartupError IO (Ready × Configuration.ChainBackend × Rpc.Client ×
+    ExceptT StartupError IO (Ready × Configuration.ChainBackend × Rpc.Client × Backend.Anchor ×
       (Server.Handlers → IO Unit)) := do
   let ready ← validate held path pilot
   onFailure (do
@@ -185,12 +184,16 @@ private def prepareStart (held : Held) (path : String) (pilot : Bool) :
       | .ok false =>
         IO.eprintln "WARNING: wallet RPC unavailable, using slow vault scans"
       | .ok true => pure ()
+    -- The watch starts here. After the claim a failed read would end the guardian for good.
+    let tip ← match ← (Backend.tip client).run with
+      | .error failure => throw (120, s!"backend check failed {repr failure}")
+      | .ok tip => pure tip
     let pins ← if ready.prepared.routable then Http.arrivalPins ready.prepared.own.peer.endpoints
       else pure (.ok [])
     let .ok pins := pins | throw (130, "local endpoint host name does not resolve")
     let .ok opened ← (openListener ready pins).toBaseIO | throw (124, "listener bind failed")
     let serve ← liftExcept (opened.mapError Lifecycle.Error.diagnostic)
-    return (ready, backend, client, serve)
+    return (ready, backend, client, tip, serve)
 
 /-- A fault raised during a start's checks, refused like any other step before the claim. -/
 def startFault (fault : IO.Error) : StartupError := (143, s!"start failed before the generation claim: {fault}")
@@ -205,21 +208,24 @@ private def refuse (connection : Secret.CeremonyConnection) (failure : StartupEr
     serving requests on the network. The client that asked for the start hears the outcome. -/
 private def start (held : Held) (listener : Secret.CeremonyListener)
     (connection : Secret.CeremonyConnection) (ready : Ready) (backend : Configuration.ChainBackend)
-    (client : Rpc.Client) (serve : Server.Handlers → IO Unit) : IO UInt32 := do
+    (client : Rpc.Client) (tip : Backend.Anchor) (serve : Server.Handlers → IO Unit) : IO UInt32 := do
   Secret.ceremonyClose listener
-  let started ← try some <$> runtime held ready client backend catch _ => pure none
+  let started ← try some <$> runtime held ready client backend tip catch _ => pure none
   let some (rt, running) := started
     | wipeCredentials ready.config
       refuse connection (121, "driver startup failed")
       return 121
   let credential := ready.config.readCredential.getD .empty
   try
-    IO.println s!"node_id {ready.prepared.channel.id}"
-    IO.println s!"signing_pubkey {Verifier.hexEncode held.signingPublic}"
-    IO.println s!"channel_pubkey {Verifier.hexEncode held.channelPublic}"
-    IO.println "started deadline thread, release and watch drivers"
-    IO.println "serving point reached"
-    (← IO.getStdout).flush
+    -- The generation is claimed, so a closed output stream costs these lines and nothing else.
+    let told : IO Unit := do
+      IO.println s!"node_id {ready.prepared.channel.id}"
+      IO.println s!"signing_pubkey {Verifier.hexEncode held.signingPublic}"
+      IO.println s!"channel_pubkey {Verifier.hexEncode held.channelPublic}"
+      IO.println "started deadline thread, release and watch drivers"
+      IO.println "serving point reached"
+      (← IO.getStdout).flush
+    discard told.toBaseIO
     discard <| Secret.ceremonyReply connection (replyBytes 0 "serving point reached")
     serve { rt.service.handlers rt.reads with credential }
     return (0 : UInt32)
@@ -244,8 +250,8 @@ private partial def answer (held : Held) (listener : Secret.CeremonyListener) : 
     match ← (prepareStart held path pilot).run.toBaseIO with
     | .error fault => refuse connection (startFault fault)
     | .ok (.error failure) => refuse connection failure
-    | .ok (.ok (ready, backend, client, serve)) =>
-      return ← start held listener connection ready backend client serve
+    | .ok (.ok (ready, backend, client, tip, serve)) =>
+      return ← start held listener connection ready backend client tip serve
   answer held listener
 
 /-- The public bundle the coordinator assembles. It names no secret. -/

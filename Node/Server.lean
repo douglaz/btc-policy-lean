@@ -245,6 +245,8 @@ private def exchange (handlers : Handlers) (socket : Stream) (arrival : Routes.A
     responded.resolve ()
     socket.close
 
+/-- Serves until the process ends. A guardian starts only once, so an accept that failed is tried
+    again after a moment, with a warning at most once a minute. -/
 private def serveEach (accept : IO α) (serve : α → IO Unit) : IO Unit := do
   let active ← Std.Mutex.new (α := Nat × Bool) (0, false)
   let drained ← IO.Promise.new (α := Unit)
@@ -253,21 +255,24 @@ private def serveEach (accept : IO α) (serve : α → IO Unit) : IO Unit := do
     set (count - 1, closing)
     if closing && count == 1 then drained.resolve ()
   let loop : IO Unit := do
+    let mut warnAt := 0
     repeat
-      let peer ← accept
+      let peer ← try accept catch e =>
+        let now ← IO.monoMsNow
+        if warnAt ≤ now then
+          warnAt := now + 60000
+          discard (IO.eprintln s!"WARNING: a connection could not be accepted, trying again: {e}").toBaseIO
+        IO.sleep 10
+        continue
       let admitted ← active.atomically do
         let (count, _) ← get
         if count ≥ maxConnections then return false
         set (count + 1, false)
         return true
       if admitted then
-        try
-          let _ ← IO.asTask (prio := .dedicated) do
-            try serve peer
-            finally release
-        catch e =>
-          release
-          throw e
+        let _ ← IO.asTask (prio := .dedicated) do
+          try serve peer
+          finally release
   try loop
   finally
     -- The guardian wipes its credentials when the listener returns. Let any admitted
@@ -281,11 +286,6 @@ private def serveEach (accept : IO α) (serve : α → IO Unit) : IO Unit := do
 def serveWith (socket : TCP.Socket) (handlers : Handlers) : IO Unit :=
   serveEach (do await (← socket.accept)) fun peer => exchange handlers (.plain peer)
 
-private partial def acceptLink (listener : Http.Listener) : IO Http.Link := do
-  if let some link ← listener.accept then return link
-  IO.sleep 10
-  acceptLink listener
-
 /-- The routable listener serves TLS 1.3 only. `pins` holds each address a pinned endpoint of
     this node can be reached at, with that endpoint (`Http.arrivalPins`). A connection that
     arrived anywhere else is closed unserved. Every other one finishes its handshake within
@@ -293,7 +293,7 @@ private partial def acceptLink (listener : Http.Listener) : IO Http.Link := do
     endpoint as the manifest writes it. -/
 def serveTls (listener : Http.Listener) (tls : Http.Tls) (pins : List (String × String)) (handlers : Handlers) :
     IO Unit :=
-  serveEach (acceptLink listener) fun link => do
+  serveEach (do (← listener.accept).getDM (throw (IO.userError "accept failed"))) fun link => do
     try
       let _ ← link.arm 5000
       let arrival ← link.arrivedAt

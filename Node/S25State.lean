@@ -103,7 +103,8 @@ def Shared.startDeadline (shared : Shared) (waitUntil : Nat → IO Bool) : IO (U
       if (← shared.latches).poisoned then return false
       waitUntil due) do
         shared.deadlineTick worker
-        started.resolve worker.tid
+        -- Only once: a resolve takes the runtime's task lock, which nothing may hold up here.
+        unless ← started.isResolved do started.resolve worker.tid
   let some tid ← IO.waitAny [started.result?, job.map (fun _ => none) (sync := true)]
     | throw (IO.userError "S25 deadline driver failed to start")
   return (tid, job)

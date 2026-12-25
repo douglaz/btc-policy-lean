@@ -1,6 +1,7 @@
 #define _GNU_SOURCE
 #include <lean/lean.h>
 #include <arpa/inet.h>
+#include <dlfcn.h>
 #include <errno.h>
 #include <fcntl.h>
 #include <limits.h>
@@ -37,6 +38,27 @@
 #include <unistd.h>
 
 #define WIPE(data, size) explicit_bzero((data), (size))
+
+/* The C library's own call, for a caller that handles a refusal itself. */
+static int create_thread(pthread_t *thread, const pthread_attr_t *attr, void *(*run)(void *), void *arg)
+{
+    int (*create)(pthread_t *, const pthread_attr_t *, void *(*)(void *), void *);
+    *(void **)&create = dlsym(RTLD_NEXT, "pthread_create");
+    return create == NULL ? EAGAIN : create(thread, attr, run, arg);
+}
+
+/* The Lean runtime calls this one, and it ends the process when a thread cannot start. A guardian
+   starts only once, so a passing shortage of threads or memory is waited out for a minute. */
+int pthread_create(pthread_t *thread, const pthread_attr_t *attr, void *(*run)(void *), void *arg)
+{
+    const struct timespec pause = {0, 100000000};
+    int error = create_thread(thread, attr, run, arg);
+    for (int tries = 600; error == EAGAIN && tries > 0; --tries) {
+        nanosleep(&pause, NULL);
+        error = create_thread(thread, attr, run, arg);
+    }
+    return error;
+}
 
 /* The operator starts alert hooks in their own session. The process-group leader
  * has not been reaped when this is called, so its PID cannot have been reused. */
@@ -112,7 +134,7 @@ static bool signature_stack_run(struct signature_stack stack, void *(*work)(void
     pthread_t thread;
     bool started = pthread_attr_setstack(&attr, stack.bytes, SIGNATURE_STACK_SIZE) == 0 &&
         pthread_attr_setsigmask_np(&attr, &signals) == 0 &&
-        pthread_create(&thread, &attr, work, job) == 0;
+        create_thread(&thread, &attr, work, job) == 0;
     pthread_attr_destroy(&attr);
     if (started && pthread_join(thread, NULL) != 0)
         abort(); /* The worker could still own the mapping. */
@@ -1567,7 +1589,7 @@ static bool lookup_start(struct lookup *lookup)
         return false;
     pthread_t thread;
     bool started = pthread_attr_setdetachstate(&attr, PTHREAD_CREATE_DETACHED) == 0 &&
-        pthread_create(&thread, &attr, lookup_run, lookup) == 0;
+        create_thread(&thread, &attr, lookup_run, lookup) == 0;
     pthread_attr_destroy(&attr);
     return started;
 }

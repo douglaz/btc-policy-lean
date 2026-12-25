@@ -419,6 +419,8 @@ class Fake(http.server.BaseHTTPRequestHandler):
         state = self.server
         match method:
             case "getblockchaininfo":
+                if next(getattr(state, "lost", iter(())), False):
+                    raise KeyError(method)
                 return dict(chain="regtest", initialblockdownload=False, blocks=101, bestblockhash=tip)
             case "getindexinfo":
                 return dict(txindex=dict(synced=True))
@@ -670,19 +672,40 @@ def start_fault(root, inventory):
         with ExitStack() as nodes, fake(vault, backend):
             for member in vault.members:
                 nodes.enter_context(member)
-            _, path, child, expected = next(row for row in c.startups(vault) if row[2].folder == root / "guardian-0")
+            rows = list(c.startups(vault))
+            _, path, child, expected = next(row for row in rows if row[2].folder == root / "guardian-0")
             refused = child.start(path, expect=143)
             c.insist(refused.stderr.startswith(b"start failed before the generation claim: ") and
                      (child.folder / "ceremony.sock").is_socket() and child.process.poll() is None and
                      GENERATION not in os.listxattr(path), "a fault raised during a start ended the guardian")
             backend.disable_wallet = False
+            # The start's last read of the backend fails.
+            backend.lost = iter((False, True))
+            child.start(path, expect=120)
+            c.insist(child.process.poll() is None and GENERATION not in os.listxattr(path), "one lost read ended the guardian")
             child.start(path)
             c.insist(b"".join(child.line() for _ in expected.splitlines()) == expected,
                      "a corrected start after a fault did not serve")
+            node, path, child, _ = next(row for row in rows if row[2] is not child)
+            child.process.stdout.close()
+            child.start(path)
+            check_health(read_surface(vault.configs[node][0]["listen_port"], "/healthz"), False)
 
 
-def run_worker(root, path, endpoint, mode, *extra):
-    return Node([BIN / "node-test", "lifecycle", path, endpoint, mode, *extra], root)
+def run_worker(root, path, endpoint, mode, *extra, wrap=()):
+    return Node([*wrap, BIN / "node-test", "lifecycle", path, endpoint, mode, *extra], root)
+
+
+def thread_shortage(root):
+    """The second and third thread that each thread of the process starts are refused at first."""
+    path, endpoint = root / "threads", port()
+    path.write_bytes(b"test fixture\n")
+    wrap = (shutil.which("strace"), "-f", "-qq", "-o", "/dev/null", "-e", "trace=clone3",
+            "-e", "inject=clone3:error=EAGAIN:when=2..3")
+    with run_worker(root, path, f"{HOST}:{endpoint}", "shed", wrap=wrap) as child:
+        c.insist(child.line() == b"adopted clear\n" and child.line() == b"ready\n", "thread fixture readiness")
+        for _ in range(3):
+            c.insist(read_surface(endpoint, "/healthz")["serving"], "a refused thread ended the listener")
 
 
 def checkpoints(root):
@@ -977,6 +1000,7 @@ def main():
         if args.only in (None, "checkpoints"):
             (root / "checkpoints").mkdir()
             checkpoints(root / "checkpoints")
+            thread_shortage(root / "checkpoints")
             print("Lifecycle checkpoints: marker, latch, bind and generation passed")
         if args.only in (None, "faults"):
             (root / "faults").mkdir()
