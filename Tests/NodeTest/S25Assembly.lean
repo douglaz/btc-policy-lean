@@ -482,6 +482,11 @@ private def watchGenesis (dir : System.FilePath) : IO Unit := do
       check ((← snapshot service).alerts.length == (if after < 900 then 1 else 2)) "S25 watch did not alert with the pass that found the spend"
   check ((← cursor.get) == (← m.tip) && passes == 7 + (← failures.get) && 3 ≤ (← failures.get))
     s!"S25 watch from genesis took {passes} passes"
+  -- The backend has lost the cursor's block.
+  Core.put m.fault fun _ _ => pure none
+  cursor.set ⟨500, 33⟩
+  let _ ← job (rt.watchPass cursor ·)
+  check ((← cursor.get).height == 144) "S25 watch stopped at a block its backend lost"
 
 /-- Every fixture in order, or only the one named. -/
 def run (directory : String) (only : Option String := none) : IO UInt32 := do

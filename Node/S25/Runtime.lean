@@ -276,9 +276,9 @@ def Runtime.watchPass (rt : Runtime) (cursor : IO.Ref Backend.Anchor) (worker : 
     -- at most 100 blocks, so every active block above the fork gets scanned.
     for _ in [:100] do
       if from_.height == 0 || (← Backend.blockHash rt.client from_.height) == some from_.hash then break
-      let some parent ← Backend.parent rt.client from_ | throw .stale
+      let some parent ← Backend.parent rt.client from_ | break
       from_ := parent
-    -- WTC-13: a deeper reorganization starts again from genesis.
+    -- WTC-13: a deeper reorganization, or a block the backend lost, starts again from genesis.
     unless (← Backend.blockHash rt.client from_.height) == some from_.hash do
       let some genesis ← Backend.blockHash rt.client 0 | throw .stale
       from_ := ⟨0, genesis⟩
