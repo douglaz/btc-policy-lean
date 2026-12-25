@@ -144,7 +144,9 @@ private def Handle.startScan (h : Handle) : IO Unit := do
     if phase matches .stalled _ then
       unless before matches some (.stalled _) do
         h.notice "WARNING: the vault scan has stopped advancing; the guardian keeps waiting for it"
-  let result ← IO.asTask (prio := .dedicated) (Supervisor.scan h.client h.script report h.halted).run
+  -- The reply grows with the coins, and dust must not cheaply cost the vault its Escape.
+  let result ← IO.asTask (prio := .dedicated)
+    (Supervisor.scan h.client h.script report h.halted (limit := 2 * replyLimit)).run
   h.job.modify fun _ => some ⟨result, result.map (fun _ => ()) (sync := true)⟩
 
 /-- Whether the cache already stands at or past the scan's block on the same active chain. -/
