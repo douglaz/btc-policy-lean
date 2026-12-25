@@ -3,6 +3,7 @@
 All eleven drills passed on public signet with two Rust guardians and three Lean guardians.
 A one-day soak followed. It completed all 25 checkpoints and returned a failure result because a full
 UTXO scan timed out during Hot spend planning at hour 16 ([section 6](#6-one-day-soak)).
+The deadline was then fixed, and drill 1 passed on the fixed build ([section 7](#7-repeat-of-drill-1-on-the-fix)).
 This report follows the [pilot report template](pilot-signet-report.md).
 
 Drills 1, 4, 5, 8 and 9 ran first as the smoke run. Drills 2, 3, 6, 7, 10 and 11
@@ -130,7 +131,7 @@ defect. The soak checks observed no guardian failure and recorded one operator d
 
 | Id | Priority | Found by | What happened | Status |
 | --- | --- | --- | --- | --- |
-| `bpl-fd17` | P1 | Soak, hour 16 | The full UTXO scan used the 60 s deadline for an ordinary read and timed out. `OPR-50` allows 600 s for this scan. Planning stopped before submission to any guardian. | Open. Verify the deadline fix with a signet spend. |
+| `bpl-fd17` | P1 | Soak, hour 16 | The full UTXO scan used the 60 s deadline for an ordinary read and timed out. `OPR-50` allows 600 s for this scan. Planning stopped before submission to any guardian. | Fixed in `f799d328cd8649d1c180eb6a243f42bda4e95a72`. Three transactions, two of them Hot spends, confirmed on signet with that build (section 7). |
 
 ## 5. Teardown
 
@@ -177,3 +178,31 @@ spend and one Refresh. The run recorded no restart or setup change. Concurrent w
 
 Each checkpoint scheduled at most one transaction, and the soak scheduled no fault injection. The
 retirement plan recorded 257,000 signet sats still in the vault. Teardown sent no retirement transaction.
+
+## 7. Repeat of drill 1 on the fix
+
+Drill 1 ran again on public signet on 2026-12-25 with five guardians on five VMs. Three guardians,
+the operator and the verifier used binaries built from `f799d328cd8649d1c180eb6a243f42bda4e95a72`.
+Two guardians used the Rust implementation. The fix gives the full UTXO scan a 600 s deadline and
+keeps the 60 s deadline for ordinary operator reads. Recorded steps span 2026-12-25T05:34:40Z to
+2026-12-25T06:37:24Z. All seven steps passed.
+
+| Build artifact | SHA-256 |
+| --- | --- |
+| Guardian from the fix commit | `abfcdec08a88b6dac1a84ac644d9a0ba9021bf39a7e0882266a15770d5100447` |
+| Rust guardian | `c413f6b227532c0159fd4b7f220011d39d1094abea320e5018387fe93bfdaed4` |
+| Operator | `ff954075209079cf764db1cd41e15adf0bd55024c4b50bda056391b94b665cf5` |
+| Verifier | `78a338b13a813d1882b5e31acdc5105323b91f6dca2f1e22b869b1c599c90041` |
+
+| Step | Outcome | Transaction | Block |
+| --- | --- | --- | --- |
+| Hot spend | ok | `a997cf5b3909979e112859a553e3546c14741a184ec686ce230ea748279a90eb` | 336658 |
+| Refresh | ok | `1c6a4a2a22680e24610f48dade2178c4ddbdf080a634f6e94c564ce10192fd98` | 336660 |
+| Hot spend, one guardian killed during its Hold | ok | `a45732c5b43c6593dc6dadb3fb85d04cc1abc25981de3ea3a8831e62423790bc` | 336661 |
+
+A public chain check on 2026-12-25 confirmed all three. The secret scan reported no matches for
+42 inventoried values across 41 desk files.
+
+The run record provides no scan durations. A controlled-clock regression test simulates a scan
+taking 60,001 ms. It failed with the old deadline and passed with the fix. The one-day soak result
+in section 6 is from the earlier build.
