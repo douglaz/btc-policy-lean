@@ -265,18 +265,19 @@ full = "These controls rebuild the node configuration tests in isolation."
 
 [[entry]]
 patterns = ["c/node.c"]
-controls = ["config-mode-unchecked", "pin-slots-unlocked"]
+controls = ["config-mode-unchecked", "pin-slots-unlocked", "thread-shortage-fatal"]
 full = "These controls rebuild the node and its test binary in isolation."
 
 [[entry]]
 patterns = ["Node/Guardian.lean"]
-controls = ["ceremony-weak-cost-silent", "ceremony-start-fault-escapes", "wallet-probe-reported-serving"]
+controls = ["ceremony-weak-cost-silent", "ceremony-start-fault-escapes", "wallet-probe-reported-serving",
+            "start-output-required"]
 full = "These controls rebuild the node and its test binary in isolation."
 
 [[entry]]
 patterns = ["Node/S25/Http.lean", "Node/S25/Runtime.lean", "Node/Wire.lean"]
 controls = ["events-wait-on-sign-lock", "reply-unknown-member-refused", "sign-pin-bound-widened",
-            "vault-escape-reads-behind-tip", "s25-watch-pass-unbounded"]
+            "vault-escape-reads-behind-tip", "s25-watch-pass-unbounded", "watch-lost-block-kept"]
 full = "These controls rebuild the node and its test binary in isolation."
 
 [[entry]]
@@ -299,7 +300,7 @@ full = "These controls rebuild the test binary in isolation."
 
 [[entry]]
 patterns = ["Node/S25/VaultWallet.lean"]
-controls = ["wallet-range-unbounded", "wallet-checkpoint-unrecorded"]
+controls = ["wallet-range-unbounded", "wallet-checkpoint-unrecorded", "wallet-hidden-coin-served"]
 full = "These controls rebuild the test binary in isolation; the journey and the federation run read the wallet live."
 
 [[entry]]
@@ -681,7 +682,7 @@ controls = [
 
 [[entry]]
 patterns = ["Node/Backend.lean"]
-controls = ["backend-order", "backend-txid", "backend-wallet-timeout"]
+controls = ["backend-order", "backend-txid", "backend-wallet-timeout", "block-reply-uncut"]
 full = "These packet controls rebuild the node in isolation."
 
 [[entry]]

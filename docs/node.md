@@ -397,7 +397,10 @@ Every pass, ten seconds apart, takes the first source that serves (`WTC-6`):
 
 1. **The node's own watch-only descriptor wallet.** It is blank, holds no private key and is not
    loaded when Core starts. Its name is a hash of the vault, the node id and the vault script. A
-   read is one `listunspent` and one `listsinceblock` at the captured tip.
+   read is one `listunspent` and one `listsinceblock` at the captured tip. Core hides a coin from
+   its list once it knows an unconfirmed spend of it, even after that spend has left the mempool.
+   While the wallet knows one, the read supplies nothing and the walk serves, so an Escape that Core
+   evicted is sent again.
 2. **A walk of the new blocks**, at most 32 in one step, each linked to the one before it. A walk
    that meets a reorganization is discarded whole.
 3. **A full UTXO-set scan**, in a job of its own. The two sources above are tried again on every
@@ -410,6 +413,15 @@ advances, the node waits for as long as it takes. After ten minutes without prog
 reports a stall and keeps waiting. It starts an operation again only when Core shows that it is no
 longer running, with a pause that doubles from one second to a minute. Every other read keeps its
 60 second deadline, and a failed one is tried again on a later pass.
+
+**Large replies.** A block's reply repeats the script of every spent output, so a small transaction
+can take it to many times the block's size. The node cuts those repeated scripts while it reads and
+checks each transaction by its own bytes. What is left of a reply may take 32 MiB, and a scan's
+reply 64 MiB.
+
+**Shortages.** A guardian starts only once, so a passing shortage does not end it. A connection that
+cannot be accepted costs that connection alone. A thread that cannot start is tried again for a
+minute, and after that the process ends.
 
 **The wallet import** runs in the background and nothing waits for it (`WTC-7`, `WTC-8`). The node
 registers `raw(<vault script>)` without a rescan, then rescans in ranges of at most 144 blocks and
@@ -440,11 +452,13 @@ With Core's wallet support off (`disablewallet=1`) the node serves from the scan
 
 A watch pass covers at most 144 blocks and moves its place once all of them are proved. A long gap
 is closed over several passes, one directly after the other, and a new block on top does not
-discard one (`WTC-14`). The watch starts at the tip of the first start, not at the vault's first block.
+discard one (`WTC-14`). If Core no longer knows the block at its place, the watch starts again from
+genesis. The watch starts at the tip of the first start, not at the vault's first block.
 
 `tests/node/chain_sync.sh` checks this against a real Bitcoin Core on a private regtest. A proxy
 holds the scan's reply longer than the quick deadline, blocks arrive meanwhile and one connection
-is dropped. The run ends with a current cache and a mined Escape.
+is dropped. Core then evicts the Escape, which is sent again. The run ends with a current cache and
+a mined Escape.
 
 ## What the tests do not cover
 
