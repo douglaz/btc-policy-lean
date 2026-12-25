@@ -1,5 +1,6 @@
 import Node.Backend
 import Node.S25.VaultWallet
+import Operator.Vault
 
 namespace Tests.NodeTest.Backend
 open Node Node.Http Node.Backend Node.BackendJson Node.Rpc
@@ -109,6 +110,12 @@ def run : IO UInt32 := do
   check (← bad (createWallet c "w") .timeout) "wallet unbounded"
   let (c, _) ← fake [tipReply 1 11] 60000
   check (← bad (tip c) .timeout) "ordinary timeout"
+  let operator (method : String) (elapsed : Nat) : IO Bool := do
+    let (c, _) ← fake [(method, "{}")] elapsed
+    return (← (Operator.Core.call ⟨c⟩ method).run).isOk
+  check (← operator "scantxoutset" 60001) "operator scan refused past the ordinary deadline"
+  check (!(← operator "scantxoutset" 600000)) "operator scan unbounded"
+  check ((← operator "getblockchaininfo" 59999) && !(← operator "getblockchaininfo" 60000)) "operator read deadline"
   let (c, done) ← fake [tipReply 1 11, tipReply 2 12]
   check ((← ok (tip c)) == ⟨1,11⟩ && (← ok (tip c)) == ⟨2,12⟩) "tip observations"
   done

@@ -95,8 +95,9 @@ def lift (action : Node.Http.Call α) (what : String) : Run α := do
   | .ok value => return value
   | .error failure => throw s!"{what} failed: {repr failure}"
 
+/-- `OPR-50`: 60 seconds for an ordinary read, 600 for the full UTXO scan alone. -/
 def Core.call (core : Core) (method : String) (params := "") (wallet := "") : Run J :=
-  lift (Node.Rpc.call core.client method params wallet) s!"Bitcoin Core {method}"
+  lift (Node.Rpc.call core.client method params wallet (build := method == "scantxoutset")) s!"Bitcoin Core {method}"
 
 def read (value : Node.BackendJson.Read α) (what : String) : Run α :=
   need value.toOption s!"unexpected Bitcoin Core reply: {what}"
