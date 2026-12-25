@@ -34,6 +34,9 @@ def waitReal (tasks : List (Task Unit)) (millis : Nat) : IO Unit := do
 structure Client where
   post : String → ByteArray → Nat → Nat → WriteFence → Call ByteArray
   now : IO Nat
+  /-- One quick exchange whose reply is cut while it is read (`Http.Cut`). Only `Backend.block` uses it. -/
+  postCut : String → ByteArray → Nat → Nat → Call ByteArray :=
+    fun path payload limit millis => post path payload limit millis .allow
   /-- One exchange with no deadline. Only `Long.send` uses it. -/
   long : String → ByteArray → Nat → IO.Promise Unit → Call ByteArray := fun _ _ _ _ => throw .internal
   wait : List (Task Unit) → Nat → IO Unit := waitReal
@@ -41,6 +44,7 @@ structure Client where
 
 def localCore (endpoint auth : String) (limits : Limits := {}) : Client :=
   { post := fun path => Http.post endpoint path auth, now := IO.monoMsNow
+    postCut := fun path payload limit millis => Http.post endpoint path auth payload limit millis .allow (cut := true)
     long := fun path => Http.postLong endpoint path auth, limits }
 
 /-- Every write of this client goes through a link of the given poison guard. -/
@@ -82,10 +86,11 @@ private def answers (bytes : ByteArray) (count : Nat) : Read (List (Read J)) := 
   return results.toList.filterMap id
 
 private def exchange (client : Client) (path : String) (body : ByteArray) (count limit deadline : Nat)
-    (fence := WriteFence.allow) : Call (List (Read J)) := do
+    (fence := WriteFence.allow) (cut := false) : Call (List (Read J)) := do
   let now ← client.now
   if now ≥ deadline then throw .timeout
-  let bytes ← client.post path body limit (deadline - now) fence
+  let bytes ← if cut then client.postCut path body limit (deadline - now)
+    else client.post path body limit (deadline - now) fence
   if bytes.size > limit then throw .oversized
   if (← client.now) ≥ deadline then throw .timeout
   let rows ← liftExcept (answers bytes count)
@@ -101,14 +106,15 @@ private def pathOf (wallet : String) : String := if wallet == "" then "/" else "
 
 /-- A batch of quick calls is a single HTTP exchange under one deadline. Correlate by id even if
     replies arrive out of order. -/
-def batch (client : Client) (requests : List Request) (wallet := "") (limit := replyLimit) :
+def batch (client : Client) (requests : List Request) (wallet := "") (limit := replyLimit) (cut := false) :
     Call (List (Read J)) := do
   let deadline := (← client.now) + client.limits.quick
-  exchange client (pathOf wallet) (bodyOf requests) requests.length limit deadline
+  exchange client (pathOf wallet) (bodyOf requests) requests.length limit deadline (cut := cut)
 
 /-- One quick call. -/
-def call (client : Client) (method : String) (params := "") (wallet := "") (limit := replyLimit) : Call J := do
-  let [answer] ← batch client [⟨method, params⟩] wallet limit | throw .malformed
+def call (client : Client) (method : String) (params := "") (wallet := "") (limit := replyLimit)
+    (cut := false) : Call J := do
+  let [answer] ← batch client [⟨method, params⟩] wallet limit cut | throw .malformed
   liftExcept answer
 
 /-- The closed set of long backend operations (`WTC-4`). Every other call is quick. -/

@@ -222,8 +222,11 @@ def readRawBlock (id : Nat) (bytes : ByteArray) : Read (Nat × List (Nat × Tran
     throw .malformed
   return (fromLE (header.extract 4 36), txs)
 
+/-- The reply repeats the script of every spent output three times, so a small valid transaction can
+    take it past any limit. The scripts and witnesses beside each transaction's own bytes are cut
+    while it is read, and what is left of a valid block stays under the limit. -/
 def block (c : Client) (a : Anchor) (limit := 32 * 1024 * 1024) : Call Data := do
-  let r ← call c "getblock" s!"\"{display a.hash}\",3" "" limit
+  let r ← call c "getblock" s!"\"{display a.hash}\",3" "" limit (cut := true)
   liftExcept (readBlock a r)
 
 def send (c : Client) (bytes : ByteArray) (fence : WriteFence) : Call Nat := do

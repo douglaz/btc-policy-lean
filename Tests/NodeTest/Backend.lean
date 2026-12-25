@@ -101,6 +101,21 @@ def run : IO UInt32 := do
   let tx := "{\"txid\":\"" ++ display 1 ++ "\",\"hex\":\"" ++ raw ++ "\"}"
   let (c, _) ← fake [("getrawtransaction",tx)]
   check ((parseRaw ((Verifier.hexDecode raw).getD {})).isOk && (← bad (transaction c 1) .malformed)) "recomputed txid"
+  -- A block's reply keeps each transaction's bytes and the first 128 of every deeper string.
+  let long := "".pushn 'a' 50000
+  let shape := fun (cut : String) => "[{\"result\":{\"tx\":[{\"hex\":\"" ++ long ++ "\",\"vin\":[{\"asm\":\"" ++ cut ++
+    "\",\"n\":[\"\",\"b\\\"{" ++ (cut.drop 4).toString ++ "\"]}],\"txid\":\"" ++ long ++ "\"}]}}]"
+  let served := s!"HTTP/1.1 200 OK\r\nContent-Length: {(shape long).length}\r\n\r\n{shape long}".toUTF8
+  let cutReply := fun (limit : Nat) (cut : Bool) => do
+    let sent ← IO.mkRef 0
+    receive (cut := cut) (limit := limit) fun count => do
+      let start ← sent.get
+      sent.set (start + min count 997)
+      return served.extract start (start + min count 997)
+  check ((← ok (cutReply 101000 true)) == (shape ("".pushn 'a' 128)).toUTF8) "cut block reply"
+  check ((← bad (cutReply 101000 false) .oversized) && (← bad (cutReply 100000 true) .oversized)) "block reply bound"
+  let whole : Client := { now := pure 0, post := fun _ _ _ _ _ => throw .oversized, postCut := fun _ _ _ _ => throw .stale }
+  check (← bad (block whole ⟨1, 11⟩) .stale) "a block reply is read whole"
   let (c, _) ← fake []
   check (← bad (send c {} .allow) .malformed) "local decode"
   IO.println "backend cases passed"

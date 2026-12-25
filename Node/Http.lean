@@ -366,10 +366,44 @@ def assemble (chunks : List ByteArray) (start size : Nat) : ByteArray := Id.run 
     skip := skip - chunk.size
   return result
 
+/-- A JSON reply of public data with its long strings cut while it is read. A string nested deeper
+    than `cutDepth` keeps its first `cutLength` bytes, and a limit counts what is kept. -/
+structure Cut where
+  kept : ByteArray := .empty
+  depth : UInt32 := 0
+  /-- Zero outside a string, else one more than the bytes kept of the open one. -/
+  open_ : UInt32 := 0
+  escaped : Bool := false
+
+/-- The members of one transaction, in the `tx` of a block's reply in a batch, are this deep. -/
+def cutDepth : UInt32 := 5
+
+/-- More than a vault script or a hash needs in hex. -/
+def cutLength : UInt32 := 128
+
+private def Cut.go (chunk : @& ByteArray) (index : Nat) (kept : ByteArray) (depth open_ : UInt32)
+    (escaped : Bool) : Cut :=
+  if h : index < chunk.size then
+    let byte := chunk[index]
+    if open_ == 0 then
+      let depth := if byte == 91 || byte == 123 then depth + 1
+        else if byte == 93 || byte == 125 then depth - 1 else depth
+      go chunk (index + 1) (kept.push byte) depth (if byte == 34 then 1 else 0) false
+    else if byte == 34 && !escaped then go chunk (index + 1) (kept.push byte) depth 0 false
+    else
+      let escaped := byte == 92 && !escaped
+      if cutDepth < depth && cutLength < open_ then go chunk (index + 1) kept depth open_ escaped
+      else go chunk (index + 1) (kept.push byte) depth (open_ + 1) escaped
+  else ⟨kept, depth, open_, escaped⟩
+
+def Cut.feed (cut : Cut) (chunk : ByteArray) : Cut :=
+  let ⟨kept, depth, open_, escaped⟩ := cut
+  go chunk 0 kept depth open_ escaped
+
 /-- A channel peer can echo the request in any response field. Gather owned
     chunks and parse headers and body from scoped, final-size arrays. -/
 private def receiveResponse (read : Nat → Call ByteArray) (limit : Nat) (onlyOk : Bool)
-    (consume : Nat → ByteArray → IO α) : Call α := do
+    (consume : Nat → ByteArray → IO α) (cut := false) : Call α := do
   let chunks ← IO.mkRef ([] : List ByteArray)
   let next : Nat → Call ByteArray := fun count => do
     let chunk ← read count
@@ -393,9 +427,20 @@ private def receiveResponse (read : Nat → Call ByteArray) (limit : Nat) (onlyO
       count := count + chunk.size
     if endOfHead == 0 then throw .oversized
     let head ← pure (assemble (← chunks.get).reverse 0 endOfHead)
-    let (status, size) ← try liftExcept (responseHead head limit onlyOk)
+    -- A cut reply may state any length: only what is kept of it takes memory.
+    let (status, size) ← try liftExcept (responseHead head (if cut then 10 ^ 12 else limit) onlyOk)
       finally Secret.wipe head
     let total := endOfHead + size
+    if cut then
+      if total < count then throw .framing
+      let mut body := ({} : Cut).feed (assemble (← chunks.get).reverse endOfHead (count - endOfHead))
+      while count < total do
+        let chunk ← read (min 65536 (total - count))
+        if chunk.isEmpty then throw .transport
+        body := body.feed chunk
+        if limit < body.kept.size then throw .oversized
+        count := count + chunk.size
+      return ← consume status body.kept
     while count < total do
       let chunk ← next (min 65536 (total - count))
       count := count + chunk.size
@@ -404,8 +449,8 @@ private def receiveResponse (read : Nat → Call ByteArray) (limit : Nat) (onlyO
   finally
     for chunk in ← chunks.get do Secret.wipe chunk
 
-def receive (read : Nat → Call ByteArray) (limit : Nat) : Call ByteArray :=
-  receiveResponse read limit true (fun _ body => pure body)
+def receive (read : Nat → Call ByteArray) (limit : Nat) (cut := false) : Call ByteArray :=
+  receiveResponse read limit true (fun _ body => pure body) cut
 
 /-- If the send races the timeout, the runtime still owns its write buffer until
     the completion callback. Give it a separate allocation with the same lifetime. -/
@@ -517,9 +562,8 @@ def roundTrip (link : Link) (head payload : ByteArray) (limit : Nat) : Call (Nat
     (fun read => receiveResponse read limit false (fun status body => pure (status, body)))
 
 def post (endpoint path auth : String) (payload : ByteArray) (limit millis : Nat) (fence : WriteFence)
-    (link : Option Linker := none) : Call ByteArray :=
-  exchange endpoint path auth payload millis
-    (fun read => receiveResponse read limit true (fun _ body => pure body)) fence link
+    (link : Option Linker := none) (cut := false) : Call ByteArray :=
+  exchange endpoint path auth payload millis (receive · limit cut) fence link
 
 /-- One exchange with no deadline, for `WTC-4`'s long operations alone. It ends with the complete
     reply, a transport failure, or when its supervisor resolves `closed`. -/
@@ -529,7 +573,7 @@ def postLong (endpoint path auth : String) (payload : ByteArray) (limit : Nat) (
   liftExcept (checkHead path auth)
   ExceptT.mk do
     try (loopbackExchange port (postHead endpoint path auth payload.size) payload closed
-      (fun read => receiveResponse read limit true (fun _ body => pure body)) .allow).run
+      (receive · limit) .allow).run
     catch _ => return .error .transport
 
 end Node.Http
