@@ -15,12 +15,13 @@ lengths and latencies are perf_counter_ns() around connect to EOF. Signer-to-
 signer /channel traffic is captured with AF_PACKET, timed by kernel receive
 stamps.
 
-A signer relays after it answers, so the trial waits for the federation to
-catch up: for the Spend to show on every /pending before the Refreshes, and for
-every relay to finish before the settle pause. It also waits there for every
-signer's own start to end, which changes /healthz. No wait is measured: its polls
-stay out of the samples, and the compared reads are the fixed ones after the
-pause.
+Before the first request the trial waits for every signer's own start to end,
+which changes /healthz. No PIN has been sent by then, so this wait can hide no
+difference between the arms. A signer relays after it answers, so the trial then
+waits twice for the federation to catch up: for the Spend to show on every
+/pending before the Refreshes, and for every relay to finish before the settle
+pause. No wait is measured: its polls stay out of the samples, and the compared
+reads are the fixed ones after the pause.
 
 F22_TRANSPORT picks the manifest form. `mtls` (the default) puts every signer on
 its own network-separated host from hosts.py: all exchanges run over TLS 1.3, a
@@ -435,6 +436,8 @@ def trial(vault, coin, arm, binary, cwd):
 
     with Sniffer(vault.ports, h.BRIDGE if routable else None) as sniffer, ExitStack() as arm_cleanup:
         with vault.nodes(binary, cwd):
+            j.until(lambda: all(j.settled(read(None, p, "/healthz")) for p in vault.ports), 30,
+                    "every fresh signer's wallet and cache")
             mono_start = time.monotonic_ns()
             start = time.time_ns()
             # Before any request can seed firstSeen or register a candidate.
@@ -456,8 +459,6 @@ def trial(vault, coin, arm, binary, cwd):
             sign("sign-refused", vault.ports[2], refused,
                  lambda r: r.get("refusal", {}).get("code") == "HOT_BUDGET_EXCEEDED")
             j.until(lambda: relayed() >= relays, 30, "every request relayed between every signer pair")
-            j.until(lambda: all(j.settled(read(None, p, "/healthz")) for p in vault.ports), 30,
-                    "every fresh signer's wallet and cache")
             time.sleep(SETTLE)
             for _ in range(READS):
                 for port in vault.ports:

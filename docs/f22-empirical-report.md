@@ -50,17 +50,17 @@ transport changes a measurement, the TLS variant is stated.
   Duress delay and Hold minus epsilon. A watchdog exits the private PID namespace if signer
   teardown runs into the final second of that window. A completed arm checks wall and
   monotonic time after all five signers have been reaped.
-- **One arm.** An accepted Spend (0.1 BTC to the Hot allowlist) on signer 0, then a wait until
-  it is on every `/pending`. Then one Refresh of the same coin on each of the five signers,
-  refused `REFRESH_SUBORDINATED`, and an over-budget Spend (0.6 BTC against a 0.5 BTC
-  per-transaction cap) on signer 2, refused `HOT_BUDGET_EXCEEDED`. Under Duress that refusal
-  is staged. The harness then waits, from its own capture, until every request has been
-  relayed between every directed signer pair, until every signer's own start has ended (its
-  wallet serves and its `vault_chain_sync` is `ready`), and 2 s more. Then three rounds of
-  `GET /pending`, `GET /events?since=0` and `GET /healthz` on every signer. No wait is
-  measured, and the `/pending` polls that confirm the accepted Spend reached each signer are
-  not samples. Up to commit `00db359` those polls were samples, so the number of `/pending`
-  samples followed how long propagation took.
+- **One arm.** First a wait until every signer's own start has ended (its wallet serves and its
+  `vault_chain_sync` is `ready`), before any PIN is sent. Then an accepted Spend (0.1 BTC to the
+  Hot allowlist) on signer 0, then a wait until it is on every `/pending`. Then one Refresh of
+  the same coin on each of the five signers, refused `REFRESH_SUBORDINATED`, and an over-budget
+  Spend (0.6 BTC against a 0.5 BTC per-transaction cap) on signer 2, refused
+  `HOT_BUDGET_EXCEEDED`. Under Duress that refusal is staged. The harness then waits, from its
+  own capture, until every request has been relayed between every directed signer pair, and 2 s
+  more. Then three rounds of `GET /pending`, `GET /events?since=0` and `GET /healthz` on every
+  signer. No wait is measured, and the `/pending` polls that confirm the accepted Spend reached
+  each signer are not samples. Up to commit `00db359` those polls were samples, so the number of
+  `/pending` samples followed how long propagation took.
 - **Same request lengths in both arms.** The harness regenerates user and coordinator
   signatures until each is 70 DER bytes, so every request has one length. Normal and Duress
   PINs have equal length.
