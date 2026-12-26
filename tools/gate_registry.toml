@@ -298,7 +298,7 @@ patterns = ["Node/S25/VaultCache.lean"]
 controls = ["wallet-down-reports-serving", "vault-scan-needs-its-tip", "vault-older-scan-replaces",
             "vault-repair-moves-cache", "vault-undo-in-forward-order", "vault-undo-keeps-coin-spent",
             "vault-undo-unproved-served", "vault-undo-unbounded", "vault-replaced-scan-dropped",
-            "wallet-first-build-scans"]
+            "vault-replaced-scan-first", "wallet-first-build-scans"]
 full = "These controls rebuild the test binary in isolation."
 
 [[entry]]

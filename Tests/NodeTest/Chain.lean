@@ -254,6 +254,29 @@ private def reorgs : IO Unit := do
     check (!(← b.cache.tendWallet (← worker b.m))) "a first build without a scan did not wait"
     b.pass
     check ((← scans b.m) == 1 && (← b.cache.running).isEmpty) "a first build asked for a scan"
+  -- Beside a cache at the tip, the replaced scan costs no block read.
+  let b ← Bench.boot (← start)
+  b.pass
+  b.settle
+  b.m.mine
+  let failed ← IO.mkRef false
+  put b.m.fault fun method _ => do
+    if method != "getblock" || (← failed.get) then return none
+    put failed true
+    return some (.error .transport)
+  put b.m.fate fun _ _ => { lasts := 2 * hour }
+  b.m.at hour do
+    b.m.shorten 20
+    for _ in [:3] do b.m.mine (tag := 1)
+    b.cache.refresh
+    b.current "a walk beside a scan of a replaced block"
+  b.pass
+  for job in ← b.cache.running do IO.wait job
+  put b.m.log #[]
+  b.pass
+  check (!(← b.m.log.get).any (·.startsWith "getblock [")) "a replaced scan was repaired beside a current cache"
+  b.current "a replaced scan beside a current cache"
+  check ((← scans b.m) == 0) "a replaced scan beside a current cache cost another"
   -- No answer about the scan's block keeps the scan.
   let b ← Bench.boot (← start)
   b.pass

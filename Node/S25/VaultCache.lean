@@ -259,11 +259,13 @@ def Handle.refresh (h : Handle) : IO Unit := do
     if (← h.flow.get).replace then
       h.startScan
       return
-    h.recover tip
     let some held ← h.cache.get
-      | h.startScan
+      | h.recover tip
+        if (← h.cache.get).isSome then continue
+        h.startScan
         return
     if held.anchor == tip then
+      h.replaced.modify fun _ => none
       atTip
       if (← h.flow.get).wanted then h.startScan
       return
@@ -273,6 +275,9 @@ def Handle.refresh (h : Handle) : IO Unit := do
       if next.anchor == held.anchor then return
       h.publish next
     | .error _ =>
+      -- A replaced scan is only for a cache that cannot walk: its repair can take 132 block reads.
+      h.recover tip
+      if (← h.cache.get).any (·.anchor != held.anchor) then continue
       h.startScan
       return
 
