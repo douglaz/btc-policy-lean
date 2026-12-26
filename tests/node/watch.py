@@ -33,9 +33,9 @@ def sync(state, percent=None):
     return {"vault_chain_sync": {"state": state, "percent": percent, "automatic_escape_chain_ready": state == "ready"}}
 
 
-def answer(health=True, locked=False, stale=False, pending=(), alerts=(), chain=sync("ready"), delay=0):
+def answer(health=True, locked=False, stale=False, pending=(), alerts=(), chain=sync("ready"), delay=0, submits=None):
     return {"health": health, "locked": locked, "stale": stale, "pending": pending, "alerts": list(alerts),
-            "chain": chain, "delay": delay}
+            "chain": chain, "delay": delay, "submits": submits}
 
 
 def recovery(txid):
@@ -76,6 +76,9 @@ class Guardian(http.server.BaseHTTPRequestHandler):
             return self.reply(200, {"serving": True, "locked_down": step["locked"], "last_deadline_tick": tick,
                                     "generation_claimed": True, "vault_wallet_serving": True, **step["chain"]})
         if self.path == "/pending":
+            if step["submits"]:
+                # A spend of this coordinator is sent while the poll runs.
+                step["submits"].write_text("".join(f"{id}\n" for id in step["pending"]))
             if step["pending"] is None:
                 return self.reply(503, {"error": "pending down"})
             return self.reply(200, {"pending": step["pending"]})
@@ -273,6 +276,16 @@ def check(root, node, operator, inventory):
         printed = watch(operator, vault.sealed, desk, *journal, "--once", "--log", quiet, "--on-alert",
                         hook(desk), expect=0)
     c.insist(printed.endswith("watch: ok\n") and quiet.read_text() == "", "a healthy poll wrote an alert")
+
+    fresh = desk / "fresh-journal"
+    for command in (("status",), ("watch", "--once")):
+        fresh.unlink(missing_ok=True)
+        with ExitStack() as stack:
+            guardians(stack, ports, [[answer(pending=[theirs], submits=fresh)], *([[answer()]] * 4)])
+            result = subprocess.run([str(a) for a in (operator, *command, "--sealed", vault.sealed, "--journal", fresh)],
+                                    env={}, cwd=desk, capture_output=True, timeout=60)
+        c.insist(result.returncode == 0, f"an own spend taken for a foreign one by {command[0]}: "
+                 f"{result.stdout.decode()[-600:]}")
 
     chain_readiness(ports, operator, vault.sealed, desk, journal)
 

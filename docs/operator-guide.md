@@ -401,9 +401,9 @@ and nothing composed or sent. Bitcoin Core may still finish that scan, and the n
 
    `remaining_secs` is what is left of the hold, here of a `hold_secs` of 15. When it ends the guardians sign and broadcast the Hot
    transaction through their own Bitcoin Core. `--save` keeps the signed pair for a freeze,
-   and `--journal` records the commitment so that `status` knows it is yours. If the journal
-   cannot be written, the acceptance still prints, followed by a `WARNING:` line: add the
-   `commitment_id` to the journal by hand.
+   and `--journal` records the commitment so that `status` knows it is yours. Its id is written
+   before the request is sent. If the journal cannot be written, the command ends with exit 1 and
+   sends nothing. The id of a request that was refused or got no answer stays in the journal.
 
    If the first guardian does not answer, the same signed request goes to the next one, and
    the reply says so: `node 1 accepted after no answer from [0]`. `--node N` chooses where to

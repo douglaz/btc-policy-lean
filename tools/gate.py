@@ -63,7 +63,7 @@ NODE_CONTROLS = {
     "escape-child-fee-unbounded", "sign-pin-bound-widened", "ceremony-seal-fixed-staging",
     "ceremony-shared-parent-admitted", "ceremony-read-auth-not-boolean", "ceremony-budget-ignored",
     "test-sign-group-unchecked", "watch-hook-inherits-streams", "backup-retired-member-admitted",
-    "status-catching-up-accepted", "status-window-per-guardian", "status-recheck-ages-heartbeats",
+    "status-catching-up-accepted", "status-window-per-guardian", "status-recheck-ages-heartbeats", "status-journal-before-answers",
     "watch-escape-unavailable-omitted",
     "receive-chunk-unwiped",
     "read-member-certificate", "read-unauthenticated",
@@ -1963,7 +1963,7 @@ def node_controls(plant):
                      "  let jobs ← first.mapM fun reads =>\n"
                      "    if waitsForChain reads.health then IO.asTask (recheck net reads deadline) .dedicated\n"
                      "    else pure (Task.pure (.ok reads))\n"
-                     "  let last ← jobs.mapM fun job => do IO.ofExcept (← IO.wait job)\n",
+                     "  let last ← jobs.mapM fun job => do (IO.ofExcept (← IO.wait job) : IO Reads)\n",
                      "  let last ← first.mapM fun reads => do\n"
                      "    recheck net reads ((← IO.monoMsNow) + 15000)\n")
         command(("lake", "build", "btc-policy-node", "btc-policy-operator", "btc-policy-verify"), scratch)
@@ -1979,6 +1979,15 @@ def node_controls(plant):
         command(("lake", "build", "btc-policy-node", "btc-policy-operator", "btc-policy-verify"), scratch)
         expect_failure((sys.executable, "-I", "tests/node/kit.py", "--only", "watch"), scratch,
                        "kit: status aged a heartbeat by the recheck period: ")
+
+    @plant("status-journal-before-answers")
+    def run(scratch):
+        replace_once(scratch / "Operator/Status.lean", "  let journal ← journalRows path\n", "")
+        replace_once(scratch / "Operator/Status.lean", "  let first ← (List.range net.vault.nodes.length)",
+                     "  let journal ← journalRows path\n  let first ← (List.range net.vault.nodes.length)")
+        command(("lake", "build", "btc-policy-node", "btc-policy-operator", "btc-policy-verify"), scratch)
+        expect_failure((sys.executable, "-I", "tests/node/kit.py", "--only", "watch"), scratch,
+                       "kit: an own spend taken for a foreign one by status: ")
 
     @plant("watch-escape-unavailable-omitted")
     def run(scratch):

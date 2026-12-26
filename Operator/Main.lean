@@ -73,11 +73,7 @@ private def reader (args : Args) : Run (Sealed × Option Node.Secret.Key × (Nat
 private def status (args : Args) : Run (String × Bool) := do
   args.only 1 ["sealed", "key", "bearers", "journal", "stale-secs"]
   let (vault, key, bearers) ← reader args
-  -- A journal no submission has written yet is an empty one.
-  let journal ← (← args.opt "journal").mapM fun (path : String) => do
-    if ← System.FilePath.pathExists path then readText path else pure ""
-  Status.report vault key bearers (((journal.getD "").splitOn "\n").filter (· != ""))
-    ((← args.optNat "stale-secs").getD 60)
+  Status.report vault key bearers (← args.opt "journal") ((← args.optNat "stale-secs").getD 60)
 
 private def watch (args : Args) : Run (String × Bool) := do
   args.only 1 ["sealed", "key", "bearers", "journal", "stale-secs", "interval", "once", "count", "log", "on-alert",

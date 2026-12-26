@@ -1,6 +1,7 @@
 import Operator.Client
 import Std.Time
 import Node.TaggedHash
+import Verifier.CoreTransaction
 
 /-! The coordinator's requests: plan a transaction, hand it to a signer, submit it. The user
     key signs outside the kit, except under the built-in signer for test networks. -/
@@ -92,10 +93,9 @@ inductive Kind where
     tagged digest of its fields. The body holds the PIN and is wiped by the caller. The PIN is
     only ever copied into exact-size byte arrays that are wiped, never into a string. -/
 def requestBody (vault : Sealed) (key : Node.Secret.Key) (primary : String) (kind : Kind)
-    (validSecs : Nat) : Run ByteArray := do
+    (expiry : Nat) : Run ByteArray := do
   let some random ← Node.Secret.randomBytes 32 | throw "no randomness for the nonce"
   let nonce := hexEncode random
-  let expiry := (← unixNow) + validSecs
   let version := vault.manifest.policyVersion.toNat
   let framed := fun (text : String) => Encoding.framed text.toUTF8
   let (code, name, middle) : UInt8 × String × List ByteArray := match kind with
@@ -118,9 +118,29 @@ def requestBody (vault : Sealed) (key : Node.Secret.Key) (primary : String) (kin
       "the request could not be written"
   | .refresh => return (head ++ tail).toUTF8
 
+/-- `CHN-26`: the id every guardian gives this request. -/
+def commitmentId (vault : Sealed) (packet : Packet) (expiry : Nat) : Run String := do
+  let funds := (← need packet.amounts "an input lacks its witness UTXO or script").sum
+  let tx := CoreTransaction.unpack packet.tx
+  let paid := (tx.outputs.map (·.amount)).sum
+  unless paid ≤ funds do throw s!"the outputs pay {paid} sat and the inputs hold {funds} sat"
+  return hexEncode (Encoding.be 32 (CoreTransaction.commitmentHash {
+    wallet := Encoding.bigValue vault.vault.walletId, policyVersion := vault.manifest.policyVersion.toNat,
+    unsigned := tx, fee := funds - paid, expiry }))
+
+/-- `OPR-54`: one line is added before the first request byte, so no poll can meet a commitment of
+    this coordinator that the journal does not hold yet. -/
+private def record (path id : String) : Run Unit := do
+  let known ← if ← System.FilePath.pathExists path then readText path else pure ""
+  let start := if known.isEmpty || known.endsWith "\n" then "" else "\n"
+  attempt (do
+    let file ← IO.FS.Handle.mk path .append
+    file.putStr s!"{start}{id}\n"
+    file.flush) s!"nothing was sent: cannot write the journal {path}"
+
 /-- API-16: the same signed body, nonce included, goes to the members in turn until one
     gives a policy answer. A member that is down, cut off or poisoned is passed over. -/
-def submit (net : Net) (body : ByteArray) (first : Nat) (journal : Option String) : Run String := do
+def submit (net : Net) (body : ByteArray) (first : Nat) (expected : String) : Run String := do
   let count := net.vault.nodes.length
   let mut silent : List Nat := []
   for offset in [:count] do
@@ -130,16 +150,9 @@ def submit (net : Net) (body : ByteArray) (first : Nat) (journal : Option String
     let value ← Json.parse ((String.fromUTF8? reply).getD "") s!"the reply of node {index}"
     let passed := if silent.isEmpty then "" else s!" after no answer from {silent}"
     if let some row := Json.field value "accepted" then
-      let id ← Json.str row "commitment_id"
-      -- The acceptance stands whatever happens to the journal, so it is always reported.
-      let noted ← match journal with
-        | some path => do
-          let known := (← (IO.FS.readFile path).toBaseIO).toOption.getD ""
-          match ← (IO.FS.writeFile path (known ++ id ++ "\n")).toBaseIO with
-          | .ok _ => pure ""
-          | .error _ => pure s!"\nWARNING: the commitment is not in {path}; add its id by hand"
-        | none => pure ""
-      return s!"node {index} accepted{passed}\ncommitment_id {id}\n" ++
+      let noted := if (Json.field row "commitment_id").bind Json.text == some expected then ""
+        else s!"\nWARNING: node {index} answered with another commitment id"
+      return s!"node {index} accepted{passed}\ncommitment_id {expected}\n" ++
         s!"first_seen {← Json.num row "first_seen"}\nremaining_secs {← Json.num row "remaining_secs"}{noted}"
     let row ← need (Json.field value "refusal") s!"node {index} gave neither an acceptance nor a refusal"
     let part := fun name => ((Json.field row name).bind Json.text).getD "-"
@@ -155,21 +168,25 @@ private def withPin (use : ByteArray → Run α) : Run α := do
   finally Node.Secret.wipe pin
 
 /-- Where a submitting command starts, how long its request lives, and the journal that
-    records each commitment this coordinator had accepted. -/
+    records each commitment this coordinator asked for. -/
 structure Route where
   first : Nat := 0
   validSecs : Option Nat := none
   journal : Option String := none
 
-private def send (vault : Sealed) (key : Node.Secret.Key) (primary : String) (kind : Kind)
+private def send (vault : Sealed) (key : Node.Secret.Key) (packet : Packet) (kind : Kind)
     (route : Route) : Run String := do
   let ⟨first, validSecs, journal⟩ := route
   let validSecs ← match validSecs with
     | some secs => pure secs
     | none => pure ((← vault.localNumber "max_commitment_age_secs") - 30)
   let net ← Net.open vault (some key)
-  let body ← requestBody vault key primary kind validSecs
-  try submit net body first journal
+  let expiry := (← unixNow) + validSecs
+  let id ← commitmentId vault packet expiry
+  let body ← requestBody vault key packet.text kind expiry
+  try
+    if let some path := journal then record path id
+    submit net body first id
   finally Node.Secret.wipe body
 
 def submitSpend (vault : Sealed) (key : Node.Secret.Key) (hotPath escapePath : String) (save : Option String)
@@ -180,12 +197,12 @@ def submitSpend (vault : Sealed) (key : Node.Secret.Key) (hotPath escapePath : S
   userSigned vault escape escapePath
   if let some path := save then
     writeText path (requestFile vault "spend" [("spend", hot.text), ("escape", escape.text)])
-  withPin fun pin => send vault key hot.text (.spend escape.text pin) route
+  withPin fun pin => send vault key hot (.spend escape.text pin) route
 
 def submitRefresh (vault : Sealed) (key : Node.Secret.Key) (path : String) (route : Route) : Run String := do
   let refresh ← Packet.read path
   userSigned vault refresh path
-  send vault key refresh.text .refresh route
+  send vault key refresh .refresh route
 
 /-- The saved pair again, with a fresh nonce, under the PIN now typed. Under the Duress PIN
     the guardians arm, and their answer is the one a Normal PIN gets. -/
@@ -194,7 +211,7 @@ def freeze (vault : Sealed) (key : Node.Secret.Key) (saved : String) (route : Ro
   let pair ← need (Json.field value "spend") s!"{saved} is not a saved spend request"
   unless (Json.field pair "wallet_id").bind Json.text == some (hexEncode vault.vault.walletId) do
     throw s!"{saved} is a request of another vault"
-  let hot ← Json.str pair "spend"
+  let hot ← Packet.ofText (← Json.str pair "spend") saved
   let escape ← Json.str pair "escape"
   withPin fun pin => send vault key hot (.spend escape pin) route
 

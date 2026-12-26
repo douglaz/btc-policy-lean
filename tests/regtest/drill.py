@@ -220,8 +220,8 @@ class Vault:
     def sign(self, key, *paths):
         self.op("test-sign", "--key", key, *(part for path in paths for part in ("--psbt", path)))
 
-    def spend(self, name, amount, escape_fee, pin, node=0, save=False, journal=True):
-        """Plan, sign with the user key, submit under `pin`. Returns the reply and both txids."""
+    def spend(self, name, amount, escape_fee, pin, node=0, save=False, journal=True, expect=0):
+        """Plan, sign with the user key, submit under `pin`. Returns the reply and both txids, or a refusal alone."""
         out = self.desk / name
         planned = self.op("spend plan", *self.drill.desk.flags, "--amount", amount, "--fee", 4000, "--escape-fee",
                           escape_fee, "--out", out)
@@ -229,7 +229,9 @@ class Vault:
         self.sign(self.user, out / "hot.psbt", out / "escape.psbt")
         reply = self.op("spend submit", "--key", self.key, "--hot", out / "hot.psbt", "--escape", out / "escape.psbt",
                         *(("--journal", self.desk / "journal") if journal else ()), "--node", node,
-                        *(("--save", out / "request.json") if save else ()), stdin=pin + b"\n")
+                        *(("--save", out / "request.json") if save else ()), stdin=pin + b"\n", expect=expect)
+        if expect:
+            return reply
         return reply, txids["hot.psbt"], txids["escape.psbt"]
 
     def released(self, txid, seconds, what):
@@ -275,6 +277,10 @@ def ceremonies(drill, wallet):
 
 def vault_a(drill, a):
     chain, hold = drill.chain, POLICY["hold_secs"]
+    journal = a.desk / "journal"
+    unsent = a.spend("spend-0", 30_000_000, 4000, a.kit.pins[0], expect=1)
+    insist("no guardian answered" in unsent and len(journal.read_text().split()) == 1,
+           f"the journal did not hold a spend before it was sent: {unsent}")
     a.start()
     drill.step("startup", "five guardians of vault A serve, each on its own host from its own folder")
     status = a.status(0, "status: ok")
@@ -284,7 +290,8 @@ def vault_a(drill, a):
                "and the federation-wide Hot bound")
 
     reply, hot, _ = a.spend("spend-1", 30_000_000, 4000, a.kit.pins[0])
-    insist(reply.startswith("node 0 accepted") and hot not in chain.pool(), "Hot spend")
+    insist(reply.startswith("node 0 accepted") and "WARNING" not in reply and hot not in chain.pool(), "Hot spend")
+    insist(reply.split("commitment_id ")[1].split()[0] == journal.read_text().split()[1], "the journal's commitment id")
     insist("PENDING NOT SUBMITTED HERE" not in a.status(0, "pending 1"), "status does not know its own commitment")
     a.released(hot, hold + 25, "the Hot spend")
     # A node subordinates a Refresh until its own watch pass has seen the Hot confirmed.

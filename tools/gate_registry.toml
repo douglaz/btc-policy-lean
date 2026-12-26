@@ -782,7 +782,7 @@ full = "The operator kit's walk, replay and drill run against the exact candidat
 
 [[entry]]
 patterns = ["Operator/Status.lean"]
-controls = ["status-catching-up-accepted", "status-window-per-guardian", "status-recheck-ages-heartbeats"]
+controls = ["status-catching-up-accepted", "status-window-per-guardian", "status-recheck-ages-heartbeats", "status-journal-before-answers"]
 full = "The chain readiness controls rebuild the operator and exercise the shared recheck window."
 
 [[entry]]

@@ -150,26 +150,36 @@ private def boundLines (vault : Sealed) : List String :=
     s!"hot bound with {extracted} guardian key(s) extracted: at most " ++
     s!"{n - extracted} x {window} / {t - extracted} = {hotBound n t extracted window} sat per window"
 
-/-- One poll of every guardian, and the commitments pending on any of them that `journal`
-    does not hold. -/
+/-- One poll of every guardian, the journal as it stood after their answers, and the commitments
+    pending on any of them that it does not hold. -/
 structure Poll where
   rows : List Row
+  journal : List String
   foreign : List String
 
-def poll (net : Net) (journal : List String) (stale : Nat) : IO Poll := do
+/-- The commitment ids in the journal. One no submission has written yet is empty. -/
+def journalRows (path : Option String) : Run (List String) := do
+  let some path := path | return []
+  unless ← System.FilePath.pathExists path do return []
+  return ((← readText path).splitOn "\n").filter (· != "")
+
+def poll (net : Net) (path : Option String) (stale : Nat) : Run Poll := do
   let first ← (List.range net.vault.nodes.length).mapM fun index => readGuardian net index
   -- A read that starts in the window keeps its normal timeout.
   let deadline := (← IO.monoMsNow) + 15000
   let jobs ← first.mapM fun reads =>
     if waitsForChain reads.health then IO.asTask (recheck net reads deadline) .dedicated
     else pure (Task.pure (.ok reads))
-  let last ← jobs.mapM fun job => do IO.ofExcept (← IO.wait job)
+  let last ← jobs.mapM fun job => do (IO.ofExcept (← IO.wait job) : IO Reads)
   let rows := last.map fun reads => guardian net reads stale
-  return ⟨rows, (rows.flatMap (·.pending)).eraseDups.filter (!journal.contains ·)⟩
+  -- A submission writes its id before it sends. Read after the answers, the journal holds each
+  -- commitment of this coordinator that they name.
+  let journal ← journalRows path
+  return ⟨rows, journal, (rows.flatMap (·.pending)).eraseDups.filter (!journal.contains ·)⟩
 
 def report (vault : Sealed) (key : Option Node.Secret.Key) (bearers : Nat → Option String)
-    (journal : List String) (stale : Nat) : Run (String × Bool) := do
-  let ⟨rows, foreign⟩ ← poll (← Net.open vault key bearers) journal stale
+    (journal : Option String) (stale : Nat) : Run (String × Bool) := do
+  let ⟨rows, _, foreign⟩ ← poll (← Net.open vault key bearers) journal stale
   let n := rows.length
   let t := vault.threshold
   let live := (rows.filter (·.live)).length

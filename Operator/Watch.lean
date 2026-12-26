@@ -122,7 +122,7 @@ private def recoverySpends (memory : Memory) (rows : List Status.Row) : Memory �
 
 /-- The conditions that hold now, and the events no earlier poll reported. -/
 def assess (vault : Sealed) (settings : Settings) (memory : Memory) (poll : Status.Poll)
-    (journal : List String) (now : Nat) :
+    (now : Nat) :
     Memory × List Alert × List Alert :=
   let rows := poll.rows
   let down := rows.filterMap fun row => row.down.map fun why => {
@@ -148,7 +148,7 @@ def assess (vault : Sealed) (settings : Settings) (memory : Memory) (poll : Stat
   let pending := rows.map fun row =>
     (row.index, if row.pendingRead then row.pending else
       ((memory.pending.find? (·.1 == row.index)).map (·.2)).getD [])
-  let unrequested := ((pending.flatMap (·.2)).eraseDups.filter (!journal.contains ·)).map fun id =>
+  let unrequested := ((pending.flatMap (·.2)).eraseDups.filter (!poll.journal.contains ·)).map fun id =>
     let witnesses := (pending.filter (·.2.contains id)).map (·.1)
     {
     kind := "UNREQUESTED_PENDING_COMMITMENT", key := id, level := "pending",
@@ -222,12 +222,6 @@ private def report (settings : Settings) (at_ : Nat) (state : String) (alert : A
     IO.println text
     if let some path := settings.log then append path text
 
-private def journalRows (path : Option String) : Run (List String) := do
-  let some path := path | return []
-  -- A journal no submission has written yet is an empty one.
-  unless ← System.FilePath.pathExists path do return []
-  return ((← readText path).splitOn "\n").filter (· != "")
-
 /-- Polls `count` times, or forever. Healthy when no alert was raised in the run. -/
 def run (vault : Sealed) (key : Option Node.Secret.Key) (bearers : Nat → Option String)
     (settings : Settings) : Run (String × Bool) := do
@@ -241,10 +235,9 @@ def run (vault : Sealed) (key : Option Node.Secret.Key) (bearers : Nat → Optio
     if settings.count.any (· ≤ polls) then break
     if polls > 0 then
       for _ in [:settings.interval] do IO.sleep 1000
-    let journal ← journalRows settings.journal
-    let poll ← Status.poll net journal settings.stale
+    let poll ← Status.poll net settings.journal settings.stale
     let now ← Coordinator.unixNow
-    let (next, conditions, events) := assess vault settings memory poll journal now
+    let (next, conditions, events) := assess vault settings memory poll now
     let moved := changes memory.active conditions ++ events.map ("raised", ·)
     for (state, alert) in moved do
       report settings now state alert
