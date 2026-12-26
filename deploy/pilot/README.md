@@ -79,6 +79,9 @@ nix develop --no-update-lock-file --command deploy/pilot/desk.sh --state-dir "$S
     --rust-members 0,1 --record "$HOME/pilot-record.json" --report "$HOME/pilot-report.md"
 ```
 
+The Rust guardian keeps no descriptor wallet. `status` therefore shows it as `VAULT SCAN FALLBACK` and ends with
+`status: ATTENTION`. The drills and the soak accept that one complaint, from the Rust guardians only.
+
 Build the Rust programs on this host in their own repository's `nix develop`: the VMs load their
 libraries from the host's `/nix/store`.
 
@@ -182,7 +185,8 @@ and outlives the SSH session that started it. `watch` polls every 30 seconds wit
 alert hook.
 
 `check` fails, exits 1 and records `FAILED` when a guardian process, a Bitcoin Core or `watch`
-has stopped, when `status` is not ok, when the backends are not at one tip, or when `watch` has
+has stopped, when `status` reports
+anything but that scan fallback, when the backends are not at one tip, or when `watch` has
 raised any alert since the previous checkpoint; the record keeps the total since `init` too. `--spend` sends a twentieth of a unit to the Hot address and waits through its
 Hold until it is mined; `--refresh` consolidates the vault's coins once they are old enough.
 With both, the Refresh goes first. Each command appends a JSON line to

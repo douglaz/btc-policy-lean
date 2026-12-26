@@ -301,7 +301,7 @@ def probe(soak):
                                  str(vault.key), "--journal", str(vault.journal)], env={}, cwd=vault.pilot.desk,
                                 capture_output=True, timeout=120)
         seen["status_exit"], seen["status"] = result.returncode, result.stdout.decode(errors="replace")
-        if result.returncode != 0 or "status: ok" not in seen["status"]:
+        if not d.all_well(seen["status_exit"], seen["status"], vault.rust_nodes()):
             seen["problems"].append(f"status exited {result.returncode}: {seen['status'].splitlines()[-1:]}")
     except (OSError, subprocess.SubprocessError):
         seen["status_exit"], seen["status"] = None, ""
@@ -433,7 +433,7 @@ def init(args):
             soak.save()
         chain.mine()
         vault.start()
-        vault.status(0, "status: ok", 120)
+        vault.healthy()
         with open(soak.ram / "watch.out", "ab") as out, open(soak.ram / "watch.err", "ab") as err:
             watcher = subprocess.Popen([str(part) for part in (
                 pilot.operator, "watch", "--sealed", vault.sealed, "--key", vault.key, "--journal", vault.journal,
@@ -502,7 +502,7 @@ def check(args):
         row.update({key: value for key, value in after.items() if key not in ("status", "problems")})
         insist(not after["problems"], "; ".join(after["problems"]))
         row["outcome"] = "ok"
-        row["detail"] = "; ".join(["five guardians serve, status: ok, no alert, backends at one tip", *done])
+        row["detail"] = "; ".join(["five healthy guardians serve, no alert, backends at one tip", *done])
     except (ValueError, OSError, KeyError, subprocess.SubprocessError) as error:
         row["outcome"], row["detail"] = "FAILED", str(error)
     soak.append(row)

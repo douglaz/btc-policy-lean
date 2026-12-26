@@ -59,6 +59,7 @@ import json
 import math
 import os
 from pathlib import Path
+import re
 import shlex
 import shutil
 import subprocess
@@ -133,6 +134,24 @@ def rust_members(text):
     if any(part not in {"0", "1", "2", "3", "4"} for part in parts) or len(set(parts)) != len(parts):
         raise ValueError(text)
     return tuple(sorted(map(int, parts)))
+
+
+HEALTHY_ROW = re.compile(
+    r"guardian (\d) \S+: serving, not locked down, heartbeat \d+ s ago, generation claimed, "
+    r"(descriptor wallet serving|VAULT SCAN FALLBACK), vault coins at the tip, pending \d+")
+
+
+def all_well(code, text, rust_nodes=()):
+    """`status` says ok, or its only complaint is that Rust guardians, which keep no descriptor
+    wallet, follow the vault by scan and blocks."""
+    lines = text.splitlines()
+    if code == 0:
+        return lines[-1:] == ["status: ok"]
+    rows = [HEALTHY_ROW.fullmatch(line) for line in lines if line.startswith("guardian ")]
+    return (code == 3 and lines[-1:] == ["status: ATTENTION"] and all(rows) and
+            [int(row[1]) for row in rows] == list(range(5)) and
+            {int(row[1]) for row in rows if row[2] == "VAULT SCAN FALLBACK"} <= set(rust_nodes) and
+            "PENDING NOT SUBMITTED HERE" not in text)
 
 
 def need_rust(state, members):
@@ -868,6 +887,24 @@ class Vault:
         until(reached, seconds, f"status to exit {expect} and report {phrase!r}")
         return seen[0]
 
+    def rust_nodes(self):
+        return [node for node, vm in enumerate(self.vms) if vm in self.pilot.rust]
+
+    def healthy(self, seconds=None):
+        """Waits until every guardian is well. On signet each one first scans the whole coin set."""
+        seen = [None, ""]
+
+        def reached():
+            result = self.status_result()
+            seen[:] = [result.returncode, result.stdout.decode()]
+            return all_well(*seen, self.rust_nodes())
+
+        try:
+            until(reached, seconds or (60 if self.chain.regtest else 900), "five healthy guardians")
+        except ValueError as error:
+            raise ValueError(f"{error}; the last status exited {seen[0]}: {seen[1]}") from error
+        return "ok" if seen[0] == 0 else "ATTENTION only for the Rust guardians' scan fallback"
+
     def watch(self, *args, expect=None):
         """One `watch --once` with the vault's log and hook; the lines it added."""
         before = self.log.read_text().count("\n") if self.log.exists() else 0
@@ -926,10 +963,13 @@ class Vault:
             self.chain.mine()
         until(lambda: self.chain.confirmed(txid), 3600, f"{what} confirmed")
 
-    def status_text(self):
+    def status_result(self):
         return subprocess.run([str(self.pilot.operator), "status", "--sealed", str(self.sealed), "--key", str(self.key),
                                "--journal", str(self.journal)], env={}, cwd=self.pilot.desk, capture_output=True,
-                              timeout=120).stdout.decode()
+                              timeout=120)
+
+    def status_text(self):
+        return self.status_result().stdout.decode()
 
     def everywhere(self, count=5, seconds=30):
         """`count` guardians list the one pending commitment: its relay is done."""
@@ -1010,9 +1050,9 @@ def drill_1_and_7(pilot, chain, record_deaths):
     a.fund(pilot.unit // 2)
     chain.mine()
     a.start()
-    a.status(0, "status: ok")
+    status = a.healthy()
     insist(a.watch(expect=0) == [], "watch raised an alert on a healthy vault")
-    pilot.step("startup", "five guardians of vault a serve on five VMs over TLS 1.3 on lan0; status: ok; watch: ok")
+    pilot.step("startup", f"five guardians of vault a serve on five VMs over TLS 1.3 on lan0; status: {status}; watch: ok")
     reply, hot, _ = a.spend("spend-1", 3 * pilot.unit // 10, a.pins[0])
     insist(reply.startswith("node 0 accepted"), f"Hot spend: {reply}")
     a.silent(hot, hold - 5, "the Hot spend")
@@ -1255,7 +1295,7 @@ def drill_8(pilot, chain):
 def drill_9(pilot, chain):
     r = Vault(pilot, chain, "r")
     r.start()
-    r.status(0, "status: ok")
+    r.healthy()
     node = 2
     vm = r.vms[node]
     r.kill(node)

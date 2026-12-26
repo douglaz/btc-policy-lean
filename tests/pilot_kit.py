@@ -176,6 +176,26 @@ def mixed_members(folder):
     insist(drills.NODE not in all_rust.mixed()["binaries"], "an all-Rust federation lists a Lean guardian")
 
 
+def mixed_status():
+    """A mixed vault is well when only its Rust guardians lack a descriptor wallet, and in no other case."""
+    row = ("guardian {} 10.77.0.1:7001: serving, not locked down, heartbeat 5 s ago, generation claimed, {}, "
+           "vault coins at the tip, pending 0")
+    wallet, scan = "descriptor wallet serving", "VAULT SCAN FALLBACK"
+
+    def text(*sources, last="status: ATTENTION"):
+        return "\n".join([*(row.format(index, source) for index, source in enumerate(sources)), last])
+
+    mixed = text(scan, wallet, wallet, scan, wallet)
+    insist(drills.all_well(0, text(*[wallet] * 5, last="status: ok")), "a clean status was refused")
+    insist(drills.all_well(3, mixed, (0, 3)), "the Rust guardians' scan fallback was refused")
+    for bad, rust in ((mixed, (0,)), (mixed, ()), (mixed.replace("5 s ago", "90 s ago STALE", 1), (0, 3)),
+                      (mixed.replace("coins at the tip", "coins behind", 1), (0, 3)),
+                      (mixed.replace("pending 0", "pending 0, ALERTS [x]", 1), (0, 3)),
+                      (mixed.replace("status:", "PENDING NOT SUBMITTED HERE: [x]\nstatus:"), (0, 3)),
+                      ("\n".join(mixed.splitlines()[1:]), (0, 3))):
+        insist(not drills.all_well(3, bad, rust), f"an unhealthy status passed: {bad}")
+
+
 def run(args, expect, phrase, **named):
     result = subprocess.run([str(a) for a in args], capture_output=True, text=True, timeout=60, **named)
     insist(result.returncode == expect and phrase in result.stdout + result.stderr,
@@ -406,6 +426,7 @@ def main():
         byte_count(folder)
         report(folder)
         mixed_members(folder)
+        mixed_status()
         up_refusals(folder)
         down_spares_strangers(folder)
         rollback_after_error()
