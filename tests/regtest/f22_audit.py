@@ -37,6 +37,7 @@ import argparse
 from concurrent.futures import ThreadPoolExecutor
 from contextlib import ExitStack, contextmanager
 import base64
+import ctypes
 import json
 import math
 import os
@@ -76,6 +77,7 @@ SECOND = 10**9
 SO_TIMESTAMPNS = 35  # 64-bit Linux
 SOL_PACKET = 263
 PACKET_STATISTICS = 6
+SO_ATTACH_FILTER = 26
 PAD = {"spend": 912, "refresh": 528}
 
 
@@ -213,6 +215,19 @@ class Flow:
                 self.stamps[direction].append(stamp)
 
 
+def only_ports(ports):
+    """A kernel filter for the TCP frames `Sniffer.read` keeps, those to or from `ports`. The
+    guardians' own calls to Core cross the same namespace and would fill the socket's queue."""
+    n = len(ports)
+    code = [(0x28, 0, 0, 12), (0x15, 0, 2 * n + 5, 0x0800),  # IPv4, else drop
+            (0x30, 0, 0, 23), (0x15, 0, 2 * n + 3, 6),       # TCP, else drop
+            (0xb1, 0, 0, 14),                                # the IP header's length
+            (0x48, 0, 0, 14), *((0x15, 2 * n + 1 - i, 0, port) for i, port in enumerate(ports)),  # source
+            (0x48, 0, 0, 16), *((0x15, n - i, 0, port) for i, port in enumerate(ports)),  # destination
+            (0x06, 0, 0, 0), (0x06, 0, 0, 1 << 18)]          # drop, keep
+    return b"".join(struct.pack("HBBI", *instruction) for instruction in code)
+
+
 class Sniffer:
     """Capture a single arm, with a joined worker and a checked packet socket. Loopback shows
     each frame twice, so it is read on its receive side. With `bridge`, a frame is read where a
@@ -229,6 +244,9 @@ class Sniffer:
             self.socket = resources.enter_context(socket.socket(socket.AF_PACKET, socket.SOCK_RAW, socket.htons(3)))
             self.socket.setsockopt(socket.SOL_SOCKET, socket.SO_RCVBUF, 1 << 25)
             self.socket.setsockopt(socket.SOL_SOCKET, SO_TIMESTAMPNS, 1)
+            code = ctypes.create_string_buffer(only_ports(self.ports))
+            self.socket.setsockopt(socket.SOL_SOCKET, SO_ATTACH_FILTER,
+                                   struct.pack("HP", len(code) // 8, ctypes.addressof(code)))
             if self.bridge is None:
                 self.socket.bind(("lo", 0))
             self.socket.settimeout(0.2)
