@@ -133,11 +133,11 @@ def records(path):
 def chain_readiness(ports, operator, sealed, desk, journal):
     ready, catching, scanning = answer(), answer(chain=sync("catching_up")), answer(chain=sync("scanning", 0))
 
-    def status(scripts):
+    def status(scripts, *args):
         with ExitStack() as stack:
             guardians(stack, ports, scripts)
             started = time.monotonic()
-            result = subprocess.run([operator, "status", "--sealed", sealed], env={}, cwd=desk,
+            result = subprocess.run([operator, "status", "--sealed", sealed, *args], env={}, cwd=desk,
                                     capture_output=True, timeout=65)
             return result.returncode, result.stdout.decode().splitlines(), time.monotonic() - started
 
@@ -153,11 +153,14 @@ def chain_readiness(ports, operator, sealed, desk, journal):
              f"status missed the ready health recheck: {lines}")
     slow_scan = answer(chain=sync("scanning", 12), delay=5.5)
     pending = "ab" * 32
-    code, lines, elapsed = status([[catching], [catching], [scanning, slow_scan],
+    code, lines, elapsed = status([[catching], [ready], [scanning, slow_scan],
                                    [catching, answer(locked=True)],
-                                   [answer(chain=sync("scanning"), pending=[pending]), answer(health=False)]])
+                                   [answer(chain=sync("scanning"), pending=[pending]), answer(health=False)]],
+                                  "--stale-secs", "10")
+    c.insist("vault coins at the tip" in lines[1] and not any("STALE" in line for line in lines),
+             f"status aged a heartbeat by the recheck period: {lines}")
     c.insist(code == 3 and lines[-1] == "status: ATTENTION" and
-             all("STILL CATCHING UP: AUTOMATIC ESCAPE UNAVAILABLE" in line for line in lines[:2]) and
+             "STILL CATCHING UP: AUTOMATIC ESCAPE UNAVAILABLE" in lines[0] and
              "SCANNING 12%" in lines[2] and "LOCKED DOWN" in lines[3] and "UNREACHABLE" in lines[4] and
              any(line.startswith("guardians lost 1 of 5") for line in lines) and
              any(line.startswith("PENDING NOT SUBMITTED HERE") and pending in line for line in lines),

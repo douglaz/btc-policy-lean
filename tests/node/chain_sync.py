@@ -138,10 +138,11 @@ def guardians(root, core, inventory, binary, operator, cwd):
             row = j.accepted(vault.ports[3], vault.request("spend", "duress", **spend), vault.timing["hold_secs"])
             deadline = row["first_seen"] + vault.timing["duress_delay_secs"]
             core.mine(3)
-            shown = subprocess.run([operator, "status", "--sealed", vault.v.sealed], env={}, cwd=cwd,
-                                   capture_output=True, timeout=30)
-            insist(shown.returncode == 3 and shown.stdout.count(b"AUTOMATIC ESCAPE UNAVAILABLE") == 5,
-                   f"status hides a running scan: {shown.stdout.decode()}")
+            # Its second reads outlast T, so it runs beside the wait for Lockdown.
+            status = subprocess.Popen([operator, "status", "--sealed", vault.v.sealed], env={}, cwd=cwd,
+                                      stdout=subprocess.PIPE, stderr=subprocess.DEVNULL)
+            stack.callback(status.wait)
+            stack.callback(status.kill)
             j.wait_lockdown(vault.ports, deadline)
             while time.time() < max(deadline + 5, begun + 4 * LIMITS[0] / 1000):
                 insist(not core.pool(), "a guardian fired without a cache")
@@ -150,6 +151,9 @@ def guardians(root, core, inventory, binary, operator, cwd):
                 time.sleep(0.5)
             j.log(f"scan replies held for {time.time() - begun:.0f} s, past the scaled deadline of "
                   f"{LIMITS[0] / 1000:.0f} s; the due Escape waited")
+            shown = status.communicate(timeout=30)[0].decode()
+            insist(status.returncode == 3 and shown.count("AUTOMATIC ESCAPE UNAVAILABLE") == 5,
+                   f"status hides a running scan: {shown}")
             release.set()
             j.until(lambda: escape_txid in core.pool(), vault.timing["combine_slack_secs"] - 6, "the Escape after the scan")
             insist(hot_txid not in core.pool(), "the Duress Hot entered a mempool")

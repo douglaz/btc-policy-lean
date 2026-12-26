@@ -63,7 +63,8 @@ NODE_CONTROLS = {
     "escape-child-fee-unbounded", "sign-pin-bound-widened", "ceremony-seal-fixed-staging",
     "ceremony-shared-parent-admitted", "ceremony-read-auth-not-boolean", "ceremony-budget-ignored",
     "test-sign-group-unchecked", "watch-hook-inherits-streams", "backup-retired-member-admitted",
-    "status-catching-up-accepted", "status-window-per-guardian", "watch-escape-unavailable-omitted",
+    "status-catching-up-accepted", "status-window-per-guardian", "status-recheck-ages-heartbeats",
+    "watch-escape-unavailable-omitted",
     "receive-chunk-unwiped",
     "read-member-certificate", "read-unauthenticated",
     "receive-head-unwiped", "relay-un-stretched-identity", "revision-five-relay-compared-after-wipe",
@@ -1960,14 +1961,24 @@ def node_controls(plant):
         replace_once(scratch / "Operator/Status.lean",
                      "  let deadline := (← IO.monoMsNow) + 15000\n"
                      "  let jobs ← first.mapM fun reads =>\n"
-                     "    if waitsForChain reads.health then (recheck net reads deadline).asTask (prio := .dedicated)\n"
-                     "    else pure (Task.pure reads)\n"
-                     "  let last ← jobs.mapM fun job => IO.wait job\n",
+                     "    if waitsForChain reads.health then IO.asTask (recheck net reads deadline) .dedicated\n"
+                     "    else pure (Task.pure (.ok reads))\n"
+                     "  let last ← jobs.mapM fun job => do IO.ofExcept (← IO.wait job)\n",
                      "  let last ← first.mapM fun reads => do\n"
                      "    recheck net reads ((← IO.monoMsNow) + 15000)\n")
         command(("lake", "build", "btc-policy-node", "btc-policy-operator", "btc-policy-verify"), scratch)
         expect_failure((sys.executable, "-I", "tests/node/kit.py", "--only", "watch"), scratch,
                        "kit: status did not use one shared recheck period: ")
+
+    @plant("status-recheck-ages-heartbeats")
+    def run(scratch):
+        replace_once(scratch / "Operator/Status.lean",
+                     "  let rows := last.map fun reads => guardian net reads stale\n",
+                     "  let now ← Coordinator.unixNow\n"
+                     "  let rows := last.map fun reads => guardian net { reads with asked := now } stale\n")
+        command(("lake", "build", "btc-policy-node", "btc-policy-operator", "btc-policy-verify"), scratch)
+        expect_failure((sys.executable, "-I", "tests/node/kit.py", "--only", "watch"), scratch,
+                       "kit: status aged a heartbeat by the recheck period: ")
 
     @plant("watch-escape-unavailable-omitted")
     def run(scratch):

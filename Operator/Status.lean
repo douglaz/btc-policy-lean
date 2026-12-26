@@ -51,29 +51,34 @@ private abbrev Answer := Except String StrictJson.Value
 
 private structure Reads where
   index : Nat
+  /-- The wall clock when the last health read began: the rest of a poll does not age a heartbeat. -/
+  asked : Nat
   health : Answer
   pending : Answer := .error "unreachable"
   events : Answer := .error "unreachable"
 
-private def readGuardian (net : Net) (index : Nat) : BaseIO Reads := do
+private def readGuardian (net : Net) (index : Nat) : IO Reads := do
+  let asked ← Coordinator.unixNow
   let health ← net.read index "/healthz"
-  unless health.isOk do return { index, health }
-  return ⟨index, health, ← net.read index "/pending", ← net.read index "/events?since=0"⟩
+  unless health.isOk do return { index, asked, health }
+  return ⟨index, asked, health, ← net.read index "/pending", ← net.read index "/events?since=0"⟩
 
 private def waitsForChain (answer : Answer) : Bool :=
   answer.toOption.any fun health => (chainSync health).1 != "ready"
 
-private def recheck (net : Net) (reads : Reads) (deadline : Nat) : BaseIO Reads := do
+private def recheck (net : Net) (reads : Reads) (deadline : Nat) : IO Reads := do
+  let mut asked := reads.asked
   let mut health := reads.health
   while waitsForChain health do
     let now ← IO.monoMsNow
     if deadline ≤ now then break
+    asked ← Coordinator.unixNow
     health ← net.read reads.index "/healthz"
     if waitsForChain health then
       IO.sleep ((min deadline (now + 1000) - (← IO.monoMsNow)).toUInt32)
-  return { reads with health }
+  return { reads with asked, health }
 
-private def guardian (net : Net) (reads : Reads) (now stale : Nat) : Row := Id.run do
+private def guardian (net : Net) (reads : Reads) (stale : Nat) : Row := Id.run do
   let index := reads.index
   let endpoint := ((item? net.vault.nodes index).bind (·.endpoints[0]?)).getD "?"
   let name := s!"guardian {index} {endpoint}"
@@ -101,7 +106,7 @@ private def guardian (net : Net) (reads : Reads) (now stale : Nat) : Row := Id.r
   let serving := (flag health "serving").getD false
   let locked := (flag health "locked_down").getD false
   let tick := (Json.field health "last_deadline_tick").bind Json.nat
-  let age := tick.map (now - ·)
+  let age := tick.map (reads.asked - ·)
   let old := age.all (stale < ·)
   let beat := match age with
     | some age => s!"heartbeat {age} s ago" ++ (if old then " STALE" else "")
@@ -156,11 +161,10 @@ def poll (net : Net) (journal : List String) (stale : Nat) : IO Poll := do
   -- A read that starts in the window keeps its normal timeout.
   let deadline := (← IO.monoMsNow) + 15000
   let jobs ← first.mapM fun reads =>
-    if waitsForChain reads.health then (recheck net reads deadline).asTask (prio := .dedicated)
-    else pure (Task.pure reads)
-  let last ← jobs.mapM fun job => IO.wait job
-  let now ← Coordinator.unixNow
-  let rows := last.map fun reads => guardian net reads now stale
+    if waitsForChain reads.health then IO.asTask (recheck net reads deadline) .dedicated
+    else pure (Task.pure (.ok reads))
+  let last ← jobs.mapM fun job => do IO.ofExcept (← IO.wait job)
+  let rows := last.map fun reads => guardian net reads stale
   return ⟨rows, (rows.flatMap (·.pending)).eraseDups.filter (!journal.contains ·)⟩
 
 def report (vault : Sealed) (key : Option Node.Secret.Key) (bearers : Nat → Option String)
