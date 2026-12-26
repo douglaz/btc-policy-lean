@@ -179,7 +179,7 @@ private def Model.busy (m : Model) (wallet : Bool) : IO (Option Op) := do
 private def active (chain : Array Mined) (block : Mined) : Bool :=
   chain[block.anchor.height]?.any (·.anchor == block.anchor)
 
-private def fullBlock (m : Model) (block : Mined) : IO String := do
+def fullBlock (m : Model) (block : Mined) : IO String := do
   let outs ← m.outs.get
   let input := fun (point : Backend.Point) =>
     let (amount, script, height) := outs.getD point (0, .empty, 0)

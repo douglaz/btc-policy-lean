@@ -222,6 +222,8 @@ inductive Outcome where
   | unseated
   /-- No recorded plan is still active, and the scan given is absent or no longer active. -/
   | needsScan
+  /-- A first build with no scan to start from. It asks for none of its own (`WTC-9`). -/
+  | unseeded
 
 /-- The plan to go on with: the recorded one while its settled block is active, else a new one from
     the scan. A new plan keeps the earliest birthday a marker carries, and keeps the checkpoints of
@@ -275,7 +277,8 @@ def Worker.advance (w : Worker) (seed : Option Inventory) : Call Outcome := do
   checkInfo c h
   let (_, markers) ← contents c h
   if seed.isNone && !markers.isEmpty && !(← anchored c markers) then return .unseated
-  let some plan ← w.plan seed markers | return .needsScan
+  let some plan ← w.plan seed markers
+    | return if seed.isNone && markers.isEmpty && (← w.recorded).isNone then .unseeded else .needsScan
   if (← contents c h).1.isNone then
     unless ← active c plan.settled do throw .stale
     w.register (descriptor h.script) (plan.text h.owner)

@@ -10,6 +10,7 @@ open Node Node.Http Tests.NodeTest.Core
 
 private def minute : Nat := 60000
 private def hour : Nat := 60 * minute
+private def undoLimit : Nat := 100
 
 /-- The first coinbase pays for every deposit. -/
 private def purse : Backend.Point := (({ outputs := [(5000000000, other)] } : Tx).id, 0)
@@ -41,6 +42,9 @@ structure Bench where
   serving : IO.Ref Bool
 
 private def walletHandle : VaultWallet.Handle := .create ⟨#[1]⟩ 0 vault
+
+private def worker (m : Model) (h : VaultWallet.Handle := walletHandle) : IO VaultWallet.Worker :=
+  return ⟨m.client, h, ← IO.mkRef {}, pure false, fun _ => pure ()⟩
 
 /-- A process of the node over the backend. -/
 private def Bench.boot (m : Model) (client := m.client) : IO Bench := do
@@ -82,6 +86,7 @@ private def longScan : IO Unit := do
   check ((← seen.get) == some (("scanning", some 50), true)) "scan state in the middle"
   b.current "a scan of twelve hours"
   check ((← scans b.m) == 1) "arrivals cost another scan"
+  check (← b.cache.state).seed.isSome "a scan behind the tip did not seed the wallet"
 
 private def lostReplies : IO Unit := do
   -- The connection of the scan is lost. The backend goes on, and its result is nobody's.
@@ -149,7 +154,91 @@ private def oddReplies : IO Unit := do
     check ((said.splitOn "scantxoutset failed: Node.Http.Failure.malformed").length > 1 && (← scans m) == 1)
       s!"a malformed scan reply: {said}"
 
+/-- CNF-91: replaced blocks above the cache are undone with their own data. The oldest one makes and
+    spends a coin, spends a coin from below, and pays its coinbase to the vault. -/
+private def undone : IO Unit := do
+  let boot := fun (depth : Nat) => do
+    let m ← start
+    m.mine (reward := vault)
+    let brief := deposit 101 5000
+    m.mine [brief, spend brief 102, spend early 103] (reward := vault)
+    for i in [1:depth] do m.mine [deposit (300 + i) (10 + i)]
+    let b ← Bench.boot m
+    b.pass
+    b.settle
+    b.current "a cache before a reorganization"
+    let replaced := (← m.chain.get).toList.reverse.take depth
+    m.shorten 21
+    put m.log #[]
+    return (b, replaced.map fun block => s!"getblock [{shown block.anchor.hash},3]")
+  for depth in [1, 2, 100, 101] do
+    let (b, replaced) ← boot depth
+    for _ in [:depth + 1] do b.m.mine (tag := 1)
+    b.pass
+    let read := (← b.m.log.get).toList.filter (·.startsWith "getblock [")
+    if depth ≤ undoLimit then
+      check ((← b.cache.held).map (Model.coins.sorted ·.coins) == some (← b.m.coins)) s!"undone blocks left another inventory: {depth}"
+      b.current s!"{depth} replaced blocks"
+      check ((← scans b.m) == 0 && read.length == 2 * depth + 1 && read.take depth == replaced) s!"replaced blocks were not undone by hash, or cost a scan: {depth}"
+    else
+      check (read == replaced.take undoLimit) "more than 100 blocks were undone"
+      b.settle
+      b.current "101 replaced blocks"
+      check ((← scans b.m) == 1) "101 replaced blocks did not cost one scan"
+  -- A block or a prevout that the backend lacks, and a common block replaced once it was found active.
+  for (name, spoil) in ([
+      ("a missing block", fun _ block call => return if call == s!"getblock [{shown block.anchor.hash},3]" then some (.error (.rpc (-5))) else none),
+      ("a missing prevout", fun m block call => do
+        unless call == s!"getblock [{shown block.anchor.hash},3]" do return none
+        return some (.ok ((← Core.fullBlock m block).replace "\"prevout\"" "\"other\""))),
+      ("a replaced common block", fun m _ call => do
+        if call == "getblockhash [21]" && (← m.count call) == 2 then
+          m.shorten 20
+          m.mine (tag := 2)
+        return none)] : List (String × (Model → Mined → String → IO (Option (Except Failure String))))) do
+    let (b, _) ← boot 1
+    let some block := (← b.m.known.get).values.find? (·.anchor.height == 22) | throw (IO.userError "no replaced block")
+    let before := (← b.cache.held).map (·.anchor)
+    put b.m.fault fun method params => spoil b.m block s!"{method} {params}"
+    b.pass
+    check ((← b.cache.held).map (·.anchor) == before && !(← b.cache.report).current) s!"a disconnected state was served after {name}"
+    b.settle
+    b.current name
+    check ((← scans b.m) == 1) s!"{name}: not one scan"
+  -- One read of a replaced block gets no answer. The next pass repairs the cache while the scan that
+  -- the first one asked for still runs. When no read succeeds, that scan supplies the cache.
+  for (fromScan, never) in [(false, false), (true, false), (false, true), (true, true)] do
+    let label := s!"an unanswered read{if fromScan then " below a replaced scan" else ""}"
+    let b ← if fromScan then do
+        let b ← Bench.boot (← start 23)
+        b.pass
+        for job in ← b.cache.running do IO.wait job
+        pure b
+      else Prod.fst <$> boot 2
+    b.m.shorten 21
+    for _ in [:3] do b.m.mine (tag := 1)
+    put b.m.log #[]
+    put b.m.fate fun _ _ => { lasts := 2 * hour }
+    let failed ← IO.mkRef false
+    put b.m.fault fun method params => do
+      let ours := (← b.m.chain.get).any fun block => params == s!"[{shown block.anchor.hash},3]"
+      if method != "getblock" || ours || ((← failed.get) && !never) then return none
+      put failed true
+      return some (.error .timeout)
+    b.pass
+    check (!(← b.cache.report).current && (← b.cache.running).length == 1) s!"{label}: no scan was asked for"
+    b.m.at hour do
+      b.cache.refresh
+      if never then check (!(← b.cache.report).current) s!"{label}: a disconnected state was served"
+      else
+        check ((← b.cache.held).map (·.anchor) == some (← b.m.tip)) s!"the repair was not tried again after {label}"
+        b.current label
+    b.settle
+    check ((← b.cache.held).map (·.anchor) == some (← b.m.tip)) s!"no scan replaced a repair that cannot end: {label}"
+    b.current label
+
 private def reorgs : IO Unit := do
+  -- The scan's own block is replaced: the scan moves the cache, and is none for the wallet.
   for replaced in [true, false] do
     let b ← Bench.boot (← start)
     put b.m.fate fun _ _ => { lasts := 2 * hour }
@@ -158,10 +247,13 @@ private def reorgs : IO Unit := do
       if replaced then for _ in [:6] do b.m.mine (tag := 1)
     b.pass
     b.settle
-    check ((← b.cache.held).isNone && (← scans b.m) == 1) "a scan of a replaced block was used"
-    b.settle
     b.current "a replaced scan block"
-    check ((← scans b.m) == 2) "a replaced scan block was not scanned again once"
+    check ((← scans b.m) == 1 && (← b.cache.state).seed.isNone) "a replaced scan block cost a scan or seeded the wallet"
+    -- WTC-9: the wallet's first build asks for no scan of its own.
+    check (← b.cache.tendWallet (← worker b.m)) "the wallet work was not tried"
+    check (!(← b.cache.tendWallet (← worker b.m))) "a first build without a scan did not wait"
+    b.pass
+    check ((← scans b.m) == 1 && (← b.cache.running).isEmpty) "a first build asked for a scan"
   -- No answer about the scan's block keeps the scan.
   let b ← Bench.boot (← start)
   b.pass
@@ -208,9 +300,6 @@ private def staleCache : IO Unit := do
   b.pass
   check ((← b.cache.held).any (·.anchor.height == 61) && (← further.get) == 61) "an older scan replaced a further cache"
   check ((← scans b.m) == 2) "scans of a stale cache"
-
-private def worker (m : Model) (h : VaultWallet.Handle := walletHandle) : IO VaultWallet.Worker :=
-  return ⟨m.client, h, ← IO.mkRef {}, pure false, fun _ => pure ()⟩
 
 /-- Runs wallet attempts until the history is proved. A `fresh` worker each time is a node that
     restarted after every failure. -/
@@ -292,6 +381,7 @@ private def walletImport : IO Unit := do
   m.shorten 480
   for i in [:40] do m.mine [deposit (1000 + i) (40 + i)] (tag := 2)
   let before := (← b.cache.held).map (·.anchor)
+  let again ← scans m
   put m.fate fun method _ => { lasts := if method == "scantxoutset" then 2 * hour else 1000 }
   m.at hour do
     -- The chain that the cache stands on returns for one pass, and is not walked.
@@ -303,8 +393,14 @@ private def walletImport : IO Unit := do
     for i in [:3] do m.mine [deposit (1100 + i) (50 + i)] (tag := 2)
     b.cache.refresh
     check ((← b.cache.held).map (·.anchor) == before && (← b.cache.state).latched) "the held cache moved during a repair"
+    -- The scan's block is replaced: this scan ends no repair.
+    m.shorten 510
+    for i in [:20] do m.mine [deposit (1200 + i) (60 + i)] (tag := 3)
   b.pass
   b.settle
+  check ((← b.cache.held).map (·.anchor) == before) "a scan of a replaced block ended a repair"
+  b.settle
+  check ((← scans m) == again + 2) "a repair did not scan again after a replaced scan"
   b.current "a repair"
   check (!(← b.serving.get) && (← b.cache.state).latched) "a repair ended with its scan"
   b.tend
@@ -438,7 +534,7 @@ private def operatorBracket : IO Unit := do
 
 def run : IO UInt32 := do
   for (name, action) in [("long scan", longScan), ("lost replies", lostReplies), ("stalls", stalls),
-      ("odd replies", oddReplies), ("reorgs", reorgs), ("stale cache", staleCache), ("wallet", walletImport),
+      ("odd replies", oddReplies), ("undone", undone), ("reorgs", reorgs), ("stale cache", staleCache), ("wallet", walletImport),
       ("states", states), ("operator walk", operatorWalk), ("operator bracket", operatorBracket)] do
     let begun ← IO.monoMsNow
     orExit action

@@ -5,9 +5,9 @@ import Std.Sync.Mutex
     and the two background drivers that keep it.
 
     The refresher alone writes the cache and the sync report. Each pass takes the first source that
-    serves: the wallet, else a walk of the new blocks from the cached one, else a cold scan. The
-    scan runs in a job of its own for as long as it advances, and the walk is tried again on every
-    pass meanwhile. The wallet driver creates, imports and repairs the wallet from a finished scan.
+    serves: the wallet, else a walk from the cached block, which first undoes up to 100 replaced
+    ones, else a cold scan. The scan runs in a job of its own for as long as it advances, and the
+    walk is tried again on every pass meanwhile. The wallet driver creates, imports and repairs the wallet from a finished scan.
     The release driver only reads the cache, and nothing here reads a PIN, an arm state or a node
     lock.
 
@@ -20,6 +20,9 @@ open Http Rpc Supervisor
 
 /-- `WTC-6`'s longest walk. -/
 def deltaWindow : Nat := 32
+
+/-- `WTC-6`: the most replaced blocks that are undone before a cold scan is due. -/
+def undoLimit : Nat := 100
 
 /-- What the refresher last observed (`API-19`). -/
 structure Sync where
@@ -62,6 +65,8 @@ structure Flow where
   replace : Bool := false
   /-- The wallet driver has no active import plan and needs a new scan. -/
   wanted : Bool := false
+  /-- The wallet's first build waits for a scan that the cache needs. -/
+  waits : Bool := false
   /-- The finished scan the wallet work starts from. -/
   seed : Option Inventory := none
   /-- The wallet is complete, with its history proved through this block. -/
@@ -80,6 +85,8 @@ structure Handle where
   private sync : IO.Ref Sync
   private flow : IO.Ref Flow
   private job : IO.Ref (Option Job)
+  /-- A finished scan whose block was replaced, until a cache is published or it proves of no use. -/
+  private replaced : IO.Ref (Option Inventory)
   /-- Publishes `vault_wallet_serving`. -/
   private serving : Bool → BaseIO Unit
   private notice : String → BaseIO Unit
@@ -90,7 +97,7 @@ structure Handle where
 def create (client : Client) (wallet : VaultWallet.Handle) (serving : Bool → BaseIO Unit := fun _ => pure ())
     (notice : String → BaseIO Unit := fun _ => pure ()) (poisoned : IO Bool := pure false) : BaseIO Handle :=
   return ⟨client, wallet.script, wallet, ← IO.mkRef none, ← IO.mkRef {}, ← IO.mkRef {}, ← IO.mkRef none,
-    serving, notice, ← IO.mkRef false, poisoned⟩
+    ← IO.mkRef none, serving, notice, ← IO.mkRef false, poisoned⟩
 
 private def Handle.halted (h : Handle) : IO Bool := return (← h.ended.get) || (← h.poisoned)
 
@@ -113,15 +120,36 @@ private def Handle.publish (h : Handle) (next : Inventory) (scanned := false) : 
   -- The wallet driver can set the latch while a walk is under way.
   if !scanned && (← h.flow.get).replace then return
   h.cache.modify fun _ => some next
+  h.replaced.modify fun _ => none
   h.sync.modify ({ · with cached := true })
 
-/-- `WTC-12`: every block above the cache through the lesser of the tip and the window, each linked
-    to the one before it, the last still active at the end. Anything less is discarded whole. -/
-def walk (c : Client) (script : ByteArray) (from_ : Inventory) (tip : Backend.Anchor) : Call Inventory := do
-  let stop := min tip.height (from_.anchor.height + deltaWindow)
-  unless from_.anchor.height < stop && (← VaultWallet.active c from_.anchor) do throw .stale
+/-- `WTC-6`: the inventory at the nearest active block on its anchor's own branch. Each block above
+    that one is read by its hash and undone, its last transaction first: what it created goes, and
+    what it spent comes back as the block's own prevouts give it. The caller must still prove the
+    result on the active chain. -/
+def disconnect (c : Client) (script : ByteArray) (from_ : Inventory) : Call Inventory := do
   let mut coins := from_.coins
   let mut last := from_.anchor
+  for undone in [:undoLimit + 1] do
+    if ← VaultWallet.active c last then return ⟨last, coins⟩
+    if undone == undoLimit || last.height == 0 then break
+    let data ← Backend.block c last
+    for entry in data.entries.reverse do
+      if entry.raw.tx.outputs.any (·.script == script) then
+        coins := coins.filter (·.point.1 != entry.raw.id)
+      for spend in entry.spends do
+        if spend.value.script == script then coins := ⟨spend.prev, spend.value.amount, spend.height⟩ :: coins
+    last := ⟨last.height - 1, data.block.prev⟩
+  throw .stale
+
+/-- `WTC-12`: the replaced blocks undone, then every block above through the lesser of the tip and
+    the window, each linked to the one before it, the last still active at the end. Anything less is
+    discarded whole. -/
+def walk (c : Client) (script : ByteArray) (from_ : Inventory) (tip : Backend.Anchor) : Call Inventory := do
+  let base ← disconnect c script from_
+  let stop := min tip.height (base.anchor.height + deltaWindow)
+  let mut coins := base.coins
+  let mut last := base.anchor
   for height in [last.height + 1:stop + 1] do
     let some id ← Backend.blockHash c height | throw .stale
     let data ← Backend.block c ⟨height, id⟩
@@ -169,11 +197,14 @@ private def Handle.settle (h : Handle) : IO Unit := do
     let check : Call (Bool × Bool) := return (← VaultWallet.active h.client found.anchor, ← h.further found)
     match ← check.run with
     | .error _ => return
-    | .ok (false, _) => clear
+    | .ok (false, _) =>
+      -- `WTC-6`: it can still move the cache. It is no scan for the wallet work, and none for a repair.
+      unless (← h.flow.get).replace do h.replaced.modify fun _ => some found
+      clear
     | .ok (true, further) =>
       unless further do h.publish found (scanned := true)
       -- The wallet work starts only after the publication.
-      h.flow.modify ({ · with seed := some found, replace := false, wanted := false })
+      h.flow.modify ({ · with seed := some found, replace := false, wanted := false, waits := false })
       clear
   | _ => clear
 
@@ -194,6 +225,18 @@ private def Handle.readWallet (h : Handle) (tip : Backend.Anchor) : IO (Option I
   -- A moved tip says nothing about the wallet.
   | .error .stale => return none
   | _ => down
+
+/-- `WTC-6`: moves the cache from a scan whose block was replaced. Proof that this cannot be done drops
+    the scan. After a read with no answer, or any other error, the next pass tries again. -/
+private def Handle.recover (h : Handle) (tip : Backend.Anchor) : IO Unit := do
+  let some found ← h.replaced.get | return
+  let next : Call (Option Inventory) := do
+    let next ← walk h.client h.script found tip
+    return if ← h.further next then none else some next
+  match ← next.run with
+  | .ok (some next) => h.publish next
+  | .ok none | .error .stale | .error .malformed | .error (.rpc (-5)) => h.replaced.modify fun _ => none
+  | .error _ => return
 
 /-- One pass: a finished scan first, then sources in `WTC-6`'s order until the cache is at the tip
     or only the cold scan is left. -/
@@ -216,6 +259,7 @@ def Handle.refresh (h : Handle) : IO Unit := do
     if (← h.flow.get).replace then
       h.startScan
       return
+    h.recover tip
     let some held ← h.cache.get
       | h.startScan
         return
@@ -224,7 +268,10 @@ def Handle.refresh (h : Handle) : IO Unit := do
       if (← h.flow.get).wanted then h.startScan
       return
     match ← (walk h.client h.script held tip).run with
-    | .ok next => h.publish next
+    | .ok next =>
+      -- The tip moved below the cache and back while it was read.
+      if next.anchor == held.anchor then return
+      h.publish next
     | .error _ =>
       h.startScan
       return
@@ -260,7 +307,7 @@ def Handle.run (h : Handle) (stop : IO.Promise Unit) : IO Unit := do
 /-- One attempt at the wallet work when it is due. False when there is nothing to do now. -/
 def Handle.tendWallet (h : Handle) (worker : VaultWallet.Worker) : IO Bool := do
   let flow ← h.flow.get
-  if flow.proved.isSome || ((flow.latched || flow.wanted) && flow.seed.isNone) then return false
+  if flow.proved.isSome || ((flow.latched || flow.wanted || flow.waits) && flow.seed.isNone) then return false
   let used := flow.seed.map (·.anchor)
   match ← (worker.advance flow.seed).run with
   | .ok (.ready proved) =>
@@ -271,6 +318,7 @@ def Handle.tendWallet (h : Handle) (worker : VaultWallet.Worker) : IO Bool := do
     -- A scan published meanwhile may already carry the plan.
     h.flow.modify fun flow =>
       if flow.seed.map (·.anchor) == used then { flow with wanted := true, seed := none } else flow
+  | .ok .unseeded => h.flow.modify fun flow => { flow with waits := flow.seed.isNone }
   | .error _ => pause h.client worker.pace
   return true
 
