@@ -39,8 +39,11 @@
 
 #define WIPE(data, size) explicit_bzero((data), (size))
 
+/* The runtime refers to pthread_create, so its code must not keep the rest of this file in a link. */
+#define THREAD_START __attribute__((section(".text.thread_start")))
+
 /* The C library's own call, for a caller that handles a refusal itself. */
-static int create_thread(pthread_t *thread, const pthread_attr_t *attr, void *(*run)(void *), void *arg)
+THREAD_START static int create_thread(pthread_t *thread, const pthread_attr_t *attr, void *(*run)(void *), void *arg)
 {
     int (*create)(pthread_t *, const pthread_attr_t *, void *(*)(void *), void *);
     *(void **)&create = dlsym(RTLD_NEXT, "pthread_create");
@@ -49,7 +52,7 @@ static int create_thread(pthread_t *thread, const pthread_attr_t *attr, void *(*
 
 /* The Lean runtime calls this one, and it ends the process when a thread cannot start. A guardian
    starts only once, so a passing shortage of threads or memory is waited out for a minute. */
-int pthread_create(pthread_t *thread, const pthread_attr_t *attr, void *(*run)(void *), void *arg)
+THREAD_START int pthread_create(pthread_t *thread, const pthread_attr_t *attr, void *(*run)(void *), void *arg)
 {
     const struct timespec pause = {0, 100000000};
     int error = create_thread(thread, attr, run, arg);

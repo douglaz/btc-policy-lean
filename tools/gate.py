@@ -1515,7 +1515,7 @@ def node_controls(plant):
     @plant("s25-watch-active-stepback")
     def run(scratch):
         replace_once(scratch / "Node/S25/Runtime.lean",
-                     "      let some parent ← Backend.parent rt.client from_ | throw .stale\n",
+                     "      let some parent ← Backend.parent rt.client from_ | break\n",
                      "      let some active ← Backend.blockHash rt.client (from_.height - 1) | throw .stale\n"
                      "      let parent : Backend.Anchor := ⟨from_.height - 1, active⟩\n")
         s25_partial_failure(scratch, "--handoff-unit=watch-fork",
