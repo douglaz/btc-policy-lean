@@ -386,6 +386,10 @@ def scenario_e(e, chain, binary, cwd, coin, idle, normal):
         e.hosts[4].cable(True)
         log("health: on the same schedule under the Duress PIN, /healthz with its raised peer report, "
             "/pending and /events read the same before T; the empty 401 never changed")
+    # The guardians stopped at T, so the Escape may be in backend 0 alone. That one keeps it to itself:
+    # Core times its announcements by the clock that the earlier scenarios moved ahead and back.
+    for txid in chain.daemons[0].pool():
+        chain.daemons[1]("sendrawtransaction", chain("getrawtransaction", txid))
 
 
 def wire(sniffer, vaults, operator, probe):
