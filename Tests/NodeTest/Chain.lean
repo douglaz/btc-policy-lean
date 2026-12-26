@@ -254,29 +254,37 @@ private def reorgs : IO Unit := do
     check (!(← b.cache.tendWallet (← worker b.m))) "a first build without a scan did not wait"
     b.pass
     check ((← scans b.m) == 1 && (← b.cache.running).isEmpty) "a first build asked for a scan"
-  -- Beside a cache at the tip, the replaced scan costs no block read.
-  let b ← Bench.boot (← start)
-  b.pass
-  b.settle
-  b.m.mine
-  let failed ← IO.mkRef false
-  put b.m.fault fun method _ => do
-    if method != "getblock" || (← failed.get) then return none
-    put failed true
-    return some (.error .transport)
-  put b.m.fate fun _ _ => { lasts := 2 * hour }
-  b.m.at hour do
-    b.m.shorten 20
-    for _ in [:3] do b.m.mine (tag := 1)
-    b.cache.refresh
-    b.current "a walk beside a scan of a replaced block"
-  b.pass
-  for job in ← b.cache.running do IO.wait job
-  put b.m.log #[]
-  b.pass
-  check (!(← b.m.log.get).any (·.startsWith "getblock [")) "a replaced scan was repaired beside a current cache"
-  b.current "a replaced scan beside a current cache"
-  check ((← scans b.m) == 0) "a replaced scan beside a current cache cost another"
+  -- A replaced scan costs no block read beside a current cache, but repairs a held cache whose walk fails.
+  for walked in [true, false] do
+    let b ← Bench.boot (← start)
+    b.pass
+    b.settle
+    b.m.mine [deposit 400 5000]
+    let replaced ← b.m.tip
+    let failed ← IO.mkRef false
+    put b.m.fault fun method _ => do
+      if method != "getblock" || (← failed.get) then return none
+      put failed true
+      return some (.error .transport)
+    put b.m.fate fun _ _ => { lasts := 2 * hour }
+    b.m.at hour do
+      b.m.shorten 20
+      for i in [:3] do b.m.mine [deposit (410 + i) 6000] (tag := 1)
+      if walked then
+        b.cache.refresh
+        b.current "a walk beside a scan of a replaced block"
+    b.pass
+    for job in ← b.cache.running do IO.wait job
+    put failed walked
+    put b.m.log #[]
+    b.pass
+    let read ← b.m.log.get
+    if walked then
+      check (!read.any (·.startsWith "getblock [")) "a replaced scan was repaired beside a current cache"
+    else
+      check (read.contains s!"getblock [{shown replaced.hash},3]") "the held cache did not walk back from the replaced scan"
+    b.current "a replaced scan beside a held cache"
+    check ((← scans b.m) == 0) "a replaced scan beside a held cache cost another"
   -- No answer about the scan's block keeps the scan.
   let b ← Bench.boot (← start)
   b.pass

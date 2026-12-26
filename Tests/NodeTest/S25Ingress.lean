@@ -19,7 +19,7 @@ def publicKey (n : UInt8) : IO ByteArray := do
 def fixture (dir : System.FilePath) (limits : S25.Limits := {}) (fail := false)
     (readPreflight : IO Unit := pure ()) (sendRelay : IO Unit := pure ())
     (source : Option Clock.Source := none) (memberZero : S25.Digest := 7) (holdMs := 300)
-    (peerAnswer : IO Unit := pure ()) : IO S25Ingress.Service := do
+    (peerAnswer : IO Unit := pure ()) (persist : BaseIO Bool := pure true) : IO S25Ingress.Service := do
   let user ← publicKey 1
   let coordinator ← publicKey 8
   let peer ← publicKey 13
@@ -39,7 +39,7 @@ def fixture (dir : System.FilePath) (limits : S25.Limits := {}) (fail := false)
   let crypto := S25Config.nodeCrypto (← scalar 12) (Encoding.bigValue own) user
   let .ok cfg := S25Config.checked policy 1 limits crypto | throw (IO.userError "fixture policy")
   let clock : Clock.Source := source.getD ⟨pure 1000, IO.monoNanosNow, ← IO.monoNanosNow⟩
-  let shared ← S25State.create cfg clock (pure true)
+  let shared ← S25State.create cfg clock persist
   -- Each file is a slot's 32-byte verifier and its role mask. The Duress slot comes first.
   let slot := fun file byte => do
     let enrolled ← IO.FS.readBinFile (dir / file)

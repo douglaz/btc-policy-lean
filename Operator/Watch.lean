@@ -137,6 +137,14 @@ def assess (vault : Sealed) (settings : Settings) (memory : Memory) (poll : Stat
     kind := "LOCKED_DOWN", key := guardianKey row.index, level := "latched",
     summary := s!"guardian {row.index} is locked down: it signs only the Escape",
     members := [("guardian", toString row.index)] : Alert }
+  let unavailable := rows.filterMap fun row => do
+    let kind := "AUTOMATIC_ESCAPE_UNAVAILABLE"
+    let key := guardianKey row.index
+    let some level := row.chainLevel | memory.active.find? (fun alert => alert.kind == kind && alert.key == key)
+    if level == "ready" then none else some {
+      kind, key, level,
+      summary := s!"guardian {row.index}: Automatic Escape chain readiness is {level}",
+      members := [("guardian", toString row.index)] }
   let pending := rows.map fun row =>
     (row.index, if row.pendingRead then row.pending else
       ((memory.pending.find? (·.1 == row.index)).map (·.2)).getD [])
@@ -150,7 +158,8 @@ def assess (vault : Sealed) (settings : Settings) (memory : Memory) (poll : Stat
       ("guardians", Json.array (witnesses.map toString))] : Alert }
   let (memory, bursts) := freshness settings memory rows now
   let (memory, spends) := recoverySpends memory rows
-  ({ memory with pending }, down ++ (quorum rows vault.threshold).toList ++ locked ++ bursts ++ unrequested, spends)
+  ({ memory with pending },
+    down ++ (quorum rows vault.threshold).toList ++ locked ++ unavailable ++ bursts ++ unrequested, spends)
 
 /-- The alerts raised and cleared between two sets of conditions. -/
 def changes (before now : List Alert) : List (String × Alert) :=

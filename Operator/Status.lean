@@ -19,35 +19,85 @@ structure Row where
   /-- The alert objects its `/events` returned, when that read answered. -/
   alerts : List StrictJson.Value := []
   pendingRead : Bool := false
+  /-- The chain readiness level from an answering health surface. -/
+  chainLevel : Option String := none
 
 private def flag (value : StrictJson.Value) (name : String) : Option Bool :=
   match Json.field value name with
   | some (.bool b) => some b
   | _ => none
 
-/-- `API-19`'s chain sync report in words, and whether it needs the operator. Catching up is the
-    ordinary state for a moment after each block. -/
-private def chainSync (health : StrictJson.Value) : String × Bool :=
-  let unread := ("VAULT CHAIN SYNC NOT SERVED: this guardian does not say whether Automatic Escape has its coins", true)
-  match Json.field health "vault_chain_sync" with
-  | none => unread
-  | some sync =>
-    let part := (((Json.field sync "percent").bind Json.nat).map fun percent => s!" {percent}%").getD ""
-    match (Json.field sync "state").bind Json.text, flag sync "automatic_escape_chain_ready" with
-    | some "ready", some true => ("vault coins at the tip", false)
-    | some "catching_up", some false => ("vault coins catching up; Automatic Escape waits for them", false)
-    | some "scanning", some false => (s!"SCANNING{part}: AUTOMATIC ESCAPE UNAVAILABLE until the scan ends", true)
-    | some "stalled", some false => (s!"SCAN STALLED{part}: AUTOMATIC ESCAPE UNAVAILABLE", true)
-    | some "never_synced", some false => ("NEVER SYNCED: AUTOMATIC ESCAPE UNAVAILABLE", true)
-    | _, _ => ("VAULT CHAIN SYNC UNREADABLE", true)
+/-- The closed readiness level and its description, from one complete `API-19` report. -/
+private def chainSync (health : StrictJson.Value) : String × String := Id.run do
+  let unread := ("not reported", "VAULT CHAIN SYNC NOT REPORTED: Automatic Escape readiness unknown")
+  let some sync := Json.field health "vault_chain_sync" | return unread
+  let percent := match Json.field sync "percent" with
+    | some .null => some none
+    | value => (value.bind Json.nat).filter (· ≤ 100) |>.map some
+  let some percent := percent | return unread
+  let part := (percent.map fun n => s!" {n}%").getD ""
+  let some state := (Json.field sync "state").bind Json.text | return unread
+  return match state, flag sync "automatic_escape_chain_ready" with
+    | "ready", some true => if part == "" then (state, "vault coins at the tip") else unread
+    | "catching_up", some false => if part == "" then
+        (state, "VAULT COINS STILL CATCHING UP: AUTOMATIC ESCAPE UNAVAILABLE") else unread
+    | "scanning", some false => (state, s!"SCANNING{part}: AUTOMATIC ESCAPE UNAVAILABLE until the scan ends")
+    | "stalled", some false => (state, s!"SCAN STALLED{part}: AUTOMATIC ESCAPE UNAVAILABLE")
+    | "never_synced", some false => if part == "" then
+        (state, "NEVER SYNCED: AUTOMATIC ESCAPE UNAVAILABLE") else unread
+    | _, _ => unread
 
-private def guardian (net : Net) (index now stale : Nat) : BaseIO Row := do
+private abbrev Answer := Except String StrictJson.Value
+
+private structure Reads where
+  index : Nat
+  health : Answer
+  pending : Answer := .error "unreachable"
+  events : Answer := .error "unreachable"
+
+private def readGuardian (net : Net) (index : Nat) : BaseIO Reads := do
+  let health ← net.read index "/healthz"
+  unless health.isOk do return { index, health }
+  return ⟨index, health, ← net.read index "/pending", ← net.read index "/events?since=0"⟩
+
+private def waitsForChain (answer : Answer) : Bool :=
+  answer.toOption.any fun health => (chainSync health).1 != "ready"
+
+private def recheck (net : Net) (reads : Reads) (deadline : Nat) : BaseIO Reads := do
+  let mut health := reads.health
+  while waitsForChain health do
+    let now ← IO.monoMsNow
+    if deadline ≤ now then break
+    health ← net.read reads.index "/healthz"
+    if waitsForChain health then
+      IO.sleep ((min deadline (now + 1000) - (← IO.monoMsNow)).toUInt32)
+  return { reads with health }
+
+private def guardian (net : Net) (reads : Reads) (now stale : Nat) : Row := Id.run do
+  let index := reads.index
   let endpoint := ((item? net.vault.nodes index).bind (·.endpoints[0]?)).getD "?"
   let name := s!"guardian {index} {endpoint}"
-  let health ← match ← net.read index "/healthz" with
+  let pending := reads.pending.bind fun value =>
+    match (Json.field value "pending").bind Json.items with
+    | some items => if items.all (fun item => (Json.text item).isSome)
+        then .ok (items.toList.filterMap Json.text) else .error "unreadable reply"
+    | none => .error "unreadable reply"
+  let (pendingText, ids, poisoned, unread) := match pending with
+    | .ok ids => (s!"pending {ids.length}", ids, false, false)
+    | .error "HTTP 500" => ("pending unreadable: POISONED", [], true, true)
+    | .error why => (s!"PENDING UNREAD ({why})", [], false, true)
+  -- A surface that was not read is never reported as clean.
+  let (entries, events) := match reads.events with
+    | .ok value => ((((Json.field value "alerts").bind Json.items).getD #[]).toList, [])
+    | .error why => ([], [s!"EVENTS UNREAD ({why})"])
+  let health ← match reads.health with
     | .ok health => pure health
-    | .error "unreachable" => return ⟨index, s!"{name}: UNREACHABLE", false, false, false, [], "unreachable", [], false⟩
-    | .error why => return ⟨index, s!"{name}: UNREACHABLE ({why})", false, false, false, [], s!"unreachable ({why})", [], false⟩
+    | .error why =>
+      let extra := if why == "unreachable" then "" else s!" ({why})"
+      return {
+        index, line := s!"{name}: UNREACHABLE{extra}", live := false, locked := false
+        healthy := false, pending := ids, down := some s!"unreachable{extra}"
+        alerts := entries, pendingRead := !unread }
   let serving := (flag health "serving").getD false
   let locked := (flag health "locked_down").getD false
   let tick := (Json.field health "last_deadline_tick").bind Json.nat
@@ -58,26 +108,13 @@ private def guardian (net : Net) (index now stale : Nat) : BaseIO Row := do
     | none => "NO HEARTBEAT"
   let failing := (((Json.field health "peers").bind Json.items).getD #[]).toList.filterMap fun peer =>
     if flag peer "ok" == some false then (Json.field peer "member").bind Json.nat else none
-  let pending := (← net.read index "/pending").bind fun value =>
-    match (Json.field value "pending").bind Json.items with
-    | some items => if items.all (fun item => (Json.text item).isSome)
-        then .ok (items.toList.filterMap Json.text) else .error "unreadable reply"
-    | none => .error "unreadable reply"
-  let (pendingText, ids, poisoned, unread) := match pending with
-    | .ok ids => (s!"pending {ids.length}", ids, false, false)
-    | .error "HTTP 500" => ("pending unreadable: POISONED", [], true, true)
-    | .error why => (s!"PENDING UNREAD ({why})", [], false, true)
-  -- A surface that was not read is never reported as clean.
-  let (entries, events) := match ← net.read index "/events?since=0" with
-    | .ok value => ((((Json.field value "alerts").bind Json.items).getD #[]).toList, [])
-    | .error why => ([], [s!"EVENTS UNREAD ({why})"])
   let alerts := entries.filterMap fun alert => (Json.field alert "kind").bind Json.text
   let wallet := flag health "vault_wallet_serving"
   let vaultSource := match wallet with
     | some true => "descriptor wallet serving"
     | some false => "VAULT SCAN FALLBACK"
     | none => "VAULT SOURCE UNKNOWN"
-  let (chain, unsynced) := chainSync health
+  let (level, chain) := chainSync health
   let parts := [if serving then "serving" else "NOT SERVING",
     if locked then "LOCKED DOWN" else "not locked down", beat,
     if flag health "generation_claimed" == some true then "generation claimed" else "GENERATION UNCLAIMED",
@@ -86,12 +123,12 @@ private def guardian (net : Net) (index now stale : Nat) : BaseIO Row := do
     (if failing.isEmpty then [] else [s!"DELIVERY FAILING to members {failing}"])
   let live := serving && !unread && !old
   let healthy := live && !locked && !unread && events.isEmpty && alerts.isEmpty && failing.isEmpty &&
-    wallet == some true && !unsynced
+    wallet == some true && level == "ready"
   let down := if poisoned then some "poisoned" else if !serving then some "not serving"
     else if old then some (if age.isSome then "stale heartbeat" else "no heartbeat")
     else if unread then some "pending unread"
     else none
-  return ⟨index, s!"{name}: {", ".intercalate parts}", live, locked, healthy, ids, down, entries, !unread⟩
+  return ⟨index, s!"{name}: {", ".intercalate parts}", live, locked, healthy, ids, down, entries, !unread, some level⟩
 
 /-- The spending bound `S25.federationSpendBound` proves: with `honest` guardians each
     holding its own window and a spend needing `q` of them, one window releases at most
@@ -108,15 +145,22 @@ private def boundLines (vault : Sealed) : List String :=
     s!"hot bound with {extracted} guardian key(s) extracted: at most " ++
     s!"{n - extracted} x {window} / {t - extracted} = {hotBound n t extracted window} sat per window"
 
-/-- One read of every guardian, and the commitments pending on any of them that `journal`
+/-- One poll of every guardian, and the commitments pending on any of them that `journal`
     does not hold. -/
 structure Poll where
   rows : List Row
   foreign : List String
 
 def poll (net : Net) (journal : List String) (stale : Nat) : IO Poll := do
+  let first ← (List.range net.vault.nodes.length).mapM fun index => readGuardian net index
+  -- A read that starts in the window keeps its normal timeout.
+  let deadline := (← IO.monoMsNow) + 15000
+  let jobs ← first.mapM fun reads =>
+    if waitsForChain reads.health then (recheck net reads deadline).asTask (prio := .dedicated)
+    else pure (Task.pure reads)
+  let last ← jobs.mapM fun job => IO.wait job
   let now ← Coordinator.unixNow
-  let rows ← (List.range net.vault.nodes.length).mapM fun index => guardian net index now stale
+  let rows := last.map fun reads => guardian net reads now stale
   return ⟨rows, (rows.flatMap (·.pending)).eraseDups.filter (!journal.contains ·)⟩
 
 def report (vault : Sealed) (key : Option Node.Secret.Key) (bearers : Nat → Option String)

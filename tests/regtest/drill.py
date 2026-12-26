@@ -575,7 +575,7 @@ def guide_rehearsal(drill):
         return
     path = f"{drill.operator.parent}:{os.environ['PATH']}"
     done = subprocess.run(["bash", "-c", "".join(map(textwrap.dedent, blocks))], env={"PATH": path}, cwd="/",
-                          stdout=subprocess.PIPE, stderr=subprocess.STDOUT, timeout=300)
+                          stdout=subprocess.PIPE, stderr=subprocess.STDOUT, timeout=420)
     output, at = done.stdout.decode(errors="replace"), 0
     for phrase in REHEARSAL:
         found = output.find(phrase, at)

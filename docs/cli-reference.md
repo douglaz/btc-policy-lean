@@ -411,7 +411,7 @@ Usage: btc-policy-operator --help
 | `refresh plan`, `refresh submit` | Consolidate the vault's coins back into the vault |
 | `freeze` | Send a saved pair again under the second PIN, which locks the federation down |
 | `status` | Poll every guardian and say what the answers mean for the vault |
-| `watch` | Poll on a timer and raise six alert classes as JSON lines to a log and an alert program: a guardian unreachable or stale, quorum losses, Lockdown, a recovery-path spend, a burst of freshness rejects, a pending commitment the journal does not hold. [Watch](operator-guide.md#watch) |
+| `watch` | Poll on a timer and emit JSON alerts for an unreachable or stale guardian, quorum losses, Lockdown, unavailable Automatic Escape, a recovery-path spend, a burst of freshness rejects, and a pending commitment the journal does not hold. [Watch](operator-guide.md#watch) |
 | `escape-wallet init`, `escape-wallet serve` | Run the escape wallet that pays for a below-floor Escape |
 | `recover plan`, `recover finalize` | Move the coins with two cold keys and no guardian, after the timelock |
 | `backup challenge`, `backup verify` | Check a backup before the vault is funded |

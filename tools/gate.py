@@ -48,7 +48,7 @@ NODE_CONTROLS = {
     "operator-walk-unlinked", "s25-watch-pass-unbounded", "vault-escape-reads-behind-tip", "vault-older-scan-replaces",
     "wallet-hidden-coin-served", "block-reply-uncut", "watch-lost-block-kept", "watch-returned-fork-kept", "watch-range-checked-first",
     "operator-reply-end-unread", "start-output-required", "thread-shortage-fatal",
-    "deadline-takes-task-lock",
+    "deadline-takes-task-lock", "deadline-stop-from-promise",
     "vault-repair-moves-cache", "vault-scan-needs-its-tip", "wallet-checkpoint-unrecorded", "wallet-range-unbounded",
     "config-accepts-revision-four", "config-operator-horizon",
     "config-default-combine-slack", "config-retired-pin-table", "config-pin-first-match-returns",
@@ -63,6 +63,7 @@ NODE_CONTROLS = {
     "escape-child-fee-unbounded", "sign-pin-bound-widened", "ceremony-seal-fixed-staging",
     "ceremony-shared-parent-admitted", "ceremony-read-auth-not-boolean", "ceremony-budget-ignored",
     "test-sign-group-unchecked", "watch-hook-inherits-streams", "backup-retired-member-admitted",
+    "status-catching-up-accepted", "status-window-per-guardian", "watch-escape-unavailable-omitted",
     "receive-chunk-unwiped",
     "read-member-certificate", "read-unauthenticated",
     "receive-head-unwiped", "relay-un-stretched-identity", "revision-five-relay-compared-after-wipe",
@@ -1944,6 +1945,38 @@ def node_controls(plant):
         replace_once(scratch / "Operator/Watch.lean", "stdout := .null, stderr := .null", "stdout := .inherit, stderr := .inherit")
         command(("lake", "build", "btc-policy-node", "btc-policy-operator", "btc-policy-verify"), scratch)
         expect_failure((sys.executable, "-I", "tests/node/kit.py"), scratch, "kit: the hook's output reached the watch's streams")
+
+    @plant("status-catching-up-accepted")
+    def run(scratch):
+        replace_once(scratch / "Operator/Status.lean",
+                     '(state, "VAULT COINS STILL CATCHING UP: AUTOMATIC ESCAPE UNAVAILABLE")',
+                     '("ready", "vault coins catching up")')
+        command(("lake", "build", "btc-policy-node", "btc-policy-operator", "btc-policy-verify"), scratch)
+        expect_failure((sys.executable, "-I", "tests/node/kit.py", "--only", "watch"), scratch,
+                       "kit: status missed the ready health recheck: ")
+
+    @plant("status-window-per-guardian")
+    def run(scratch):
+        replace_once(scratch / "Operator/Status.lean",
+                     "  let deadline := (← IO.monoMsNow) + 15000\n"
+                     "  let jobs ← first.mapM fun reads =>\n"
+                     "    if waitsForChain reads.health then (recheck net reads deadline).asTask (prio := .dedicated)\n"
+                     "    else pure (Task.pure reads)\n"
+                     "  let last ← jobs.mapM fun job => IO.wait job\n",
+                     "  let last ← first.mapM fun reads => do\n"
+                     "    recheck net reads ((← IO.monoMsNow) + 15000)\n")
+        command(("lake", "build", "btc-policy-node", "btc-policy-operator", "btc-policy-verify"), scratch)
+        expect_failure((sys.executable, "-I", "tests/node/kit.py", "--only", "watch"), scratch,
+                       "kit: status did not use one shared recheck period: ")
+
+    @plant("watch-escape-unavailable-omitted")
+    def run(scratch):
+        replace_once(scratch / "Operator/Watch.lean",
+                     "++ locked ++ unavailable ++ bursts ++ unrequested",
+                     "++ locked ++ bursts ++ unrequested")
+        command(("lake", "build", "btc-policy-node", "btc-policy-operator", "btc-policy-verify"), scratch)
+        expect_failure((sys.executable, "-I", "tests/node/kit.py", "--only", "watch"), scratch,
+                       "kit: watch Automatic Escape transitions differ: ")
 
     @plant("escape-wallet-admits-unbound")
     def run(scratch):

@@ -163,17 +163,49 @@ private def escapeView (service : S25Ingress.Service) (c : S25.Candidate) (rate 
                      preWitness := some ⟨c.gen, c.checked, view.stamp⟩ }
 
 /-- A Duress pair with a quorum on its Escape, ticked at `T`. -/
-private def dueEscape (dir : System.FilePath) (clock : IO.Ref (Nat × Nat)) :
+private def dueEscape (dir : System.FilePath) (clock : IO.Ref (Nat × Nat))
+    (persist : BaseIO Bool := pure true) (beforeTick : IO Unit := pure ()) :
     IO (S25Ingress.Service × S25.Candidate × Nat) := do
-  let service ← fixture dir (source := some (fixtureClock clock))
+  let service ← fixture dir (source := some (fixtureClock clock)) (persist := persist)
   sent service dir "duress.json"
   check ((← send service dir "alternate.channel" true).status == 200) "S25 Escape Carrier did not open"
   let c ← candidate service .escape
   remote service c 2 14
   let deadline := (← snapshot service).overlayDeadline
   clock.set (deadline, 70)
-  IO.ofExcept (← IO.wait (← Locks.spawn service.shared.deadlineTick))
+  job fun worker => do
+    beforeTick
+    service.shared.deadlineTick worker
   return (service, c, deadline)
+
+private def escapeLatchFailure (dir : System.FilePath) (mode : String) : IO Unit := do
+  let loaded ← IO.mkRef (none : Option Lifecycle.Loaded)
+  let result ← IO.mkRef (none : Option Bool)
+  let clock ← IO.mkRef (1000, 10)
+  let (service, c, _) ← dueEscape dir clock
+    (do
+      let some lifecycle ← loaded.get | return false
+      let persisted ← lifecycle.persistLatch
+      result.set (some persisted)
+      return persisted)
+    (do
+      let .ok (file, _, _) ← Secret.openConfigFile (dir / mode).toString true
+        | throw (IO.userError "S25 latch fault fixture could not open its configuration")
+      let .ok lifecycle ← Lifecycle.load file | throw (IO.userError "S25 latch fault fixture could not load")
+      let .ok () ← lifecycle.claim | throw (IO.userError "S25 latch fault fixture could not claim")
+      loaded.set (some lifecycle))
+  let latch ← service.shared.latches
+  check ((← result.get) == some false && latch.locked && !latch.poisoned)
+    "S25 failed latch persistence did not leave ordinary Lockdown"
+  for name in ["normal.json", "refresh.json"] do
+    let reply ← send service dir name
+    check (reply.status == 200 && field (← json reply) ["refusal", "code"] == some (.str "FRAUD_SUSPECTED"))
+      "S25 failed latch persistence did not refuse new signing"
+  let probe ← Probe.new
+  let port := probe.port (some .accepted) .broadcast
+  let view ← escapeView service c 4
+  let some id ← propose service port c view | throw (IO.userError "S25 failed latch persistence blocked Escape combine")
+  check ((← handoff service port id view) == some .broadcast) "S25 failed latch persistence blocked Escape release"
 
 private def escape (dir : System.FilePath) : IO Unit := do
   let clock ← IO.mkRef (1000, 10)
@@ -730,6 +762,10 @@ private def watchReturn (dir : System.FilePath) : IO Unit := do
 /-- Every fixture in order, or only the one named. -/
 def run (directory : String) (only : Option String := none) : IO UInt32 := do
   let dir := System.FilePath.mk directory
+  if let some mode := only then
+    if mode == "latch-write" || mode == "latch-sync" then
+      escapeLatchFailure dir mode
+      return 0
   let fixtures : List (String × (System.FilePath → IO Unit)) := [
     ("hot", hot), ("stale", stale), ("escape", escape), ("settlement", settlement),
     ("watched-coverage", watchedCoverage), ("ancestry", ancestry), ("replacement", replacement), ("release", release),

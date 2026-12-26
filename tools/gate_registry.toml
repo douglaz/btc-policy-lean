@@ -781,6 +781,16 @@ controls = ["operator-panic-accessor"]
 full = "The operator kit's walk, replay and drill run against the exact candidate."
 
 [[entry]]
+patterns = ["Operator/Status.lean"]
+controls = ["status-catching-up-accepted", "status-window-per-guardian"]
+full = "The chain readiness controls rebuild the operator and exercise the shared recheck window."
+
+[[entry]]
+patterns = ["Operator/Watch.lean"]
+controls = ["watch-escape-unavailable-omitted"]
+full = "The watch readiness control rebuilds the operator and exercises alert transitions."
+
+[[entry]]
 patterns = ["Node/Enroll.lean", "Node/Guardian.lean", "Node/Main.lean", "Node/Config.lean", "tests/node/kit.py",
             "tests/node/watch.py", "tests/node/escape_wallet.py", "tests/node/ceremony_desk.py",
             "tests/node/ceremony_files.py", "tests/vectors/ceremony/**", "Operator/EscapeWallet.lean", "Operator/Ceremony.lean", "Operator/TestSign.lean", "Operator/Watch.lean"]

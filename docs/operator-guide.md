@@ -554,19 +554,23 @@ Guardians on routable endpoints answer reads only to the coordinator key (`--key
 their own read credential. A monitoring host without the coordinator key passes
 `--bearers FILE`, one `INDEX HEX` line per guardian. Loopback guardians need neither.
 
+After reading all guardians, `status` retries health reads once a second for every guardian that
+answered without reporting readiness. New reads start within one shared 15-second window, and
+reads already underway keep their usual timeout. Each guardian's last health read decides what
+its line says.
+
 | Line | Meaning | What to do |
 | --- | --- | --- |
 | `UNREACHABLE`, `UNREACHABLE (HTTP 401)` | No answer on the guardian's endpoint, or it refused the read | Check the host and the network. If the process is gone, the guardian is lost: it does not start again |
 | `heartbeat N s ago STALE`, `NO HEARTBEAT` | The guardian's deadline clock has not ticked for `--stale-secs` (60) | Treat it as lost until it ticks again |
 | `LOCKED DOWN` | The guardian saw a freeze. It signs only an Escape | See `FROZEN` and `PARTIAL FREEZE` |
 | `VAULT SCAN FALLBACK` | The guardian's descriptor wallet is not serving: its Core has no wallet support, or a wallet read failed and a rebuild is pending, so it follows new blocks one at a time | It still protects the vault. Check that the guardian's Core runs with wallet support; the guardian rebuilds its wallet by itself |
-| `vault coins at the tip` | Automatic Escape has the vault's coins | Nothing |
-| `vault coins catching up; …` | A block arrived and the guardian has not added it yet | Nothing, unless it stays for minutes. Then check the guardian's Core |
+| `vault coins at the tip` | The chain prerequisite for Automatic Escape holds | Nothing |
+| `VAULT COINS STILL CATCHING UP: AUTOMATIC ESCAPE UNAVAILABLE` | The guardian still lacks a cache at its Core's tip after the rechecks | Check that the guardian's Core runs and answers |
 | `SCANNING N%: AUTOMATIC ESCAPE UNAVAILABLE until the scan ends` | The guardian is scanning its Core for the vault's coins | Wait, for hours if need be. Do not fund the vault and do not count on this guardian for an Escape until it ends |
 | `SCAN STALLED…: AUTOMATIC ESCAPE UNAVAILABLE` | The scan has not advanced for ten minutes, or Core ended it without a result. The guardian keeps trying | Check that the guardian's Core runs, answers and has disk bandwidth |
 | `NEVER SYNCED: AUTOMATIC ESCAPE UNAVAILABLE` | The guardian has no view of the vault's coins and no scan runs | Normal for a moment after a start. If it stays, check the guardian's Core |
-| `VAULT CHAIN SYNC NOT SERVED…` | The guardian runs a version that does not report this. Its Automatic Escape may or may not have its coins | Compare the versions of the guardian and of this desk |
-| `VAULT CHAIN SYNC UNREADABLE` | The guardian's report contradicts itself or has a state this desk does not know | The same |
+| `VAULT CHAIN SYNC NOT REPORTED…` | The guardian's chain readiness report is absent or invalid | Compare the versions of the guardian and of this desk |
 | `VAULT SOURCE UNKNOWN` | The health reply lacks the wallet-source flag | Check that the guardian and operator use the same wire revision |
 | `PENDING UNREAD (…)`, `EVENTS UNREAD (…)` | The guardian answered its health check and refused or failed the next read, so its pending spends or its alerts are unknown | Check the credential this desk reads with (`--key` or `--bearers`), then run `status` again. An unread guardian is never counted as clean |
 | `pending unreadable: POISONED` | The guardian met a fault it does not recover from | Count it as lost |
@@ -610,13 +614,13 @@ watch: poll 7: 4 of 5 guardians can sign, 2 alert(s) active
 | `GUARDIAN_UNREACHABLE_OR_STALE` | A guardian does not answer, refuses the read, is not serving or poisoned, or its heartbeat is older than `--stale-secs` (60). The level says which | `guardian N` |
 | `QUORUM_LOSSES_REDUCED` | Fewer than five guardians can sign. The level is `1 lost`, `2 lost` or `quorum lost`, and a change of level is raised again | `federation` |
 | `LOCKED_DOWN` | A guardian reports `locked_down`. The latch is permanent, so the alert stays raised while that guardian does not answer | `guardian N` |
+| `AUTOMATIC_ESCAPE_UNAVAILABLE` | An answering guardian lacks chain readiness after the same rechecks as `status`. The level is its chain state or `not reported`. A change in level raises it again. It keeps its last level while unreachable and clears when the guardian reports readiness | `guardian N` |
 | `RECOVERY_PATH_SPEND` | A guardian lists a vault coin spent by the recovery branch. Raised once per transaction | the spend's txid |
 | `CHANNEL_FRESHNESS_REJECT_BURST` | A guardian's freshness rejects grew by `--burst` (3) or more within `--burst-secs` (300). The first poll counts every reject a guardian still lists | `guardian N` |
 | `UNREQUESTED_PENDING_COMMITMENT` | A commitment is pending on a guardian and is not in the journal. Freeze before its Hold ends | the commitment id |
 
 A failed pending read leaves that guardian's last pending observation in place. A successful
-read or a matching journal entry can clear an unrequested commitment. The backend wallet
-label reports the startup check. Verify a current Bitcoin Core outage at the backend.
+read or a matching journal entry can clear an unrequested commitment.
 
 A line's `state` is `raised`, `cleared` when the condition is gone, or `hook-failed` when the
 program exited non-zero, did not start or ran past `--hook-secs` (10) and was killed. The
@@ -1014,13 +1018,19 @@ runs the first three, over TLS between separate hosts.
    ```sh
    cli -rpcwallet=miner sendtoaddress "$(cli deriveaddresses "$(cat $S/descriptor.txt)" | jq -r '.[0]')" 1
    cli generatetoaddress 1 "$MINER" > /dev/null
-   btc-policy-operator spend plan --sealed $S $CORE --amount 30000000 --fee 4000 --escape-fee 4000 --out desk/spend-1
+   SPEND_PLAN=$(btc-policy-operator spend plan --sealed $S $CORE --amount 30000000 --fee 4000 --escape-fee 4000 --out desk/spend-1) || exit 1
+   printf '%s\n' "$SPEND_PLAN"
+   HOT_TXID=$(printf '%s\n' "$SPEND_PLAN" | awk '$1 == "hot.psbt" {print $2}')
    btc-policy-verify validate $S desk/spend-1/request.json
    btc-policy-operator test-sign --sealed $S --key keys/user.key --psbt desk/spend-1/hot.psbt --psbt desk/spend-1/escape.psbt
    echo "correct horse" | btc-policy-operator spend submit --sealed $S --key desk/coordinator.key \
        --hot desk/spend-1/hot.psbt --escape desk/spend-1/escape.psbt --journal desk/journal --save desk/spend-1/signed.json
    btc-policy-operator status --sealed $S --journal desk/journal
-   sleep 20; cli getrawmempool
+   for _ in $(seq 1 90); do
+       cli getrawmempool | jq -e --arg tx "$HOT_TXID" 'index($tx) != null' >/dev/null && break
+       sleep 1
+   done
+   cli getrawmempool | jq -e --arg tx "$HOT_TXID" 'select(index($tx) != null)' || exit 1
    cli generatetoaddress 1 "$MINER" > /dev/null
    cli -rpcwallet=hot getbalance
    ```

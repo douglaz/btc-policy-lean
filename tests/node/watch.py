@@ -26,15 +26,16 @@ import lifecycle as l
 HOSTILE = "$(touch pwned)`touch pwned`;touch pwned"
 CLASSES = ("GUARDIAN_UNREACHABLE_OR_STALE", "QUORUM_LOSSES_REDUCED", "LOCKED_DOWN", "RECOVERY_PATH_SPEND",
            "CHANNEL_FRESHNESS_REJECT_BURST", "UNREQUESTED_PENDING_COMMITMENT")
+ESCAPE = "AUTOMATIC_ESCAPE_UNAVAILABLE"
 
 
 def sync(state, percent=None):
     return {"vault_chain_sync": {"state": state, "percent": percent, "automatic_escape_chain_ready": state == "ready"}}
 
 
-def answer(health=True, locked=False, stale=False, pending=(), alerts=(), chain=sync("ready")):
+def answer(health=True, locked=False, stale=False, pending=(), alerts=(), chain=sync("ready"), delay=0):
     return {"health": health, "locked": locked, "stale": stale, "pending": pending, "alerts": list(alerts),
-            "chain": chain}
+            "chain": chain, "delay": delay}
 
 
 def recovery(txid):
@@ -46,7 +47,7 @@ def stale(peer, count):
 
 
 class Guardian(http.server.BaseHTTPRequestHandler):
-    """Serves entry `polls` of its script; each `/healthz` read starts the next poll."""
+    """Serves a script indexed by health reads of this guardian or by a ready poll marker."""
     protocol_version = "HTTP/1.1"
 
     def log_message(self, *_):
@@ -65,10 +66,12 @@ class Guardian(http.server.BaseHTTPRequestHandler):
         server = self.server
         if self.path == "/healthz":
             server.polls += 1
-        step = server.script[min(server.polls, len(server.script)) - 1]
+        step = server.script[min(server.poll_marker.polls, len(server.script)) - 1]
         if not step["health"]:
             return self.reply(503, {"error": "down"})
         if self.path == "/healthz":
+            if step["delay"]:
+                time.sleep(step["delay"])
             tick = int(time.time()) - (600 if step["stale"] else 1)
             return self.reply(200, {"serving": True, "locked_down": step["locked"], "last_deadline_tick": tick,
                                     "generation_claimed": True, "vault_wallet_serving": True, **step["chain"]})
@@ -81,11 +84,15 @@ class Guardian(http.server.BaseHTTPRequestHandler):
         return self.reply(404, {"error": "unknown"})
 
 
-def guardians(stack, ports, scripts):
+def guardians(stack, ports, scripts, synchronized=False):
+    marker = None
     for port, script in zip(ports, scripts):
         server = http.server.ThreadingHTTPServer((l.HOST, port), Guardian)
         server.script, server.polls = script, 0
-        threading.Thread(target=server.serve_forever, daemon=True).start()
+        server.poll_marker = marker or server
+        if synchronized:
+            marker = server.poll_marker
+        threading.Thread(target=server.serve_forever, kwargs={"poll_interval": 0.05}, daemon=True).start()
         stack.callback(server.server_close)
         stack.callback(server.shutdown)
 
@@ -121,6 +128,65 @@ def watch(operator, sealed, folder, *args, expect, env=None, pass_fds=()):
 
 def records(path):
     return [json.loads(line) for line in path.read_text().splitlines()] if path.exists() else []
+
+
+def chain_readiness(ports, operator, sealed, desk, journal):
+    ready, catching, scanning = answer(), answer(chain=sync("catching_up")), answer(chain=sync("scanning", 0))
+
+    def status(scripts):
+        with ExitStack() as stack:
+            guardians(stack, ports, scripts)
+            started = time.monotonic()
+            result = subprocess.run([operator, "status", "--sealed", sealed], env={}, cwd=desk,
+                                    capture_output=True, timeout=65)
+            return result.returncode, result.stdout.decode().splitlines(), time.monotonic() - started
+
+    def chain(**members):
+        return {"vault_chain_sync": members}
+
+    unreported = "VAULT CHAIN SYNC NOT REPORTED"
+    malformed = [sync("ready", -1), chain(state="ready", percent=None, automatic_escape_chain_ready=False),
+                 chain(state="ready", automatic_escape_chain_ready=True)]
+    code, lines, _ = status([[catching, ready], [scanning, ready],
+                             *[[answer(stale=True, chain=value), ready] for value in malformed]])
+    c.insist(code == 0 and all("vault coins at the tip" in line for line in lines[:5]) and lines[-1] == "status: ok",
+             f"status missed the ready health recheck: {lines}")
+    slow_scan = answer(chain=sync("scanning", 12), delay=5.5)
+    pending = "ab" * 32
+    code, lines, elapsed = status([[catching], [catching], [scanning, slow_scan],
+                                   [catching, answer(locked=True)],
+                                   [answer(chain=sync("scanning"), pending=[pending]), answer(health=False)]])
+    c.insist(code == 3 and lines[-1] == "status: ATTENTION" and
+             all("STILL CATCHING UP: AUTOMATIC ESCAPE UNAVAILABLE" in line for line in lines[:2]) and
+             "SCANNING 12%" in lines[2] and "LOCKED DOWN" in lines[3] and "UNREACHABLE" in lines[4] and
+             any(line.startswith("guardians lost 1 of 5") for line in lines) and
+             any(line.startswith("PENDING NOT SUBMITTED HERE") and pending in line for line in lines),
+             f"status accepted persistent catching_up or counted it as a signing loss: {lines}")
+    c.insist(16 <= elapsed < 27, f"status did not use one shared recheck period: {elapsed:.1f} s")
+    cases = [(sync("ready"), "vault coins at the tip"), (sync("stalled", 100), "SCAN STALLED 100%"),
+             (sync("never_synced"), "NEVER SYNCED"), ({}, unreported), (sync("scanning", 101), unreported)]
+    code, lines, _ = status([[answer(chain=value)] for value, _ in cases])
+    c.insist(code == 3 and lines[-1] == "status: ATTENTION" and
+             all(label in lines[i] for i, (_, label) in enumerate(cases)), f"status chain sync: {lines}")
+
+    log = desk / "watch-chain.jsonl"
+    with ExitStack() as stack:
+        guardians(stack, ports, [
+            [ready],
+            [answer(chain=sync("stalled", 40)), answer(chain=sync("stalled", 41)),
+             answer(health=False), ready],
+            [answer(chain={}), answer(chain=sync("never_synced")), ready],
+            *([[ready]] * 2),
+        ], synchronized=True)
+        printed = watch(operator, sealed, desk, *journal, "--count", 4, "--interval", 0, "--log", log, expect=3)
+    moves = [(row["key"], row["state"], row["level"]) for row in records(log) if row["class"] == ESCAPE]
+    c.insist(moves == [
+        ("guardian 1", "raised", "stalled"), ("guardian 2", "raised", "not reported"),
+        ("guardian 2", "raised", "never_synced"), ("guardian 2", "cleared", "never_synced"),
+        ("guardian 1", "cleared", "stalled"),
+    ], f"watch Automatic Escape transitions differ: {moves}")
+    c.insist("watch: poll 3: 4 of 5 guardians can sign, 3 alert(s) active" in printed,
+             "watch dropped the Automatic Escape alert while its guardian was unreachable")
 
 
 def check(root, node, operator, inventory):
@@ -205,18 +271,7 @@ def check(root, node, operator, inventory):
                         hook(desk), expect=0)
     c.insist(printed.endswith("watch: ok\n") and quiet.read_text() == "", "a healthy poll wrote an alert")
 
-    # `status` says for each guardian whether its Automatic Escape has the vault's coins.
-    states = ((sync("ready"), "vault coins at the tip"), (sync("catching_up"), "vault coins catching up"),
-              (sync("scanning", 40), "SCANNING 40%: AUTOMATIC ESCAPE UNAVAILABLE"),
-              (sync("stalled"), "SCAN STALLED: AUTOMATIC ESCAPE UNAVAILABLE"), ({}, "VAULT CHAIN SYNC NOT SERVED"))
-    for chosen, calm in ((states, False), (states[:2] + states[:2] + states[:1], True)):
-        with ExitStack() as stack:
-            guardians(stack, ports, [[answer(chain=chain)] for chain, _ in chosen])
-            shown = subprocess.run([operator, "status", "--sealed", vault.sealed], env={}, cwd=desk, capture_output=True,
-                                   timeout=60)
-        lines = shown.stdout.decode().splitlines()
-        c.insist(all(text in line for (_, text), line in zip(chosen, lines)) and
-                 lines[-1] == ("status: ok" if calm else "status: ATTENTION"), f"status chain sync: {lines}")
+    chain_readiness(ports, operator, vault.sealed, desk, journal)
 
     slow = desk / "slow-hook.sh"
     sleep = shlex.quote(shutil.which("sleep"))
@@ -245,4 +300,4 @@ def check(root, node, operator, inventory):
         c.insist(refused.returncode == 1 and reason in refused.stderr.decode() and not refused.stdout,
                  f"watch {args}: {refused}")
     c.scan_evidence(desk, inventory)
-    print("watch: six alert classes raised and cleared, hook calls, log lines and refusals: PASS")
+    print("watch: alert transitions, Automatic Escape readiness, hook calls, log lines and refusals: PASS")
