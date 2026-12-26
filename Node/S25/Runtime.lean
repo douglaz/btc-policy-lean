@@ -173,13 +173,13 @@ private def Runtime.escapeView (rt : Runtime) (state : NodeState) (c : Candidate
 /-- Evidence for a candidate's release. A failed or disagreeing read is retried once as a whole, and
     then it is no evidence. -/
 def Runtime.view (rt : Runtime) (state : NodeState) (c : Candidate) : IO ReleaseView := do
-  let once : IO ReleaseView := do
-    if c.role == .escape then return (← (rt.escapeView state c).run).toOption.getD {}
-    let base ← S25Backend.preflight rt.client rt.witness (c.role == .refresh) [c.checked.inputs]
-    return { chain := { base with packageChecked := base.fresh } }
+  if c.role == .escape then
+    if let .ok view ← (rt.escapeView state c).run then return view
+    return (← (rt.escapeView state c).run).toOption.getD {}
+  let once := S25Backend.preflight rt.client rt.witness (c.role == .refresh) [c.checked.inputs]
   let first ← once
-  if first.chain.fresh then return first
-  once
+  let base ← if first.fresh then pure first else once
+  return { chain := { base with packageChecked := base.fresh } }
 
 /-- `DUR-29`: the pinned evidence read again right before an authority step, or nothing if any of it
     changed. -/
