@@ -380,7 +380,7 @@ private def Service.joinRuling (service : Service) (nonce : ByteArray) (peer : N
 /-- Hands the Carrier to every peer's sending worker at once and returns: one worker for
     each peer sends that peer's Carriers in order (NCH-9), so no reply waits for a relay
     and a silent peer delays only its own rows (SPN-35). The first write that starts marks
-    the Carrier relayed under the store locks and ends its ruling's registration through
+    the Carrier relayed under the store locks, then ends its ruling's registration through
     `finish`. The charged payload stays with the queue until every peer has taken it or its
     fence refuses, then is wiped before its row is released. True when the queue took the
     Carrier and with it the duty to run `finish`. -/
@@ -408,13 +408,15 @@ private def Service.propagate (service : Service) (owner : S25State.Owner) (body
     if let some response := responded then
       let _ ← IO.wait response.result?
     Secret.withBytes (Envelope.encodeBase64 payload) fun encoded =>
-      service.localConfig.send shared.link peer encoded row.deadline (shared.relayAvailable worker row) fun write =>
-        shared.relayWriteFence worker row do
+      service.localConfig.send shared.link peer encoded row.deadline (shared.relayAvailable worker row) fun write => do
+        let submitted ← shared.relayWriteFence worker row do
           let submitted ← write
-          if submitted.isSome then
-            started.set true
-            finish
+          if submitted.isSome then started.set true
           return submitted
+        -- `finish` resolves a promise, which takes the runtime's task lock. A thread that cannot
+        -- start holds that lock, so nothing may wait for it under the locks the deadline needs.
+        if submitted.isSome then finish
+        return submitted
   let now ← IO.monoMsNow
   let waiting := row.recipients.map fun peer => { id := peer, due := now : RelayPeer }
   let idle ← service.resends.atomically (modifyGet (·.add row.deadline waiting attempt dispose))

@@ -313,6 +313,8 @@ def Runtime.watchPass (rt : Runtime) (cursor : IO.Ref Backend.Anchor) (worker : 
 
 structure Running where
   stop : IO.Promise Unit
+  /-- The same stop for the deadline thread, which reads no promise. -/
+  stopped : IO.Ref Bool
   deadlineTid : UInt64
   jobs : List Drivers.Job
 
@@ -320,16 +322,18 @@ private def schedule (rt : Runtime) (stop : IO.Promise Unit) (kind : Drivers.Kin
     (pass : Locks.Section → IO Unit) : IO Drivers.Job := do
   let halted := do return (← rt.shared.latches).poisoned
   IO.asTask do
-    Drivers.loop kind rt.shared.clock (Drivers.waitFor rt.shared.clock kind stop halted) do
+    Drivers.loop kind rt.shared.clock (Drivers.waitFor rt.shared.clock stop halted) do
       let job ← Locks.spawn fun worker => try pass worker catch _ => pure ()
       let _ ← IO.wait job
 
 /-- The dedicated deadline thread first, then the release and watch passes. -/
 def start (rt : Runtime) (cursor : Backend.Anchor) : IO Running := do
   let stop ← IO.Promise.new
+  let stopped ← IO.mkRef false
   try
     let halted := do return (← rt.shared.latches).poisoned
-    let (tid, deadline) ← rt.shared.startDeadline (Drivers.waitFor rt.shared.clock .deadline stop halted)
+    let (tid, deadline) ← rt.shared.startDeadline
+      (Drivers.waitDeadline rt.shared.clock do return (← stopped.get) || (← halted))
     let cursor ← IO.mkRef cursor
     let release ← schedule rt stop .release rt.releasePass
     let ending := do return (← stop.isResolved) || (← halted)
@@ -341,12 +345,14 @@ def start (rt : Runtime) (cursor : Backend.Anchor) : IO Running := do
     -- join them: they give up a long operation at its next progress read.
     for driver in [rt.vault.run, rt.vault.runWallet] do
       discard <| IO.asTask (prio := .dedicated) (driver stop)
-    return ⟨stop, tid, [deadline, release, watch]⟩
+    return ⟨stop, stopped, tid, [deadline, release, watch]⟩
   catch e =>
+    stopped.modify fun _ => true
     stop.resolve ()
     throw e
 
 def Running.finish (running : Running) : IO Unit := do
+  running.stopped.modify fun _ => true
   running.stop.resolve ()
   for job in running.jobs do
     let _ ← IO.wait job

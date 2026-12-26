@@ -421,7 +421,8 @@ reply 64 MiB.
 
 **Shortages.** A guardian starts only once, so a passing shortage does not end it. A connection that
 cannot be accepted costs that connection alone. A thread that cannot start is tried again for a
-minute, and after that the process ends.
+minute, and after that the process ends. Requests and `/healthz` can wait for that minute. The
+Lockdown deadline does not.
 
 **The wallet import** runs in the background and nothing waits for it (`WTC-7`, `WTC-8`). The node
 registers `raw(<vault script>)` without a rescan, then rescans in ranges of at most 144 blocks and

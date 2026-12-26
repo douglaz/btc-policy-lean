@@ -41,9 +41,8 @@ private def finishFault (shared : S25State.Shared) (inside : Bool) : IO Unit := 
 private def fault (lifecycle : Lifecycle.Loaded) (serve : Server.Handlers → IO Unit) (mode : String)
     (credential : ByteArray := .empty) : IO UInt32 := do
   let shared ← S25State.start (← Tests.NodeTest.S25State.config) (← Clock.system) lifecycle
-  let stop ← IO.Promise.new
   let halted := do return (← shared.latches).poisoned
-  let _ ← shared.startDeadline (Drivers.waitFor shared.clock .deadline stop halted)
+  let _ ← shared.startDeadline (Drivers.waitDeadline shared.clock halted)
   let finish ← IO.Promise.new
   let release ← IO.Promise.new
   let delayed := mode == "late" || mode == "shed"
@@ -84,7 +83,29 @@ private def fault (lifecycle : Lifecycle.Loaded) (serve : Server.Handlers → IO
   else
     IO.ofExcept (← IO.wait test)
   let _ ← (← IO.getStdin).getLine
-  stop.resolve ()
+  return 0
+
+/-- The deadline keeps its second while a refused thread start holds the runtime's task lock. The
+    test refuses a later start of each thread for about five seconds. -/
+private def refusedStart : IO UInt32 := do
+  let clock ← Clock.system
+  let ticks ← IO.mkRef (none, 0)
+  let unix := do
+    let now ← IO.monoMsNow
+    ticks.modify fun (last, gap) => (some now, max gap (now - last.getD now))
+    clock.unix
+  let shared ← S25State.create (← Tests.NodeTest.S25State.config) { clock with unix } (pure false)
+    (generationClaimed := true)
+  let _ ← shared.startDeadline (Drivers.waitDeadline shared.clock (pure false))
+  let waited ← thread fun _ => do
+    discard <| Locks.spawn fun _ => pure ()
+    let began ← IO.monoMsNow
+    discard <| Locks.spawn fun _ => pure ()
+    return (← IO.monoMsNow) - began
+  check (4000 ≤ waited) "no thread start was refused"
+  IO.sleep 1500
+  check ((← ticks.get).2 < 3000) "the deadline stood still"
+  tell "deadline kept"
   return 0
 
 /-- Persistence runs strictly after the volatile latch is visible. -/
@@ -122,6 +143,7 @@ def run (path endpoint mode : String) (vectors listen : Option String := none) :
     return status
   | .ok () => pure ()
   if mode == "load" then return 0
+  if mode == "refused-start" then return ← refusedStart
   if mode == "before-marker" then
     let _ ← Server.bind endpoint
     tell "bound before claim"

@@ -269,6 +269,11 @@ controls = ["config-mode-unchecked", "pin-slots-unlocked", "thread-shortage-fata
 full = "These controls rebuild the node and its test binary in isolation."
 
 [[entry]]
+patterns = ["Node/Drivers.lean"]
+controls = ["deadline-takes-task-lock"]
+full = "This control rebuilds the node and its test binary in isolation."
+
+[[entry]]
 patterns = ["Node/Guardian.lean"]
 controls = ["ceremony-weak-cost-silent", "ceremony-start-fault-escapes", "wallet-probe-reported-serving",
             "start-output-required"]

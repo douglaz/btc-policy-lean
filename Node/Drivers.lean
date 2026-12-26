@@ -32,24 +32,31 @@ def join (job : Task (Except IO.Error α)) : IO α := do
   | .ok result => return result
   | .error e => throw e
 
-/-- The deadline thread sleeps against its own monotonic targets and never
-    waits on the event loop. Backend schedulers wait on a timer or the stop. -/
-def waitFor (clock : Clock.Source) (kind : Kind) (stop : IO.Promise Unit) (halted : IO Bool)
-    (target : Nat) : IO Bool := do
+/-- The deadline thread sleeps against its own monotonic targets. It waits neither on the event
+    loop nor on the runtime's task lock, which a thread that cannot start holds for up to a minute:
+    `stopped` reads plain cells, never a promise or a task. -/
+def waitDeadline (clock : Clock.Source) (stopped : IO Bool) (target : Nat) : IO Bool := do
+  repeat
+    if ← stopped then return false
+    let now ← clock.nanos
+    if now ≥ target then return true
+    IO.sleep (min 1000 ((target - now + 999999) / 1000000)).toUInt32
+  return false
+
+/-- Backend schedulers wait on a timer or the stop. -/
+def waitFor (clock : Clock.Source) (stop : IO.Promise Unit) (halted : IO Bool) (target : Nat) :
+    IO Bool := do
   repeat
     if (← stop.isResolved) || (← halted) then return false
     let now ← clock.nanos
     if now ≥ target then return true
     let millis := (target - now + 999999) / 1000000
-    if kind == .deadline then
-      IO.sleep (min 1000 millis).toUInt32
-    else
-      let timer ← Std.Internal.UV.Timer.mk millis.toUInt64 false
-      try
-        let alarm ← timer.next
-        let _ ← IO.waitAny [alarm.result?, stop.result?]
-      finally
-        timer.stop
+    let timer ← Std.Internal.UV.Timer.mk millis.toUInt64 false
+    try
+      let alarm ← timer.next
+      let _ ← IO.waitAny [alarm.result?, stop.result?]
+    finally
+      timer.stop
   return false
 
 end Node.Drivers

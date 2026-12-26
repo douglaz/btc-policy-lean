@@ -706,6 +706,11 @@ def thread_shortage(root):
         c.insist(child.line() == b"adopted clear\n" and child.line() == b"ready\n", "thread fixture readiness")
         for _ in range(3):
             c.insist(read_surface(endpoint, "/healthz")["serving"], "a refused thread ended the listener")
+    path = root / "refused-start"
+    path.write_bytes(b"test fixture\n")
+    with run_worker(root, path, f"{HOST}:{port()}", "refused-start", wrap=(*wrap[:-1], wrap[-1].replace("2..3", "2..50"))) as child:
+        c.insist(child.line() == b"adopted clear\n" and child.line() == b"deadline kept\n",
+                 "the deadline stood still while a thread could not start")
 
 
 def checkpoints(root):
