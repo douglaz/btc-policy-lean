@@ -9,7 +9,7 @@ one `S25Core` state and steps it through thin adapters for
 HTTP, the authenticated channel, its clocks and Bitcoin Core. The conformance record maps
 each specification requirement to the runtime assertions, planted controls and theorems that
 check it against specification commit
-[`4874f9f`](https://github.com/douglaz/btc-policy-spec/tree/4874f9fdc192a111b008133ea25958b1633aa8c0).
+[`0d44864`](https://github.com/douglaz/btc-policy-spec/tree/0d448643b59e3ffb989c97516aa133d1b409ff14).
 [Node conformance record](../conformance/minimal-node.yml)
 
 ## Build and run
@@ -401,11 +401,14 @@ Every pass, ten seconds apart, takes the first source that serves (`WTC-6`):
    its list once it knows an unconfirmed spend of it, even after that spend has left the mempool.
    While the wallet knows one, the read supplies nothing and the walk serves, so an Escape that Core
    evicted is sent again.
-2. **A walk of the new blocks**, at most 32 in one step, each linked to the one before it. A walk
-   that meets a reorganization is discarded whole.
+2. **A walk of the new blocks**, at most 32 in one step, each linked to the one before it. When the
+   chain replaced the top of what the cache holds, the walk first undoes those blocks, at most 100.
+   It reads each by its hash and undoes it with its own data, last transaction first. The result is
+   published only once its block is proved active, so a replaced block costs no scan.
 3. **A full UTXO-set scan**, in a job of its own. The two sources above are tried again on every
    pass meanwhile. A finished scan is published at its own block while that block is on the
-   active chain, however many blocks arrived since, and a walk brings it to the tip.
+   active chain, however many blocks arrived since, and a walk brings it to the tip. A scan whose
+   own block was replaced moves the cache through the same walk, but no wallet import starts from it.
 
 **Long operations.** The scan, a wallet load and each range of a wallet import have no total time
 limit (`WTC-4`). A quick poll every ten seconds asks Core how far the operation is. While it
@@ -456,13 +459,38 @@ is closed over several passes, one directly after the other, and a new block on 
 discard one (`WTC-14`). A pass that reaches the tip it started with must end in that block, and one
 that ends below it checks its last block after the tip, so a fork that was active only during the
 scan raises no alert. Below the tip one gap remains: a fork that comes back between those two checks
-passes both. If Core no longer knows the block at its place, the watch starts again from
-genesis. The watch starts at the tip of the first start, not at the vault's first block.
+passes both.
+
+The watch starts 144 blocks below the tip that the node read when it started (`WTC-13`). It raises
+no alert for a spend confirmed lower than that. It remembers the last 101 blocks it scanned. After a
+reorganization it resumes above the newest of them that is still active, and says so on standard
+error. When none is, it starts again at that first height, or 144 blocks below the tip if that is
+lower.
 
 `tests/node/chain_sync.sh` checks this against a real Bitcoin Core on a private regtest. A proxy
 holds the scan's reply longer than the quick deadline, blocks arrive meanwhile and one connection
-is dropped. Core then evicts the Escape, which is sent again. The run ends with a current cache and
-a mined Escape.
+is dropped. Core then evicts the Escape, which is sent again. The block that mines it is replaced,
+which costs no guardian a scan, with a wallet or without one. A second vault then has 20 000 other
+transactions in the mempool and 20 more every second, and its Escape must leave within 15 seconds
+of the deadline.
+
+## The Escape's evidence
+
+Before it signs, finalizes or hands off an Escape, the node reads what that decision needs from its
+own Core and nothing else (`WTC-10`, `DUR-29`): the tip, every coin of the cache, every vault output
+of a transaction it has authorized, the Escape's own inputs, and where the Escape and its unconfirmed
+ancestors stand. It asks for each by name, twice, between two reads of the tip. The two answers must
+be equal. One failure is tried again as a whole, and a second one ends that pass.
+
+After slow work, such as Core's acceptance check or the escape operator's session, the node reads all
+of it again and compares it with what it started from. Any difference ends the attempt. Core's fee
+requirement is read each time and is not compared, so it may move while the Escape still meets it
+(`WTC-15`). At most 24 unconfirmed ancestors are accepted, each authorized and in the mempool
+(`WTC-24`).
+
+No such read asks for the whole mempool, so its size and its arrivals do not hold up an Escape. The
+work does grow with the vault's coins and with the authorized transactions. The reads are samples: a
+fact that changes and changes back between them is not seen.
 
 ## What the tests do not cover
 
@@ -483,6 +511,9 @@ a mined Escape.
   2-of-3 Recovery after its timelock and the crash, outage, partition and unavailable-signer
   faults. [Regtest federation](regtest-federation.md) The `s25-state` and lifecycle fixtures
   check injected poison on the same guard and server code.
+- The busy mempool is one size and one rate on one machine. The Escape's reads grow with the vault's
+  coins, and no test measures a vault with many.
+- The node builds no retirement certificate, so nothing here shows that part of `WTC-10`.
 - No test runs a scan or an import for hours. The scripted tests move a clock instead, and the
   live run shortens the limits. A wallet load whose connection is lost without a sign cannot be told
   from one that is still running until the wallet answers.

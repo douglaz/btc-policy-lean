@@ -153,7 +153,9 @@ and checks that it detects a deliberately retained draw.
 node and verifier. [Cumulative journey](node.md#cumulative-regtest-journey)
 
 `tests/node/chain_sync.sh` holds a scan's reply longer than the quick deadline, mines blocks
-meanwhile, drops one connection and lets Core evict the Escape, and ends in a mined Escape. It takes under a minute.
+meanwhile, drops one connection and lets Core evict the Escape. It then replaces the block that mined
+the Escape, and sends a second Escape beside a large mempool with steady arrivals. It takes about a
+minute.
 [Vault cache](node.md#vault-cache)
 
 `tests/regtest/run.sh` runs the same binaries as a 3-of-5 federation over five Bitcoin Core
