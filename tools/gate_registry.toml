@@ -79,8 +79,13 @@ checks = ["s25-assembly", "s25-handoff", "s25-operator"]
 
 [[entry]]
 patterns = ["Node/S25/Assembly.lean"]
-controls = ["s25-export-any-rejection", "s25-operator-contacted-early"]
+controls = ["s25-export-any-rejection", "s25-operator-contacted-early", "view-stale-at-handoff"]
 full = "The CPFP evidence control rebuilds the test executable in isolation."
+
+[[entry]]
+patterns = ["Node/S25/Backend.lean"]
+controls = ["view-collected-once"]
+full = "This control rebuilds the node and its test binary in isolation."
 
 [[entry]]
 patterns = ["Node/S25/Operator.lean"]
@@ -282,8 +287,10 @@ full = "These controls rebuild the node and its test binary in isolation."
 [[entry]]
 patterns = ["Node/S25/Http.lean", "Node/S25/Runtime.lean", "Node/Wire.lean"]
 controls = ["events-wait-on-sign-lock", "reply-unknown-member-refused", "sign-pin-bound-widened",
-            "vault-escape-reads-behind-tip", "s25-watch-pass-unbounded", "watch-lost-block-kept",
-            "watch-returned-fork-kept", "watch-range-checked-first", "deadline-stop-from-promise"]
+            "vault-escape-reads-behind-tip", "s25-watch-pass-unbounded", "watch-returned-fork-kept",
+            "watch-range-checked-first", "watch-starts-at-genesis", "watch-without-lookback", "watch-anchors-forgotten",
+            "watch-reset-above-short-chain", "view-compares-whole-mempool", "view-ancestor-unproved",
+            "view-ledger-generation-ignored", "deadline-stop-from-promise"]
 full = "These controls rebuild the node and its test binary in isolation."
 
 [[entry]]
@@ -731,7 +738,7 @@ targets = ["btc-policy-node", "node-test"]
 checks = ["s25-relay", "s25-partial-schedule"]
 controls = ["s25-partial-first-endpoint-only", "s25-partial-send-past-deadline", "s25-partial-ignores-retry-interval",
             "s25-relay-outside-fence", "s25-relay-drops-busy-peer", "s25-watched-counts-mempool-spends", "s25-watched-omits-authorized-outputs",
-            "s25-settlement-needs-proposal", "s25-watch-unlinked-range", "s25-watch-active-stepback"]
+            "s25-settlement-needs-proposal", "s25-watch-unlinked-range"]
 
 [[entry]]
 patterns = ["Node/Config.lean"]

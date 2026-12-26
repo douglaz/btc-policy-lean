@@ -86,31 +86,48 @@ def operatorFor (shared : S25State.Shared) (worker : Locks.Section) (port : Port
       state.pastHorizon shared.config env.nowEff do return none
   port.openOperator final.exact.member.txid
 
+private def verdict (port : Port) (stamp : Digest) (exact : Finalized) : IO (Nat × Option Acceptance) :=
+  Secret.withBytes (witnessed exact) fun bytes =>
+    return (virtualSize exact bytes, ← port.accepts stamp bytes)
+
+/-- Current evidence on the exact bytes for one authority step (`DUR-29`). Core's verdict comes first,
+    then, for an eligible below-floor Escape, a fresh session and the verdict again. `renew` comes
+    last: it reads the pinned observations and the fee requirement once more, and gives nothing when
+    an observation changed. -/
+private def withEvidence (shared : S25State.Shared) (worker : Locks.Section) (port : Port) (exact : Finalized)
+    (view : ChainView) (renew : IO (Option ChainView))
+    (use : ChainView → Option Operator → IO (Option α)) : IO (Option α) := do
+  let (size, accepted) ← verdict port view.stamp exact
+  let some final := evidence shared.config view exact size accepted | return none
+  let operator ← operatorFor shared worker port final
+  try
+    let accepted ← if operator.isSome then Prod.snd <$> verdict port view.stamp exact else pure accepted
+    let some fresh ← renew | return none
+    let some final := evidence shared.config fresh exact size accepted | return none
+    use { fresh with finalEvidence := some final, operator := operator.map (·.session) } operator
+  finally
+    if let some session := operator then session.close
+
 /-- Finalize on a snapshot from `t` eligible witnesses, check the exact bytes and
     record an immutable proposal. A remote-only quorum needs no local witness.
     Otherwise the withheld local witness first goes through the local-witness
     partial authorization, so its journal row exists before it is eligible. -/
 def propose (shared : S25State.Shared) (worker : Locks.Section) (port : Port)
-    (member : Digest) (view : ChainView) (valid : NodeState → Bool := fun _ => true) : IO (Option Nat) := do
+    (member : Digest) (view : ChainView) (valid : NodeState → Bool := fun _ => true)
+    (renew : IO (Option ChainView) := pure (some view)) : IO (Option Nat) := do
   let state ← shared.snapshot worker
   let some c := Candidate.find state member | return none
   let exact ← match state.finalize shared.config c with
     | some exact => pure (some exact)
     | none => do
       -- Remote shares alone fall short of the quorum on some input.
+      let some view ← renew | return none
       let _ ← shared.authorizePartial worker member .localWitness view valid
       let state ← shared.snapshot worker
       pure ((Candidate.find state member).bind (state.finalize shared.config))
   let some exact := exact | return none
-  let (size, accepted) ← Secret.withBytes (witnessed exact) fun bytes =>
-    return (virtualSize exact bytes, ← port.accepts view.stamp bytes)
-  let some final := evidence shared.config view exact size accepted | return none
-  let operator ← operatorFor shared worker port final
-  try
-    shared.proposeAssemble worker member
-      { view with finalEvidence := some final, operator := operator.map (·.session) } valid
-  finally
-    if let some session := operator then session.close
+  withEvidence shared worker port exact view renew fun view _ =>
+    shared.proposeAssemble worker member view valid
 
 /-- The owned payload copy is wiped when the attempt returns, whether or not
     the fence let it reach the socket. -/
@@ -131,21 +148,11 @@ def deliver (cfg : S25.Config) (port : Port) (operator : Option Operator) (kind 
     fenced attempt. A retry of the same proposal is a new attempt under current evidence. -/
 def handoff (shared : S25State.Shared) (worker : Locks.Section) (port : Port) (id : Nat)
     (view : ChainView) (valid : NodeState → Bool := fun _ => true)
-    (current : IO Bool := pure true) : IO (Option BackendResult) := do
+    (renew : IO (Option ChainView) := pure (some view)) : IO (Option BackendResult) := do
   let state ← shared.snapshot worker
   let some proposal := state.effectJournal.proposals.find? (·.id == id) | return none
-  let exact := proposal.evidence.exact
-  let (size, accepted) ← Secret.withBytes (witnessed exact) fun bytes =>
-    return (virtualSize exact bytes, ← port.accepts view.stamp bytes)
-  let some final := evidence shared.config view exact size accepted | return none
-  let operator ← operatorFor shared worker port final
-  try
-    unless ← current do return none
-    shared.handoffEffect worker id
-      { view with finalEvidence := some final, operator := operator.map (·.session) }
-      (deliver shared.config port operator) valid
-  finally
-    if let some session := operator then session.close
+  withEvidence shared worker port proposal.evidence.exact view renew fun view operator =>
+    shared.handoffEffect worker id view (deliver shared.config port operator) valid
 
 /-- Bitcoin Core: preflight on the plain client, submission through a client whose
     writes go through the node's poison guard. -/

@@ -158,13 +158,14 @@ private def runtime (held : Held) (ready : Ready) (client : Rpc.Client)
   let port := S25Assembly.guarded shared client backend.rpcAddr backend.auth
     (S25Operator.openOperator shared ready.config.escapeOperator)
   -- The startup probe is only a writability check: `vault_wallet_serving` waits for a wallet read.
+  let notice ← VaultCache.notices
   let vault ← VaultCache.create client
     (VaultWallet.Handle.create identity.wallet identity.id (Verifier.p2wsh ready.witness))
-    shared.setWalletServing (← VaultCache.notices) (return (← shared.latches).poisoned)
+    shared.setWalletServing notice (return (← shared.latches).poisoned)
   let rt : S25Runtime.Runtime := {
     shared, service, reads := ← S25Http.create shared peers vault.report, client, port, identity
     channelKey := held.channel, limits, witness := ready.witness.data.toList
-    partialWaits := ← IO.mkRef [], peers, vault }
+    partialWaits := ← IO.mkRef [], peers, vault, notice }
   return (rt, ← S25Runtime.start rt tip)
 
 /-- Everything a start checks while the ceremony socket stays open, so that a refusal leaves

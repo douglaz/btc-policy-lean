@@ -101,9 +101,9 @@ def run : IO UInt32 := do
   let (c, done) ← fake [tipReply 1 11, tipReply 2 12]
   check ((← ok (tip c)) == ⟨1,11⟩ && (← ok (tip c)) == ⟨2,12⟩) "tip observations"
   done
-  let (c, done) ← fake [("getblockhash",error (-8)),("getrawtransaction",error (-5)),
+  let (c, done) ← fake [("getblockhash",error (-8)),("getmempoolentry",error (-5)),("getrawtransaction",error (-5)),
     ("getblockchaininfo","[bad"),("gettxout",error (-1)),("gettxout","null")]
-  check ((← ok (blockHash c 2)).isNone && !(← ok (confirmed c 0))) "absent"
+  check ((← ok (blockHash c 2)).isNone && (← ok (presence c [0])) == [.absent]) "absent"
   check (← bad (tip c) .malformed) "malformed"
   check (← bad (prevouts c [(0,0)]) (.rpc (-1))) "prevout error"
   check ((← ok (prevouts c [(0,0)])).all Option.isNone) "absent prevout"

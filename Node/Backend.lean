@@ -56,15 +56,6 @@ def startup (c : Client) (network : Configuration.Network) : Call Bool := do
 def blockHash (c : Client) (h : Nat) : Call (Option Nat) := optional (-8) do
   liftExcept (hash (← call c "getblockhash" (toString h)))
 
-/-- The parent of a block Core knows, on the active chain or not. -/
-def parent (c : Client) (a : Anchor) : Call (Option Anchor) := do
-  if a.height == 0 then return none
-  let some header ← optional (-5) (call c "getblockheader" s!"\"{display a.hash}\"") | return none
-  liftExcept do
-    unless (← field header "hash" >>= hash) == a.hash && (← field header "height" >>= nat) == a.height do
-      throw .malformed
-    return some ⟨a.height - 1, ← field header "previousblockhash" >>= hash⟩
-
 def tip (c : Client) : Call Anchor := do
   -- Core reports both fields from the same active chain state.
   let info ← call c "getblockchaininfo"
@@ -103,39 +94,60 @@ def transaction (c : Client) (id : Nat) : Call (Option (Raw × Option Nat)) := o
   let block ← liftExcept ((field? r "blockhash").mapM hash)
   return (raw, block)
 
-def confirming (c : Client) (id : Nat) : Call (Option Anchor) := do
-  let some (_, some block) ← transaction c id | return none
-  return (← activeHeader c block).map Prod.fst
+/-- Where a transaction stands, asked for by its txid alone. -/
+inductive Presence where
+  | absent | resident | confirmed
+  deriving BEq, Repr
 
-def confirmed (c : Client) (id : Nat) : Call Bool := return (← confirming c id).isSome
-
-structure Pool where
-  ids : List Nat
-  seq : Nat
-  deriving BEq
-
-def pool (c : Client) : Call Pool := do
-  let r ← call c "getrawmempool" "false,true"
-  let ids ← liftExcept (field r "txids" >>= array >>= (·.mapM hash))
-  return ⟨ids, ← liftExcept (field r "mempool_sequence" >>= nat)⟩
+/-- The mempool membership of each named transaction, and for the others whether the active chain
+    holds them. A confirmed one comes back whole, so a batch asks for a few. -/
+def presence (c : Client) (ids : List Nat) : Call (List Presence) := do
+  let ask := fun (ids : List Nat) (method rest : String) => do
+    if ids.isEmpty then return []
+    let rows ← batch c (ids.map fun id => ⟨method, s!"\"{display id}\"{rest}"⟩)
+    rows.mapM fun row => optional (-5) (liftExcept row)
+  let resident := (ids.zip (← ask ids "getmempoolentry" "")).filterMap fun (id, row) => row.map fun _ => id
+  let mut rest := ids.filter (!resident.contains ·)
+  let mut confirmed := []
+  while !rest.isEmpty do
+    let (chunk, tail) := rest.splitAt 8
+    rest := tail
+    for id in chunk, row in ← ask chunk "getrawtransaction" ",true" do
+      let some row := row | continue
+      unless (← liftExcept (field row "txid" >>= hash)) == id do throw .malformed
+      -- Core counts confirmations on the active chain alone.
+      if 0 < (← liftExcept ((field? row "confirmations").elim (pure 0) nat)) then confirmed := id :: confirmed
+  return ids.map fun id =>
+    if resident.contains id then .resident else if confirmed.contains id then .confirmed else .absent
 
 abbrev Point := Nat × Nat
 def point (i : TxInput) : Point := (fromLE i.txid, i.vout)
 def pointParams (p : Point) := s!"\"{display p.1}\",{p.2}"
 
+/-- An unspent output and its confirmations, 0 for one that only the mempool holds. -/
 structure Output where
   value : TxOutput
-  confirmed : Bool
+  depth : Nat
+  deriving BEq
+
+def Output.confirmed (o : Output) : Bool := 0 < o.depth
 
 def output (o : J) : Read TxOutput := do
   return ⟨← amount (← field o "value"), ← hex (← field (← field o "scriptPubKey") "hex")⟩
 
-def prevouts (c : Client) (ps : List Point) : Call (List (Option Output)) := do
-  let rows ← batch c (ps.map fun p => ⟨"gettxout", pointParams p ++ ",true"⟩)
-  liftExcept <| rows.mapM fun row => do
-    let r ← row
-    if let .null := r then return none
-    return some ⟨← output r, (← nat (← field r "confirmations")) > 0⟩
+/-- Each named output while it is unspent, in the mempool's view or, without it, on the active chain. -/
+def prevouts (c : Client) (ps : List Point) (mempool := true) : Call (List (Option Output)) := do
+  let mut rest := ps
+  let mut found := []
+  while !rest.isEmpty do
+    let (chunk, tail) := rest.splitAt 256
+    rest := tail
+    let rows ← batch c (chunk.map fun p => ⟨"gettxout", s!"{pointParams p},{mempool}"⟩)
+    found := (← liftExcept <| rows.mapM fun row => do
+      let r ← row
+      if let .null := r then return none
+      return some ⟨← output r, ← nat (← field r "confirmations")⟩) :: found
+  return found.reverse.flatten
 
 def spenders (c : Client) (ps : List Point) : Call (List (Option Nat)) := do
   let items := ps.map fun (id,n) =>

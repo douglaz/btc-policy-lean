@@ -53,24 +53,6 @@ def standaloneRate (client : Rpc.Client) : Call Nat := do
   let relay ← liftExcept (field info "minrelaytxfee" >>= amount)
   return (max pool relay + 999) / 1000
 
-/-- The candidates still unspent including the mempool, each confirmed or not as
-    expected. A spent one is dropped; a changed one makes the read stale. -/
-private def unspentCoins (client : Rpc.Client) (candidates : List (InputFact × Bool)) :
-    Call (List InputFact) := do
-  let mut rest := candidates
-  let mut kept := []
-  while !rest.isEmpty do
-    let (chunk, tail) := rest.splitAt 256
-    rest := tail
-    let replies ← Backend.prevouts client (chunk.map fun (fact, _) => (fact.point.txid, fact.point.index))
-    unless replies.length == chunk.length do throw .malformed
-    for (fact, confirmed) in chunk, reply in replies do
-      let some output := reply | continue
-      unless output.confirmed == confirmed && output.value.amount == fact.amount &&
-          output.value.script.data.toList == fact.script do throw .stale
-      kept := fact :: kept
-  return kept.reverse
-
 /-- Each queued partial's place in the channel retry schedule, by queue entry. -/
 abbrev PartialWaits := IO.Ref (List (Nat × S25Ingress.RelayPeer))
 
@@ -88,12 +70,25 @@ structure Runtime where
   peers : Option Health.Peers := none
   /-- The vault's confirmed coins. The drivers of `VaultCache` keep it and the release pass reads it. -/
   vault : VaultCache.Handle
+  /-- Writes one line for the operator without waiting for a reader. -/
+  notice : String → BaseIO Unit := fun _ => pure ()
 
-/-- Release evidence with the mempool sequence and the size of the accepted
+/-- `WTC-10`'s keyed observations: every reply that an Escape's evidence uses, by its key. -/
+structure Observed where
+  tip : Backend.Anchor
+  /-- Cached coins, vault outputs of the authorized transactions, and the target's inputs. -/
+  live : List (Backend.Point × Option Backend.Output)
+  /-- The inputs of the authorized ancestors, on the active chain alone. -/
+  mined : List (Backend.Point × Option Backend.Output)
+  /-- The target, and the ancestors that no input of the target names. -/
+  named : List (Digest × Backend.Presence)
+  deriving BEq
+
+/-- Release evidence with the observations it rests on and the size of the accepted
     history it was read against (Escape only). -/
 structure ReleaseView where
   chain : ChainView := {}
-  poolSequence : Option Nat := none
+  seen : Option Observed := none
   authorizedCount : Option Nat := none
 
 /-- Accepted history only grows, so an unchanged size means no transaction was
@@ -101,56 +96,97 @@ structure ReleaseView where
 def ReleaseView.valid (view : ReleaseView) (state : NodeState) : Bool :=
   view.authorizedCount.all (· == state.retainedHistory.accepted.length)
 
-/-- WTC-10: confirmed vault coins still unspent, plus the vault outputs of
-    authorized mempool transactions still unspent, on one tip and one mempool
-    sequence. Unconfirmed outside deposits are never counted. The confirmed coins come from the
-    cache alone (`WTC-5`): when it is not at the tip, the read refuses and scans nothing. -/
+/-- `DUR-29`: the same evidence but for the fee requirement, which every check reads afresh (`WTC-15`). -/
+def ReleaseView.agrees (view pinned : ReleaseView) : Bool :=
+  view.chain.fresh && view.seen == pinned.seen &&
+    { view.chain with standaloneRate := pinned.chain.standaloneRate } == pinned.chain
+
+private def pointOf (point : Outpoint) : Backend.Point := (point.txid, point.index)
+
+/-- `WTC-24`'s most unconfirmed ancestors. -/
+def ancestorLimit : Nat := 24
+
+/-- `WTC-24`: every unconfirmed ancestor is an authorized transaction in the mempool, and each of its
+    inputs is on the active chain or made by another of them. `parents` made an unconfirmed input of
+    the target. -/
+private def ancestryProved (seen : Observed) (ancestors : List CheckedTx) (parents : List Digest) : Bool :=
+  let resident := (parents ++ (seen.named.filter (·.2 == .resident)).map (·.1)).eraseDups
+  let chained := Std.HashSet.ofList ((seen.mined.filter (·.2.any (·.confirmed))).map (·.1))
+  resident.length ≤ ancestorLimit && resident.all fun id =>
+    (ancestors.find? (·.txid == id)).any fun tx => tx.inputs.all fun input =>
+      chained.contains (pointOf input) || resident.contains input.txid
+
+/-- `WTC-10`: confirmed vault coins still unspent, plus the vault outputs of authorized mempool
+    transactions still unspent. Two equal collections of the named observations between two reads of
+    the tip carry it, and nothing else that the mempool holds is read. Unconfirmed outside deposits
+    are never counted. The confirmed coins come from the cache alone (`WTC-5`): when it is not at the
+    tip, the read refuses and scans nothing. -/
 private def Runtime.escapeView (rt : Runtime) (state : NodeState) (c : Candidate) : Call ReleaseView := do
+  let accepted := state.retainedHistory.accepted
+  let script := rt.vault.script.data.toList
+  let ancestors := (state.lineage LineageBounds.normative c.checked).ancestors
+  let parents := c.checked.inputs.map (·.txid)
+  let ids := c.checked.txid :: (ancestors.map (·.txid)).filter (!parents.contains ·)
+  let distinct := fun (points : List Outpoint) => (Std.HashSet.ofList (points.map pointOf)).toList
+  let spent := distinct (ancestors.flatMap (·.inputs))
   let tip ← Backend.tip rt.client
-  let pool ← Backend.pool rt.client
-  let resident : Std.HashSet Nat := Std.HashSet.ofList pool.ids
   let some cache ← rt.vault.held | throw .stale
   unless cache.anchor == tip do throw .stale
-  let script := rt.vault.script.data.toList
   let confirmed := cache.coins.map fun coin =>
     (⟨⟨coin.point.1, coin.point.2⟩, coin.amount, script, rt.witness⟩ : InputFact)
-  let unconfirmed := state.retainedHistory.accepted.flatMap fun tx =>
-    if !resident.contains tx.txid then [] else
-      tx.tx.outputs.zipIdx.filterMap fun (out, index) =>
-        if out.script == script then some (⟨⟨tx.txid, index⟩, out.amount, script, rt.witness⟩ : InputFact)
-        else none
-  let watched ← unspentCoins rt.client (confirmed.map (·, true) ++ unconfirmed.eraseDups.map (·, false))
-  let ancestors := (state.lineage LineageBounds.normative c.checked).ancestors
-  let activeAuthorized ← (ancestors.map (·.txid)).filterM fun id =>
-    if resident.contains id then pure true else Backend.confirmed rt.client id
-  let rate ← standaloneRate rt.client
-  unless (← Backend.tip rt.client) == tip && (← Backend.pool rt.client).seq == pool.seq do throw .stale
+  let cached := Std.HashSet.ofList (cache.coins.map (·.point))
+  let made := accepted.flatMap fun tx => tx.tx.outputs.zipIdx.filterMap fun (out, index) =>
+    if out.script == script && !cached.contains (tx.txid, index) then
+      some (⟨⟨tx.txid, index⟩, out.amount, script, rt.witness⟩ : InputFact)
+    else none
+  let points := distinct ((confirmed ++ made ++ c.checked.inputFacts).map (·.point))
+  let collect := return {
+    tip, live := points.zip (← Backend.prevouts rt.client points)
+    mined := spent.zip (← Backend.prevouts rt.client spent (mempool := false))
+    named := ids.zip (← Backend.presence rt.client ids) : Observed }
+  let (seen, rate) ← S25Backend.bracket rt.client tip collect (standaloneRate rt.client)
+  -- DUR-31: an Escape that the mempool or the chain already holds has nothing to release.
+  unless seen.named.head?.any (·.2 == .absent) do return {}
+  let live := Std.HashMap.ofList seen.live
+  let unspent := fun (isConfirmed : Bool) (fact : InputFact) => (do
+    let some output := (live.get? (pointOf fact.point)).join | return none
+    -- The cache and the authorized bytes say what each one is.
+    unless output.confirmed == isConfirmed && output.value.amount == fact.amount &&
+        output.value.script == rt.vault.script do throw .stale
+    return some fact : Except Failure (Option InputFact))
+  let watched ← liftExcept do
+    return ((← confirmed.mapM (unspent true)) ++ (← made.mapM (unspent false))).filterMap id
+  -- An input's own reply says where the transaction that made it stands.
+  let origins := c.checked.inputs.filterMap fun point =>
+    (live.get? (pointOf point)).join.map fun output => (point.txid, output.confirmed)
+  unless ancestryProved seen ancestors ((origins.filter (!·.2)).map (·.1)) do return {}
+  let active := (ancestors.map (·.txid)).filter fun id =>
+    (origins.lookup id).isSome || (seen.named.lookup id).any (· != .absent)
   let grounded := c.checked.inputFacts.all watched.contains
   return {
-    poolSequence := some pool.seq, authorizedCount := some state.retainedHistory.accepted.length
+    seen, authorizedCount := some accepted.length
     chain := {
-      stamp := tip.hash, fresh := true, watched, activeAuthorized, standaloneRate := some rate
+      stamp := tip.hash, fresh := true, watched, activeAuthorized := active, standaloneRate := some rate
       packageChecked := true
       preWitness := if grounded then some ⟨c.gen, c.checked, tip.hash⟩ else none } }
 
-/-- Evidence for a candidate's release. A failed read is no evidence; a stale
-    Escape read is retried once as a whole. -/
+/-- Evidence for a candidate's release. A failed or disagreeing read is retried once as a whole, and
+    then it is no evidence. -/
 def Runtime.view (rt : Runtime) (state : NodeState) (c : Candidate) : IO ReleaseView := do
-  if c.role != .escape then
+  let once : IO ReleaseView := do
+    if c.role == .escape then return (← (rt.escapeView state c).run).toOption.getD {}
     let base ← S25Backend.preflight rt.client rt.witness (c.role == .refresh) [c.checked.inputs]
     return { chain := { base with packageChecked := base.fresh } }
-  match ← (rt.escapeView state c).run with
-  | .ok view => return view
-  | .error .stale => return (← (rt.escapeView state c).run).toOption.getD {}
-  | .error _ => return {}
+  let first ← once
+  if first.chain.fresh then return first
+  once
 
-/-- The tip and mempool sequence an Escape view was read on are still current. -/
-private def Runtime.current (rt : Runtime) (view : ReleaseView) : IO Bool := do
-  let some sequence := view.poolSequence | return true
-  let read : Call Bool := do
-    let tip ← Backend.tip rt.client
-    return (← Backend.pool rt.client).seq == sequence && tip.hash == view.chain.stamp
-  return (← read.run).toOption.getD false
+/-- `DUR-29`: the pinned evidence read again right before an authority step, or nothing if any of it
+    changed. -/
+private def Runtime.renew (rt : Runtime) (state : NodeState) (c : Candidate) (pinned : ReleaseView) :
+    IO (Option ChainView) := do
+  let fresh ← rt.view state c
+  return if fresh.agrees pinned then some fresh.chain else none
 
 /-- NCH-7 for one queued partial: one logical attempt over its recipient's endpoints in manifest
     order, each with its own reservation and a fresh envelope, each send bounded by
@@ -240,14 +276,17 @@ def Runtime.releasePass (rt : Runtime) (worker : Locks.Section) : IO Unit := do
   let cfg := rt.shared.config
   for c in state.candidates do
     if c.terminal || !c.eligible cfg state env (checkHold := false) then continue
-    let view ← rt.view (← rt.shared.snapshot worker) c
+    let held ← rt.shared.snapshot worker
+    let view ← rt.view held c
     unless view.chain.fresh do continue
     for member in cfg.policy.members do
       if member.node != cfg.member.node then
         let _ ← rt.shared.authorizePartial worker c.id (.publicTransport member.node) view.chain view.valid
     rt.dispatch worker (← rt.shared.snapshot worker)
-    if let some id ← S25Assembly.propose rt.shared worker rt.port c.id view.chain view.valid then
-      let _ ← S25Assembly.handoff rt.shared worker rt.port id view.chain view.valid (rt.current view)
+    -- The dispatch can wait on slow peers, so each later step renews the view.
+    let renew := rt.renew held c view
+    if let some id ← S25Assembly.propose rt.shared worker rt.port c.id view.chain view.valid renew then
+      let _ ← S25Assembly.handoff rt.shared worker rt.port id view.chain view.valid renew
   rt.dispatch worker (← rt.shared.snapshot worker)
   rt.settleMempool worker
 
@@ -260,56 +299,94 @@ def recoveryWitness (stack : List ByteArray) : Bool :=
 /-- `WTC-14`'s longest watch pass. -/
 def watchLimit : Nat := 144
 
+/-- `WTC-13`: how far below the tip the watch starts, at startup and after a reset. -/
+def lookback : Nat := 144
+
+/-- `WTC-13`: the newest block at most 100 replaced ones deep, so 101 anchors. -/
+def anchorLimit : Nat := 101
+
+/-- `WTC-13`'s cursor. The next height to scan is the one above the newest anchor. -/
+structure Cursor where
+  /-- The start height, fixed by the tip that the guardian read before it claimed its generation. -/
+  start : Nat
+  /-- The first height to scan while no anchor stands. -/
+  low : Nat := start
+  /-- The top of the scanned range, newest first, each block the parent of the one before it. -/
+  anchors : List Backend.Anchor := []
+  deriving BEq, Repr
+
+def Cursor.create (tip : Backend.Anchor) : Cursor := { start := tip.height - lookback }
+
+/-- `WTC-13`: drops every anchor that is proved off the active chain. When none is left, the watch
+    starts again at the start height, or lower when the chain is now shorter. A failed read proves
+    nothing and ends the pass. -/
+private def Runtime.reconcile (rt : Runtime) (cursor : IO.Ref Cursor) : Call Cursor := do
+  let held ← cursor.get
+  let mut anchors := held.anchors
+  repeat
+    let some newest := anchors.head? | break
+    if ← VaultWallet.active rt.client newest then break
+    anchors := anchors.tail
+  if anchors.length == held.anchors.length then return held
+  let next := if anchors.isEmpty then { start := held.start } else { held with anchors }
+  cursor.set next
+  rt.notice <| match anchors.head? with
+    | some newest => s!"WARNING: a reorganization replaced blocks the watch had scanned; it resumes above height {newest.height}"
+    | none => s!"WARNING: a reorganization replaced every block the watch remembers; it starts again {lookback} blocks below the tip or lower"
+  return next
+
 /-- One watch pass over the active blocks after the cursor. Each spend of the vault script becomes
     a checked alert and a checked settlement, and the cursor moves only when the whole pass is
     proved. True when the pass ended below the tip it captured, so the next is due at once. -/
-def Runtime.watchPass (rt : Runtime) (cursor : IO.Ref Backend.Anchor) (worker : Locks.Section)
+def Runtime.watchPass (rt : Runtime) (cursor : IO.Ref Cursor) (worker : Locks.Section)
     (halted : IO Bool := pure false) : IO Bool := do
   if let some peers := rt.peers then
     let wall ← rt.shared.clock.unix
     unless (← rt.shared.latches).poisoned do peers.expirePartials wall
-  let read : Call (Backend.Anchor × List (VerifiedTx × Outpoint) × Backend.Anchor) := do
+  let read : Call (Backend.Anchor × List (VerifiedTx × Outpoint) × Cursor) := do
+    let mut held ← rt.reconcile cursor
     let tip ← Backend.tip rt.client
-    let mut from_ ← cursor.get
-    if tip.height < from_.height then return (tip, [], from_)
-    -- Walk a reorganized cursor back along its own parents to the active chain,
-    -- at most 100 blocks, so every active block above the fork gets scanned.
-    for _ in [:100] do
-      if from_.height == 0 || (← Backend.blockHash rt.client from_.height) == some from_.hash then break
-      let some parent ← Backend.parent rt.client from_ | break
-      from_ := parent
-    -- WTC-13: a deeper reorganization, or a block the backend lost, starts again from genesis.
-    unless (← Backend.blockHash rt.client from_.height) == some from_.hash do
-      let some genesis ← Backend.blockHash rt.client 0 | throw .stale
-      from_ := ⟨0, genesis⟩
+    if held.anchors.isEmpty then
+      held := { held with low := min held.low (tip.height - lookback) }
+      cursor.set held
+    let first := held.anchors.head?.elim held.low (·.height + 1)
+    if tip.height + 1 < first then throw .stale
+    -- WTC-12: the range's first block extends the newest anchor, or the active block below the range.
+    let below ← match held.anchors.head? with
+      | some newest => pure (some newest.hash)
+      | none => if first == 0 then pure (some 0) else Backend.blockHash rt.client (first - 1)
+    let some below := below | throw .stale
+    let mut parent := below
     let mut found := []
-    let mut last := from_
-    for height in [from_.height + 1:min tip.height (from_.height + watchLimit) + 1] do
+    let mut anchors := held.anchors
+    for height in [first:min tip.height (first + watchLimit - 1) + 1] do
       if ← halted then throw .cancelled
       let some id ← Backend.blockHash rt.client height | throw .stale
       let data ← Backend.block rt.client ⟨height, id⟩
       -- WTC-12: each scanned block extends the last one.
-      unless data.block.prev == last.hash do throw .stale
+      unless data.block.prev == parent do throw .stale
       for entry in data.entries do
         let tx := CoreTransaction.unpack entry.raw.tx
         for spent in entry.spends do
           if spent.value.script == rt.vault.script then
             found := (⟨tx, tip.hash, true, recoveryWitness spent.witness⟩, ⟨spent.prev.1, spent.prev.2⟩) :: found
-      last := ⟨height, id⟩
+      parent := id
+      anchors := ⟨height, id⟩ :: anchors
+    let some last := anchors.head? | throw .stale
     -- WTC-14: a fork that was active only during the scan ends in another block, or has left the
     -- chain once the tip is confirmed. A block on top is the next pass's range.
     if last.height == tip.height && last != tip then throw .stale
     unless ← VaultWallet.active rt.client tip do throw .stale
     unless ← VaultWallet.active rt.client last do throw .stale
-    return (tip, found.reverse, last)
-  let .ok (tip, found, last) ← read.run | return false
+    return (tip, found.reverse, { held with anchors := anchors.take anchorLimit })
+  let .ok (tip, found, next) ← read.run | return false
   let view : ChainView := { stamp := tip.hash, fresh := true }
   for (tx, point) in found do
     let _ ← rt.shared.recordAlert worker view tx point rt.vault.script.data.toList
     let _ ← rt.shared.observeSettlement worker view tx
-  cursor.set last
+  cursor.set next
   let _ ← rt.shared.prunePass worker view
-  return last.height < tip.height
+  return next.anchors.head?.any (·.height < tip.height)
 
 structure Running where
   stop : IO.Promise Unit
@@ -326,15 +403,16 @@ private def schedule (rt : Runtime) (stop : IO.Promise Unit) (kind : Drivers.Kin
       let job ← Locks.spawn fun worker => try pass worker catch _ => pure ()
       let _ ← IO.wait job
 
-/-- The dedicated deadline thread first, then the release and watch passes. -/
-def start (rt : Runtime) (cursor : Backend.Anchor) : IO Running := do
+/-- The dedicated deadline thread first, then the release and watch passes. The watch takes its start
+    height from the tip given here. -/
+def start (rt : Runtime) (tip : Backend.Anchor) : IO Running := do
   let stop ← IO.Promise.new
   let stopped ← IO.mkRef false
   try
     let halted := do return (← rt.shared.latches).poisoned
     let (tid, deadline) ← rt.shared.startDeadline
       (Drivers.waitDeadline rt.shared.clock do return (← stopped.get) || (← halted))
-    let cursor ← IO.mkRef cursor
+    let cursor ← IO.mkRef (Cursor.create tip)
     let release ← schedule rt stop .release rt.releasePass
     let ending := do return (← stop.isResolved) || (← halted)
     let watch ← schedule rt stop .watch fun worker => do

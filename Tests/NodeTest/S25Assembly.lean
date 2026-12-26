@@ -281,9 +281,9 @@ def runtime (service : S25Ingress.Service) (client : Rpc.Client) : IO S25Runtime
     witness := [0x51], partialWaits := ← IO.mkRef []
     vault := ← VaultCache.create client (.create .empty 0 ⟨#[0x51]⟩) }
 
-/-- Bitcoin Core over JSON-RPC batches. `answer` maps a method and its params to a
-    result; an unknown call fails the request. Every call is logged in order. -/
-private def coreFixture (answer : String → Json → Option String) (log : IO.Ref (List String)) :
+/-- Bitcoin Core over JSON-RPC batches. `answer` maps a method and its params to a result or Core's
+    error code; an unknown call fails the request. Every call is logged in order. -/
+private def coreFixture (answer : String → Json → IO (Option (Except Int String))) (log : IO.Ref (List String)) :
     Rpc.Client := Id.run do
   let post := fun (body : ByteArray) => (do
     let .ok (.arr calls) := Json.parse (String.fromUTF8! body) | throw .malformed
@@ -292,84 +292,255 @@ private def coreFixture (answer : String → Json → Option String) (log : IO.R
       let some args := field call ["params"] | throw Http.Failure.malformed
       let some id := field call ["id"] | throw Http.Failure.malformed
       log.modify (· ++ [s!"{method} {args.compress}"])
-      let some reply := answer method args | throw Http.Failure.malformed
-      return "{\"jsonrpc\":\"2.0\",\"id\":" ++ id.compress ++ ",\"result\":" ++ reply ++ "}"
+      let some reply ← answer method args | throw Http.Failure.malformed
+      return "{\"jsonrpc\":\"2.0\",\"id\":" ++ id.compress ++ (match reply with
+        | .ok result => ",\"result\":" ++ result
+        | .error code => ",\"error\":{\"code\":" ++ toString code ++ "}") ++ "}"
     return ("[" ++ String.intercalate "," rows.toList ++ "]").toUTF8 : Http.Call ByteArray)
   return { now := pure 0, post := fun _ body _ _ _ => post body, long := fun _ body _ _ => post body }
 
-private def txout (value : String) (confirmations : Nat) : String :=
-  s!"\{\"value\":{value},\"confirmations\":{confirmations},\"scriptPubKey\":\{\"hex\":\"51\"}}"
+private structure Held where
+  point : S25.Outpoint
+  amount : Nat
+  depth : Nat := 1
+  script : String := "51"
 
-/-- WTC-10: the Escape denominator is the vault's unspent outputs at one tip and
-    mempool sequence. A confirmed coin spent in the mempool is gone; an output of an
-    authorized mempool transaction is counted. -/
+/-- What the scripted backend holds. -/
+private structure Facts where
+  tip : Backend.Anchor := ⟨1, 17⟩
+  coins : List Held
+  /-- On the chain, and spent in the mempool. -/
+  mined : List Held := []
+  resident : List S25.Digest := []
+  confirmed : List S25.Digest := []
+  rate : String := "0.00001000"
+  /-- The mempool's verdict on `sent`. -/
+  verdict : String := "\"allowed\":true"
+  sent : S25.Digest := 0
+
+/-- A backend over `Facts`. `before` runs ahead of each answer. Another transaction arrives before
+    every read of the whole mempool. -/
+private structure Backed where
+  facts : IO.Ref Facts
+  before : IO.Ref (String → IO Unit)
+  log : IO.Ref (List String)
+  arrivals : IO.Ref Nat
+
+private def Backed.create (facts : Facts) : IO Backed :=
+  return ⟨← IO.mkRef facts, ← IO.mkRef fun _ => pure (), ← IO.mkRef [], ← IO.mkRef 0⟩
+
+private def Backed.count (b : Backed) (call : String) : IO Nat := return ((← b.log.get).filter (·.startsWith call)).length
+
+private def Backed.client (b : Backed) : Rpc.Client := coreFixture (log := b.log) fun method args => do
+  (← b.before.get) method
+  let facts ← b.facts.get
+  let arrivals ← b.arrivals.modifyGet fun n => (n, n + 1)
+  let arg := fun (index : Nat) => (args.getArrVal? index).toOption.getD .null
+  let id := ((arg 0).getStr?.toOption.bind fun s => (BackendJson.hash (.string s)).toOption).getD 0
+  let hash := fun id => (toJson (BackendJson.display id)).compress
+  let row := fun (coin : Held) => s!"\{\"txid\":{hash coin.point.txid},\"vout\":{coin.point.index}," ++
+    s!"\"amount\":{Core.coinText coin.amount},\"scriptPubKey\":\"{coin.script}\",\"height\":1}"
+  return match method with
+  | "getblockchaininfo" => some (.ok s!"\{\"blocks\":{facts.tip.height},\"bestblockhash\":{hash facts.tip.hash}}")
+  | "getblockhash" => some (.ok (hash facts.tip.hash))
+  | "getmempoolinfo" => some (.ok s!"\{\"mempoolminfee\":{facts.rate},\"minrelaytxfee\":0.00001000}")
+  | "getrawmempool" => some (.ok s!"\{\"txids\":[],\"mempool_sequence\":{arrivals}}")
+  | "scantxoutset" => some (.ok (s!"\{\"success\":true,\"height\":1,\"bestblock\":{hash facts.tip.hash}," ++
+      s!"\"unspents\":[{",".intercalate ((facts.coins.filter (0 < ·.depth) ++ facts.mined).map row)}]}"))
+  | "gettxout" =>
+    let seen := if arg 2 == .bool true then facts.coins else facts.coins.filter (0 < ·.depth) ++ facts.mined
+    some <| .ok <| match seen.find? (fun coin => coin.point.txid == id && toJson coin.point.index == arg 1) with
+      | some coin => s!"\{\"value\":{Core.coinText coin.amount},\"confirmations\":{coin.depth}," ++
+          s!"\"scriptPubKey\":\{\"hex\":\"{coin.script}\"}}"
+      | none => "null"
+  | "getmempoolentry" => some (if facts.resident.contains id then .ok "{}" else .error (-5))
+  | "getrawtransaction" => some <| if facts.confirmed.contains id then .ok s!"\{\"txid\":{hash id},\"confirmations\":1}"
+      else .error (-5)
+  | "testmempoolaccept" => some (.ok s!"[\{\"txid\":{hash facts.sent},{facts.verdict}}]")
+  | "sendrawtransaction" => some (.ok (hash facts.sent))
+  | _ => none
+
+private def Backed.boot (b : Backed) (service : S25Ingress.Service) : IO S25Runtime.Runtime := do
+  let rt ← runtime service b.client
+  rt.vault.refresh
+  for job in ← rt.vault.running do IO.wait job
+  rt.vault.refresh
+  b.log.set []
+  return rt
+
+/-- A checked transaction of the vault with the user's signatures. -/
+private def member (cfg : S25.Config) (role : S25.Role) (inputs : List S25.InputFact) (outputs : List S25.Output) :
+    IO S25.CheckedTx := do
+  let tx : S25.UnsignedTx := { inputs := inputs.map fun fact => ⟨fact.point, 0xfffffffd⟩, outputs }
+  let userSigs ← inputs.zipIdx.mapM fun (fact, index) => do
+    let some signature := Secret.signShare (← scalar 1) (Encoding.be 32 (cfg.crypto.signingMessage tx fact index))
+      | throw (IO.userError "S25 fixture user signature")
+    return signature
+  match S25.checkedMember cfg 1200 role
+      { bytes := [], tx, facts := inputs, userSigs, sizeLower := 100, sizeUpper := 200, retainedBytes := 500 } (inputs.map (⟨·, some 100⟩)) [] with
+  | .ok checked => return checked
+  | .error refusal => throw (IO.userError s!"S25 fixture member was refused: {repr refusal}")
+
+private def accept (service : S25Ingress.Service) (tx : S25.CheckedTx) : IO Unit :=
+  discard <| channel service fun state env =>
+    let history := { state.retainedHistory with accepted := state.retainedHistory.accepted ++ [tx] }
+    S25.Node.step service.shared.config { state with retainedHistory := history } env .pending
+
+/-- WTC-10: the Escape denominator is the vault's unspent outputs at one tip. A confirmed coin spent in
+    the mempool is gone; an output of an authorized mempool transaction is counted. -/
 private def watchedCoverage (dir : System.FilePath) : IO Unit := do
   let clock ← IO.mkRef (1000, 10)
-  let (service, hot, _) ← openHot dir clock []
+  let (service, _, _) ← openHot dir clock []
   let escape ← candidate service .escape
+  let cfg := service.shared.config
   let some target := escape.checked.inputFacts.head? | throw (IO.userError "S25 target fixture input")
   -- A confirmed vault coin that an authorized Refresh in the mempool spends into vault change.
   let spent : S25.InputFact := { target with point := ⟨target.point.txid + 1, 0⟩, amount := 5500 }
-  let parentTx : S25.UnsignedTx := { hot.checked.tx with
-    inputs := [⟨spent.point, 0xfffffffd⟩], outputs := [⟨[0x51], 5000⟩] }
-  let cfg := service.shared.config
-  let some signature := Secret.signShare (← scalar 1) (Encoding.be 32 (cfg.crypto.signingMessage parentTx spent 0))
-    | throw (IO.userError "S25 watched fixture user signature")
-  let raw : S25.RawMember := {
-    bytes := [], tx := parentTx, facts := [spent], userSigs := [signature]
-    sizeLower := 100, sizeUpper := 200, retainedBytes := 500 }
-  let .ok parent := S25.checkedMember cfg 1200 .refresh raw [⟨spent, some 100⟩] []
-    | throw (IO.userError "S25 watched fixture parent was refused")
-  let display := BackendJson.display
+  let parent ← member cfg .refresh [spent] [⟨[0x51], 5000⟩]
   for authorized in [false, true] do
-    if authorized then
-      let _ ← channel service fun state env =>
-        let history := { state.retainedHistory with accepted := state.retainedHistory.accepted ++ [parent] }
-        S25.Node.step cfg { state with retainedHistory := history } env .pending
-    let log ← IO.mkRef []
-    let client := coreFixture (log := log) fun method args =>
-      let first := (args.getArrVal? 0).toOption
-      match method with
-      | "getblockchaininfo" => some s!"\{\"blocks\":1,\"bestblockhash\":\"{display 17}\"}"
-      | "getmempoolinfo" => some "{\"mempoolminfee\":0.00001000,\"minrelaytxfee\":0.00001000}"
-      | "getrawmempool" =>
-        some s!"\{\"txids\":[\"{display parent.txid}\"],\"mempool_sequence\":1}"
-      | "scantxoutset" =>
-        let row := fun (fact : S25.InputFact) (amount : String) =>
-          s!"\{\"txid\":\"{display fact.point.txid}\",\"vout\":{fact.point.index},\"amount\":{amount}," ++
-            "\"scriptPubKey\":\"51\",\"height\":1}"
-        some s!"\{\"success\":true,\"height\":1,\"bestblock\":\"{display 17}\",\"unspents\":[{row target "0.00010000"},{row spent "0.00005500"}]}"
-      | "gettxout" =>
-        if first == some (toJson (display spent.point.txid)) then some "null"
-        else if first == some (toJson (display parent.txid)) then some (txout "0.00005000" 0)
-        else some (txout "0.00010000" 1)
-      | "getblockhash" => some s!"\"{display 17}\""
-      | _ => none
-    let rt ← runtime service client
+    if authorized then accept service parent
+    let b ← Backed.create { coins := [⟨target.point, 10000, 1, "51"⟩, ⟨⟨parent.txid, 0⟩, 5000, 0, "51"⟩], mined := [⟨spent.point, 5500, 1, "51"⟩] }
     let state ← snapshot service
     -- WTC-5: without a cache at the tip the read refuses and scans nothing.
-    check (!(← rt.view state escape).chain.fresh && !(← log.get).any (·.startsWith "scantxoutset"))
+    check (!(← (← runtime service b.client).view state escape).chain.fresh && (← b.count "scantxoutset") == 0)
       "S25 Escape read served without a cache or scanned"
-    rt.vault.refresh
-    for job in ← rt.vault.running do IO.wait job
-    rt.vault.refresh
-    log.set []
+    let rt ← b.boot service
     let view := (← rt.view state escape).chain
-    check (!(← log.get).any (·.startsWith "scantxoutset")) "S25 Escape read scanned"
-    let moved := coreFixture (log := log) fun method args => match method with
-      | "getblockchaininfo" => some s!"\{\"blocks\":2,\"bestblockhash\":\"{display 18}\"}"
-      | "getmempoolinfo" => some "{\"mempoolminfee\":0.00001000,\"minrelaytxfee\":0.00001000}"
-      | "getrawmempool" => some "{\"txids\":[],\"mempool_sequence\":1}"
-      | "gettxout" =>
-        some (if (args.getArrVal? 0).toOption == some (toJson (display spent.point.txid)) then "null" else txout "0.00010000" 2)
-      | _ => none
-    check (!(← ({ rt with client := moved } : S25Runtime.Runtime).view state escape).chain.fresh)
-      "S25 Escape read served a cache behind the tip"
+    check ((← b.count "scantxoutset") == 0) "S25 Escape read scanned"
     let expected := if authorized then 15000 else 10000
     check (view.fresh && state.protectedValue escape.checked view == some expected &&
       state.escapeCoverageOk cfg escape.checked view == !authorized)
       s!"S25 Escape coverage {if authorized then "omitted an authorized mempool vault output"
         else "counted a vault coin spent in the mempool"}"
+    b.facts.modify ({ · with tip := ⟨2, 18⟩ })
+    check (!(← rt.view state escape).chain.fresh) "S25 Escape read served a cache behind the tip"
+
+/-- CNF-92, CNF-109: an Escape over two unconfirmed parents that share theirs. Each collection names
+    every key once. An ancestor that stands neither in the mempool nor on the chain, or one ancestor
+    too many, proves nothing. -/
+private def ancestry (dir : System.FilePath) : IO Unit := do
+  let service ← fixture dir
+  sent service dir "duress.json"
+  check ((← send service dir "alternate.channel" true).status == 200) "S25 Escape Carrier did not open"
+  let c ← candidate service .escape
+  let cfg := service.shared.config
+  let some fact := c.checked.inputFacts.head? | throw (IO.userError "S25 target fixture input")
+  let coin := fun id index amount => ({ fact with point := ⟨id, index⟩, amount } : S25.InputFact)
+  let vault := fun amount => (⟨[0x51], amount⟩ : S25.Output)
+  let exit := fun amount => (⟨[0x53], amount⟩ : S25.Output)
+  let (one, two) := (coin 70 0 20000, coin 71 0 20000)
+  let top ← member cfg .refresh [one, two] [vault 19500, vault 19500]
+  let left ← member cfg .refresh [coin top.txid 0 19500] [vault 19000]
+  let right ← member cfg .refresh [coin top.txid 1 19500] [vault 19000]
+  let target ← member cfg .escape [coin left.txid 0 19000, coin right.txid 0 19000] [exit 36000]
+  for tx in [top, left, right] do accept service tx
+  let escape := { c with checked := target }
+  let state ← snapshot service
+  let held := fun (facts : List S25.InputFact) depth => facts.map fun fact => (⟨fact.point, fact.amount, depth, "51"⟩ : Held)
+  let base : Facts := { coins := held target.inputFacts 0, mined := held [one, two] 1, resident := [top.txid, left.txid, right.txid] }
+  let b ← Backed.create base
+  let rt ← b.boot service
+  let pinned ← rt.view state escape
+  check (pinned.chain.fresh && pinned.chain.preWitness.isSome && pinned.chain.watched == target.inputFacts &&
+    [top, left, right].all (pinned.chain.activeAuthorized.contains ·.txid)) "S25 Escape over authorized unconfirmed parents was refused"
+  let log ← b.log.get
+  check ((← b.count "getrawmempool") == 0) "S25 Escape read asked for the whole mempool"
+  let named := log.filter fun line => ["gettxout", "getmempoolentry", "getrawtransaction"].any (line.startsWith ·)
+  check ((named.all fun line => named.count line == 2) &&
+    (← b.count "getmempoolentry") == 4 && (← b.count "getrawtransaction") == 2) "S25 Escape read did not name each key once per collection"
+  let mined := { base with resident := [left.txid, right.txid], confirmed := [top.txid], mined := held (left.inputFacts ++ right.inputFacts) 1 }
+  let absent := { base with resident := [left.txid, right.txid] }
+  b.facts.set absent
+  check (!(← rt.view state escape).chain.fresh) "S25 Escape was released over an ancestor that is gone"
+  b.facts.set mined
+  let later ← rt.view state escape
+  check (later.chain.fresh && !later.agrees pinned) "S25 Escape evidence outlived a change of an ancestor's status"
+  -- A second look across which an ancestor's status changes is refused both times.
+  for changed in [absent, mined] do
+    b.facts.set base
+    b.log.set []
+    b.before.set fun method => do
+      if method == "getmempoolinfo" then
+        b.facts.set (if (← b.count method) % 2 == 1 then changed else base)
+    check (!(← rt.view state escape).chain.fresh && (← b.count "getmempoolinfo") == 2)
+      "S25 Escape was released over an ancestor whose status changed"
+  b.before.set fun _ => pure ()
+  -- 24 unconfirmed ancestors are proved, 25 are not.
+  let mut parents := []
+  let mut next := one
+  for count in [1:26] do
+    let tx ← member cfg .refresh [next] [vault (next.amount - 500)]
+    accept service tx
+    parents := tx :: parents
+    next := coin tx.txid 0 (next.amount - 500)
+    if 24 ≤ count then
+      let target ← member cfg .escape [next] [exit (next.amount - 700)]
+      b.facts.set { base with coins := held [next] 0, resident := parents.map (·.txid) }
+      check ((← rt.view (← snapshot service) { c with checked := target }).chain.fresh == (count == 24))
+        s!"S25 Escape took the wrong number of unconfirmed ancestors: {count}"
+
+/-- CNF-92: the production release pass. The named observations change across the two collections, then
+    after them and before each authority step. -/
+private def release (dir : System.FilePath) : IO Unit := do
+  let clock ← IO.mkRef (1000, 10)
+  let (service, c, deadline) ← dueEscape dir clock
+  let cfg := service.shared.config
+  let some target := c.checked.inputFacts.head? | throw (IO.userError "S25 target fixture input")
+  let coin := fun id amount => ({ target with point := ⟨id, 0⟩, amount } : S25.InputFact)
+  let parent ← member cfg .refresh [coin 71 500] [⟨[0x51], 480⟩]
+  accept service parent
+  let small : Held := ⟨⟨70, 0⟩, 40, 1, "51"⟩
+  let change : Held := ⟨⟨parent.txid, 0⟩, 480, 0, "51"⟩
+  let own : Held := ⟨target.point, target.amount, 1, "51"⟩
+  let base : Facts := { coins := [own, small, change], sent := c.checked.txid }
+  let b ← Backed.create base
+  let rt ← b.boot service
+  let pass := fun (before : String → IO Unit) => do
+    b.facts.set base
+    b.log.set []
+    b.before.set before
+    job rt.releasePass
+    return (← b.count "testmempoolaccept", ← b.count "sendrawtransaction")
+  check ((← pass fun _ => pure ()) == (2, 1)) "S25 release pass did not hand off a due Escape"
+  check ((← b.count "getrawmempool") == 0) "S25 release pass asked for the whole mempool"
+  let at_ := fun (nth : Nat) (action : IO Unit) (method : String) => do
+    if method == "testmempoolaccept" && (← b.count method) == nth then action
+  let with_ := fun coins => fun (facts : Facts) => { facts with coins }
+  for (name, changed) in ([
+      ("the tip", fun facts => { facts with tip := ⟨2, 18⟩ }),
+      ("a cached coin", with_ [own, change]), ("a cached coin's value", with_ [own, { small with amount := 41 }, change]),
+      ("a cached coin's script", with_ [own, { small with script := "52" }, change]),
+      ("a cached coin's confirmation", with_ [own, { small with depth := 0 }, change]),
+      ("an authorized output", with_ [own, small]), ("an authorized output's value", with_ [own, small, { change with amount := 479 }]),
+      ("an authorized output's script", with_ [own, small, { change with script := "52" }]),
+      ("an authorized output's confirmation", with_ [own, small, { change with depth := 1 }]),
+      ("the target's input", with_ [small, change]),
+      ("the target", fun facts => { facts with resident := [c.checked.txid] })] : List (String × (Facts → Facts))) do
+    let toggled ← pass fun method => do
+      if method == "getmempoolinfo" then
+        b.facts.set (if (← b.count method) % 2 == 1 then changed base else base)
+    check (toggled == (0, 0)) s!"S25 Escape was released while {name} changed between two collections"
+    for step in [1, 2] do
+      check ((← pass (at_ step (b.facts.modify changed))) == (step, 0))
+        (if step == 1 then s!"S25 Escape was proposed after {name} changed" else s!"S25 Escape left after {name} changed")
+  for step in [1, 2] do
+    let later ← member cfg .refresh [coin (80 + step) 500] [⟨[0x51], 480⟩]
+    check ((← pass (at_ step (accept service later))) == (step, 0)) "S25 Escape used a view older than an authorization"
+  -- WTC-15: the fee requirement may move while the fresh test still passes.
+  check ((← pass (at_ 2 (b.facts.modify ({ · with rate := "0.00002000" })))) == (2, 1)) "S25 Escape was refused for a fee requirement it meets"
+  -- An export needs the shortfall at the last look: the listener is open, and the requirement falls.
+  let probe ← Probe.new
+  let session : S25.OperatorSession := ⟨cfg.policy.wallet, 70, c.checked.txid, .loopback, true, true⟩
+  let rt := { rt with port := { rt.port with openOperator := (probe.port none .broadcast (session := some session)).openOperator } }
+  clock.set (deadline + 6, 76)
+  for falls in [false, true] do
+    b.facts.set { base with rate := "0.00050000", verdict := "\"allowed\":false,\"reject-reason\":\"min relay fee not met\"" }
+    b.log.set []
+    probe.exports.set []
+    b.before.set (at_ 4 (if falls then b.facts.modify ({ · with rate := "0.00001000" }) else pure ()))
+    job rt.releasePass
+    check ((← probe.exports.get).length == (if falls then 0 else 1) && (← b.count "sendrawtransaction") == 0)
+      (if falls then "S25 Escape was exported after the fee requirement fell" else "S25 below-floor Escape was not exported")
 
 /-- SPN-33: a checked mempool spender of a Hold's inputs settles it, with or
     without a local proposal. -/
@@ -380,8 +551,7 @@ private def releaseSettlement (dir : System.FilePath) : IO Unit := do
   let tx := { c.checked.tx with locktime := 1 }
   let txid := BackendJson.display (CoreTransaction.txid tx)
   let log ← IO.mkRef []
-  let client := coreFixture (log := log) fun method args =>
-    match method with
+  let client := coreFixture (log := log) fun method args => return Except.ok <$> match method with
     | "getblockchaininfo" => some s!"\{\"blocks\":1,\"bestblockhash\":\"{BackendJson.display 17}\"}"
     | "gettxspendingprevout" => do
       let .arr #[.arr points] := args | none
@@ -399,94 +569,87 @@ private def releaseSettlement (dir : System.FilePath) : IO Unit := do
     after.pendingLog.isEmpty && resident after c (·.terminal) && after.retainedHistory == before.retainedHistory)
     "S25 release pass missed a checked mempool conflict without a proposal"
 
-/-- WTC-11/12: after a reorganization the watch walks the stale cursor's own
-    parents back to the active chain, scans every active block from there, and
-    refuses a range whose blocks do not link. -/
-private def watchFork (dir : System.FilePath) : IO Unit := do
-  let service ← fixture dir
-  let raw := "0100000001" ++ BackendJson.display 0 ++ "ffffffff00ffffffff0101000000000000000000000000"
-  let .ok coinbase := Backend.parseRaw ((hexDecode raw).getD .empty)
-    | throw (IO.userError "S25 watch fixture coinbase")
-  let block := fun (height parent : Nat) =>
-    let le := BackendJson.le
-    let header := le 4 1 ++ le 32 parent ++ le 32 coinbase.id ++ le 4 height ++ le 4 0x207fffff ++ le 4 0
-    let id := BackendJson.fromLE (doubleSha256 header)
-    let hash := BackendJson.display id
-    let prev := BackendJson.display parent
-    let root := BackendJson.display coinbase.id
-    let tx := s!"\{\"txid\":\"{root}\",\"hex\":\"{raw}\",\"vin\":[\{}]}"
-    (id, s!"\{\"height\":{height},\"hash\":\"{hash}\",\"previousblockhash\":\"{prev}\",\"merkleroot\":\"{root}\",\"versionHex\":\"00000001\",\"bits\":\"207fffff\",\"time\":{height},\"nonce\":0,\"tx\":[{tx}]}")
-  -- Active chain 10 → one → two; the cursor sits on the stale branch 10 → 21 → 22.
-  let (activeOne, blockOne) := block 1 10
-  for broken in [true, false] do
-    let (activeTwo, blockTwo) := block 2 (if broken then 21 else activeOne)
-    let hash := fun id => (toJson (BackendJson.display id)).compress
-    let log ← IO.mkRef []
-    let client := coreFixture (log := log) fun method args =>
-      let param := (args.getArrVal? 0).toOption
-      match method with
-      | "getblockchaininfo" => some s!"\{\"blocks\":2,\"bestblockhash\":{hash activeTwo}}"
-      | "getblockhash" =>
-        if param == some (toJson (0 : Nat)) then some (hash 10)
-        else if param == some (toJson (1 : Nat)) then some (hash activeOne)
-        else if param == some (toJson (2 : Nat)) then some (hash activeTwo)
-        else none
-      | "getblockheader" =>
-        if param == some (toJson (BackendJson.display 22)) then
-          some s!"\{\"height\":2,\"hash\":{hash 22},\"previousblockhash\":{hash 21},\"confirmations\":-1}"
-        else if param == some (toJson (BackendJson.display 21)) then
-          some s!"\{\"height\":1,\"hash\":{hash 21},\"previousblockhash\":{hash 10},\"confirmations\":-1}"
-        else none
-      | "getblock" =>
-        if param == some (toJson (BackendJson.display activeOne)) then some blockOne
-        else if param == some (toJson (BackendJson.display activeTwo)) then some blockTwo
-        else none
-      | _ => none
-    let rt ← runtime service client
-    let old : Backend.Anchor := ⟨2, 22⟩
-    let cursor ← IO.mkRef old
-    let again ← job (rt.watchPass cursor ·)
-    let scanned := (← log.get).any (· == s!"getblock [{hash activeOne},3]")
-    if broken then
-      check (!again && (← cursor.get) == old) "S25 vault watch accepted a disconnected block range"
-    else
-      check (scanned && !again && (← cursor.get) == ⟨2, activeTwo⟩)
-        "S25 vault watch skipped an active block below a reorganized cursor"
+/-- The fixture's vault script is the scripted chain's other script, so this spends a vault coin. -/
+private def theft (tag : Nat) : Core.Tx :=
+  { inputs := [({ outputs := [(5000000000, Core.other)] : Core.Tx }.id, 0)], outputs := [(tag, Core.vault)] }
 
-/-- WTC-14: from genesis with one failed block read in every 300, each pass covers at most 144 blocks
-    and keeps them, and a spend in an early pass alerts before the last pass ends. -/
-private def watchGenesis (dir : System.FilePath) : IO Unit := do
+private def top (cursor : IO.Ref S25Runtime.Cursor) : IO (Option Nat) :=
+  return (← cursor.get).anchors.head?.map (·.height)
+
+/-- CNF-89: the watch starts 144 blocks below the tip it is given and reads nothing lower, resumes above
+    the newest block still active, and starts again when none is. -/
+private def watchStart (dir : System.FilePath) : IO Unit := do
   let service ← fixture dir
-  -- The fixture's vault script is the scripted chain's other script, so this spends a vault coin.
-  let spend := fun (height : Nat) => ({ inputs := [({ outputs := [(5000000000, Core.other)] : Core.Tx }.id, 0)]
-                                        outputs := [(height, Core.vault)] } : Core.Tx)
-  let m ← Core.Model.create 1000 fun height => if height == 10 || height == 900 then [spend height] else []
+  let m ← Core.Model.create 1000 fun height => if height == 855 || height == 856 then [theft height] else []
+  let rt ← runtime service m.client
+  let cursor ← IO.mkRef (S25Runtime.Cursor.create (← m.tip))
+  let pass := do
+    Core.put m.log #[]
+    let again ← job (rt.watchPass cursor ·)
+    let blocks ← m.chain.get
+    let read := (← m.log.get).toList.filter (·.startsWith "getblock [")
+    let first := read.head?.bind fun line => blocks.find? fun block => line == s!"getblock [{Core.shown block.anchor.hash},3]"
+    return (again, first.map (·.anchor.height), read.length)
+  let alerts := return (← snapshot service).alerts.length
+  check ((← pass) == (true, some 856, 144)) "S25 watch did not start 144 blocks below the tip"
+  check ((← alerts) == 1) "S25 watch missed a spend at its start height or told of one below it"
+  m.mine [theft 1]
+  check ((← pass) == (false, some 1000, 2) && (← alerts) == 2) "S25 watch missed a spend in the next block"
+  -- Three blocks are replaced, and the spend lands again lower down.
+  m.shorten 998
+  m.mine [theft 2] (tag := 1)
+  for _ in [:3] do m.mine (tag := 1)
+  check ((← pass) == (false, some 999, 4) && (← alerts) == 3 && (← top cursor) == some 1002)
+    "S25 watch did not resume above the last block still active"
+  -- 101 blocks are remembered, so 100 replaced ones cost no more than themselves.
+  m.shorten 902
+  for _ in [:101] do m.mine (tag := 2)
+  check ((← pass) == (false, some 903, 101)) "S25 watch did not resume below 100 replaced blocks"
+  m.shorten 890
+  for _ in [:113] do m.mine (tag := 3)
+  check ((← pass) == (true, some 856, 144)) "S25 watch did not start again at its start height"
+  check (!(← pass).1) "S25 watch did not catch up"
+  -- The chain is shorter now, and the lookback is below the start height.
+  m.shorten 700
+  for height in [701:751] do m.mine (if height == 720 then [theft 3] else []) (tag := 4)
+  let before ← alerts
+  check ((← pass) == (true, some 606, 144) && (← pass) == (false, some 750, 1) && (← alerts) == before + 1)
+    "S25 watch did not start again below a shorter tip"
+  -- A block that the backend lost is off the chain, and a failed read proves nothing.
+  let kept ← cursor.get
+  Core.put m.fault fun _ _ => return some (.error .transport)
+  check (!(← pass).1 && (← cursor.get) == kept) "S25 watch moved on a failed read"
+  Core.put m.fault fun _ _ => pure none
+  cursor.set { kept with anchors := ⟨750, 33⟩ :: kept.anchors.tail }
+  check ((← pass) == (false, some 750, 1) && (← cursor.get) == kept) "S25 watch stopped at a block its backend lost"
+
+/-- WTC-14: on a chain shorter than the lookback the watch includes genesis. The chain then grows by
+    many passes, with one failed block read in every 300. Each pass covers at most 144 blocks and keeps
+    them, and a spend in an early pass alerts before the last pass ends. -/
+private def watchPasses (dir : System.FilePath) : IO Unit := do
+  let service ← fixture dir
+  let m ← Core.Model.create 1000 fun height => if height == 10 || height == 900 then [theft height] else []
   let failures ← IO.mkRef 0
   Core.put m.fault fun method _ => do
     unless method == "getblock" && (← m.count "getblock [") % 300 == 0 do return none
     failures.modify (· + 1)
     return some (.error .transport)
   let rt ← runtime service m.client
-  let some first := (← m.chain.get)[0]? | throw (IO.userError "S25 watch genesis fixture")
-  let cursor ← IO.mkRef first.anchor
+  let cursor ← IO.mkRef (S25Runtime.Cursor.create ⟨100, 0⟩)
+  let next := return (← top cursor).elim 0 (· + 1)
   let mut passes := 0
-  while (← cursor.get).height < 1000 && passes < 20 do
+  while (← next) ≤ 1000 && passes < 20 do
     passes := passes + 1
-    let before := (← cursor.get).height
+    let before ← next
     let failed ← failures.get
     let again ← job (rt.watchPass cursor ·)
-    let after := (← cursor.get).height
-    check (after == (if (← failures.get) == failed then min 1000 (before + 144) else before) &&
-      again == (before < after && after < 1000)) s!"S25 watch pass from {before} ended at {after}"
+    let after ← next
+    check (after == (if (← failures.get) == failed then min 1001 (before + 144) else before) &&
+      again == (before < after && after ≤ 1000)) s!"S25 watch pass from {before} ended at {after}"
     if 144 ≤ after then
-      check ((← snapshot service).alerts.length == (if after < 900 then 1 else 2)) "S25 watch did not alert with the pass that found the spend"
-  check ((← cursor.get) == (← m.tip) && passes == 7 + (← failures.get) && 3 ≤ (← failures.get))
-    s!"S25 watch from genesis took {passes} passes"
-  -- The backend has lost the cursor's block.
-  Core.put m.fault fun _ _ => pure none
-  cursor.set ⟨500, 33⟩
-  let _ ← job (rt.watchPass cursor ·)
-  check ((← cursor.get).height == 144) "S25 watch stopped at a block its backend lost"
+      check ((← snapshot service).alerts.length == (if after ≤ 900 then 1 else 2)) "S25 watch did not alert with the pass that found the spend"
+  check ((← cursor.get).anchors.head? == some (← m.tip) && (← cursor.get).anchors.length == 101 &&
+    passes == 7 + (← failures.get) && 3 ≤ (← failures.get)) s!"S25 watch from genesis took {passes} passes"
 
 /-- CNF-89: chains A and B share every block through `fork` and only B spends a vault coin. A pass
     captures A's tip. The backend shows one chain for the scan, one for the comparison with the
@@ -499,7 +662,7 @@ private def watchReturn (dir : System.FilePath) : IO Unit := do
     let a ← m.chain.get
     m.shorten fork
     for at_ in [fork + 1:height + 1] do
-      m.mine [{ inputs := [({ outputs := [(5000000000, Core.other)] : Core.Tx }.id, 0)], outputs := [(at_, Core.vault)] }] (tag := 1)
+      m.mine [theft at_] (tag := 1)
     return (m, a, ← m.chain.get)
   -- Below the tip a range from 10 ends at 154. `true` is chain B.
   for (name, first, fork, scan, compared, after) in [
@@ -524,24 +687,19 @@ private def watchReturn (dir : System.FilePath) : IO Unit := do
         else if stands == 2 then use after
       return none
     let rt ← runtime service m.client
-    let cursor ← IO.mkRef a[first]!.anchor
+    let held : S25Runtime.Cursor := { start := first, anchors := [a[first]!.anchor] }
+    let cursor ← IO.mkRef held
     let again ← job (rt.watchPass cursor ·)
-    check (!again && (← cursor.get) == a[first]!.anchor && (← snapshot service).alerts.isEmpty)
+    check (!again && (← cursor.get) == held && (← snapshot service).alerts.isEmpty)
       s!"S25 watch kept a pass over {name}"
-  -- A reorganization of more than 100 blocks starts again from genesis.
-  let (m, a, b) ← chains 40
-  Core.put m.chain a
-  let cursor ← IO.mkRef b[190]!.anchor
-  let again ← job ((← runtime service m.client).watchPass cursor ·)
-  check (again && (← cursor.get) == a[144]!.anchor) "S25 watch did not start again after a deep reorganization"
   -- A block that arrives on top keeps the pass and is the next one's.
   let (m, _, b) ← chains 150
   Core.put m.fault fun method params => do
     if method == "getblockhash" && params == "[120]" then m.mine
     return none
-  let cursor ← IO.mkRef b[100]!.anchor
+  let cursor ← IO.mkRef ({ start := 100, anchors := [b[100]!.anchor] } : S25Runtime.Cursor)
   let again ← job ((← runtime service m.client).watchPass cursor ·)
-  check (!again && (← cursor.get) == b[height]!.anchor && (← snapshot service).alerts.length == 50)
+  check (!again && (← cursor.get).anchors.head? == some b[height]!.anchor && (← snapshot service).alerts.length == 50)
     "S25 watch dropped a pass for a block on top"
 
 /-- Every fixture in order, or only the one named. -/
@@ -549,8 +707,8 @@ def run (directory : String) (only : Option String := none) : IO UInt32 := do
   let dir := System.FilePath.mk directory
   let fixtures : List (String × (System.FilePath → IO Unit)) := [
     ("hot", hot), ("stale", stale), ("escape", escape), ("settlement", settlement),
-    ("watched-coverage", watchedCoverage), ("release-settlement", releaseSettlement),
-    ("watch-fork", watchFork), ("watch-genesis", watchGenesis), ("watch-return", watchReturn)]
+    ("watched-coverage", watchedCoverage), ("ancestry", ancestry), ("release", release),
+    ("release-settlement", releaseSettlement), ("watch-start", watchStart), ("watch-passes", watchPasses), ("watch-return", watchReturn)]
   for (name, fixture) in fixtures do
     if only.all (· == name) then fixture dir
   IO.println "S25 assembly, handoff and settlement fixtures passed"

@@ -10,7 +10,7 @@ import yaml
 
 RECORD = "conformance/minimal-node.yml"
 REFERENCE = "docs/node.md"
-SPECIFICATION_COMMIT = "4874f9fdc192a111b008133ea25958b1633aa8c0"
+SPECIFICATION_COMMIT = "0d448643b59e3ffb989c97516aa133d1b409ff14"
 REQUIRED = ({f"L{i}" for i in range(1, 7)} | {"routes", "bounds"} |
             {f"{area}-{number}" for area, numbers in {
                 "CHN": (2, 4, 9, 11, 12, 24, 29, 30, 31),
@@ -20,10 +20,10 @@ REQUIRED = ({f"L{i}" for i in range(1, 7)} | {"routes", "bounds"} |
                 "API": (2, 4, 5, 6, 17, 18, 19, 21),
                 "WIR": (4, 7, 14, 15, 21, 33, 34, 37, *range(38, 44)),
                 "MAN": (2, 3, 7, 8, 9, 11, *range(14, 24), 28, 29, 30, 32, 33, 35, 36, 38, 40, 41, 42, 43, 44, 45, 46),
-                "WTC": (4, 5, 6, 7, 8, 9, 14),
+                "WTC": (2, 4, 5, 6, 7, 8, 9, 10, 13, 14, 15, 24),
                 "OPR": (12, 30, 50, 74, 82, 86, 87, 88, 89, 91, 92),
                 "STO": (3, 4, 9, 10, 11, 14, 15, 16),
-                "CNF": (18, 30, 42, 84, 85, 89, 91, 102, *range(169, 178), 179, 180, 181, 183, 185),
+                "CNF": (18, 30, 42, 84, 85, 89, 91, 92, 102, 109, *range(169, 178), 179, 180, 181, 183, 185),
             }.items() for number in numbers})
 UNSUPPORTED = {"F22", "live-recovery", "live-faults", "separate-backends", "public-networks"}
 # The files each run executes. journey is tests/node/journey.sh, chain-sync is

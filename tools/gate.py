@@ -1490,15 +1490,14 @@ def node_controls(plant):
     @plant("s25-watched-counts-mempool-spends")
     def run(scratch):
         replace_once(scratch / "Node/S25/Runtime.lean",
-                     "let watched ← unspentCoins rt.client (confirmed.map (·, true) ++ unconfirmed.eraseDups.map (·, false))",
-                     "let watched := confirmed ++ unconfirmed.eraseDups")
+                     "    let some output := (live.get? (pointOf fact.point)).join | return none\n",
+                     "    let some output := (live.get? (pointOf fact.point)).join | return some fact\n")
         s25_partial_failure(scratch, "--handoff-unit=watched-coverage",
                             "node-test: S25 Escape coverage counted a vault coin spent in the mempool")
 
     @plant("s25-watched-omits-authorized-outputs")
     def run(scratch):
-        replace_once(scratch / "Node/S25/Runtime.lean", "(confirmed.map (·, true) ++ unconfirmed.eraseDups.map (·, false))",
-                     "(confirmed.map (·, true))")
+        replace_once(scratch / "Node/S25/Runtime.lean", " ++ (← made.mapM (unspent false))", "")
         s25_partial_failure(scratch, "--handoff-unit=watched-coverage",
                             "node-test: S25 Escape coverage omitted an authorized mempool vault output")
 
@@ -1510,18 +1509,9 @@ def node_controls(plant):
 
     @plant("s25-watch-unlinked-range")
     def run(scratch):
-        replace_once(scratch / "Node/S25/Runtime.lean", "      unless data.block.prev == last.hash do throw .stale\n", "")
-        s25_partial_failure(scratch, "--handoff-unit=watch-fork",
-                            "node-test: S25 vault watch accepted a disconnected block range")
-
-    @plant("s25-watch-active-stepback")
-    def run(scratch):
-        replace_once(scratch / "Node/S25/Runtime.lean",
-                     "      let some parent ← Backend.parent rt.client from_ | break\n",
-                     "      let some active ← Backend.blockHash rt.client (from_.height - 1) | throw .stale\n"
-                     "      let parent : Backend.Anchor := ⟨from_.height - 1, active⟩\n")
-        s25_partial_failure(scratch, "--handoff-unit=watch-fork",
-                            "node-test: S25 vault watch skipped an active block below a reorganized cursor")
+        replace_once(scratch / "Node/S25/Runtime.lean", "      unless data.block.prev == parent do throw .stale\n", "")
+        s25_partial_failure(scratch, "--handoff-unit=watch-return",
+                            "node-test: S25 watch kept a pass over a fork from below the cursor")
 
     @plant("config-retired-pin-table")
     def run(scratch):
@@ -1553,7 +1543,10 @@ def node_controls(plant):
     chain = lambda _: (".lake/build/bin/node-test", "chain")
     watched = lambda _: (sys.executable, "-IB", "tests/s25_ingress.py", "--handoff-unit=watched-coverage")
     returned = lambda _: (sys.executable, "-IB", "tests/s25_ingress.py", "--handoff-unit=watch-return")
-    genesis = lambda _: (sys.executable, "-IB", "tests/s25_ingress.py", "--handoff-unit=watch-genesis")
+    genesis = lambda _: (sys.executable, "-IB", "tests/s25_ingress.py", "--handoff-unit=watch-passes")
+    started = lambda _: (sys.executable, "-IB", "tests/s25_ingress.py", "--handoff-unit=watch-start")
+    ancestry = lambda _: (sys.executable, "-IB", "tests/s25_ingress.py", "--handoff-unit=ancestry")
+    release = lambda _: (sys.executable, "-IB", "tests/s25_ingress.py", "--handoff-unit=release")
     for name, path, before, after, test, diagnostic in (
         ("config-mode-unchecked", "c/node.c", "if ((info.st_mode & 077) != 0 || info.st_uid != geteuid())",
          "if (info.st_uid != geteuid())", config, "a configuration file with mode 640 was not refused"),
@@ -1582,8 +1575,8 @@ def node_controls(plant):
          lambda _: (".lake/build/bin/node-test", "s25-state"),
          "node-test: S25 events waited on the sign lock while it was held"),
         ("wallet-probe-reported-serving", "Node/Guardian.lean",
-         "    shared.setWalletServing (← VaultCache.notices) (return (← shared.latches).poisoned)\n",
-         "    (fun _ => pure ()) (← VaultCache.notices) (return (← shared.latches).poisoned)\n  shared.setWalletServing true\n",
+         "    shared.setWalletServing notice (return (← shared.latches).poisoned)\n",
+         "    (fun _ => pure ()) notice (return (← shared.latches).poisoned)\n  shared.setWalletServing true\n",
          installed, "lifecycle: the node advertised a vault wallet after only a write probe"),
         ("wallet-down-reports-serving", "Node/S25/VaultCache.lean",
          "    h.serving false\n", "    h.serving true\n",
@@ -1623,8 +1616,33 @@ def node_controls(plant):
          chain, "node-test: history ranges [["),
         ("s25-watch-pass-unbounded", "Node/S25/Runtime.lean", "def watchLimit : Nat := 144", "def watchLimit : Nat := 14400",
          genesis, "node-test: S25 watch from genesis took "),
-        ("watch-lost-block-kept", "Node/S25/Runtime.lean", "Backend.parent rt.client from_ | break", "Backend.parent rt.client from_ | throw .stale",
-         genesis, "node-test: S25 watch stopped at a block its backend lost"),
+        ("watch-starts-at-genesis", "Node/S25/Runtime.lean", "{ start := tip.height - lookback }", "{ start := 0 }",
+         started, "node-test: S25 watch did not start 144 blocks below the tip"),
+        ("watch-without-lookback", "Node/S25/Runtime.lean", "def lookback : Nat := 144", "def lookback : Nat := 0",
+         started, "node-test: S25 watch did not start 144 blocks below the tip"),
+        ("watch-anchors-forgotten", "Node/S25/Runtime.lean", "def anchorLimit : Nat := 101", "def anchorLimit : Nat := 1",
+         started, "node-test: S25 watch did not resume above the last block still active"),
+        ("watch-reset-above-short-chain", "Node/S25/Runtime.lean", "low := min held.low (tip.height - lookback)", "low := held.low",
+         started, "node-test: S25 watch did not start again below a shorter tip"),
+        ("view-compares-whole-mempool", "Node/S25/Runtime.lean",
+         "  let (seen, rate) ← S25Backend.bracket rt.client tip collect (standaloneRate rt.client)\n",
+         "  let pool := do liftExcept (field (← Rpc.call rt.client \"getrawmempool\" \"false,true\") \"mempool_sequence\" >>= nat)\n"
+         "  let before ← pool\n"
+         "  let (seen, rate) ← S25Backend.bracket rt.client tip collect (standaloneRate rt.client)\n"
+         "  unless (← pool) == before do throw .stale\n",
+         ancestry, "node-test: S25 Escape over authorized unconfirmed parents was refused"),
+        ("view-collected-once", "Node/S25/Backend.lean", "unless (← collect) == first && (← Backend.tip client) == tip do",
+         "unless (← Backend.tip client) == tip do",
+         release, "node-test: S25 Escape was released while a cached coin changed between two collections"),
+        ("view-ancestor-unproved", "Node/S25/Runtime.lean",
+         "  unless ancestryProved seen ancestors ((origins.filter (!·.2)).map (·.1)) do return {}\n", "",
+         ancestry, "node-test: S25 Escape was released over an ancestor that is gone"),
+        ("view-stale-at-handoff", "Node/S25/Assembly.lean",
+         "withEvidence shared worker port proposal.evidence.exact view renew fun", "withEvidence shared worker port proposal.evidence.exact view (pure (some view)) fun",
+         release, "node-test: S25 Escape left after a cached coin changed"),
+        ("view-ledger-generation-ignored", "Node/S25/Runtime.lean", "view.authorizedCount.all (· == state.retainedHistory.accepted.length)",
+         "view.authorizedCount.all (· ≤ state.retainedHistory.accepted.length)",
+         release, "node-test: S25 Escape used a view older than an authorization"),
         ("watch-returned-fork-kept", "Node/S25/Runtime.lean", "    if last.height == tip.height && last != tip then throw .stale\n", "",
          returned, "node-test: S25 watch kept a pass over a fork that came back after the tip comparison"),
         ("watch-range-checked-first", "Node/S25/Runtime.lean",

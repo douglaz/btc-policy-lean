@@ -426,8 +426,6 @@ class Fake(http.server.BaseHTTPRequestHandler):
                 return dict(txindex=dict(synced=True))
             case "getnetworkinfo":
                 return {"incrementalfee": 0}
-            case "getrawmempool":
-                return {"txids": [], "mempool_sequence": 0}
             case "createwallet":
                 if getattr(state, "disable_wallet", False):
                     raise KeyError(method)
