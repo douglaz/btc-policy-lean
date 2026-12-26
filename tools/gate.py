@@ -46,7 +46,8 @@ NODE_CONTROLS = {
     "wallet-down-reports-serving",
     "long-operation-deadline", "long-operation-window-fixed", "operator-unanswered-refuses", "operator-walk-root-unchecked",
     "operator-walk-unlinked", "s25-watch-pass-unbounded", "vault-escape-reads-behind-tip", "vault-older-scan-replaces",
-    "wallet-hidden-coin-served", "block-reply-uncut", "watch-lost-block-kept", "start-output-required", "thread-shortage-fatal",
+    "wallet-hidden-coin-served", "block-reply-uncut", "watch-lost-block-kept", "watch-returned-fork-kept", "watch-range-checked-first",
+    "start-output-required", "thread-shortage-fatal",
     "vault-repair-moves-cache", "vault-scan-needs-its-tip", "wallet-checkpoint-unrecorded", "wallet-range-unbounded",
     "config-accepts-revision-four", "config-operator-horizon",
     "config-default-combine-slack", "config-retired-pin-table", "config-pin-first-match-returns",
@@ -1550,6 +1551,7 @@ def node_controls(plant):
     installed = lambda _: (sys.executable, "-I", "tests/node/lifecycle.py", "--only", "installed")
     chain = lambda _: (".lake/build/bin/node-test", "chain")
     watched = lambda _: (sys.executable, "-IB", "tests/s25_ingress.py", "--handoff-unit=watched-coverage")
+    returned = lambda _: (sys.executable, "-IB", "tests/s25_ingress.py", "--handoff-unit=watch-return")
     genesis = lambda _: (sys.executable, "-IB", "tests/s25_ingress.py", "--handoff-unit=watch-genesis")
     for name, path, before, after, test, diagnostic in (
         ("config-mode-unchecked", "c/node.c", "if ((info.st_mode & 077) != 0 || info.st_uid != geteuid())",
@@ -1606,6 +1608,12 @@ def node_controls(plant):
          genesis, "node-test: S25 watch from genesis took "),
         ("watch-lost-block-kept", "Node/S25/Runtime.lean", "Backend.parent rt.client from_ | break", "Backend.parent rt.client from_ | throw .stale",
          genesis, "node-test: S25 watch stopped at a block its backend lost"),
+        ("watch-returned-fork-kept", "Node/S25/Runtime.lean", "    if last.height == tip.height && last != tip then throw .stale\n", "",
+         returned, "node-test: S25 watch kept a pass over a fork that came back after the tip comparison"),
+        ("watch-range-checked-first", "Node/S25/Runtime.lean",
+         "    unless ← VaultWallet.active rt.client tip do throw .stale\n    unless ← VaultWallet.active rt.client last do throw .stale\n",
+         "    unless ← VaultWallet.active rt.client last do throw .stale\n    unless ← VaultWallet.active rt.client tip do throw .stale\n",
+         returned, "node-test: S25 watch kept a pass over a fork that left a range below the tip"),
         ("wallet-hidden-coin-served", "Node/S25/VaultWallet.lean", "  if open_.any id then throw .stale\n", "",
          chain, "node-test: a coin with an unconfirmed spend: "),
         ("block-reply-uncut", "Node/Backend.lean", "limit (cut := true)", "limit",

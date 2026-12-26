@@ -10,7 +10,7 @@ import yaml
 
 RECORD = "conformance/minimal-node.yml"
 REFERENCE = "docs/node.md"
-SPECIFICATION_COMMIT = "19121818fc75e62ecd8ecb52693b9bbbbf15588b"
+SPECIFICATION_COMMIT = "4874f9fdc192a111b008133ea25958b1633aa8c0"
 REQUIRED = ({f"L{i}" for i in range(1, 7)} | {"routes", "bounds"} |
             {f"{area}-{number}" for area, numbers in {
                 "CHN": (2, 4, 9, 11, 12, 24, 29, 30, 31),

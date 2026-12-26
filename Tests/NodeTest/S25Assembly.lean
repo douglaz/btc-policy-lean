@@ -488,13 +488,69 @@ private def watchGenesis (dir : System.FilePath) : IO Unit := do
   let _ ← job (rt.watchPass cursor ·)
   check ((← cursor.get).height == 144) "S25 watch stopped at a block its backend lost"
 
+/-- CNF-89: chains A and B share every block through `fork` and only B spends a vault coin. A pass
+    captures A's tip. The backend shows one chain for the scan, one for the comparison with the
+    captured tip and one afterwards. -/
+private def watchReturn (dir : System.FilePath) : IO Unit := do
+  let service ← fixture dir
+  let height := 200
+  let chains := fun (fork : Nat) => do
+    let m ← Core.Model.create height
+    let a ← m.chain.get
+    m.shorten fork
+    for at_ in [fork + 1:height + 1] do
+      m.mine [{ inputs := [({ outputs := [(5000000000, Core.other)] : Core.Tx }.id, 0)], outputs := [(at_, Core.vault)] }] (tag := 1)
+    return (m, a, ← m.chain.get)
+  -- Below the tip a range from 10 ends at 154. `true` is chain B.
+  for (name, first, fork, scan, compared, after) in [
+      ("a fork that left before the tip comparison", 100, 150, true, false, false),
+      ("a fork that came back after the tip comparison", 100, 150, true, false, true),
+      ("a fork that left a range below the tip", 10, 150, true, false, false),
+      ("a fork from below the cursor", 50, 40, true, false, true),
+      ("a replaced tip above the range", 10, 160, false, true, true)] do
+    let (m, a, b) ← chains fork
+    let use := fun forked => Core.put m.chain (if forked then b else a)
+    use false
+    let stage ← IO.mkRef 0
+    Core.put m.fault fun method params => do
+      if method == "getblockhash" then
+        let stands ← stage.get
+        if stands == 0 && params == s!"[{first + 1}]" then
+          Core.put stage 1
+          use scan
+        else if stands == 1 && params == s!"[{height}]" && (← m.count "getblock [") == min 144 (height - first) then
+          Core.put stage 2
+          use compared
+        else if stands == 2 then use after
+      return none
+    let rt ← runtime service m.client
+    let cursor ← IO.mkRef a[first]!.anchor
+    let again ← job (rt.watchPass cursor ·)
+    check (!again && (← cursor.get) == a[first]!.anchor && (← snapshot service).alerts.isEmpty)
+      s!"S25 watch kept a pass over {name}"
+  -- A reorganization of more than 100 blocks starts again from genesis.
+  let (m, a, b) ← chains 40
+  Core.put m.chain a
+  let cursor ← IO.mkRef b[190]!.anchor
+  let again ← job ((← runtime service m.client).watchPass cursor ·)
+  check (again && (← cursor.get) == a[144]!.anchor) "S25 watch did not start again after a deep reorganization"
+  -- A block that arrives on top keeps the pass and is the next one's.
+  let (m, _, b) ← chains 150
+  Core.put m.fault fun method params => do
+    if method == "getblockhash" && params == "[120]" then m.mine
+    return none
+  let cursor ← IO.mkRef b[100]!.anchor
+  let again ← job ((← runtime service m.client).watchPass cursor ·)
+  check (!again && (← cursor.get) == b[height]!.anchor && (← snapshot service).alerts.length == 50)
+    "S25 watch dropped a pass for a block on top"
+
 /-- Every fixture in order, or only the one named. -/
 def run (directory : String) (only : Option String := none) : IO UInt32 := do
   let dir := System.FilePath.mk directory
   let fixtures : List (String × (System.FilePath → IO Unit)) := [
     ("hot", hot), ("stale", stale), ("escape", escape), ("settlement", settlement),
     ("watched-coverage", watchedCoverage), ("release-settlement", releaseSettlement),
-    ("watch-fork", watchFork), ("watch-genesis", watchGenesis)]
+    ("watch-fork", watchFork), ("watch-genesis", watchGenesis), ("watch-return", watchReturn)]
   for (name, fixture) in fixtures do
     if only.all (· == name) then fixture dir
   IO.println "S25 assembly, handoff and settlement fixtures passed"

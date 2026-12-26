@@ -296,7 +296,9 @@ def Runtime.watchPass (rt : Runtime) (cursor : IO.Ref Backend.Anchor) (worker : 
           if spent.value.script == rt.vault.script then
             found := (⟨tx, tip.hash, true, recoveryWitness spent.witness⟩, ⟨spent.prev.1, spent.prev.2⟩) :: found
       last := ⟨height, id⟩
-    -- A block on top is the next pass's range. A replaced tip discards the pass.
+    -- WTC-14: a fork that was active only during the scan ends in another block, or has left the
+    -- chain once the tip is confirmed. A block on top is the next pass's range.
+    if last.height == tip.height && last != tip then throw .stale
     unless ← VaultWallet.active rt.client tip do throw .stale
     unless ← VaultWallet.active rt.client last do throw .stale
     return (tip, found.reverse, last)

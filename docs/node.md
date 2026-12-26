@@ -9,7 +9,7 @@ one `S25Core` state and steps it through thin adapters for
 HTTP, the authenticated channel, its clocks and Bitcoin Core. The conformance record maps
 each specification requirement to the runtime assertions, planted controls and theorems that
 check it against specification commit
-[`1912181`](https://github.com/douglaz/btc-policy-spec/tree/19121818fc75e62ecd8ecb52693b9bbbbf15588b).
+[`4874f9f`](https://github.com/douglaz/btc-policy-spec/tree/4874f9fdc192a111b008133ea25958b1633aa8c0).
 [Node conformance record](../conformance/minimal-node.yml)
 
 ## Build and run
@@ -452,7 +452,10 @@ With Core's wallet support off (`disablewallet=1`) the node serves from the scan
 
 A watch pass covers at most 144 blocks and moves its place once all of them are proved. A long gap
 is closed over several passes, one directly after the other, and a new block on top does not
-discard one (`WTC-14`). If Core no longer knows the block at its place, the watch starts again from
+discard one (`WTC-14`). A pass that reaches the tip it started with must end in that block, and one
+that ends below it checks its last block after the tip, so a fork that was active only during the
+scan raises no alert. Below the tip one gap remains: a fork that comes back between those two checks
+passes both. If Core no longer knows the block at its place, the watch starts again from
 genesis. The watch starts at the tip of the first start, not at the vault's first block.
 
 `tests/node/chain_sync.sh` checks this against a real Bitcoin Core on a private regtest. A proxy
