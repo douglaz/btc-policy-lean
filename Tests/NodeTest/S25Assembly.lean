@@ -313,6 +313,8 @@ private structure Facts where
   mined : List Held := []
   resident : List S25.Digest := []
   confirmed : List S25.Digest := []
+  /-- The transactions that spend the points asked for, in the order asked. -/
+  spenders : List S25.Digest := []
   rate : String := "0.00001000"
   /-- The mempool's verdict on `sent`. -/
   verdict : String := "\"allowed\":true"
@@ -343,6 +345,10 @@ private def Backed.client (b : Backed) : Rpc.Client := coreFixture (log := b.log
   return match method with
   | "getblockchaininfo" => some (.ok s!"\{\"blocks\":{facts.tip.height},\"bestblockhash\":{hash facts.tip.hash}}")
   | "getblockhash" => some (.ok (hash facts.tip.hash))
+  | "getblockheader" => some (.ok (s!"\{\"hash\":{hash facts.tip.hash},\"height\":{facts.tip.height}," ++
+      "\"confirmations\":1,\"mediantime\":100}"))
+  | "gettxspendingprevout" => some <| .ok <| (Json.arr <| (((arg 0).getArr?.toOption.getD #[]).zip facts.spenders.toArray).map
+      fun (point, id) => point.setObjVal! "spendingtxid" (toJson (BackendJson.display id))).compress
   | "getmempoolinfo" => some (.ok s!"\{\"mempoolminfee\":{facts.rate},\"minrelaytxfee\":0.00001000}")
   | "getrawmempool" => some (.ok s!"\{\"txids\":[],\"mempool_sequence\":{arrivals}}")
   | "scantxoutset" => some (.ok (s!"\{\"success\":true,\"height\":1,\"bestblock\":{hash facts.tip.hash}," ++
@@ -478,6 +484,25 @@ private def ancestry (dir : System.FilePath) : IO Unit := do
       b.facts.set { base with coins := held [next] 0, resident := parents.map (·.txid) }
       check ((← rt.view (← snapshot service) { c with checked := target }).chain.fresh == (count == 24))
         s!"S25 Escape took the wrong number of unconfirmed ancestors: {count}"
+
+/-- CNF-109: a Refresh that replaces another. The mempool hides both coins, so only the chain's own view
+    can ground them, and one transaction must spend them all. -/
+private def replacement (_ : System.FilePath) : IO Unit := do
+  let points : List S25.Outpoint := [⟨70, 0⟩, ⟨71, 0⟩]
+  let held := points.map fun point => ({ point, amount := 5000 } : Held)
+  let read := fun facts => do
+    let b ← Backed.create facts
+    return (← S25Backend.preflight b.client [0x51] true [points], ← b.log.get)
+  let base : Facts := { coins := [], mined := held, spenders := [90, 90] }
+  let (view, log) ← read base
+  check (view.fresh && view.prevouts.map (·.fact.point) == points.reverse && view.allowedReplacement == some 90 &&
+    view.unconfirmedClaims.length == 2) "S25 Refresh replacement was not grounded on the chain"
+  let named := log.filter fun line => line.startsWith "gettx"
+  check (named.length == 10 && named.all fun line => named.count line == 2) "S25 Refresh read did not name each key once per collection"
+  let (view, _) ← read { base with mined := held.take 1 }
+  check (view.prevouts.length == 1) "S25 Refresh replaced over a parent that neither the chain nor the mempool holds"
+  let (view, _) ← read { base with spenders := [90, 91] }
+  check view.allowedReplacement.isNone "S25 Refresh replaced two transactions"
 
 /-- CNF-92: the production release pass. The named observations change across the two collections, then
     after them and before each authority step. -/
@@ -707,7 +732,7 @@ def run (directory : String) (only : Option String := none) : IO UInt32 := do
   let dir := System.FilePath.mk directory
   let fixtures : List (String × (System.FilePath → IO Unit)) := [
     ("hot", hot), ("stale", stale), ("escape", escape), ("settlement", settlement),
-    ("watched-coverage", watchedCoverage), ("ancestry", ancestry), ("release", release),
+    ("watched-coverage", watchedCoverage), ("ancestry", ancestry), ("replacement", replacement), ("release", release),
     ("release-settlement", releaseSettlement), ("watch-start", watchStart), ("watch-passes", watchPasses), ("watch-return", watchReturn)]
   for (name, fixture) in fixtures do
     if only.all (· == name) then fixture dir

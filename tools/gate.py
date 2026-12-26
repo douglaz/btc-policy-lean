@@ -1546,6 +1546,7 @@ def node_controls(plant):
     genesis = lambda _: (sys.executable, "-IB", "tests/s25_ingress.py", "--handoff-unit=watch-passes")
     started = lambda _: (sys.executable, "-IB", "tests/s25_ingress.py", "--handoff-unit=watch-start")
     ancestry = lambda _: (sys.executable, "-IB", "tests/s25_ingress.py", "--handoff-unit=ancestry")
+    replacement = lambda _: (sys.executable, "-IB", "tests/s25_ingress.py", "--handoff-unit=replacement")
     release = lambda _: (sys.executable, "-IB", "tests/s25_ingress.py", "--handoff-unit=release")
     for name, path, before, after, test, diagnostic in (
         ("config-mode-unchecked", "c/node.c", "if ((info.st_mode & 077) != 0 || info.st_uid != geteuid())",
@@ -1634,6 +1635,8 @@ def node_controls(plant):
         ("view-collected-once", "Node/S25/Backend.lean", "unless (← collect) == first && (← Backend.tip client) == tip do",
          "unless (← Backend.tip client) == tip do",
          release, "node-test: S25 Escape was released while a cached coin changed between two collections"),
+        ("refresh-grounded-by-mempool", "Node/S25/Backend.lean", "Backend.prevouts client points (mempool := false)", "Backend.prevouts client points",
+         replacement, "node-test: S25 Refresh replacement was not grounded on the chain"),
         ("view-ancestor-unproved", "Node/S25/Runtime.lean",
          "  unless ancestryProved seen ancestors ((origins.filter (!·.2)).map (·.1)) do return {}\n", "",
          ancestry, "node-test: S25 Escape was released over an ancestor that is gone"),

@@ -84,8 +84,8 @@ full = "The CPFP evidence control rebuilds the test executable in isolation."
 
 [[entry]]
 patterns = ["Node/S25/Backend.lean"]
-controls = ["view-collected-once"]
-full = "This control rebuilds the node and its test binary in isolation."
+controls = ["view-collected-once", "refresh-grounded-by-mempool"]
+full = "These controls rebuild the node and its test binary in isolation."
 
 [[entry]]
 patterns = ["Node/S25/Operator.lean"]
