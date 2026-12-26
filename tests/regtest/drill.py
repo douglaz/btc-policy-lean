@@ -221,14 +221,16 @@ class Vault:
         self.op("test-sign", "--key", key, *(part for path in paths for part in ("--psbt", path)))
 
     def spend(self, name, amount, escape_fee, pin, node=0, save=False, journal=True, expect=0):
-        """Plan, sign with the user key, submit under `pin`. Returns the reply and both txids, or a refusal alone."""
+        """Plan, sign with the user key, submit under `pin`. Returns the reply and both txids, or a refusal alone.
+        `journal` is a path, or whether to write the vault's own journal."""
+        journal = self.desk / "journal" if journal is True else journal
         out = self.desk / name
         planned = self.op("spend plan", *self.drill.desk.flags, "--amount", amount, "--fee", 4000, "--escape-fee",
                           escape_fee, "--out", out)
         txids = dict(line.split()[:2] for line in planned.splitlines()[:2])
         self.sign(self.user, out / "hot.psbt", out / "escape.psbt")
         reply = self.op("spend submit", "--key", self.key, "--hot", out / "hot.psbt", "--escape", out / "escape.psbt",
-                        *(("--journal", self.desk / "journal") if journal else ()), "--node", node,
+                        *(("--journal", journal) if journal else ()), "--node", node,
                         *(("--save", out / "request.json") if save else ()), stdin=pin + b"\n", expect=expect)
         if expect:
             return reply
@@ -281,6 +283,10 @@ def vault_a(drill, a):
     unsent = a.spend("spend-0", 30_000_000, 4000, a.kit.pins[0], expect=1)
     insist("no guardian answered" in unsent and len(journal.read_text().split()) == 1,
            f"the journal did not hold a spend before it was sent: {unsent}")
+    # With every guardian down, only a journal written before the first attempt gives this reason.
+    unwritten = a.spend("spend-unwritten", 30_000_000, 4000, a.kit.pins[0], journal=a.desk / "missing" / "journal",
+                        expect=1)
+    insist("nothing was sent: cannot write the journal" in unwritten, f"an unwritable journal: {unwritten}")
     a.start()
     drill.step("startup", "five guardians of vault A serve, each on its own host from its own folder")
     status = a.status(0, "status: ok")

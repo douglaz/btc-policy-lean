@@ -131,12 +131,12 @@ def commitmentId (vault : Sealed) (packet : Packet) (expiry : Nat) : Run String 
 /-- `OPR-54`: one line is added before the first request byte, so no poll can meet a commitment of
     this coordinator that the journal does not hold yet. -/
 private def record (path id : String) : Run Unit := do
-  let known ← if ← System.FilePath.pathExists path then readText path else pure ""
-  let start := if known.isEmpty || known.endsWith "\n" then "" else "\n"
   attempt (do
+    let known ← if ← System.FilePath.pathExists path then IO.FS.readBinFile path else pure .empty
+    let start := if known.data.back?.all (· == 10) then "" else "\n"
     let file ← IO.FS.Handle.mk path .append
     file.putStr s!"{start}{id}\n"
-    file.flush) s!"nothing was sent: cannot write the journal {path}"
+    file.flush) s!"nothing was sent: cannot write the journal {path} (without --journal the request is sent unrecorded)"
 
 /-- API-16: the same signed body, nonce included, goes to the members in turn until one
     gives a policy answer. A member that is down, cut off or poisoned is passed over. -/

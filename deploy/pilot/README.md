@@ -185,10 +185,10 @@ and outlives the SSH session that started it. `watch` polls every 30 seconds wit
 alert hook.
 
 `check` fails, exits 1 and records `FAILED` when a guardian process, a Bitcoin Core or `watch`
-has stopped, when `status` reports
-anything but that scan fallback, when the backends are not at one tip, or when `watch` has
-raised any alert since the previous checkpoint; the record keeps the total since `init` too. `--spend` sends a twentieth of a unit to the Hot address and waits through its
-Hold until it is mined; `--refresh` consolidates the vault's coins once they are old enough.
+has stopped, when `status` reports anything but that scan fallback, when the backends are not
+at one tip, or when `watch` has raised any alert since the previous checkpoint; the record keeps
+the total since `init` too. `--spend` sends a twentieth of a unit to the Hot address and waits
+through its Hold until it is mined; `--refresh` consolidates the vault's coins once they are old enough.
 With both, the Refresh goes first. Each command appends a JSON line to
 `STATE/soak/log.jsonl` and rewrites `STATE/soak/report.md`. `stop` writes the retirement plan
 for what the vault holds to `STATE/soak/retire.json`, then ends `watch`, the guardians and the
