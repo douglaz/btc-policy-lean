@@ -157,8 +157,8 @@ class Core:
         insist(child.poll() is None, "bitcoind exited")
         try:
             return self("getindexinfo", "txindex").get("txindex", {}).get("synced", False)
-        except (ConnectionRefusedError, ConnectionResetError):
-            return False
+        except (ConnectionRefusedError, ConnectionResetError, BrokenPipeError):
+            return False  # The last is a forwarder that found no daemon behind it yet.
         except RpcFailure as error:
             if error.code != -28:
                 raise
