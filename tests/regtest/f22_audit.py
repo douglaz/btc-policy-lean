@@ -472,7 +472,12 @@ def trial(vault, coin, arm, binary, cwd):
     messages = [json.loads(body) for body in (accepted, refused, *probes)]
     by_nonce = {message[next(iter(message))]["nonce"]: i for i, message in enumerate(messages)}
     insist(len(by_nonce) == len(messages), "audit requests reused a nonce")
-    exchanges = list(sniffer.exchanges())
+    # Before the arm's clock starts, only the harness's own polls for settled signers may show.
+    settling, exchanges = [], []
+    for exchange in sniffer.exchanges():
+        (settling if exchange[3] < start else exchanges).append(exchange)
+    insist(all(client == h.HARNESS if routable else request.startswith(b"GET /healthz ")
+               for client, *_, request, _ in settling), "a signer dialed another before the first PIN")
     insist(all(start <= first <= last <= stopped for _, _, _, first, last, _, _ in exchanges),
            "exchange outside the pre-T arm")
     record = {"arm": arm, "samples": samples, "cutoff": cutoff, "stopped_ns": stopped}
