@@ -693,7 +693,7 @@ full = "These packet controls rebuild the node in isolation."
 
 [[entry]]
 patterns = ["Node/Http.lean"]
-controls = ["backend-redirect"]
+controls = ["backend-redirect", "operator-reply-end-unread"]
 full = "These packet controls rebuild the node in isolation."
 
 [[entry]]

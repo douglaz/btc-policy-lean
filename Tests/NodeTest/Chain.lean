@@ -43,10 +43,10 @@ structure Bench where
 private def walletHandle : VaultWallet.Handle := .create ⟨#[1]⟩ 0 vault
 
 /-- A process of the node over the backend. -/
-private def Bench.boot (m : Model) : IO Bench := do
+private def Bench.boot (m : Model) (client := m.client) : IO Bench := do
   let notices ← IO.mkRef []
   let serving ← IO.mkRef false
-  return ⟨m, ← VaultCache.create m.client walletHandle (put serving) fun line => notices.modify (· ++ [line]), notices, serving⟩
+  return ⟨m, ← VaultCache.create client walletHandle (put serving) fun line => notices.modify (· ++ [line]), notices, serving⟩
 
 private def Bench.pass (b : Bench) : IO Unit := b.m.hold b.cache.refresh
 
@@ -124,6 +124,30 @@ private def stalls : IO Unit := do
   let [_, second, third] ← b.m.starts "scantxoutset" | throw (IO.userError s!"silent scans were not started again: {← b.m.starts "scantxoutset"}")
   let near := fun (time minutes : Nat) => minutes * minute ≤ time && time ≤ (minutes + 1) * minute
   check (near second 70 && near (third - second) 80) "the stall window did not hold or double"
+
+/-- The first `count` scan replies have no boolean `success`. -/
+private def odd (m : Model) (count : Nat) (instead : String) : Rpc.Client :=
+  { m.client with long := fun path body limit closed => do
+      let nth ← scans m
+      let reply ← m.client.long path body limit closed
+      return if count ≤ nth then reply else ((String.fromUTF8! reply).replace "\"success\":true" instead).toUTF8 }
+
+private def oddReplies : IO Unit := do
+  for instead in ["\"done\":true", "\"success\":1"] do
+    let m ← start
+    let b ← Bench.boot m (odd m 8 instead)
+    m.at 1500 do check ((← b.state) == ("stalled", none) && (← b.cache.held).isNone) "a malformed scan reply was not reported"
+    b.pass
+    b.settle
+    b.current "malformed scan replies"
+    let begun ← m.starts "scantxoutset"
+    check ((begun.zip begun.tail).map (fun (a, b) => (b - a) / 1000) == [2, 3, 5, 9, 17, 33, 61, 61])
+      s!"malformed scan replies were retried at {begun}"
+    let m ← start
+    let .error said ← (Operator.Core.inventory ⟨odd m 1 instead⟩ vault).run
+      | throw (IO.userError "a malformed scan reply gave an inventory")
+    check ((said.splitOn "scantxoutset failed: Node.Http.Failure.malformed").length > 1 && (← scans m) == 1)
+      s!"a malformed scan reply: {said}"
 
 private def reorgs : IO Unit := do
   for replaced in [true, false] do
@@ -413,9 +437,9 @@ private def operatorBracket : IO Unit := do
     accepts m "a replaced walked block" 2 ["block 21 left the active chain; its inventory is discarded"]
 
 def run : IO UInt32 := do
-  for (name, action) in [("long scan", longScan), ("lost replies", lostReplies), ("stalls", stalls), ("reorgs", reorgs),
-      ("stale cache", staleCache), ("wallet", walletImport), ("states", states), ("operator walk", operatorWalk),
-      ("operator bracket", operatorBracket)] do
+  for (name, action) in [("long scan", longScan), ("lost replies", lostReplies), ("stalls", stalls),
+      ("odd replies", oddReplies), ("reorgs", reorgs), ("stale cache", staleCache), ("wallet", walletImport),
+      ("states", states), ("operator walk", operatorWalk), ("operator bracket", operatorBracket)] do
     let begun ← IO.monoMsNow
     orExit action
     IO.println s!"{name}: {(← IO.monoMsNow) - begun} ms"

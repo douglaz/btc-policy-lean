@@ -88,7 +88,7 @@ structure Core where
 def Core.open (args : Args) : Run Core := do
   let auth ← readLine (← args.one "core-auth")
   unless (auth.splitOn ":").length ≥ 2 do throw "--core-auth must hold user:password"
-  return ⟨Node.Rpc.localCore (← args.one "core") (Psbt.base64 auth.toUTF8)⟩
+  return ⟨Node.Rpc.localCore (← args.one "core") (Psbt.base64 auth.toUTF8) (toEnd := true)⟩
 
 def lift (action : Node.Http.Call α) (what : String) : Run α := do
   match ← action.run with

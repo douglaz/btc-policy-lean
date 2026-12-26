@@ -61,7 +61,18 @@ def run : IO UInt32 := do
   check (← bad (response "HTTP/1.1 302 Found\r\nLocation: /\r\nContent-Length: 0\r\n\r\n") .redirect) "redirect"
   check (← bad (response "HTTP/1.1 200 OK\r\nContent-Length: 17\r\n\r\n") .oversized) "oversized"
   check (← bad (response "HTTP/1.1 200 OK\r\nContent-Length: 1\r\nContent-Length: 1\r\n\r\nx") .framing) "framing"
+  for name in ["Transfer-Encoding", "transfer-encoding"] do
+    check (← bad (response s!"HTTP/1.1 200 OK\r\nContent-Length: 1\r\n{name}: identity\r\n\r\nx") .framing) "transfer encoding"
   check (← bad (response "HTTP/1.1 200 OK\r\nContent-Length: 1_0\r\n\r\n") .framing) "grouped length"
+  -- One byte at a time, then the end of the stream.
+  let closing := fun (served : String) => do
+    let sent ← IO.mkRef 0
+    receive (toEnd := true) (limit := 16) fun _ => do
+      let start ← sent.get
+      sent.set (start + 1)
+      return served.toUTF8.extract start (start + 1)
+  let whole := "HTTP/1.1 200 OK\r\nContent-Length: 1\r\n\r\nx"
+  check ((← ok (closing whole)) == "x".toUTF8 && (← bad (closing (whole ++ "y")) .framing)) "a reply did not end with its stream"
   check (!(loopback "127.0.0.1:1_0").isOk) "grouped port"
   check ((loopback "localhost:1000").isOk == false) "ambient address"
   check ((amount (.number "0.000000019")).isOk == false) "fractional satoshi"

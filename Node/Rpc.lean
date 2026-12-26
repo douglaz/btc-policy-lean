@@ -42,10 +42,12 @@ structure Client where
   wait : List (Task Unit) → Nat → IO Unit := waitReal
   limits : Limits := {}
 
-def localCore (endpoint auth : String) (limits : Limits := {}) : Client :=
-  { post := fun path => Http.post endpoint path auth, now := IO.monoMsNow
+/-- With `toEnd` a reply other than a cut one is complete at the end of the stream (`OPR-50`). -/
+def localCore (endpoint auth : String) (limits : Limits := {}) (toEnd := false) : Client :=
+  { post := fun path payload limit millis fence => Http.post endpoint path auth payload limit millis fence (toEnd := toEnd)
+    now := IO.monoMsNow
     postCut := fun path payload limit millis => Http.post endpoint path auth payload limit millis .allow (cut := true)
-    long := fun path => Http.postLong endpoint path auth, limits }
+    long := fun path payload limit closed => Http.postLong endpoint path auth payload limit closed toEnd, limits }
 
 /-- Every write of this client goes through a link of the given poison guard. -/
 def linkedCore (endpoint auth : String) (link : Linker) : Client :=

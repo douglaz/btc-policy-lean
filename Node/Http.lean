@@ -401,9 +401,10 @@ def Cut.feed (cut : Cut) (chunk : ByteArray) : Cut :=
   go chunk 0 kept depth open_ escaped
 
 /-- A channel peer can echo the request in any response field. Gather owned
-    chunks and parse headers and body from scoped, final-size arrays. -/
+    chunks and parse headers and body from scoped, final-size arrays. With `toEnd` the reply is
+    complete only once the far end has closed the stream right after the body. -/
 private def receiveResponse (read : Nat → Call ByteArray) (limit : Nat) (onlyOk : Bool)
-    (consume : Nat → ByteArray → IO α) (cut := false) : Call α := do
+    (consume : Nat → ByteArray → IO α) (cut := false) (toEnd := false) : Call α := do
   let chunks ← IO.mkRef ([] : List ByteArray)
   let next : Nat → Call ByteArray := fun count => do
     let chunk ← read count
@@ -445,12 +446,13 @@ private def receiveResponse (read : Nat → Call ByteArray) (limit : Nat) (onlyO
       let chunk ← next (min 65536 (total - count))
       count := count + chunk.size
     unless count == total do throw .framing
+    if toEnd then unless (← read 1).isEmpty do throw .framing
     consume status (assemble (← chunks.get).reverse endOfHead size)
   finally
     for chunk in ← chunks.get do Secret.wipe chunk
 
-def receive (read : Nat → Call ByteArray) (limit : Nat) (cut := false) : Call ByteArray :=
-  receiveResponse read limit true (fun _ body => pure body) cut
+def receive (read : Nat → Call ByteArray) (limit : Nat) (cut := false) (toEnd := false) : Call ByteArray :=
+  receiveResponse read limit true (fun _ body => pure body) cut toEnd
 
 /-- If the send races the timeout, the runtime still owns its write buffer until
     the completion callback. Give it a separate allocation with the same lifetime. -/
@@ -472,6 +474,7 @@ private def sendPayload (socket : TCP.Socket) (header payload : ByteArray) (alar
     Secret.wipe own
     throw e
 
+/-- An empty chunk is the end of the stream. -/
 private def readChunk (socket : TCP.Socket) (alarm : IO.Promise Unit) (size : Nat) :
     Call ByteArray := do
   let op ← socket.recv? size.toUInt64
@@ -479,8 +482,7 @@ private def readChunk (socket : TCP.Socket) (alarm : IO.Promise Unit) (size : Na
     socket.cancelRecv
     if let some (.ok (some bytes)) ← IO.wait op.result? then Secret.wipe bytes
     throw failure
-  let some bytes := result | throw .transport
-  return bytes
+  return result.getD .empty
 
 /-- The fence starts the write under its locks. The rest of it completes after they are released. -/
 private def linkedExchange (link : Link) (header payload : ByteArray) (fence : WriteFence)
@@ -562,18 +564,18 @@ def roundTrip (link : Link) (head payload : ByteArray) (limit : Nat) : Call (Nat
     (fun read => receiveResponse read limit false (fun status body => pure (status, body)))
 
 def post (endpoint path auth : String) (payload : ByteArray) (limit millis : Nat) (fence : WriteFence)
-    (link : Option Linker := none) (cut := false) : Call ByteArray :=
-  exchange endpoint path auth payload millis (receive · limit cut) fence link
+    (link : Option Linker := none) (cut := false) (toEnd := false) : Call ByteArray :=
+  exchange endpoint path auth payload millis (receive · limit cut toEnd) fence link
 
 /-- One exchange with no deadline, for `WTC-4`'s long operations alone. It ends with the complete
     reply, a transport failure, or when its supervisor resolves `closed`. -/
-def postLong (endpoint path auth : String) (payload : ByteArray) (limit : Nat) (closed : IO.Promise Unit) :
-    Call ByteArray := do
+def postLong (endpoint path auth : String) (payload : ByteArray) (limit : Nat) (closed : IO.Promise Unit)
+    (toEnd := false) : Call ByteArray := do
   let port ← liftExcept (loopbackPort endpoint)
   liftExcept (checkHead path auth)
   ExceptT.mk do
     try (loopbackExchange port (postHead endpoint path auth payload.size) payload closed
-      (receive · limit) .allow).run
+      (receive · limit (toEnd := toEnd)) .allow).run
     catch _ => return .error .transport
 
 end Node.Http

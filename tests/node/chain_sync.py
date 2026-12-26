@@ -33,7 +33,7 @@ SCAN = "scantxoutset start"
 
 class Relay(http.server.BaseHTTPRequestHandler):
     """Hands each request to Core. The reply waits for what the proxy's rule returns: an event
-    holds it, and `False` drops the connection."""
+    holds it, `False` drops the connection, and bytes follow the complete reply."""
     protocol_version = "HTTP/1.1"
 
     def log_message(self, *_):
@@ -57,14 +57,15 @@ class Relay(http.server.BaseHTTPRequestHandler):
         gate = self.server.rule(calls[0], nth)
         if gate is False:
             return
-        if gate is not None:
+        tail = gate if isinstance(gate, bytes) else b""
+        if gate is not None and not tail:
             gate.wait(120)
         try:
             self.send_response(status)
             self.send_header("Content-Type", "application/json")
             self.send_header("Content-Length", str(len(data)))
             self.end_headers()
-            self.wfile.write(data)
+            self.wfile.write(data + tail)
         except (BrokenPipeError, ConnectionResetError):
             pass
 
@@ -172,6 +173,11 @@ def plans(vault, core, operator, auth, cwd):
     core.mine()
     with Proxy(core, lambda *_: None) as proxy, planning(operator, vault, proxy, auth, cwd, cwd / "typo", "nowhere") as child:
         insist(child.wait(30) == 1 and proxy.calls and SCAN not in proxy.calls, "a mistyped address cost a scan")
+    for call in ("getblockchaininfo", SCAN):
+        with (Proxy(core, lambda name, _: b" " if name == call else None) as proxy,
+              planning(operator, vault, proxy, auth, cwd, cwd / "tail") as child):
+            insist(child.wait(30) == 1 and b"framing" in child.stderr.read() and proxy.calls.count(call) == 1,
+                   f"bytes after the {call} reply were ignored")
     release = threading.Event()
     rule = lambda call, nth: release if call == SCAN else False if call == "getblock" and nth == 0 else None
     with Proxy(core, rule) as proxy, planning(operator, vault, proxy, auth, cwd, cwd / "plan") as child:
