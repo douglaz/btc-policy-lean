@@ -272,7 +272,7 @@ private def settlement (dir : System.FilePath) : IO Unit := do
     (← snapshot service).pendingLog.isEmpty && resident (← snapshot service) c (·.terminal))
     "S25 terminal Hot or its Hold revived after eviction"
 
-private def runtime (service : S25Ingress.Service) (client : Rpc.Client) : IO S25Runtime.Runtime := do
+def runtime (service : S25Ingress.Service) (client : Rpc.Client) : IO S25Runtime.Runtime := do
   return {
     shared := service.shared, service, reads := ← S25Http.create service.shared, client
     port := S25Assembly.core client client (fun _ => pure none)

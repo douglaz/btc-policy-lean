@@ -283,7 +283,7 @@ full = "These controls rebuild the node and its test binary in isolation."
 patterns = ["Node/S25/Http.lean", "Node/S25/Runtime.lean", "Node/Wire.lean"]
 controls = ["events-wait-on-sign-lock", "reply-unknown-member-refused", "sign-pin-bound-widened",
             "vault-escape-reads-behind-tip", "s25-watch-pass-unbounded", "watch-lost-block-kept",
-            "watch-returned-fork-kept", "watch-range-checked-first"]
+            "watch-returned-fork-kept", "watch-range-checked-first", "deadline-stop-from-promise"]
 full = "These controls rebuild the node and its test binary in isolation."
 
 [[entry]]

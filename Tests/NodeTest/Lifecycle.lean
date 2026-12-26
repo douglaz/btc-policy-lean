@@ -1,5 +1,6 @@
 import Node.S25.Ingress
 import Tests.NodeTest.S25State
+import Tests.NodeTest.S25Assembly
 import Tests.NodeTest.Tls
 
 namespace Tests.NodeTest.Lifecycle
@@ -85,28 +86,27 @@ private def fault (lifecycle : Lifecycle.Loaded) (serve : Server.Handlers → IO
   let _ ← (← IO.getStdin).getLine
   return 0
 
-/-- The deadline keeps its second while a refused thread start holds the runtime's task lock. The
-    test refuses a later start of each thread for about five seconds. -/
-private def refusedStart : IO UInt32 := do
+/-- The deadline keeps its second while a refused thread start holds the runtime's task lock. The test
+    refuses each thread its later starts for about five seconds, so the drivers that follow the deadline
+    thread are late. The PIN slot files are in `dir`. -/
+private def refusedStart (dir : System.FilePath) : IO UInt32 := do
   let clock ← Clock.system
   let ticks ← IO.mkRef (none, 0)
   let unix := do
     let now ← IO.monoMsNow
     ticks.modify fun (last, gap) => (some now, max gap (now - last.getD now))
     clock.unix
-  let shared ← S25State.create (← Tests.NodeTest.S25State.config) { clock with unix } (pure false)
-    (generationClaimed := true)
-  let _ ← shared.startDeadline (Drivers.waitDeadline shared.clock (pure false))
+  let service ← Tests.NodeTest.S25Ingress.fixture dir (source := some { clock with unix })
+  let rt ← Tests.NodeTest.S25Assembly.runtime service { now := pure 0, post := fun _ _ _ _ _ => throw .transport }
   let waited ← thread fun _ => do
-    discard <| Locks.spawn fun _ => pure ()
     let began ← IO.monoMsNow
-    discard <| Locks.spawn fun _ => pure ()
+    discard <| S25Runtime.start rt ⟨0, 0⟩
     return (← IO.monoMsNow) - began
   check (4000 ≤ waited) "no thread start was refused"
   IO.sleep 1500
   check ((← ticks.get).2 < 3000) "the deadline stood still"
   tell "deadline kept"
-  return 0
+  IO.Process.exit 0
 
 /-- Persistence runs strictly after the volatile latch is visible. -/
 private def crash (lifecycle : Lifecycle.Loaded) (after : Bool) : IO UInt32 := do
@@ -143,7 +143,7 @@ def run (path endpoint mode : String) (vectors listen : Option String := none) :
     return status
   | .ok () => pure ()
   if mode == "load" then return 0
-  if mode == "refused-start" then return ← refusedStart
+  if mode == "refused-start" then return ← refusedStart ((System.FilePath.mk path).parent.getD ".")
   if mode == "before-marker" then
     let _ ← Server.bind endpoint
     tell "bound before claim"

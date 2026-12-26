@@ -447,7 +447,7 @@ class Fake(http.server.BaseHTTPRequestHandler):
             case "getrawtransaction":
                 return dict(hex=state.parent.hex(), txid=state.txid, blockhash=old)
             case "gettxout":
-                return dict(value=1, confirmations=100, scriptPubKey={"hex": state.script.hex()})
+                return dict(value=1, confirmations=101, scriptPubKey={"hex": state.script.hex()})
             case "gettxspendingprevout":
                 return params[0]
             case _:
@@ -708,6 +708,8 @@ def thread_shortage(root):
             c.insist(read_surface(endpoint, "/healthz")["serving"], "a refused thread ended the listener")
     path = root / "refused-start"
     path.write_bytes(b"test fixture\n")
+    for name, mask in (("first.slot", 1), ("second.slot", 0)):
+        (root / name).write_bytes(bytes(32) + bytes([mask]))
     with run_worker(root, path, f"{HOST}:{port()}", "refused-start", wrap=(*wrap[:-1], wrap[-1].replace("2..3", "2..50"))) as child:
         c.insist(child.line() == b"adopted clear\n" and child.line() == b"deadline kept\n",
                  "the deadline stood still while a thread could not start")
