@@ -33,9 +33,10 @@ def sync(state, percent=None):
     return {"vault_chain_sync": {"state": state, "percent": percent, "automatic_escape_chain_ready": state == "ready"}}
 
 
-def answer(health=True, locked=False, stale=False, pending=(), alerts=(), chain=sync("ready"), delay=0, submits=None):
+def answer(health=True, locked=False, stale=False, pending=(), alerts=(), chain=sync("ready"), delay=0, submits=None,
+           accepts=None):
     return {"health": health, "locked": locked, "stale": stale, "pending": pending, "alerts": list(alerts),
-            "chain": chain, "delay": delay, "submits": submits}
+            "chain": chain, "delay": delay, "submits": submits, "accepts": accepts}
 
 
 def recovery(txid):
@@ -85,6 +86,16 @@ class Guardian(http.server.BaseHTTPRequestHandler):
         if self.path == "/events?since=0":
             return self.reply(200, {"alerts": step["alerts"], "cursor": len(step["alerts"])})
         return self.reply(404, {"error": "unknown"})
+
+
+    def do_POST(self):
+        """Accepts under the id that the journal already holds, or under one of its own."""
+        self.rfile.read(int(self.headers["Content-Length"]))
+        accepts = self.server.script[0]["accepts"]
+        if accepts is None:
+            return self.reply(503, {"error": "down"})
+        self.reply(200, {"accepted": {"commitment_id": accepts.read_text().split()[-1] if accepts else "dd" * 32,
+                                      "first_seen": 1, "remaining_secs": 2}})
 
 
 def guardians(stack, ports, scripts, synchronized=False):
@@ -195,6 +206,29 @@ def chain_readiness(ports, operator, sealed, desk, journal):
              "watch dropped the Automatic Escape alert while its guardian was unreachable")
 
 
+def other_commitment(ports, operator, vault, desk):
+    """`OPR-49`: an acceptance of another commitment id is none. The saved pair states no witness script."""
+    script = b"\x00\x20" + bytes(32)
+    tx = l.le(2, 4) + b"\x01" + bytes(36) + b"\x00" + l.le(0xfffffffd, 4) + b"\x01" + l.txout(90_000, script) + l.le(0, 4)
+    pair = base64.b64encode(b"psbt\xff" + l.psbt_map([(b"\x00", tx)]) + l.psbt_map([(b"\x01", l.txout(100_000, script))]) +
+                            b"\x00").decode()
+    saved, key, journal = desk / "saved.json", desk / "freeze.key", desk / "freeze-journal"
+    saved.write_text(json.dumps({"spend": {"wallet_id": vault.manifest["wallet_id"], "spend": pair, "escape": pair}}))
+    c.write_private(key, vault.coordinator.hex() + "\n")
+    try:
+        for last, status, said in ((journal, 0, "node 2 accepted after no answer from [0] and another commitment id from [1]\n"),
+                                   (None, 1, " after no answer from [0, 2, 3, 4] and another commitment id from [1]; ")):
+            with ExitStack() as stack:
+                guardians(stack, ports, [[answer(accepts=how)] for how in (None, False, last, None, None)])
+                result = subprocess.run([str(a) for a in (operator, "freeze", "--sealed", vault.sealed, "--key", key, "--request",
+                                                          saved, "--journal", journal)], input=vault.pins[1] + b"\n", env={},
+                                        cwd=desk, capture_output=True, timeout=60)
+            c.insist(result.returncode == status and said in (result.stdout + result.stderr).decode(),
+                     f"an acceptance of another commitment id: {result}")
+    finally:
+        key.unlink()
+
+
 def check(root, node, operator, inventory):
     ports = l.available_ports(5)
     auth = {"auth": base64.b64encode(b"fixture:" + c.secret(inventory, 16)).decode()}
@@ -288,6 +322,7 @@ def check(root, node, operator, inventory):
                  f"{result.stdout.decode()[-600:]}")
 
     chain_readiness(ports, operator, vault.sealed, desk, journal)
+    other_commitment(ports, operator, vault, desk)
 
     slow = desk / "slow-hook.sh"
     sleep = shlex.quote(shutil.which("sleep"))

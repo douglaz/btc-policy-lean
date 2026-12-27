@@ -112,14 +112,18 @@ def Packet.build (tx : S25.UnsignedTx) (coins : List Coin) (witness : ByteArray)
     ⟨3, .empty, Encoding.le 4 1⟩, ⟨5, .empty, witness⟩] : Map)
   return ⟨unsigned, parsed, (coins.map input).toArray, (tx.outputs.map fun _ => (#[] : Map)).toArray⟩
 
+/-- The coin an input says it spends. -/
+def Packet.utxo (packet : Packet) (index : Nat) : Option TxOutput := do
+  let #[utxo] := (← packet.inputs[index]?).filter (·.type == 1) | none
+  guard utxo.keyData.isEmpty
+  (Binary.exact Transaction.output utxo.value).toOption
+
 /-- An input's amount, witness script and BIP143 SIGHASH_ALL digest. -/
 def Packet.signing (packet : Packet) (index : Nat) : Option (Nat × ByteArray × ByteArray) := do
   let input ← packet.tx.inputs[index]?
-  let map ← packet.inputs[index]?
-  let #[utxo] := map.filter (·.type == 1) | none
-  let #[witness] := map.filter (·.type == 5) | none
-  guard (utxo.keyData.isEmpty && witness.keyData.isEmpty)
-  let output ← (Binary.exact Transaction.output utxo.value).toOption
+  let output ← packet.utxo index
+  let #[witness] := (← packet.inputs[index]?).filter (·.type == 5) | none
+  guard witness.keyData.isEmpty
   guard (output.script == p2wsh witness.value)
   return (output.amount, witness.value, (Sighash.prepare packet.tx).digest input witness.value output.amount)
 

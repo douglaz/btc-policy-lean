@@ -120,7 +120,8 @@ def requestBody (vault : Sealed) (key : Node.Secret.Key) (primary : String) (kin
 
 /-- `CHN-26`: the id every guardian gives this request. -/
 def commitmentId (vault : Sealed) (packet : Packet) (expiry : Nat) : Run String := do
-  let funds := (← need packet.amounts "an input lacks its witness UTXO or script").sum
+  let amounts := (List.range packet.tx.inputs.size).mapM fun index => (packet.utxo index).map (·.amount)
+  let funds := (← need amounts "an input lacks its witness UTXO").sum
   let tx := CoreTransaction.unpack packet.tx
   let paid := (tx.outputs.map (·.amount)).sum
   unless paid ≤ funds do throw s!"the outputs pay {paid} sat and the inputs hold {funds} sat"
@@ -138,26 +139,35 @@ private def record (path id : String) : Run Unit := do
     file.putStr s!"{start}{id}\n"
     file.flush) s!"nothing was sent: cannot write the journal {path} (without --journal the request is sent unrecorded)"
 
+/-- The members passed over so far, for the final message. -/
+private def passedOver (silent other : List Nat) : String :=
+  let parts := [("no answer", silent), ("another commitment id", other)].filter (!·.2.isEmpty)
+  if parts.isEmpty then "" else " after " ++ " and ".intercalate (parts.map fun (what, nodes) => s!"{what} from {nodes}")
+
 /-- API-16: the same signed body, nonce included, goes to the members in turn until one
-    gives a policy answer. A member that is down, cut off or poisoned is passed over. -/
+    gives a policy answer. A member that is down, cut off or poisoned is passed over, and so is
+    one that accepts another commitment id (`OPR-49`). -/
 def submit (net : Net) (body : ByteArray) (first : Nat) (expected : String) : Run String := do
   let count := net.vault.nodes.length
   let mut silent : List Nat := []
+  let mut other : List Nat := []
   for offset in [:count] do
     let index := (first + offset) % count
     let some (200, reply) ← net.exchange index "POST" "/sign" body
       | silent := silent ++ [index]
-    let value ← Json.parse ((String.fromUTF8? reply).getD "") s!"the reply of node {index}"
-    let passed := if silent.isEmpty then "" else s!" after no answer from {silent}"
+    let passed := passedOver silent other
+    let value ← Json.parse ((String.fromUTF8? reply).getD "") s!"the reply of node {index}{passed}"
     if let some row := Json.field value "accepted" then
-      let noted := if (Json.field row "commitment_id").bind Json.text == some expected then ""
-        else s!"\nWARNING: node {index} answered with another commitment id"
+      if (Json.field row "commitment_id").bind Json.text != some expected then
+        other := other ++ [index]
+        continue
       return s!"node {index} accepted{passed}\ncommitment_id {expected}\n" ++
-        s!"first_seen {← Json.num row "first_seen"}\nremaining_secs {← Json.num row "remaining_secs"}{noted}"
-    let row ← need (Json.field value "refusal") s!"node {index} gave neither an acceptance nor a refusal"
+        s!"first_seen {← Json.num row "first_seen"}\nremaining_secs {← Json.num row "remaining_secs"}"
+    let row ← need (Json.field value "refusal") s!"node {index} gave neither an acceptance nor a refusal{passed}"
     let part := fun name => ((Json.field row name).bind Json.text).getD "-"
     throw s!"node {index} refused{passed}: {part "code"} check {part "check"} detail {part "detail"}"
-  throw s!"no guardian answered: {silent}"
+  if other.isEmpty then throw s!"no guardian answered: {silent}"
+  throw s!"no guardian accepted commitment_id {expected}{passedOver silent other}; the request may have been delivered"
 
 /-- The PIN is one line of standard input, read with the terminal echo off. -/
 private def withPin (use : ByteArray → Run α) : Run α := do

@@ -407,8 +407,10 @@ and nothing composed or sent. Bitcoin Core may still finish that scan, and the n
    that was refused or got no answer stays in the journal.
 
    If the first guardian does not answer, the same signed request goes to the next one, and
-   the reply says so: `node 1 accepted after no answer from [0]`. `--node N` chooses where to
-   start. A refusal ends the command with the guardian's code:
+   the reply says so: `node 1 accepted after no answer from [0]`. A guardian that accepts under
+   another commitment id counts as no acceptance: the next one is asked, and the last message
+   names it: `after another commitment id from [0]`. `--node N` chooses where to start.
+   A refusal ends the command with the guardian's code:
    `refused: node 0 refused: <code> check <check> detail <detail>`.
 
 ### A Refresh
