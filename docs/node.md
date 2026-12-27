@@ -400,7 +400,8 @@ Every pass, ten seconds apart, takes the first source that serves (`WTC-6`):
    read is one `listunspent` and one `listsinceblock` at the captured tip. Core hides a coin from
    its list once it knows an unconfirmed spend of it, even after that spend has left the mempool.
    While the wallet knows one, the read supplies nothing and the walk serves, so an Escape that Core
-   evicted is sent again.
+   evicted is sent again. The same holds while a coin of the wallet is locked with `lockunspent`,
+   which Core leaves out of the list too.
 2. **A walk of the new blocks**, at most 32 in one step, each linked to the one before it. When the
    chain replaced the top of what the cache holds, the walk first undoes those blocks, at most 100.
    It reads each by its hash and undoes it with its own data, last transaction first. The result is
@@ -430,10 +431,12 @@ Lockdown deadline does not.
 **The wallet import** runs in the background and nothing waits for it (`WTC-7`, `WTC-8`). The node
 registers `raw(<vault script>)` without a rescan, then rescans in ranges of at most 144 blocks and
 records each finished range in a label inside the wallet. A restart or a lost connection resumes
-after the last recorded range. An inert `raw(OP_RETURN …)` marker that names the settled block is
-imported last, so a wallet that has it is complete. A completed wallet that Core has lost track of,
-for example after a deep reorganization, is imported again from a new scan, and the cache waits for
-that scan.
+after the last recorded range. The ranges go on until the last one ends at the block that is still
+the tip: a block that arrives during the import can spend a coin the wallet does not know yet, and
+Core sees that spend only in a rescan of the block. An inert `raw(OP_RETURN …)` marker that names
+the settled block is imported last, so a wallet that has it is complete. A completed wallet that Core
+has lost track of, for example after a deep reorganization, is imported again from a new scan, and
+the cache waits for that scan.
 
 `/healthz` reports both. `vault_wallet_serving` is `true` while the wallet serves the reads.
 `vault_chain_sync` has three members (`API-19`): `state`, `percent` (a number while a scan reports

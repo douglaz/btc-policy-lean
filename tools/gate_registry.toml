@@ -315,7 +315,7 @@ full = "These controls rebuild the test binary in isolation."
 
 [[entry]]
 patterns = ["Node/S25/VaultWallet.lean"]
-controls = ["wallet-range-unbounded", "wallet-checkpoint-unrecorded", "wallet-hidden-coin-served"]
+controls = ["wallet-range-unbounded", "wallet-checkpoint-unrecorded", "wallet-import-first-tip", "wallet-hidden-coin-served"]
 full = "These controls rebuild the test binary in isolation; the journey and the federation run read the wallet live."
 
 [[entry]]

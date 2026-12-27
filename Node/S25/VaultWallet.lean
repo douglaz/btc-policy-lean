@@ -283,8 +283,15 @@ def Worker.advance (w : Worker) (seed : Option Inventory) : Call Outcome := do
     unless ← active c plan.settled do throw .stale
     w.register (descriptor h.script) (plan.text h.owner)
   let (some since, _) ← contents c h | throw .stale
-  let tip ← Backend.tip c
-  let plan ← w.prove plan tip
+  -- A block that connects during the import can spend a coin the wallet does not hold yet, and only a
+  -- range over that block shows it the spend. So the last range ends at a block that is still the tip.
+  let mut plan := plan
+  repeat
+    let tip ← Backend.tip c
+    let before := plan.proved.head?
+    if before == some tip then break
+    plan ← w.prove plan tip
+    if plan.proved.head? == before then throw .stale
   let some proved := plan.proved.head? | throw .stale
   -- Core follows a new block only when the chain's time reaches the descriptor's, less a grace.
   -- Until it does, a later attempt proves each new block here.
@@ -313,6 +320,8 @@ def read (c : Client) (h : Handle) (proved tip : Backend.Anchor) : Call (Except 
     unless 0 < deep && deep ≤ tip.height + 1 do throw .malformed
     coins := ⟨(← liftExcept (field row "txid" >>= hash), ← liftExcept (field row "vout" >>= nat)),
       ← liftExcept (field row "amount" >>= amount), tip.height + 1 - deep⟩ :: coins
+  -- Core leaves a locked coin out of that listing. Then it supplies nothing, and the walk serves.
+  unless (← liftExcept (array (← call c "listlockunspent" "" h.name))).isEmpty do throw .stale
   let since ← call c "listsinceblock" (quoted (display tip.hash)) h.name
   unless (← Backend.tip c) == tip do throw .stale
   unless (← liftExcept (field since "lastblock" >>= hash)) == tip.hash do throw .internal

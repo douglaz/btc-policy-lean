@@ -376,7 +376,10 @@ private def walletImport : IO Unit := do
   b.pass
   b.current "a coin with an unconfirmed spend"
   check (← b.serving.get) "an unconfirmed spend took the wallet out of use"
-  m.wallet.modify ({ · with spending := [] })
+  m.wallet.modify ({ · with spending := [], locked := [(settledCoin.id, 0)] })
+  b.pass
+  b.current "a locked coin"
+  m.wallet.modify ({ · with locked := [] })
   -- A wallet that has not processed the tip is out of use, and the walk serves.
   m.mine [deposit 401 12]
   let before ← m.tip
@@ -438,6 +441,30 @@ private def walletImport : IO Unit := do
   b.pass
   b.current "a repaired wallet"
   check ((← b.serving.get) && !(← b.cache.state).latched && (← m.wallet.get).descriptors.length == 3) "the repair did not end"
+
+/-- `WTC-7`: a block that connects during the import's first range spends a coin the wallet does not hold yet.
+    During the next range the top stays, is replaced by a longer branch, or leaves with the checkpoint. -/
+private def importTip : IO Unit := do
+  for (kept, blocks, expected) in [(21, 0, ["[3,20]", "[21,21]"]), (20, 3, ["[3,20]", "[21,21]", "[21,23]"]),
+      (19, 0, ["[3,20]", "[21,21]", "[3,19]"])] do
+    let m ← start
+    let b ← Bench.boot m
+    b.pass
+    b.settle
+    put m.fate fun method nth => { lasts := if method == "rescanblockchain" && nth < 2 then hour else 1000 }
+    put m.fault fun method _ => do
+      -- The second range has just been asked for: it ends an hour later.
+      if method == "getwalletinfo" && (← ranges m).length == 2 && (← m.tip).height == 21 && (← m.events.get).isEmpty then
+        m.at minute do
+          m.shorten kept
+          for i in [:blocks] do m.mine [deposit (300 + i) 9] (tag := 1)
+      return none
+    m.at (30 * minute) (m.mine [spend early 100 [40000]])
+    b.tend
+    b.pass
+    b.current "a coin spent during the import"
+    check ((← ranges m) == expected) s!"an import below a moving tip: {← ranges m}"
+    check (← b.serving.get) "the wallet did not serve after a block during the import"
 
 private def states : IO Unit := do
   let table : List (VaultCache.Sync × String × Option Nat) := [
@@ -565,7 +592,7 @@ private def operatorBracket : IO Unit := do
 
 def run : IO UInt32 := do
   for (name, action) in [("long scan", longScan), ("lost replies", lostReplies), ("stalls", stalls),
-      ("odd replies", oddReplies), ("undone", undone), ("reorgs", reorgs), ("stale cache", staleCache), ("wallet", walletImport),
+      ("odd replies", oddReplies), ("undone", undone), ("reorgs", reorgs), ("stale cache", staleCache), ("wallet", walletImport), ("import tip", importTip),
       ("states", states), ("operator walk", operatorWalk), ("operator bracket", operatorBracket)] do
     let begun ← IO.monoMsNow
     orExit action

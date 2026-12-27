@@ -77,9 +77,12 @@ structure Wallet where
   label : String := ""
   /-- The blocks whose effects it holds. -/
   covered : Std.HashSet Nat := {}
+  /-- Those that connected with a spend of a vault coin it did not hold yet. Only a rescan shows it the spend. -/
+  blind : Std.HashSet Nat := {}
   /-- Coins that an unconfirmed transaction it knows spends. It lists none of them, not even after
       that transaction has left the mempool. -/
   spending : List Backend.Point := []
+  locked : List Backend.Point := []
 
 structure Model where
   chain : IO.Ref (Array Mined)
@@ -127,8 +130,12 @@ def Model.mine (m : Model) (txs : List Tx := []) (reward := other) (tag := 0) : 
     let id := tx.id
     for ((amount, script), index) in tx.outputs.zipIdx do
       m.outs.modify (·.insert (id, index) (amount, script, height))
+  let (blocks, outs) := (← m.chain.get, ← m.outs.get)
   m.wallet.modify fun wallet => if wallet.loaded && !wallet.descriptors.isEmpty then
-    { wallet with covered := wallet.covered.insert anchor.hash } else wallet
+    let covered := wallet.covered.insert anchor.hash
+    let unknown := (txs.flatMap (·.inputs)).any fun point => outs[point]?.any fun (_, script, height) =>
+      script == vault && !blocks[height]?.any (covered.contains ·.anchor.hash)
+    { wallet with covered, blind := if unknown then wallet.blind.insert anchor.hash else wallet.blind } else wallet
 
 /-- Disconnects the blocks above a height. -/
 def Model.shorten (m : Model) (height : Nat) : IO Unit := m.chain.modify (·.take (height + 1))
@@ -140,13 +147,13 @@ def Model.create (blocks : Nat) (each : Nat → List Tx := fun _ => []) : IO Mod
   return m
 
 /-- The vault's coins from the blocks themselves, in outpoint order. -/
-def Model.coins (m : Model) (covered : Nat → Bool := fun _ => true) : IO (List Supervisor.Coin) := do
+def Model.coins (m : Model) (covered : Nat → Bool := fun _ => true) (blind : Nat → Bool := fun _ => false) : IO (List Supervisor.Coin) := do
   let mut coins : List Supervisor.Coin := []
   for block in ← m.chain.get do
     if covered block.anchor.hash then
       for tx in block.txs do
         let id := tx.id
-        coins := coins.filter fun coin => !tx.inputs.contains coin.point
+        coins := coins.filter fun coin => blind block.anchor.hash || !tx.inputs.contains coin.point
         for ((amount, script), index) in tx.outputs.zipIdx do
           if script == vault then coins := ⟨(id, index), amount, block.anchor.height⟩ :: coins
   return sorted coins
@@ -249,11 +256,14 @@ private def Model.answer (m : Model) (method : String) (args : Array Json) : IO 
       put m.wallet { wallet with label := (arg 1).getStr?.toOption.getD "" }
       return .ok "null"
     | "listunspent" =>
-      let known := (← m.coins wallet.covered.contains).filter fun coin => !wallet.spending.contains coin.point
+      let known := (← m.coins wallet.covered.contains wallet.blind.contains).filter fun coin =>
+        !(wallet.spending ++ wallet.locked).contains coin.point
       let rows := known.map fun coin =>
         s!"\{\"txid\":{shown coin.point.1},\"vout\":{coin.point.2},\"amount\":{coinText coin.amount}," ++
           s!"\"scriptPubKey\":\"{Verifier.hexEncode vault}\",\"confirmations\":{tip.height + 1 - coin.height}}"
       return .ok s!"[{",".intercalate rows}]"
+    | "listlockunspent" =>
+      return .ok s!"[{",".intercalate (wallet.locked.map fun (id, index) => s!"\{\"txid\":{shown id},\"vout\":{index}}")}]"
     | "listsinceblock" =>
       let rows := wallet.spending.map fun _ => "{\"category\":\"send\",\"confirmations\":0}"
       return .ok s!"\{\"transactions\":[{",".intercalate rows}],\"lastblock\":{shown tip.hash}}"
@@ -316,7 +326,8 @@ private def Model.long (m : Model) (body : ByteArray) (closed : IO.Promise Unit)
     | _ => pure do
       let (first, last) := (number 0, number 1 - if fate.short then 1 else 0)
       for block in (← m.chain.get).extract first (last + 1) do
-        m.wallet.modify fun wallet => { wallet with covered := wallet.covered.insert block.anchor.hash }
+        m.wallet.modify fun wallet => { wallet with
+          covered := wallet.covered.insert block.anchor.hash, blind := wallet.blind.erase block.anchor.hash }
       return s!"\{\"start_height\":{first},\"stop_height\":{last}}"
   m.log.modify (·.push s!"{method} started {← m.clock.get}")
   let reply ← IO.Promise.new
