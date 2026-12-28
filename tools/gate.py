@@ -1582,7 +1582,7 @@ def node_controls(plant):
          "    (fun _ => pure ()) notice (return (← shared.latches).poisoned)\n  shared.setWalletServing true\n",
          installed, "lifecycle: the node advertised a vault wallet after only a write probe"),
         ("wallet-down-reports-serving", "Node/S25/VaultCache.lean",
-         "    h.serving false\n", "    h.serving true\n",
+         "with proved := none })\n    h.serving false\n", "with proved := none })\n    h.serving true\n",
          chain, "node-test: a lagging wallet served"),
         ("long-operation-window-fixed", "Node/Supervisor.lean", "limits.stall * 2 ^ pace.stalls", "limits.stall",
          chain, "node-test: the stall window did not hold or double"),
