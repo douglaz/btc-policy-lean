@@ -13,6 +13,7 @@ import hashlib
 import json
 from pathlib import Path
 import os
+import shutil
 import socket
 import struct
 import subprocess
@@ -415,22 +416,54 @@ def stop_after_partial_soak_init(folder):
 
     with patch.object(soak.Soak, "open", open_incomplete), patch.object(soak.Soak, "cleanup") as cleanup, \
             patch.object(soak.shutil, "rmtree"), patch.object(soak, "report"):
-        insist(soak.stop(SimpleNamespace(state_dir=state)) == 0, "stop failed to retire a partial initialization")
+        insist(soak.stop(SimpleNamespace(state_dir=state)) == 1, "stop took a partial initialization for a scanned one")
         cleanup.assert_called_once_with(attached=True)
-    insist(survivor.rows()[0]["outcome"] == "ok", "the partial teardown was not recorded")
+    insist(survivor.rows()[0]["outcome"] == "NOT SCANNED" and json.loads(survivor.record.read_text())["stopped"],
+           "the partial teardown was not recorded")
 
 
 def soak_secret_scan(folder):
-    """A secret in the soak's folder fails the stop; one where the drills' scan does not look does not."""
-    state = folder / "scanned-soak"
-    state.mkdir()
-    survivor = soak.Soak(state)
-    (survivor.folder / "core-desk").mkdir(parents=True)
-    survivor.pilot, survivor.vault = SimpleNamespace(inventory=[b"0123456789abcdef"]), object()
-    (survivor.folder / "core-desk" / "bitcoin.conf").write_bytes(b"rpcpassword=0123456789abcdef")
-    insist(soak.secret_scan(survivor)[0] == "ok", "the scan read the desk's Bitcoin Core")
-    (survivor.folder / "log.jsonl").write_bytes(b"0123456789abcdef".hex().encode())
-    insist(soak.secret_scan(survivor)[0] == "FAILED", "the scan missed a secret in the soak's folder")
+    """`stop` on a soak it attaches to as init left it: a secret in the soak's folder fails it, one where the
+    drills' scan does not look does not, and without the vault's secrets on record nothing counts as scanned."""
+    secret = b"0123456789abcdef"
+
+    def stopped(name, *, inventory=None, leak=None, facts=()):
+        state = folder / name
+        (state / "desk").mkdir(parents=True)
+        survivor = soak.Soak(state)
+        sealed = survivor.folder / "survivor/ceremony/assembly/sealed"
+        sealed.mkdir(parents=True)
+        (survivor.folder / "core-desk").mkdir()
+        (survivor.folder / "core-desk/bitcoin.conf").write_bytes(secret)
+        (sealed / "manifest.json").write_text('{"vault_descriptor": "raw(00)"}')
+        if leak:
+            (survivor.folder / "leak").write_bytes(leak)
+        survivor.facts = {"name": "survivor", "stopped": None, "network": "regtest", "unit": drills.COIN, "port": 7100,
+                          "desk_rpc": 1, "policy": {}, "vms": [*range(5)], "created": 0, "spends": 0, "refreshes": 0}
+        for fact in facts:
+            del survivor.facts[fact]
+        survivor.save()
+        survivor.ram.mkdir(mode=0o700)
+        try:
+            survivor.secrets.write_text(json.dumps({"pins": ["1", "9"], "cores": ["00"] * 6} | (
+                {} if inventory is None else {"inventory": [value.hex() for value in inventory]})))
+            with patch.object(soak.Soak, "cleanup"):
+                code = soak.stop(SimpleNamespace(state_dir=state))
+            insist(not survivor.ram.exists(), f"{name}: stop kept the soak's secrets")
+        finally:
+            shutil.rmtree(survivor.ram, ignore_errors=True)
+        row = survivor.rows()[-1]
+        return code, row["outcome"], row["detail"]
+
+    code, outcome, detail = stopped("scanned", inventory=[secret])
+    insist((code, outcome) == (0, "ok") and "hold none of its 1 scalars" in detail, f"a clean soak: {outcome}: {detail}")
+    code, outcome, detail = stopped("leaking", inventory=[secret], leak=secret.hex().encode())
+    insist((code, outcome) == (1, "FAILED") and "secret scan: " in detail, f"a leaking soak: {outcome}: {detail}")
+    # A soak of the kit before the record, and one that cannot be attached to although its secrets are on record.
+    code, outcome, detail = stopped("unrecorded", leak=secret)
+    insist((code, outcome) == (1, "NOT SCANNED") and "no secret scan" in detail, f"an unrecorded soak: {outcome}: {detail}")
+    code, outcome, detail = stopped("unattached", inventory=[secret], leak=secret, facts=["policy"])
+    insist((code, outcome) == (1, "FAILED") and "secret scan: " in detail, f"an unattached soak: {outcome}: {detail}")
 
 
 def main():

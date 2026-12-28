@@ -26,7 +26,8 @@ one JSON line to DIR/soak/log.jsonl and rewrites DIR/soak/report.md.
 status prints the vault's age, its checkpoints, the alerts and which processes run. stop ends
 `watch`, the guardians and the six Bitcoin Core instances, writes the retirement plan of what
 the vault still holds, scans the soak's folder for every scalar, PIN and credential of the soak, as the
-drills do, and writes the final report. A secret found there makes stop fail.
+drills do, and writes the final report. A secret found there makes stop fail. So does a soak whose
+secrets are not on record, which stop cannot scan for: it ends everything and records NOT SCANNED.
 
 The operator's keys, PINs and Bitcoin Core RPC credentials are kept in tmpfs.
 """
@@ -174,6 +175,8 @@ class Soak:
         self.folder = state / "soak"
         self.record = self.folder / "state.json"
         self.log = self.folder / "log.jsonl"
+        # The secrets init recorded once the vault was sealed. Opening the pilot draws others, which nothing uses.
+        self.inventory = []
 
     @property
     def ram(self):
@@ -208,6 +211,7 @@ class Soak:
             return
         insist(self.secrets.is_file(), "the soak's credentials are missing from tmpfs")
         secrets = json.loads(self.secrets.read_text())
+        self.inventory = [bytes.fromhex(value) for value in secrets.get("inventory", ())]
         desk = self.chain.desk
         desk.rpc, desk.address = facts["desk_rpc"], facts.get("miner")
         self.chain.address = facts.get("miner")
@@ -220,7 +224,6 @@ class Soak:
         for core in self.chain.vms:
             core.backend["auth"], core.running, core.fresh = core.auth, True, False
         self.vault = self.attach(secrets)
-        self.pilot.inventory.extend(map(bytes.fromhex, secrets.get("inventory", ())))
 
     def attach(self, secrets):
         """The sealed vault init made, without a new ceremony."""
@@ -548,9 +551,9 @@ def status(args):
 
 def secret_scan(soak):
     """The drills' scan of the desk folder, over the soak's: (outcome, what it found)."""
-    inventory = soak.pilot.inventory if getattr(soak, "vault", None) else []
+    inventory = soak.inventory
     if not inventory:
-        return "ok", "no secret scan: the soak's secrets are not on record"
+        return "NOT SCANNED", "no secret scan: the soak's secrets are not on record"
     try:
         files = d.c.scan_evidence(soak.folder, inventory, excluded=d.SCAN_EXCLUDED)[0]
     except (ValueError, OSError) as error:

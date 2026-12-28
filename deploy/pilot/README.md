@@ -198,7 +198,9 @@ With both, the Refresh goes first. Each command appends a JSON line to
 for what the vault holds to `STATE/soak/retire.json`, then ends `watch`, the guardians and the
 six instances, scans `STATE/soak` for the soak's scalars, PINs and credentials, and marks the soak
 stopped. The scan leaves out what the drills' scan does; if it finds a secret, `stop` records
-`FAILED` and exits 1. `drills.py` refuses to run while a soak serves.
+`FAILED` and exits 1. A soak that an earlier kit started, or whose `init` failed before the vault was
+sealed, has no record of its secrets: `stop` ends it, scans nothing, records `NOT SCANNED` and exits 1.
+`drills.py` refuses to run while a soak serves.
 
 The coordinator, user and cold keys, PINs and RPC configuration live on tmpfs in
 `/dev/shm` on the desk and on the guardians' own tmpfs. Use a host with RAM-backed swap or
