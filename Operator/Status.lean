@@ -94,13 +94,13 @@ private def pendingIds (answer : Answer) : Except String (List String) := do
     | none => .error "unreadable reply"
   return distinct ids
 
-/-- The most spends a guardian holds at its default limits: each takes two places among its candidates,
-    and leaves the pending list no later than they expire (`SPN-32`, `SPN-42`). -/
-private def mostHeld : Nat := ({} : S25.Limits).candidates / 2
+/-- The largest number a guardian's answer can put in a report, and the most ids `pending` names
+    (`OPR-52`, `OPR-53`). It limits what is displayed, not what a guardian may hold. -/
+private def mostShown : Nat := 512
 
 /-- How many commitments a guardian lists. It can list as many as it likes, and write a PIN with the
-    number, so none above what it can hold is repeated (`OPR-8`, `OPR-52`). -/
-private def held (count : Nat) : String := if count ≤ mostHeld then toString count else s!"more than {mostHeld}"
+    number, so none above the limit is repeated (`OPR-8`). -/
+private def held (count : Nat) : String := if count ≤ mostShown then toString count else s!"more than {mostShown}"
 
 /-- What an `/events` entry is (`API-18`). A kind outside the closed list is a guardian's own text, so it is
     called unknown and not repeated (`OPR-8`). -/
@@ -135,7 +135,8 @@ private def guardian (net : Net) (reads : Reads) (stale : Nat) : Row := Id.run d
   let old := age.all (stale < ·)
   -- The guardian chooses its tick, so an age past the limit is not given as a number.
   let beat := match age with
-    | some age => if old then s!"heartbeat older than {stale} s STALE" else s!"heartbeat {age} s ago"
+    | some age => if old then s!"heartbeat older than {stale} s STALE"
+      else if age ≤ mostShown then s!"heartbeat {age} s ago" else s!"heartbeat older than {mostShown} s"
     | none => "NO HEARTBEAT"
   let failing := (((Json.field health "peers").bind Json.items).getD #[]).toList.filter (flag · "ok" == some false)
   let members := (List.range net.vault.nodes.length).filter fun member =>
@@ -236,8 +237,8 @@ def report (vault : Sealed) (key : Option Node.Secret.Key) (bearers : Nat → Op
 /-- `OPR-53`: what each guardian holds, and each commitment against the other guardians and the record.
     An unread guardian agrees with nothing. The record is read after the last answer: a submission writes
     its commitment there before it sends. A guardian can write a PIN into an id, so only an id of the
-    record is printed (`OPR-8`). Another gets a name of its own, the same at every guardian. The list of a
-    guardian that names more than it can hold names none: only the other lists do. -/
+    record is printed (`OPR-8`). Another gets a name of its own, the same at every guardian. A list longer
+    than the limit gives no name, only the other lists do, and no more names are given than the limit. -/
 def pending (vault : Sealed) (key : Option Node.Secret.Key) (bearers : Nat → Option String)
     (journal : String) : Run String := do
   let net ← Net.open vault key bearers
@@ -246,12 +247,14 @@ def pending (vault : Sealed) (key : Option Node.Secret.Key) (bearers : Nat → O
   let record ← journalRows (some journal)
   let lists := answers.filterMap (·.2.toOption)
   let known := distinct (lists.flatten.filter record.contains)
-  let foreign := distinct ((lists.filter (·.length ≤ mostHeld)).flatten.filter (!record.contains ·))
+  let foreign := (distinct ((lists.filter (·.length ≤ mostShown)).flatten.filter (!record.contains ·))).take mostShown
   let named := known.map (fun id => (id, id)) ++ (foreign.zipIdx 1).map fun (id, n) => (id, s!"unrecognized {n}")
   let nodes := answers.map fun (index, answer) => match answer with
-    | .ok ids => s!"node {index}: pending {held ids.length}" ++
-        (if ids.length ≤ mostHeld then "" else "; an unrecognized one is named only where another guardian lists it") ++
-        String.join ((named.filter (ids.contains ·.1)).map ("\n  " ++ ·.2))
+    | .ok ids =>
+      let shown := named.filter (ids.contains ·.1)
+      s!"node {index}: pending {held ids.length}" ++
+        (if shown.length == ids.length then "" else "; not every unrecognized one is shown") ++
+        String.join (shown.map ("\n  " ++ ·.2))
     | .error why => s!"node {index}: PENDING UNREAD ({why})"
   let where_ := fun (test : Except String (List String) → Bool) => (answers.filter (test ·.2)).map (·.1)
   let rows := named.map fun (id, name) =>

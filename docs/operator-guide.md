@@ -420,7 +420,7 @@ and nothing composed or sent. Bitcoin Core may still finish that scan, and the n
    | Report | Exit | What happened | What to do |
    | --- | --- | --- | --- |
    | `observed: …` | 0 | Your Bitcoin Core has the transaction. It may still be unconfirmed | Wait for its confirmations |
-   | `DEFINITE NO DELIVERY: …`, then `no-delivery` | 1 | No guardian could be reached, and no byte of the request left | Repair the connection and submit again, with another name for `--save` |
+   | `DEFINITE NO DELIVERY: …`, then `no-delivery` | 1 | No guardian could be reached, or no time was left to reach one, and no byte of the request left | Repair the connection, or give more time, and submit again, with another name for `--save` |
    | `inconclusive: …` | 1 | The request and the grace ended and the transaction was not seen. It may be out all the same | Do not submit another spend. Follow "After an inconclusive end" |
    | `refused: the watch ended …` | 1 | Every guardian was reached and each one refused, and the transaction was not seen. When one of them gave no answer or one that is no refusal, the report is `inconclusive` | The same |
    | `refused: …`, before the first warning | 1 | The command stopped before it sent anything | Correct what it names |
@@ -455,7 +455,7 @@ and nothing composed or sent. Bitcoin Core may still finish that scan, and the n
    cannot be read counts as no acceptance: the next one is asked, and the report names it:
    `after HTTP 429 from [0]`. A guardian with several endpoints is asked over each in turn until it
    accepts or refuses. Each endpoint has 60 seconds within `--valid-secs`, so slow ones can use up the
-   time of the ones after them, which are then listed as `no time left`. `--node N` chooses where to start.
+   time of the ones after them, which are then listed as `no time left`. `--node N` chooses where to start, from 0.
    A refusal is given by its code alone and an HTTP error by its status alone. A status that no guardian
    uses is given as `an unexpected HTTP status`. When no guardian accepts, the line is
    `no guardian accepted after refusal BAD_PIN from [0] and refusal NONCE_REPLAYED from [1]; the request may
@@ -638,7 +638,8 @@ its line says.
 | `VAULT CHAIN SYNC NOT REPORTED…` | The guardian's chain readiness report is absent or invalid | Compare the versions of the guardian and of this desk |
 | `VAULT SOURCE UNKNOWN` | The health reply lacks the wallet-source flag | Check that the guardian and operator use the same wire revision |
 | `PENDING UNREAD (…)`, `EVENTS UNREAD (…)` | The guardian answered its health check and refused or failed the next read, so its pending spends or its alerts are unknown. `unreadable reply` is an answer without the list that was asked for | Check the credential this desk reads with (`--key` or `--bearers`), then run `status` again. An unread guardian is never counted as clean |
-| `pending more than 512` | The guardian lists more commitments than one can hold at its default limits. The number is its own choice, so it is not printed | Do not trust this guardian. Compare it with the others by `pending` |
+| `pending more than 512` | The guardian lists more commitments than a guardian holds in normal use. The number is its own choice, so it is not printed | Compare it with the others by `pending`, and find out why. Do not trust it until you know |
+| `heartbeat older than 512 s` | The guardian's deadline clock has not ticked for more than 512 seconds, and `--stale-secs` allows still more. The age is the guardian's own choice, so no larger one is printed | Check the guardian |
 | `pending unreadable: POISONED` | The guardian met a fault it does not recover from | Count it as lost |
 | `ALERTS […]` | What the guardian reported: `RECOVERY_PATH_SPEND` (a vault coin left by the recovery branch), `UNRECOGNIZED_SPEND` (a vault coin left by a transaction this guardian did not sign) or `CHANNEL_FRESHNESS_REJECT` (a peer sent a stale message). `UNKNOWN` is an alert of no kind this program knows: a guardian's own text is never printed. Each kind is given once, however many there are | For the first two, find out who moved the coin: nobody should have. For the third, check that peer's clock. For `UNKNOWN`, inspect that guardian |
 | `DELIVERY FAILING to members […]` | It cannot reach those guardians | Check the links between them |
@@ -686,7 +687,9 @@ node 1: pending 0
 unrecognized 1: DIVERGENT: at nodes [0], not at nodes [1, 2, 3, 4]; UNRECOGNIZED: not in this record
 ```
 
-The names hold for one run: another run can give another commitment the same name.
+The names hold for one run: another run can give another commitment the same name. At most 512 get one, and a guardian
+that lists more than 512 gives none itself. `not every unrecognized one is shown` stands beside a guardian that lists
+others.
 
 **A pending id cannot say which coins it spends. Do not guess, and do not send a new spend to find out.** The remedy
 is a freeze with the Duress PIN, which needs no knowledge of the coins.

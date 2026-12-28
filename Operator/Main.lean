@@ -74,6 +74,7 @@ private def submitting (args : Args) (ttl : Bool := true) : Run (Sealed × Coord
   let _ ← Core.named args
   if ttl then discard (Core.open args)
   let vault ← Sealed.load (← args.one "sealed")
+  unless first < vault.nodes.length do throw s!"--node {first} is no guardian of this vault: they are 0 to {vault.nodes.length - 1}"
   if let some short ← Coordinator.shortGrace vault graceSecs then
     attempt (IO.eprintln short) "nothing was sent: standard error cannot be written"
   return (vault, { key := coordinatorKey vault key, core := Core.open args, journal, first, graceSecs }, validSecs)

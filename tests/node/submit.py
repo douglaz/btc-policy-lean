@@ -275,6 +275,9 @@ def refused_early(desk):
             ("remote", {}, "192.0.2.1:8332", "--core must be 127.0.0.1:PORT")):
         run = desk.spend(name, key=missing, core=core, **extra).end()
         c.insist(run.status == 1 and reason in run.err and not run.out, f"{name}: {run}")
+    run = desk.spend("no-such-node", key=missing, extra=("--node", 5)).end()
+    c.insist(run.status == 1 and "--node 5 is no guardian of this vault" in run.err and not run.out,
+             f"a guardian past the last one was taken: {run}")
     coin = (secrets.token_hex(32), 0, j.COIN)
     good, _, _ = j.pair(desk.vault, coin, 1_000_000, 10_000)
     whole, _ = j.psbt(desk.vault, [coin], [l.txout(49_000_000, j.wpkh(desk.vault.destinations[1])),

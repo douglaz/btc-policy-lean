@@ -388,7 +388,7 @@ private def settle (route : Route) (approved : Approved) (delivery : Delivery) (
     (failed : IO.Ref Bool) (undelivered := "") : BaseIO Bool := do
   unless delivery.possible do
     say failed (noDelivery ++ s!"{label}no-delivery{passedOver delivery.passed}: a new command may be started once " ++
-      s!"the connection to the guardians is repaired{undelivered}\n")
+      s!"the connection to the guardians is repaired, or with more time where none was left{undelivered}\n")
     return false
   say failed (match delivery.accepted with
     | some index => s!"node {index} accepted{passedOver delivery.passed}\ncommitment_id {delivery.id}\n"

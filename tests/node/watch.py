@@ -334,6 +334,16 @@ def check(root, node, operator, inventory):
         and HOSTILE not in told and str(PIN) not in re.sub(r"127\.0\.0\.1:\d+", "", told),
         f"status repeated what a guardian chose: {told}")
 
+    # A long `--stale-secs` leaves an old heartbeat healthy, and its age still untold.
+    with ExitStack() as stack:
+        guardians(stack, ports, [[answer(age=PIN)], [answer(age=-PIN)], *([[answer(age=400)]] * 3)])
+        result = subprocess.run([operator, "status", "--sealed", vault.sealed, "--stale-secs", "9000"], env={}, cwd=desk,
+                                capture_output=True, timeout=60)
+    told = result.stdout.decode()
+    c.insist("heartbeat older than 512 s, " in told and "heartbeat 0 s ago" in told and "heartbeat 40" in told
+             and "STALE" not in told and str(PIN) not in re.sub(r"127\.0\.0\.1:\d+", "", told),
+             f"status told the age of an old heartbeat: {told}")
+
     for command in (("status",), ("pending",), ("watch", "--once")):
         result = subprocess.run([str(a) for a in (operator, *command, "--sealed", vault.sealed, "--journal", desk / "jurnal")],
                                 env={}, cwd=desk, capture_output=True, timeout=60)
@@ -354,10 +364,15 @@ def check(root, node, operator, inventory):
             ([[answer(pending=[theirs, spent, ours])], *([[answer(pending=[ours, spent])]] * 3),
               [answer(pending=[*CROWD, theirs, ours, ours])]], desk / "journal",
              (f"node 0: pending 3\n  {ours}\n  unrecognized 1\n  unrecognized 2\nnode 1: pending 2\n  {ours}\n  unrecognized 2\n",
-              "node 4: pending more than 512; an unrecognized one is named only where another guardian lists it\n"
+              "node 4: pending more than 512; not every unrecognized one is shown\n"
               f"  {ours}\n  unrecognized 1\n{ours}: agreed across all 5\n"
               "unrecognized 1: DIVERGENT: at nodes [0, 4], not at nodes [1, 2, 3]; UNRECOGNIZED: not in this record\n"
-              "unrecognized 2: DIVERGENT: at nodes [0, 1, 2, 3], not at nodes [4]; UNRECOGNIZED", "do not guess"))):
+              "unrecognized 2: DIVERGENT: at nodes [0, 1, 2, 3], not at nodes [4]; UNRECOGNIZED", "do not guess")),
+            # Two full lists with nothing in common would give twice as many names.
+            ([[answer(pending=CROWD[:512])], [answer(pending=CROWD[512:1024])], *([[healthy]] * 3)], desk / "journal",
+             ("node 0: pending 512; not every unrecognized one is shown\n",
+              "node 1: pending 512; not every unrecognized one is shown\n", "\nunrecognized 512: DIVERGENT: at nodes ",
+              "do not guess"))):
         with ExitStack() as stack:
             guardians(stack, ports, scripts)
             result = subprocess.run([str(a) for a in (operator, "pending", "--sealed", vault.sealed, "--journal", record)],
@@ -366,6 +381,7 @@ def check(root, node, operator, inventory):
         c.insist(record == fresh or not re.search("[0-9a-f]{64}", printed.replace(ours, "")) and str(PIN) not in printed,
                  f"pending repeated an id that a guardian chose: {printed[-3000:]}")
         c.insist(result.returncode == 0 and all(text in printed for text in said) and HOSTILE not in printed
+                 and "unrecognized 513" not in printed
                  and ("UNRECOGNIZED" in printed) == (record != fresh), f"pending: {result}")
 
     chain_readiness(ports, operator, vault.sealed, desk, journal)

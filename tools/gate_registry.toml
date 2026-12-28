@@ -789,7 +789,8 @@ full = "The operator kit's walk, replay and drill run against the exact candidat
 [[entry]]
 patterns = ["Operator/Status.lean"]
 controls = ["status-catching-up-accepted", "status-window-per-guardian", "status-recheck-ages-heartbeats", "status-journal-before-answers",
-            "status-repeats-peer-text", "status-count-unbounded", "pending-prints-foreign-id", "record-missing-reads-empty"]
+            "status-repeats-peer-text", "status-count-unbounded", "pending-prints-foreign-id", "record-missing-reads-empty",
+            "status-age-unbounded", "pending-names-unbounded"]
 full = "The status controls rebuild the operator and run it against scripted guardians."
 
 [[entry]]
@@ -802,8 +803,8 @@ full = "The submission controls rebuild the operator in isolation and run it aga
 
 [[entry]]
 patterns = ["Operator/Main.lean", "tests/node/submit.py"]
-controls = ["freeze-needs-cookie"]
-full = "The cookie control rebuilds the operator in isolation and sends a freeze to scripted guardians."
+controls = ["freeze-needs-cookie", "submit-node-wraps"]
+full = "These controls rebuild the operator in isolation and run a submission against scripted guardians."
 
 [[entry]]
 patterns = ["Operator/Watch.lean"]

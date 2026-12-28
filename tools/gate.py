@@ -70,7 +70,7 @@ NODE_CONTROLS = {
     "status-catching-up-accepted", "status-window-per-guardian", "status-recheck-ages-heartbeats", "status-journal-before-answers",
     "status-repeats-peer-text", "watch-repeats-peer-text", "watch-escape-unavailable-omitted",
     "status-count-unbounded", "watch-counts-foreign", "watch-second-foreign-silent", "pending-prints-foreign-id",
-    "record-missing-reads-empty",
+    "record-missing-reads-empty", "status-age-unbounded", "pending-names-unbounded", "submit-node-wraps",
     "receive-chunk-unwiped",
     "read-member-certificate", "read-unauthenticated",
     "receive-head-unwiped", "relay-un-stretched-identity", "revision-five-relay-compared-after-wipe",
@@ -2066,8 +2066,11 @@ def node_controls(plant):
              '.getD (((Json.field entry "kind").bind Json.text).getD "UNKNOWN")', "status repeated what a guardian chose: "),
             ("watch-repeats-peer-text", "Watch", 's!"guardian {index} reports that', 's!"guardian {index} reports in {txids} that',
              "watch repeated what a guardian chose: "),
-            ("status-count-unbounded", "Status", "if count ≤ mostHeld then toString count", "if true then toString count",
+            ("status-count-unbounded", "Status", "if count ≤ mostShown then toString count", "if true then toString count",
              "status repeated what a guardian chose: "),
+            ("status-age-unbounded", "Status", "else if age ≤ mostShown then", "else if true then",
+             "status told the age of an old heartbeat: "),
+            ("pending-names-unbounded", "Status", ").take mostShown", ")", "pending: "),
             ("watch-counts-foreign", "Watch", 'level := "unrequested"', 'level := s!"{foreign.length} pending"',
              "watch told how many ids a guardian lists: "),
             ("watch-second-foreign-silent", "Watch", "renewed := foreign.any fresh", "renewed := foreign.isEmpty && ids.any fresh",
@@ -2082,6 +2085,13 @@ def node_controls(plant):
             replace_once(scratch / f"Operator/{source}.lean", old, new)
             command(("lake", "build", "btc-policy-node", "btc-policy-operator", "btc-policy-verify"), scratch)
             expect_failure((sys.executable, "-I", "tests/node/kit.py", "--only", "watch"), scratch, "kit: " + diagnostic)
+
+    @plant("submit-node-wraps")
+    def run(scratch):
+        replace_once(scratch / "Operator/Main.lean", "  unless first < vault.nodes.length do throw", "  if false then throw")
+        command(("lake", "build", "btc-policy-node", "btc-policy-operator"), scratch)
+        expect_failure((sys.executable, "-I", "tests/node/submit.py", ".lake/build/bin", "--only", "refused_early"), scratch,
+                       "submit: a guardian past the last one was taken: ")
 
     @plant("freeze-needs-cookie")
     def run(scratch):
