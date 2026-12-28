@@ -183,8 +183,9 @@ private def send (link : Node.Http.Link) (status : Nat) (body : String) : Run Un
   unless ← link.answer (head status body.utf8ByteSize) body.toUTF8 do throw "the reply could not be written"
 
 /-- One connection: a session proved by this wallet, then one export proved by the node over
-    the answer this wallet just issued. Nothing else is answered with a receipt. -/
-private def exchange (wallet : Wallet) (link : Node.Http.Link) : Run String := do
+    the answer this wallet just issued. Nothing else is answered with a receipt. `owe` runs once the
+    export is proved, before its package: from then on the guardian is owed an answer. -/
+private def exchange (wallet : Wallet) (link : Node.Http.Link) (owe : BaseIO Unit) : Run String := do
   let (path, session) ← receive link
   unless path == "/session" do
     send link 401 "{}"
@@ -211,6 +212,7 @@ private def exchange (wallet : Wallet) (link : Node.Http.Link) : Run String := d
   unless proven do
     send link 401 "{}"
     throw s!"export for {asked.txid} refused: no valid proof over this session"
+  owe
   let packaged ← try pure (Except.ok (← wallet.packaging.atomically (package wallet request)))
     catch reason => pure (Except.error reason)
   match packaged with
@@ -287,10 +289,14 @@ def serve (vault : Sealed) (core : Core) (name credentialPath : String) (seedPat
                            children := ← IO.mkRef [], packaging := ← Std.Mutex.new () }
   let _ ← core.call "getwalletinfo" "" name
   let refused := fun (reason : String) => s!"\{\"event\":\"refused\",\"reason\":{Json.quote reason}}"
-  let served ← Std.Mutex.new 0
-  -- The program ends here when a record cannot be written and after the last of `count` connections,
-  -- because the listener waits for a next connection that may never come. A package is finished first.
-  let say := fun (line : String) (serves : Bool) => (served.atomically do
+  -- The connections served, and those among the open ones that are owed an answer to a proved export.
+  let tally ← Std.Mutex.new (α := Nat × Nat) (0, 0)
+  -- The program ends here, because the listener waits for a next connection that may never come. After
+  -- `count` connections it ends once no other one is owed an answer, so each of those is answered and
+  -- recorded first. When a record cannot be written it ends at once with exit 1 and waits for nothing:
+  -- an export in progress loses its answer, its package may have been submitted, and its guardian
+  -- exports again.
+  let say := fun (line : String) (serves owed : Bool) => (tally.atomically do
     try
       let out ← IO.getStdout
       out.putStrLn line
@@ -298,27 +304,30 @@ def serve (vault : Sealed) (core : Core) (name credentialPath : String) (seedPat
     catch error =>
       IO.eprintln s!"refused: cannot write the record: {error}"
       IO.Process.exit 1
-    if serves then modify (· + 1)
-    let total ← get
-    if count.any (· ≤ total) then
-      wallet.packaging.atomically do
-        IO.println s!"served {total} connection(s)"
-        IO.Process.exit 0 : IO Unit)
-  say s!"\{\"event\":\"serving\",\"endpoint\":{Json.quote bindEndpoint},\"tls\":{tls.isSome},\"recipient\":{recipient}}" false
+    modify fun (total, owing) => (total + serves.toNat, owing - owed.toNat)
+    let (total, owing) ← get
+    if owing == 0 && count.any (· ≤ total) then
+      IO.println s!"served {total} connection(s)"
+      IO.Process.exit 0 : IO Unit)
+  say s!"\{\"event\":\"serving\",\"endpoint\":{Json.quote bindEndpoint},\"tls\":{tls.isSome},\"recipient\":{recipient}}" false false
   let accept := do (← listener.accept).getDM (throw (IO.userError "accept failed"))
   attempt (Node.Server.serveEach accept fun link => do
+    let owed ← IO.mkRef false
+    let owe := do
+      tally.atomically (modify fun (total, owing) => (total, owing + 1))
+      owed.set true
     let (line, serves) ← try
         let _ ← link.arm 5000
         let refusal ← match tls with
           | some tls => pure (admission (← Node.Http.Link.admit tls link))
           | none => pure none
         if let some reason := refusal then pure (refused reason, false) else
-        match ← (exchange wallet link).run.toBaseIO with
+        match ← (exchange wallet link owe).run.toBaseIO with
         | .ok (.ok line) => pure (line, true)
         | .ok (.error reason) => pure (refused reason, true)
         | .error error => pure (refused (toString error), true)
       finally link.close
-    say line serves) "the listener ended"
+    say line serves (← owed.get)) "the listener ended"
   return ""
 
 end Operator.EscapeWallet

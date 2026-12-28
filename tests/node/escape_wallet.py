@@ -3,12 +3,14 @@
 Two refusals of `OPR-86` and `OPR-91` that need no chain. A child that would pay more than
 `--max-child-fee` at the package feerate is refused before the wallet is asked for an address,
 before any signature and before any submission; at the ceiling itself the wallet goes on to ask.
+With `--connections`, the program ends only once every proved export has its answer and its record.
 On a routable endpoint only a caller whose certificate is bound to a member's sealed channel key
 is served: no certificate, an unbound one, one bound to a key the manifest does not seal and the
 coordinator's own binding are each refused before a request is read. The member-bound session
 itself runs in the operator drill, where the guardians' nodes export to the wallet."""
 
 import base64
+from concurrent.futures import ThreadPoolExecutor
 import http.server
 import json
 import os
@@ -19,6 +21,7 @@ import socket
 import ssl
 import sys
 import threading
+import time
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 import ceremony as c
@@ -43,6 +46,8 @@ class Core(http.server.ThreadingHTTPServer):
         self.txid = txid
         self.script = script
         self.methods = []
+        self.decodes = threading.Event()
+        self.decodes.set()
 
 
 class CoreHandler(http.server.BaseHTTPRequestHandler):
@@ -60,6 +65,7 @@ class CoreHandler(http.server.BaseHTTPRequestHandler):
             if method == "getwalletinfo":
                 result = '{"walletname":"escape"}'
             elif method == "decoderawtransaction":
+                self.server.decodes.wait(30)
                 result = (f'{{"txid":"{self.server.txid}","vsize":{PARENT_VSIZE},"vout":[{{"value":0.00100000,'
                           f'"n":0,"scriptPubKey":{{"hex":"{self.server.script}"}}}}]}}')
             else:
@@ -98,18 +104,12 @@ def child_fee_ceiling(operator, root, vault, credential, port):
                 del core.methods[:]
                 wallet = serve(operator, root, vault.sealed, core, ceiling)
                 try:
-                    session = {"wallet_id": vault.manifest["wallet_id"], "recipient": 1, "txid": txid,
-                               "challenge": os.urandom(32).hex()}
                     with socket.create_connection((l.HOST, port), timeout=30) as silent, \
                             socket.create_connection((l.HOST, port), timeout=30) as link:
-                        status, reply = post(link, "/session", session)
-                        insist(status == 200, f"the escape wallet refused a proved session: {status}")
+                        proved = session(link, vault, txid)
                         # The wallet hangs up on the silent caller after five seconds, so it is still served.
                         insist(not select.select([silent], [], [], 0)[0], "a silent caller held up a guardian's session")
-                        answer = reply["answer"]
-                        status, _ = post(link, "/export", session | {
-                            "answer": answer, "proof": escape_operator.mac(credential, "node", session, answer),
-                            "hex": "00" * 60, "vsize": PARENT_VSIZE, "fee": 0, "outputs": [[0, AMOUNT]]})
+                        status = export(link, credential, *proved)
                     events = [json.loads(wallet.line()) for _ in range(2)]
                     event = next(row for row in events if row["reason"].startswith("export "))
                 finally:
@@ -123,6 +123,51 @@ def child_fee_ceiling(operator, root, vault, credential, port):
                 else:
                     insist("getnewaddress" in asked, "the wallet stopped before its address at the ceiling")
         finally:
+            core.shutdown()
+            worker.join(timeout=5)
+
+
+def session(link, vault, txid):
+    """A session for one parent, and the wallet's answer that its export repeats."""
+    asked = {"wallet_id": vault.manifest["wallet_id"], "recipient": 1, "txid": txid, "challenge": os.urandom(32).hex()}
+    status, reply = post(link, "/session", asked)
+    insist(status == 200, f"the escape wallet refused a proved session: {status}")
+    return asked, reply["answer"]
+
+
+def export(link, credential, asked, answer):
+    return post(link, "/export", asked | {
+        "answer": answer, "proof": escape_operator.mac(credential, "node", asked, answer),
+        "hex": "00" * 60, "vsize": PARENT_VSIZE, "fee": 0, "outputs": [[0, AMOUNT]]})[0]
+
+
+def owed_answer(operator, root, vault, credential, port):
+    """`--connections 1` is reached by another caller while a proved export waits for Bitcoin Core: the
+    program still answers and records that export before it ends."""
+    txid = os.urandom(32).hex()
+    with Core(txid) as core, ThreadPoolExecutor(1) as pool:
+        worker = threading.Thread(target=core.serve_forever)
+        worker.start()
+        wallet = serve(operator, root, vault.sealed, core, CHILD_FEE, "--connections", "1")
+        try:
+            core.decodes.clear()
+            with socket.create_connection((l.HOST, port), timeout=30) as link:
+                status = pool.submit(export, link, credential, *session(link, vault, txid))
+                until = time.monotonic() + 20
+                while "decoderawtransaction" not in core.methods:
+                    insist(time.monotonic() < until, "the export never reached Bitcoin Core")
+                    time.sleep(0.01)
+                with socket.create_connection((l.HOST, port), timeout=30) as other:
+                    insist(post(other, "/export", {})[0] == 401, "an export without a session was taken")
+                insist("before a session" in wallet.line().decode(), "the other caller was not recorded")
+                core.decodes.set()
+                insist(status.result() == 503, "the export's answer is not the refusal of its package")
+            lines = [wallet.line().decode() for _ in range(2)]
+            insist(f"export for {txid} not packaged" in lines[0] and lines[1] == "served 2 connection(s)\n"
+                   and wallet.process.wait(timeout=10) == 0, f"the escape wallet ended without the export's record: {lines}")
+        finally:
+            core.decodes.set()
+            wallet.kill()
             core.shutdown()
             worker.join(timeout=5)
 
@@ -206,5 +251,6 @@ def check(root, node, operator, inventory):
     with vault:
         pass
     child_fee_ceiling(operator, root, vault, credential, port)
+    owed_answer(operator, root, vault, credential, port)
     member_binding(operator, root, vault, credential, port, inventory)
-    print("escape wallet: child fee ceiling and member-bound TLS callers: PASS")
+    print("escape wallet: child fee ceiling, answers owed at --connections and member-bound TLS callers: PASS")
