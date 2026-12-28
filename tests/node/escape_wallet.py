@@ -13,6 +13,7 @@ import http.server
 import json
 import os
 from pathlib import Path
+import select
 import shutil
 import socket
 import ssl
@@ -86,7 +87,8 @@ def serve(operator, root, sealed, core, ceiling, *extra):
 
 def child_fee_ceiling(operator, root, vault, credential, port):
     """An export whose child needs one sat more than the ceiling is refused before any wallet
-    call. At the ceiling the wallet goes on to ask Core for an address."""
+    call. At the ceiling the wallet goes on to ask Core for an address. A caller that connected
+    first and says nothing holds up neither."""
     txid = os.urandom(32).hex()
     with Core(txid, "0014" + c.hash160(vault.destinations[0].points[1]).hex()) as core:
         worker = threading.Thread(target=core.serve_forever)
@@ -98,14 +100,18 @@ def child_fee_ceiling(operator, root, vault, credential, port):
                 try:
                     session = {"wallet_id": vault.manifest["wallet_id"], "recipient": 1, "txid": txid,
                                "challenge": os.urandom(32).hex()}
-                    with socket.create_connection((l.HOST, port), timeout=30) as link:
+                    with socket.create_connection((l.HOST, port), timeout=30) as silent, \
+                            socket.create_connection((l.HOST, port), timeout=30) as link:
                         status, reply = post(link, "/session", session)
                         insist(status == 200, f"the escape wallet refused a proved session: {status}")
+                        # The wallet hangs up on the silent caller after five seconds, so it is still served.
+                        insist(not select.select([silent], [], [], 0)[0], "a silent caller held up a guardian's session")
                         answer = reply["answer"]
                         status, _ = post(link, "/export", session | {
                             "answer": answer, "proof": escape_operator.mac(credential, "node", session, answer),
                             "hex": "00" * 60, "vsize": PARENT_VSIZE, "fee": 0, "outputs": [[0, AMOUNT]]})
-                    event = json.loads(wallet.line())
+                    events = [json.loads(wallet.line()) for _ in range(2)]
+                    event = next(row for row in events if row["reason"].startswith("export "))
                 finally:
                     wallet.kill()
                 above = f"needs a {CHILD_FEE} sat child fee, above --max-child-fee {ceiling}"

@@ -524,7 +524,8 @@ holds the keys of the sealed `escape_descriptor`.
    {"event":"serving","endpoint":"escape.example:8444","tls":true,"recipient":1}
    ```
 
-   It prints one line per event and keeps running.
+   It prints one line per event and keeps running. It serves up to 128 connections side by side,
+   so a caller that connects and stalls holds up no guardian.
 
    | Event | Meaning |
    | --- | --- |

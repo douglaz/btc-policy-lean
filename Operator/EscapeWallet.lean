@@ -1,5 +1,6 @@
 import Operator.Coordinator
 import Node.S25.Operator
+import Node.Server
 
 /-! The escape wallet's listener: the other end of the node's escape-operator exchange. It
     proves the shared credential, takes one exported parent per session, pays for it with a
@@ -40,6 +41,8 @@ structure Wallet where
   maxChildFee : Nat
   /-- The child made for each parent, so a repeated export submits the same package. -/
   children : IO.Ref (List (String × String × String))
+  /-- Held for a whole package, so two guardians that export one parent at once get one child. -/
+  packaging : Std.Mutex Unit
 
 private def lowerHex (text : String) (size : Nat) : Bool :=
   text.length == size && text.all fun c => c.isDigit || ('a' ≤ c && c ≤ 'f')
@@ -208,7 +211,8 @@ private def exchange (wallet : Wallet) (link : Node.Http.Link) : Run String := d
   unless proven do
     send link 401 "{}"
     throw s!"export for {asked.txid} refused: no valid proof over this session"
-  let packaged ← try pure (Except.ok (← package wallet request)) catch reason => pure (Except.error reason)
+  let packaged ← try pure (Except.ok (← wallet.packaging.atomically (package wallet request)))
+    catch reason => pure (Except.error reason)
   match packaged with
   | .ok childId =>
     send link 200 s!"\{\"receipt\":\"{← mac wallet asked .receipt}\"}"
@@ -255,7 +259,8 @@ def admission (code : UInt32) : Option String :=
 
 /-- Serves the endpoint the sealed set provisions: plaintext when it is loopback, otherwise
     TLS 1.3 under the key the guardians pin, to members' nodes only. Each line it prints
-    records one connection. -/
+    records one connection. Connections are served side by side, so a caller that stalls its
+    handshake or its request holds up no guardian's export. -/
 def serve (vault : Sealed) (core : Core) (name credentialPath : String) (seedPath listen : Option String)
     (rate maxChildFee : Nat) (count : Option Nat) : Run String := do
   let (endpoint, recipient, pinned) ← provisioned vault
@@ -278,25 +283,42 @@ def serve (vault : Sealed) (core : Core) (name credentialPath : String) (seedPat
         finally Node.Secret.wipe seed
       pure (some (← need made "the TLS identity could not be created"))
   let some listener ← Node.Http.Listener.bind host port 16 | throw s!"cannot listen on {bindEndpoint}"
-  let wallet : Wallet := { vault, core, name, recipient, credential, rate, maxChildFee, children := ← IO.mkRef [] }
+  let wallet : Wallet := { vault, core, name, recipient, credential, rate, maxChildFee,
+                           children := ← IO.mkRef [], packaging := ← Std.Mutex.new () }
   let _ ← core.call "getwalletinfo" "" name
-  let out ← IO.getStdout
-  let say := fun (line : String) => attempt (do out.putStrLn line; out.flush) "cannot write the record"
-  say s!"\{\"event\":\"serving\",\"endpoint\":{Json.quote bindEndpoint},\"tls\":{tls.isSome},\"recipient\":{recipient}}"
-  let mut served := 0
-  while count.all (served < ·) do
-    let some link ← listener.accept | continue
-    let _ ← link.arm 5000
-    let refusal ← match tls with
-      | some tls => pure (admission (← Node.Http.Link.admit tls link))
-      | none => pure none
-    match refusal with
-    | none =>
-      say (← try exchange wallet link catch reason =>
-        pure s!"\{\"event\":\"refused\",\"reason\":{Json.quote reason}}")
-      served := served + 1
-    | some reason => say s!"\{\"event\":\"refused\",\"reason\":{Json.quote reason}}"
-    link.close
-  return s!"served {served} connection(s)"
+  let refused := fun (reason : String) => s!"\{\"event\":\"refused\",\"reason\":{Json.quote reason}}"
+  let served ← Std.Mutex.new 0
+  -- The program ends here when a record cannot be written and after the last of `count` connections,
+  -- because the listener waits for a next connection that may never come. A package is finished first.
+  let say := fun (line : String) (serves : Bool) => (served.atomically do
+    try
+      let out ← IO.getStdout
+      out.putStrLn line
+      out.flush
+    catch error =>
+      IO.eprintln s!"refused: cannot write the record: {error}"
+      IO.Process.exit 1
+    if serves then modify (· + 1)
+    let total ← get
+    if count.any (· ≤ total) then
+      wallet.packaging.atomically do
+        IO.println s!"served {total} connection(s)"
+        IO.Process.exit 0 : IO Unit)
+  say s!"\{\"event\":\"serving\",\"endpoint\":{Json.quote bindEndpoint},\"tls\":{tls.isSome},\"recipient\":{recipient}}" false
+  let accept := do (← listener.accept).getDM (throw (IO.userError "accept failed"))
+  attempt (Node.Server.serveEach accept fun link => do
+    let (line, serves) ← try
+        let _ ← link.arm 5000
+        let refusal ← match tls with
+          | some tls => pure (admission (← Node.Http.Link.admit tls link))
+          | none => pure none
+        if let some reason := refusal then pure (refused reason, false) else
+        match ← (exchange wallet link).run.toBaseIO with
+        | .ok (.ok line) => pure (line, true)
+        | .ok (.error reason) => pure (refused reason, true)
+        | .error error => pure (refused (toString error), true)
+      finally link.close
+    say line serves) "the listener ended"
+  return ""
 
 end Operator.EscapeWallet

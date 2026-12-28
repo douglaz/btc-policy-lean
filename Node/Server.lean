@@ -245,9 +245,10 @@ private def exchange (handlers : Handlers) (socket : Stream) (arrival : Routes.A
     responded.resolve ()
     socket.close
 
-/-- Serves until the process ends. A guardian starts only once, so an accept that failed is tried
-    again after a moment, with a warning at most once a minute. -/
-private def serveEach (accept : IO α) (serve : α → IO Unit) : IO Unit := do
+/-- Serves until the process ends, each connection on a thread of its own and at most
+    `maxConnections` at once; one more is closed unserved. A guardian starts only once, so an accept
+    that failed is tried again after a moment, with a warning at most once a minute. -/
+def serveEach (accept : IO α) (serve : α → IO Unit) : IO Unit := do
   let active ← Std.Mutex.new (α := Nat × Bool) (0, false)
   let drained ← IO.Promise.new (α := Unit)
   let release : BaseIO Unit := active.atomically do
