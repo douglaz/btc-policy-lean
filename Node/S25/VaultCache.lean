@@ -222,7 +222,10 @@ private def Handle.readWallet (h : Handle) (tip : Backend.Anchor) : IO (Option I
   | .ok (.error .unseated) =>
     h.flow.modify ({ · with latched := true, replace := true, seed := none })
     down
-  -- A moved tip says nothing about the wallet.
+  | .ok (.error .locked) =>
+    h.serving false
+    return none
+  -- A moved tip says nothing about the wallet, and an unconfirmed spend of a coin leaves it in use.
   | .error .stale => return none
   | _ => down
 
@@ -248,6 +251,7 @@ def Handle.refresh (h : Handle) : IO Unit := do
       | .ok tip => pure tip
       | .error _ =>
         h.sync.modify ({ · with current := false })
+        h.serving false
         if (← h.cache.get).isNone then h.startScan
         return
     let atTip := do

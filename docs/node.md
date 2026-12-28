@@ -397,11 +397,12 @@ Every pass, ten seconds apart, takes the first source that serves (`WTC-6`):
 
 1. **The node's own watch-only descriptor wallet.** It is blank, holds no private key and is not
    loaded when Core starts. Its name is a hash of the vault, the node id and the vault script. A
-   read is one `listunspent` and one `listsinceblock` at the captured tip. Core hides a coin from
-   its list once it knows an unconfirmed spend of it, even after that spend has left the mempool.
+   read is one `listunspent`, one `listlockunspent` and one `listsinceblock` at the captured tip.
+   Core hides a coin from its list once it knows an unconfirmed spend of it, even after that spend
+   has left the mempool.
    While the wallet knows one, the read supplies nothing and the walk serves, so an Escape that Core
-   evicted is sent again. The same holds while a coin of the wallet is locked with `lockunspent`,
-   which Core leaves out of the list too.
+   evicted is sent again. The same holds while `listlockunspent` names a coin: Core leaves a coin
+   that is locked with `lockunspent` out of the list too.
 2. **A walk of the new blocks**, at most 32 in one step, each linked to the one before it. When the
    chain replaced the top of what the cache holds, the walk first undoes those blocks, at most 100.
    It reads each by its hash and undoes it with its own data, last transaction first. The result is
@@ -438,7 +439,9 @@ the settled block is imported last, so a wallet that has it is complete. A compl
 has lost track of, for example after a deep reorganization, is imported again from a new scan, and
 the cache waits for that scan.
 
-`/healthz` reports both. `vault_wallet_serving` is `true` while the wallet serves the reads.
+`/healthz` reports both. `vault_wallet_serving` is `true` while the wallet serves the reads. It is
+`false` while a coin is locked and while Core does not answer. An unconfirmed spend of a coin leaves
+it as it is, although the walk then serves.
 `vault_chain_sync` has three members (`API-19`): `state`, `percent` (a number while a scan reports
 one, else `null`) and `automatic_escape_chain_ready`, which is `true` in state `ready` only.
 

@@ -572,7 +572,7 @@ its line says.
 | `UNREACHABLE`, `UNREACHABLE (HTTP 401)` | No answer on the guardian's endpoint, or it refused the read | Check the host and the network. If the process is gone, the guardian is lost: it does not start again |
 | `heartbeat N s ago STALE`, `NO HEARTBEAT` | The guardian's deadline clock has not ticked for `--stale-secs` (60) | Treat it as lost until it ticks again |
 | `LOCKED DOWN` | The guardian saw a freeze. It signs only an Escape | See `FROZEN` and `PARTIAL FREEZE` |
-| `VAULT SCAN FALLBACK` | The guardian's descriptor wallet is not serving: its Core has no wallet support, or a wallet read failed and a rebuild is pending, so it follows new blocks one at a time | It still protects the vault. Check that the guardian's Core runs with wallet support; the guardian rebuilds its wallet by itself |
+| `VAULT SCAN FALLBACK` | The guardian's descriptor wallet is not serving: its Core has no wallet support, a wallet read failed and a rebuild is pending, Core does not answer, or a coin of the wallet is locked, so it follows new blocks one at a time | It still protects the vault. Check that the guardian's Core runs with wallet support and that `listlockunspent` on that wallet is empty; the guardian rebuilds its wallet by itself |
 | `vault coins at the tip` | The chain prerequisite for Automatic Escape holds | Nothing |
 | `VAULT COINS STILL CATCHING UP: AUTOMATIC ESCAPE UNAVAILABLE` | The guardian still lacks a cache at its Core's tip after the rechecks | Check that the guardian's Core runs and answers |
 | `SCANNING N%: AUTOMATIC ESCAPE UNAVAILABLE until the scan ends` | The guardian is scanning its Core for the vault's coins | Wait, for hours if need be. Do not fund the vault and do not count on this guardian for an Escape until it ends |

@@ -379,7 +379,15 @@ private def walletImport : IO Unit := do
   m.wallet.modify ({ · with spending := [], locked := [(settledCoin.id, 0)] })
   b.pass
   b.current "a locked coin"
+  check (!(← b.serving.get)) "a locked coin left the wallet in use"
   m.wallet.modify ({ · with locked := [] })
+  b.pass
+  check (← b.serving.get) "the wallet did not serve after its coin was unlocked"
+  put m.fault fun method _ => return if method == "getblockchaininfo" then some (.error .timeout) else none
+  b.cache.refresh
+  check (!(← b.serving.get)) "a wallet whose backend did not answer served"
+  put m.fault fun _ _ => pure none
+  b.pass
   -- A wallet that has not processed the tip is out of use, and the walk serves.
   m.mine [deposit 401 12]
   let before ← m.tip

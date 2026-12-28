@@ -12,8 +12,9 @@ import Verifier.SHA256
     inert `raw(OP_RETURN …)` completion marker that names the settled block.
 
     The plan and the checkpoints are the label of the vault script's address, so they live and die
-    with the wallet and are not among its descriptors. A read is one unspent listing and a
-    since-block reconciliation at one tip. -/
+    with the wallet and are not among its descriptors. A read is one unspent listing
+    (`listunspent`), a check that no coin is locked (`listlockunspent`) and a since-block
+    reconciliation (`listsinceblock`) at one tip. -/
 
 namespace Node.VaultWallet
 
@@ -161,6 +162,8 @@ inductive Standing where
   | unseated
   /-- Its proved history or its descriptors are not what a read needs. -/
   | incomplete
+  /-- A coin of the wallet is locked, and Core leaves it out of the listing until it is unlocked. -/
+  | locked
 
 /-- `WTC-8`, and `WTC-7`'s last proved block, which must still be active. -/
 private def standing (c : Client) (h : Handle) (proved : Backend.Anchor) : Call Standing := do
@@ -321,7 +324,7 @@ def read (c : Client) (h : Handle) (proved tip : Backend.Anchor) : Call (Except 
     coins := ⟨(← liftExcept (field row "txid" >>= hash), ← liftExcept (field row "vout" >>= nat)),
       ← liftExcept (field row "amount" >>= amount), tip.height + 1 - deep⟩ :: coins
   -- Core leaves a locked coin out of that listing. Then it supplies nothing, and the walk serves.
-  unless (← liftExcept (array (← call c "listlockunspent" "" h.name))).isEmpty do throw .stale
+  unless (← liftExcept (array (← call c "listlockunspent" "" h.name))).isEmpty do return .error .locked
   let since ← call c "listsinceblock" (quoted (display tip.hash)) h.name
   unless (← Backend.tip c) == tip do throw .stale
   unless (← liftExcept (field since "lastblock" >>= hash)) == tip.hash do throw .internal
