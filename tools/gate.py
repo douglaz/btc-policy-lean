@@ -67,6 +67,10 @@ NODE_CONTROLS = {
     "ceremony-shared-parent-admitted", "ceremony-read-auth-not-boolean", "ceremony-budget-ignored",
     "freeze-needs-cookie", "cookie-link-followed", "cookie-shared-admitted", "cookie-limit-widened", "cookie-head-unwiped",
     "test-sign-group-unchecked", "watch-hook-inherits-streams", "backup-retired-member-admitted",
+    "plan-null-ignored", "plan-close-skipped", "plan-mempool-unread", "plan-network-unchecked", "plan-rows-unbounded",
+    "plan-parent-unsigned", "plan-recovery-as-parent", "plan-second-parent-ignored", "plan-change-confirmed",
+    "plan-change-optional", "plan-floor-without-left-out", "plan-floor-without-immature", "plan-preview-unchecked",
+    "refresh-age-without-margin",
     "status-catching-up-accepted", "status-window-per-guardian", "status-recheck-ages-heartbeats", "status-journal-before-answers",
     "status-repeats-peer-text", "watch-repeats-peer-text", "watch-escape-unavailable-omitted",
     "status-count-unbounded", "watch-counts-foreign", "watch-second-foreign-silent", "pending-prints-foreign-id",
@@ -2121,6 +2125,46 @@ def node_controls(plant):
             expect_failure((sys.executable, "-I", "tests/node/submit.py", ".lake/build/bin", "--only", case), scratch,
                            "submit: " + diagnostic)
 
+    for name, source, old, new, case, diagnostic in (
+            ("plan-null-ignored", "Inventory", "reading.prove anchor rows gone |", "reading.prove anchor rows [] |",
+             "altered", "plan: a coin gone with no spender"),
+            ("plan-close-skipped", "Inventory", "    for (coin, live) in opened.reverse do\n",
+             "    for (coin, live) in opened.reverse.take 0 do\n", "altered", "plan: a coin gone at the close"),
+            ("plan-mempool-unread", "Inventory", "pointParams point},true", "pointParams point},false",
+             "confirms", "plan: a coin read without the mempool"),
+            ("plan-network-unchecked", "Inventory", '    unless ← read (Node.Backend.identity network info) "chain" do\n',
+             '    if !(← read (Node.Backend.identity network info) "chain") && false then\n', "altered", "plan: another network"),
+            ("plan-rows-unbounded", "Plan", "unless rows ≤ budget.rows do", "unless rows ≤ 2 * budget.rows do",
+             "altered", "plan: 1025 coins"),
+            ("plan-parent-unsigned", "Plan", "found := (← signed key digest item)",
+             "found := true || (← signed key digest item)", "parents", "plan: one signature over another digest"),
+            ("plan-recovery-as-parent", "Plan",
+             "    unless ← normal vault user nodes (common.digest input vault.witness row.coin.amount) stack do throw unproved\n",
+             "    unless stack.getLast? == some vault.witness ||\n"
+             "        (← normal vault user nodes (common.digest input vault.witness row.coin.amount) stack) do throw unproved\n",
+             "recovered", "plan: a Recovery as a parent"),
+            ("plan-second-parent-ignored", "Plan",
+             "  unless inputs.length == gone.length && gone.all fun row => inputs.contains (point row) do throw unavailable\n",
+             "  unless inputs.length ≤ gone.length do throw unavailable\n", "unsupported", "plan: a second pending parent"),
+            ("plan-change-confirmed", "Plan", "unless depth == 0 && output ==", "unless output ==",
+             "parents", "plan: a confirmed change output"),
+            ("plan-change-optional", "Compose", "let first := t.pending.elim ({} : Pick) ({} : Pick).add", "let first : Pick := {}",
+             "parents", "plan: a small unconfirmed change was left out"),
+            ("plan-floor-without-left-out", "Compose", "total (t.pending.toList ++ t.coins) + t.young",
+             "total t.pending.toList + t.young", "coverage", "plan: a vault of dust"),
+            ("plan-floor-without-immature", "Compose", "total (t.pending.toList ++ t.coins) + t.young",
+             "total (t.pending.toList ++ t.coins)", "coverage", "plan: a new coinbase over the floor"),
+            ("plan-preview-unchecked", "Plan",
+             '  unless ← Coordinator.write? IO.getStdout pair.preview do throw "the preview could not be written: nothing was planned"\n',
+             "  let _ ← Coordinator.write? IO.getStdout pair.preview\n", "early", "plan: a lost preview left its files: "),
+            ("refresh-age-without-margin", "Plan", "row.time + interval + min 86400 interval ≤", "row.time + interval ≤",
+             "refreshes", "plan: a refresh: ")):
+        @plant(name)
+        def run(scratch, source=source, old=old, new=new, case=case, diagnostic=diagnostic):
+            replace_once(scratch / f"Operator/{source}.lean", old, new)
+            command(("lake", "build", "btc-policy-operator", "btc-policy-verify"), scratch)
+            expect_failure((sys.executable, "-I", "tests/node/plan.py", ".lake/build/bin", "--only", case), scratch, diagnostic)
+
     @plant("watch-escape-unavailable-omitted")
     def run(scratch):
         replace_once(scratch / "Operator/Watch.lean",
@@ -3007,6 +3051,7 @@ NODE_CHECKS = (
     ("node-key-heap", lambda root: command(key_heap_command(), root)),
     ("node-smoke", node_smoke),
     ("node-kit", command_stage(sys.executable, "-I", "tests/node/kit.py")),
+    ("node-plan", command_stage(sys.executable, "-I", "tests/node/plan.py", ".lake/build/bin")),
     ("operator-walk", operator_walk),
     ("operator-replay", command_stage("lake", "env", "leanchecker", "--fresh", "Operator.Main")),
     ("node-elf", command_stage(sys.executable, "-I", "tools/node_elf.py", ".lake/build/bin",

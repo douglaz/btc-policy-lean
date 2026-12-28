@@ -804,6 +804,22 @@ controls = ["submit-takes-another-commitment", "submit-delivery-forgotten", "sub
 full = "The submission controls rebuild the operator in isolation and run it against scripted guardians."
 
 [[entry]]
+patterns = ["Operator/Plan.lean", "Operator/Compose.lean", "Operator/Notice.lean", "Operator/Inventory.lean",
+            "Operator/Vault.lean", "Operator/Psbt.lean", "Operator/Main.lean", "Operator/TestSign.lean",
+            "Verifier/Validate.lean", "Verifier/Psbt.lean", "Node/Backend.lean", "Node/BackendJson.lean",
+            "tests/node/plan.py", "tests/node/journey.py", "tests/node/lifecycle.py", "tests/node/ceremony.py"]
+targets = ["btc-policy-operator", "btc-policy-verify"]
+checks = ["node-plan"]
+
+[[entry]]
+patterns = ["Operator/Plan.lean", "Operator/Compose.lean", "Operator/Inventory.lean", "tests/node/plan.py"]
+controls = ["plan-null-ignored", "plan-close-skipped", "plan-mempool-unread", "plan-network-unchecked",
+            "plan-rows-unbounded", "plan-parent-unsigned", "plan-recovery-as-parent", "plan-second-parent-ignored",
+            "plan-change-confirmed", "plan-change-optional", "plan-floor-without-left-out",
+            "plan-floor-without-immature", "plan-preview-unchecked", "refresh-age-without-margin"]
+full = "The composer controls rebuild the operator in isolation and run it against a real Bitcoin Core."
+
+[[entry]]
 patterns = ["Operator/Main.lean", "tests/node/submit.py"]
 controls = ["freeze-needs-cookie", "submit-node-wraps"]
 full = "These controls rebuild the operator in isolation and run a submission against scripted guardians."

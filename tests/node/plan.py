@@ -1,0 +1,540 @@
+"""`spend plan` and `refresh plan` against a real Bitcoin Core.
+
+The test holds every key of its vaults and starts no guardian. It signs each planned file with the
+program's own signer, adds the nodes' signatures, and lets Core judge and mine the transaction. A proxy
+in front of Core changes single replies for the cases that must refuse. No refusal names a transaction."""
+
+import argparse
+import base64
+from contextlib import ExitStack
+import http.client
+import http.server
+import json
+import os
+from pathlib import Path
+import re
+import shutil
+import subprocess
+import sys
+import threading
+import time
+
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+import ceremony as c
+import journey as j
+import lifecycle as l
+from ceremony import insist
+
+METHODS = {"getblockchaininfo", "getbestblockhash", "scantxoutset", "gettxout", "getblockhash", "getblock", "getrawtransaction",
+           "getblockheader", "estimatesmartfee", "getmempoolinfo", "gettxspendingprevout"}
+RECONCILE = "Send no new request until an independent check of the chain accounts for every coin of the vault"
+ONCE = "This wallet's floor counts the change once for the roots its parent spent."
+RATE = 2  # The relay floor of journey.Core in sat/vB, above every other floor while there is no estimate.
+
+
+def size(inputs, *scripts):
+    """CHN-34 at 3-of-5."""
+    base = 8 + 1 + 41 * inputs + 1 + sum(9 + len(script) for script in scripts)
+    return (4 * base + 2 + 621 * inputs + 3) // 4
+
+
+def answer(result):
+    return b'[{"jsonrpc":"2.0","id":0,"result":' + result + b"}]"
+
+
+class Relay(http.server.BaseHTTPRequestHandler):
+    protocol_version = "HTTP/1.1"
+
+    def log_message(self, *_):
+        pass
+
+    def do_POST(self):
+        self.close_connection = True
+        body = self.rfile.read(int(self.headers["Content-Length"]))
+        (call,) = json.loads(body)
+        client = http.client.HTTPConnection(j.HOST, self.server.core.rpc, timeout=60)
+        try:
+            client.request("POST", self.path, body, {"Authorization": self.headers["Authorization"]})
+            data = client.getresponse().read()
+        finally:
+            client.close()
+        earlier = self.server.calls.count((call["method"], call["params"]))
+        self.server.calls.append((call["method"], call["params"]))
+        data = self.server.rule(call["method"], call["params"], data, earlier) or data
+        self.send_response(200)
+        self.send_header("Content-Length", str(len(data)))
+        self.end_headers()
+        self.wfile.write(data)
+
+
+class Proxy(http.server.ThreadingHTTPServer):
+    daemon_threads = True
+
+    def __init__(self, core, rule):
+        super().__init__((j.HOST, 0), Relay)
+        self.core, self.rule, self.calls = core, rule, []
+        threading.Thread(target=self.serve_forever, kwargs={"poll_interval": 0.02}, daemon=True).start()
+
+    def __exit__(self, *_):
+        self.shutdown()
+        self.server_close()
+
+    def count(self, method):
+        return sum(name == method for name, _ in self.calls)
+
+
+def fields(raw):
+    """One PSBT map from the start of `raw`, and what follows it."""
+    found = {}
+    while raw[0]:
+        parts = []
+        for _ in range(2):
+            width = {0xFD: 2, 0xFE: 4}.get(raw[0], 0)
+            length = int.from_bytes(raw[1:1 + width], "little") if width else raw[0]
+            parts.append(raw[1 + width:1 + width + length])
+            raw = raw[1 + width + length:]
+        found[parts[0]] = parts[1]
+    return found, raw[1:]
+
+
+class Packet:
+    """A planned file: its coins, outputs and input maps."""
+
+    def __init__(self, vault, path):
+        first, raw = fields(base64.b64decode(path.read_text())[5:])
+        self.vault, self.tx = vault, first[b"\0"]
+        count, at, points = self.tx[4], 5, []
+        for _ in range(count):
+            points.append((self.tx[at:at + 32][::-1].hex(), int.from_bytes(self.tx[at + 32:at + 36], "little")))
+            at += 41
+        self.outputs = []
+        for start in range(self.tx[at]):
+            at += 1 if start == 0 else 0
+            length = self.tx[at + 8]
+            self.outputs.append((int.from_bytes(self.tx[at:at + 8], "little"), self.tx[at + 9:at + 9 + length]))
+            at += 9 + length
+        self.maps = []
+        for _ in range(count):
+            row, raw = fields(raw)
+            self.maps.append(row)
+        self.coins = [(*point, int.from_bytes(row[b"\x01"][:8], "little")) for point, row in zip(points, self.maps)]
+        self.txid = l.hash256(self.tx)[::-1].hex()
+        self.funds = sum(coin[2] for coin in self.coins)
+        self.fee = self.funds - sum(amount for amount, _ in self.outputs)
+
+    def final(self):
+        """The network form, with the user's signatures from the file and three of the nodes'."""
+        user = b"\x02" + c.public(self.vault.user)
+        return finalize(self.vault, self.coins, self.outputs, [row[user] for row in self.maps])
+
+
+def finalize(vault, coins, outputs, users=None, *, recovery=False, spoil=False):
+    """A signed transaction over vault coins, by the Normal path or by two recovery keys."""
+    sequence = vault.manifest["recovery_timelock"] if recovery else 0xFFFFFFFD
+    tx, digests = j.unsigned(vault, coins, [l.txout(*output) for output in outputs], sequence)
+    keys = vault.recovery[:2] if recovery else vault.signing_scalars[:3]
+    raw = tx[:4] + b"\0\1" + tx[4:-4]
+    for index, digest in enumerate(digests):
+        signatures = [l.low_s(key, digest) + b"\x01" for key in keys]
+        if spoil:
+            signatures[-1] = l.low_s(keys[-1], l.hash256(digest)) + b"\x01"
+        middle = [b""] if recovery else [users[index] if users else l.low_s(vault.user, digest) + b"\x01", b"\x01"]
+        stack = [b"", *signatures, *middle, l.witness(vault)]
+        raw += bytes([len(stack)]) + b"".join(l.blob(item) for item in stack)
+    return (raw + tx[-4:]).hex()
+
+
+class Desk:
+    def __init__(self, root, bindir, core, inventory):
+        self.root, self.core, self.inventory, self.named = root, core, inventory, 0
+        self.operator, self.verifier = bindir / "btc-policy-operator", bindir / "btc-policy-verify"
+        self.auth = root / "core.auth"
+        c.write_private(self.auth, f"fixture:{core.password}\n")
+
+    def vault(self, *amounts):
+        """A new vault with one confirmed coin of each amount."""
+        self.named += 1
+        folder = self.root / f"vault-{self.named}"
+        folder.mkdir()
+        vault = c.create(folder, self.inventory, refresh_interval=60)
+        vault.folder, vault.script = folder, j.vault_script(vault)
+        vault.payee = self.core("deriveaddresses", vault.manifest["hot_allowlist"][0], [3, 3])[0]
+        c.write_private(folder / "user.key", vault.user.hex() + "\n")
+        coins = []
+        for start in range(0, len(amounts), 20):
+            coins += [self.core.fund(vault, amount) for amount in amounts[start:start + 20]]
+            self.core.mine()
+        return vault, coins
+
+    def plan(self, vault, *words, core=None, stdout=subprocess.PIPE, out=None):
+        self.named += 1
+        out = out or vault.folder / f"out-{self.named}"
+        done = subprocess.run([str(part) for part in (
+            self.operator, *words, "--sealed", vault.sealed, "--core", f"{j.HOST}:{core.server_port if core else self.core.rpc}",
+            "--core-auth", self.auth, "--out", out)], env={}, cwd=vault.folder, stdin=subprocess.DEVNULL, stdout=stdout,
+            stderr=subprocess.PIPE, timeout=90)
+        done.folder, done.out, done.err = out, (done.stdout or b"").decode(), done.stderr.decode()
+        return done
+
+    def spend(self, vault, amount, to=None, **options):
+        return self.plan(vault, "spend", "plan", "--destination", to or vault.payee, "--amount", amount, **options)
+
+    def refresh(self, vault, **options):
+        return self.plan(vault, "refresh", "plan", **options)
+
+    def refused(self, run, reason, what, told=None):
+        """Exit 1 with this reason, nothing written, and no transaction or block named."""
+        insist(run.returncode == 1 and f"refused: {reason}" in run.err and not run.out and not run.folder.exists(),
+               f"{what}: exit {run.returncode}: {run.out}{run.err}")
+        insist(told is None or (RECONCILE in run.err) is told, f"{what}: the advice to reconcile: {run.err}")
+        insist(not re.search(r"[0-9a-f]{64}", run.err), f"{what} named a transaction or a block: {run.err}")
+
+    def signed(self, vault, request, *files):
+        """The files after the offline validator displayed the request and the user key signed them."""
+        shown = subprocess.run([self.verifier, "validate", vault.sealed, request], env={}, capture_output=True, timeout=60)
+        insist(shown.returncode == 0, f"the validator refused a plan: {shown.stdout}{shown.stderr}")
+        flags = [part for file in files for part in ("--psbt", file)]
+        done = subprocess.run([self.operator, "test-sign", "--sealed", vault.sealed, "--key", vault.folder / "user.key", *flags],
+                              env={}, capture_output=True, timeout=60)
+        insist(done.returncode == 0, f"the signer refused a plan: {done.stderr}")
+        packets = [Packet(vault, file) for file in files]
+        for packet in packets:
+            parents = [bytes.fromhex(self.core("getrawtransaction", coin[0])) for coin in packet.coins]
+            insist([row.get(b"\0") for row in packet.maps] == parents, "a planned input lacks its full previous transaction")
+            insist([coin[:2] for coin in packet.coins] == sorted(coin[:2] for coin in packet.coins),
+                   "the inputs are not in canonical order")
+        return shown.stdout.decode(), packets
+
+    def pair(self, vault, run, amount):
+        """The signed Spend and Escape of a plan. Core takes each alone."""
+        insist(run.returncode == 0, f"a plan was refused: {run.err}")
+        folder = run.folder
+        insist({path.name for path in folder.iterdir()} == {"hot.psbt", "escape.psbt", "request.json"}, "the files of a plan")
+        shown, (hot, escape) = self.signed(vault, folder / "request.json", folder / "hot.psbt", folder / "escape.psbt")
+        insist(run.out.startswith(shown) and "what this display does not show:" in run.out, f"the preview: {run.out}")
+        payee = bytes.fromhex(self.core("getaddressinfo", vault.payee, wallet="miner")["scriptPubKey"])
+        insist(hot.coins == escape.coins and hot.outputs[0] == (amount, payee) and hot.outputs[1][1] == vault.script
+               and [script for _, script in escape.outputs] == [b"\0\x14" + c.hash160(vault.destinations[0].points[1])],
+               f"the outputs of a plan: {hot.outputs} {escape.outputs}")
+        return hot, escape
+
+    def takes(self, *packets):
+        for packet in packets:
+            (row,) = self.core("testmempoolaccept", [packet.final()])
+            insist(row["allowed"], f"Core does not take a planned transaction: {row}")
+
+
+def confirms(desk):
+    """A planned Spend and its Escape are valid, pay the rate over their own sizes and the Spend confirms.
+    Its change is then required while it is unconfirmed, and while that payment is resident none is planned."""
+    vault, coins = desk.vault(30_000_000, 60_000_000, 350)
+    core = desk.core
+    with Proxy(core, lambda *_: None) as proxy:
+        run = desk.spend(vault, 20_000_000, core=proxy)
+        hot, escape = desk.pair(vault, run, 20_000_000)
+        insist({name for name, _ in proxy.calls} <= METHODS, f"a call outside the closed set: {proxy.calls}")
+        rows = {name: proxy.count(name) for name in ("gettxout", "getrawtransaction", "getblockheader")}
+        insist(rows == {"gettxout": 6, "getrawtransaction": 3, "getblockheader": 7}, f"the reads of one bracket: {rows}")
+        insist(all(params[2] is True for name, params in proxy.calls if name == "gettxout"), "a coin read without the mempool")
+    insist({coin[2] for coin in hot.coins} == {30_000_000, 60_000_000}, f"the chosen coins: {hot.coins}")
+    insist("Left out: 1 mature coin(s), 350 sat. Immature: 0 coin(s), 0 sat." in run.out and ONCE not in run.out and
+           "read individually" in run.out and "parent gone" not in run.out and "standalone and pays" in run.out, f"the notice: {run.out}")
+    insist((hot.fee, escape.fee) == (RATE * size(2, bytes(22), bytes(34)), RATE * size(2, bytes(22))),
+           f"the fees: {hot.fee} {escape.fee}")
+    desk.takes(hot, escape)
+
+    core("sendrawtransaction", hot.final())
+    run = desk.spend(vault, 10_000_000)
+    child, sweep = desk.pair(vault, run, 10_000_000)
+    insist(ONCE in run.out and "parent gone" in run.out and "One pending parent only" in run.out, f"the notice: {run.out}")
+    desk.takes(child, sweep)
+    core("sendrawtransaction", child.final())
+    desk.refused(desk.spend(vault, 10_000_000), "vault coin unavailable", "a payment over pending change", told=True)
+    desk.refused(desk.refresh(vault), "a confirmed coin of the vault is not unspent", "a refresh beside a payment", told=True)
+    core.mine()
+    insist(core.confirmed(hot.txid) and core.confirmed(child.txid), "a planned payment did not confirm")
+    run = desk.spend(vault, 5_000_000)
+    insist(run.returncode == 0 and ONCE not in run.out, f"a plan after the confirmations: {run.err}")
+
+
+def unsupported(desk):
+    """A coin that another transaction of the vault's own quorum spends in the mempool is never left out."""
+    vault, coins = desk.vault(40_000_000, 30_000_000)
+    other = (1_000_000, j.wpkh(vault.destinations[1]))
+    two = [(20_000_000, vault.script), (18_000_000, vault.script), other]
+    desk.core("sendrawtransaction", finalize(vault, coins[:1], two))
+    desk.refused(desk.spend(vault, 1_000_000), "unsupported unconfirmed vault shape", "two vault outputs", told=True)
+    vault, coins = desk.vault(40_000_000, 30_000_000)
+    desk.core("sendrawtransaction", finalize(vault, coins[:1], [(39_900_000, other[1])]))
+    desk.refused(desk.spend(vault, 1_000_000), "unsupported unconfirmed vault shape", "a sweep out of the vault", told=True)
+    vault, coins = desk.vault(40_000_000, 30_000_000, 20_000_000)
+    for coin in coins[:2]:
+        desk.core("sendrawtransaction", finalize(vault, [coin], [(coin[2] - 1_010_000, vault.script), other]))
+    desk.refused(desk.spend(vault, 1_000_000), "vault coin unavailable", "a second pending parent", told=True)
+
+
+def altered(desk):
+    """Bitcoin Core's replies are evidence, and one that does not hold refuses the whole Spend."""
+    vault, coins = desk.vault(40_000_000, 30_000_000)
+    first = min(coins)
+
+    def case(what, rule, reason, told, run=None):
+        with Proxy(desk.core, rule) as proxy:
+            desk.refused((run or desk.spend)(vault, *(() if run else (1_000_000,)), core=proxy), reason, what, told)
+            return proxy
+
+    def coin(method, params):
+        return method == "gettxout" and params[:2] == list(first[:2])
+
+    def gone(at):
+        return lambda method, params, data, nth: answer(b"null") if coin(method, params) and nth == at else None
+
+    case("a coin gone with no spender", gone(0), "vault coin unavailable", True)
+    case("a coin gone at the close", gone(1), "vault coin unavailable", True)
+    refresh = "a confirmed coin of the vault is not unspent"
+    case("a refresh with a coin gone", gone(0), refresh, True, desk.refresh)
+    case("a refresh with a coin gone at the close", gone(1), refresh, True, desk.refresh)
+    inconsistent = "unconfirmed vault evidence inconsistent"
+    amount = f"0.{first[2]:08d}".encode()
+    for nth in (0, 1):
+        case(f"another value at read {nth}", lambda method, params, data, now, nth=nth: data.replace(amount, b"0.29999999")
+             if coin(method, params) and now == nth else None, inconsistent, False)
+    case("a coin read at no confirmations", lambda method, params, data, _: re.sub(rb'"confirmations":\d+', b'"confirmations":0', data)
+         if coin(method, params) else None, inconsistent, False)
+    stranger = desk.core("getrawtransaction", coins[0][0] if first is coins[1] else coins[1][0]).encode()
+    case("another creating transaction", lambda method, params, data, _: answer(b'"' + stranger + b'"')
+         if method == "getrawtransaction" and params[0] == first[0] else None, inconsistent, False)
+    proxy = case("another network", lambda method, _params, data, _: data.replace(b'"chain":"regtest"', b'"chain":"main"')
+                 if method == "getblockchaininfo" else None, "this Bitcoin Core does not serve the network of the sealed set", False)
+    insist(len(proxy.calls) == 1, f"another network was read on: {proxy.calls}")
+
+    def crowd(method, params, data, _):
+        if method == "scantxoutset" and params[0] == "start":
+            head, row = re.fullmatch(rb'(.*"unspents":\[)(\{.*?\})[,\]].*', data.strip(), re.S).groups()
+            rows = [re.sub(rb'"vout":\d+', b'"vout":%d' % index, row) for index in range(1025)]
+            return head + b",".join(rows) + b']},"id":0}]'
+        return None
+
+    proxy = case("1025 coins", crowd, "composition budget exhausted: 1024 inventory rows", False)
+    insist(not proxy.count("gettxout") and not proxy.count("getrawtransaction"), "a coin was read past the budget of rows")
+
+
+def parents(desk):
+    """The parent of pending change is proved from its own bytes at the bracket's tip."""
+    vault, coins = desk.vault(40_000_000, 30_000_000)
+    outputs = [(38_500_000, j.wpkh(vault.destinations[1])), (490_000, vault.script)]
+    coin = max(coins, key=lambda row: row[2])
+    raw = finalize(vault, [coin], outputs)
+    txid = desk.core("sendrawtransaction", raw)
+    hot, escape = desk.pair(vault, desk.spend(vault, 1_000_000), 1_000_000)
+    insist((txid, 1) in [point[:2] for point in hot.coins], "a small unconfirmed change was left out")
+    desk.takes(hot, escape)
+
+    def case(what, rule, reason):
+        with Proxy(desk.core, rule) as proxy:
+            desk.refused(desk.spend(vault, 1_000_000, core=proxy), reason, what, told=True)
+            return proxy
+
+    def lookup(change):
+        return lambda method, _params, data, _: change(data) if method == "gettxspendingprevout" else None
+
+    def leaf(change):
+        return lambda method, params, data, _: change(data) if method == "gettxout" and params[0] == txid else None
+
+    unproved = "unconfirmed vault authority not proved"
+    spoiled = finalize(vault, [coin], outputs, spoil=True)
+    case("one signature over another digest", lookup(lambda data: data.replace(raw.encode(), spoiled.encode())), unproved)
+    case("another txid", lookup(lambda data: data.replace(f'"spendingtxid":"{txid}"'.encode(), b'"spendingtxid":"' + b"ab" * 32 + b'"')),
+         unproved)
+    malformed = "Bitcoin Core gettxspendingprevout failed: a reply outside its shape"
+    case("half a spender", lookup(lambda data: re.sub(rb'"spendingtxid":"[0-9a-f]+",', b"", data)), malformed)
+    case("a spender that does not decode", lookup(lambda data: data.replace(raw.encode(), raw[:-2].encode())), malformed)
+    case("a confirmed spender", lookup(lambda data: data.replace(b'"spendingtxid"', b'"blockhash":"00","spendingtxid"')), malformed)
+    case("no spender", lookup(lambda data: re.sub(rb',"spendingtxid":.*?\}', b"}", data)), "vault coin unavailable")
+    case("no change output", leaf(lambda _: answer(b"null")), "vault coin unavailable")
+    case("a confirmed change output", leaf(lambda data: data.replace(b'"confirmations":0', b'"confirmations":1')),
+         "unconfirmed vault evidence inconsistent")
+    proxy = case("a change output at another tip", leaf(lambda data: re.sub(rb'"bestblock":"[0-9a-f]+"', b'"bestblock":"' + b"cd" * 32 + b'"', data)),
+                 "unconfirmed vault view changed")
+    insist(proxy.count("gettxspendingprevout") == 3, "the brackets at one tip are not three")
+
+    # The parent confirms while a bracket is open: the next one finds an ordinary coin.
+    def confirm(method, _params, _data, nth):
+        if method == "gettxspendingprevout" and nth == 0:
+            desk.core.mine()
+
+    with Proxy(desk.core, confirm) as proxy:
+        run = desk.spend(vault, 1_000_000, core=proxy)
+        insist(run.returncode == 0 and ONCE not in run.out and "that check is discarded" in run.err, f"a parent that confirmed: {run.err}")
+        insist("The parent" not in run.out and "After the parent confirms" not in run.out, f"item 17 with no coin left out: {run.out}")
+
+
+def coverage(desk):
+    """The Escape covers every known coin or nothing is planned, and each outcome has its own reason."""
+    immature = "Immature coinbase value: "
+    vault, _ = desk.vault(100_000)
+    desk.refused(desk.spend(vault, 99_900), "the payment cannot be funded. " + immature + "0 sat", "a payment over the funds", False)
+    # Each small coin counts for 350 sat in the floor, and brings less than half of it at the lowest rate.
+    vault, _ = desk.vault(100_000, *[350] * 40)
+    desk.refused(desk.spend(vault, 10_000), "this search found no covering set. " + immature + "0 sat", "a vault of dust", False)
+    vault, _ = desk.vault(100_000_000)
+    desk.refused(desk.spend(vault, 50_000_000), "Hot charge 500", "a fee over the Hot limit", False)
+    script = desk.core("deriveaddresses", vault.manifest["vault_descriptor"])[0]
+    desk.core("generatetoaddress", 1, script)
+    height = desk.core("getblockcount")
+    young = desk.core("getblockstats", height)["subsidy"]
+    desk.refused(desk.spend(vault, 1_000_000), f"no covering set exists. {immature}{young} sat, all mature at tip height {height + 99}",
+                 "a new coinbase over the floor", False)
+    only, _ = desk.vault()
+    desk.core("generatetoaddress", 1, desk.core("deriveaddresses", only.manifest["vault_descriptor"])[0])
+    desk.refused(desk.spend(only, 1_000_000), "the payment cannot be funded", "a vault of one new coinbase", False)
+    run = desk.refresh(only)
+    insist(run.returncode == 0 and run.out == "nothing is eligible for a refresh: 1 coin(s) held back\n" and
+           not run.folder.exists(), f"a refresh over one new coinbase: {run.out}{run.err}")
+
+    # The mempool asks ten times the sealed floor: the small vault's Escape can only go out with a child.
+    vault, _ = desk.vault(40_000)
+    pool = b'{"mempoolminfee":0.00010000,"minrelaytxfee":0.00002000,"incrementalrelayfee":0.00001000}'
+    rule = lambda method, *_: {"getmempoolinfo": answer(pool), "estimatesmartfee": answer(b'{"blocks":6}')}.get(method)
+    with Proxy(desk.core, rule) as proxy:
+        run = desk.spend(vault, 10_000, core=proxy)
+        hot, escape = desk.pair(vault, run, 10_000)
+        parent = size(1, bytes(22))
+        child = 10 * (parent + 122) - parent
+        insist((hot.fee, escape.fee) == (10 * size(1, bytes(22), bytes(34)), parent) and
+               f"This Escape is CPFP and pays {parent} sat; its child needs about {child} sat." in run.out,
+               f"an Escape for a child: {hot.fee} {escape.fee} {run.out}")
+
+
+def early(desk):
+    """What needs no chain is refused before any call, and a preview that nobody can read writes nothing."""
+    vault, _ = desk.vault(40_000_000)
+    main = "bc1qw508d6qejxtdg4y5r3zarvary0c5xw7kv8f3t4"
+    beyond = desk.core("deriveaddresses", vault.manifest["hot_allowlist"][0], [9, 9])[0]
+    escape = desk.core("deriveaddresses", vault.manifest["escape_descriptor"], [0, 0])[0]
+    taken = vault.folder / "taken"
+    taken.mkdir()
+    with Proxy(desk.core, lambda *_: None) as proxy:
+        for what, amount, options, reason in (
+                ("another network's address", 1_000_000, {"to": main}, "--destination is no address"),
+                ("an index past the last", 1_000_000, {"to": beyond}, "--destination is no address"),
+                ("the escape wallet", 1_000_000, {"to": escape}, "--destination is no address"),
+                ("a zero amount", 0, {}, "--amount 0 is below"), ("dust", 293, {}, "--amount 293 is below"),
+                ("the Hot limit", 50_000_001, {}, "--amount 50000001 is above hot_max_per_tx")):
+            desk.refused(desk.spend(vault, amount, core=proxy, **options), reason, what)
+        for words in (("spend", "plan", "--destination", vault.payee, "--amount", 1_000_000), ("refresh", "plan")):
+            run = desk.plan(vault, *words, core=proxy, out=taken)
+            insist(run.returncode == 1 and "exists already" in run.err and not any(taken.iterdir()), f"an old folder: {run.err}")
+            run = desk.plan(vault, *words, "--fee", 1000, core=proxy)
+            insist(run.returncode == 1 and "unknown option --fee" in run.err, f"an old flag: {run.err}")
+        insist(not proxy.calls, f"a refusal that needs no chain read it: {proxy.calls}")
+    with open("/dev/full", "wb") as full:
+        run = desk.spend(vault, 1_000_000, stdout=full)
+    insist(run.returncode == 1 and "the preview could not be written" in run.err and not run.folder.exists(),
+           f"a lost preview left its files: {run.err}")
+    run = desk.spend(vault, 1_000_000, to=vault.payee.upper())
+    insist(run.returncode == 0, f"an address in capitals: {run.err}")
+    shown = subprocess.run([desk.operator, "spend", "plan", "--help"], env={}, capture_output=True, text=True, timeout=30)
+    insist(shown.returncode == 0 and "--destination ADDRESS" in shown.stdout and "\n  19. " in shown.stdout, f"help: {shown}")
+
+
+def refreshes(desk):
+    """Every coin of a sufficient age goes out in batches of 24 by age, and the others are only counted."""
+    vault, _ = desk.vault()
+    core, start = desk.core, int(time.time()) + 100
+    coins = {}
+    try:
+        for step in range(28):
+            core("setmocktime", start + 40 * step)
+            coin = core.fund(vault, 100_000 + 1000 * step)
+            core.mine()
+            coins[coin[:2]] = coin
+        tip = core("getblockheader", core("getbestblockhash"))["mediantime"]
+        born = {point: core("getblockheader", core("getrawtransaction", point[0], True)["blockhash"])["mediantime"] for point in coins}
+        # A minute of interval and as much margin; blocks 40 s apart put one coin on the limit itself.
+        ready = sorted((point for point in coins if tip - born[point] >= 120), key=lambda point: (born[point], point))
+        insist(any(tip - when == 120 for when in born.values()) and len(ready) > 24, f"the ages of the coins: {tip} {born}")
+        estimate = core("estimatesmartfee", 6, "CONSERVATIVE").get("feerate", 0)
+        rate = max(RATE, (int(estimate * j.COIN) + 999) // 1000)
+        run = desk.refresh(vault)
+        insist(run.returncode == 0 and f"{28 - len(ready)} coin(s) held back" in run.out, f"a refresh: {run.out}{run.err}")
+        batches = []
+        for number in (1, 2):
+            folder = run.folder / f"batch-{number}"
+            _, (packet,) = desk.signed(vault, folder / "request.json", folder / "refresh.psbt")
+            batches.append(packet)
+            count = len(packet.coins)
+            insist(packet.outputs == [(packet.funds - rate * size(count, vault.script), vault.script)], "a batch's one output")
+        insist(len(list(run.folder.iterdir())) == 2 and [{coin[:2] for coin in batch.coins} for batch in batches] ==
+               [set(ready[:24]), set(ready[24:])], "the batches are not filled by age")
+        desk.takes(*batches)
+        for batch in batches:
+            core("sendrawtransaction", batch.final())
+        core.mine()
+        insist(all(core.confirmed(batch.txid) for batch in batches), "a batch did not confirm")
+        vault, _ = desk.vault(100_000, 200_000)
+        run = desk.refresh(vault)
+        insist(run.returncode == 0 and run.out == "nothing is eligible for a refresh: 2 coin(s) held back\n" and
+               not run.folder.exists(), f"a refresh with nothing to do: {run.out}{run.err}")
+        # A lone coin that the fee cap of a batch never admits stops at its batch, and the full one is there.
+        vault, _ = desk.vault(*[100_000] * 24)
+        core("setmocktime", start + 40 * 60)
+        core.mine(11)
+        core.fund(vault, 1000)
+        core.mine()
+        core("setmocktime", start + 40 * 90)
+        core.mine(11)
+        run = desk.refresh(vault)
+        insist(run.returncode == 1 and "batch-2 of 2 cannot be made" in run.err and [path.name for path in run.folder.iterdir()] ==
+               ["batch-1"], f"a batch below its fee: {run.out}{run.err}")
+    finally:
+        core("setmocktime", 0)
+
+
+def recovered(desk):
+    """A Recovery in the mempool has the vault's witness script and no authority to spend its change."""
+    vault, coins = desk.vault(40_000_000, 30_000_000)
+    lock = (vault.manifest["recovery_timelock"] & 0xFFFF) * 512
+    try:
+        desk.core("setmocktime", int(time.time()) + lock + 100_000)
+        desk.core.mine(11)
+        outputs = [(1_000_000, j.wpkh(vault.destinations[1])), (coins[0][2] - 1_010_000, vault.script)]
+        desk.core("sendrawtransaction", finalize(vault, coins[:1], outputs, recovery=True))
+        desk.refused(desk.spend(vault, 1_000_000), "unconfirmed vault authority not proved", "a Recovery as a parent", told=True)
+    finally:
+        desk.core("setmocktime", 0)
+
+
+# The last one moves the chain's clock by half a year.
+CASES = (confirms, unsupported, altered, parents, coverage, early, refreshes, recovered)
+
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("bindir", type=Path)
+    parser.add_argument("--only", choices=[case.__name__ for case in CASES])
+    args = parser.parse_args()
+    script = Path(__file__).resolve()
+    if os.getpid() != 1:
+        os.execvp("sh", ["sh", script.with_name("live-ram.sh"), "--net", sys.executable, "-I", script, args.bindir.resolve(),
+                         *(("--only", args.only) if args.only else ())])
+    subprocess.run([shutil.which("ip"), "link", "set", "lo", "up"], check=True)
+    os.umask(0o077)
+    inventory = []
+    try:
+        with c.ram_folder("policy-plan-") as root, ExitStack() as stack:
+            core = stack.enter_context(j.Core(root, inventory).running())
+            for case in CASES:
+                if args.only in (None, case.__name__):
+                    began = time.monotonic()
+                    (root / case.__name__).mkdir()
+                    case(Desk(root / case.__name__, args.bindir, core, inventory))
+                    j.log(f"{case.__name__}: {case.__doc__.splitlines()[0]} ({time.monotonic() - began:.1f} s)")
+        print("plan: PASS")
+    except (ValueError, OSError, subprocess.SubprocessError) as error:
+        print(f"plan: {error}", file=sys.stderr)
+        sys.exit(1)
+
+
+if __name__ == "__main__":
+    main()
