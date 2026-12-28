@@ -760,13 +760,13 @@ controls = ["pin-budget-correct-resets", "pin-budget-forgets-failures"]
 
 [[entry]]
 patterns = ["Node/Request.lean", "tests/node/lifecycle.py"]
-controls = ["coordinator-signature-unverified", "request-witness-script-unmatched",
+controls = ["coordinator-signature-unverified", "signature-bound-widened", "request-witness-script-unmatched",
             "request-finalized-input-admitted"]
 full = "The coordinator-signature control rebuilds the installed node in isolation."
 
 [[entry]]
 patterns = ["conformance/minimal-node.yml", "tools/check_node_record.py", "docs/node.md", "README.md",
-            "tests/node/journey.py", "tests/node/journey.sh", "tests/node/escape_operator.py",
+            "tests/node/journey.py", "tests/node/journey.sh", "tests/node/escape_operator.py", "tests/node/plan.py",
             "tests/node/lifecycle.py", "tests/node/ceremony.py", "tests/node/kdf_vectors.py",
             "tests/node/scan_key_heap.py", "tests/s25_ingress.py", "tests/node/tls.py", "tests/node/tls_checks.py",
             "tests/regtest/multihost.py", "tests/regtest/multihost.sh",
@@ -807,7 +807,8 @@ full = "The submission controls rebuild the operator in isolation and run it aga
 patterns = ["Operator/Plan.lean", "Operator/Compose.lean", "Operator/Notice.lean", "Operator/Inventory.lean",
             "Operator/Vault.lean", "Operator/Psbt.lean", "Operator/Main.lean", "Operator/TestSign.lean",
             "Verifier/Validate.lean", "Verifier/Psbt.lean", "Node/Backend.lean", "Node/BackendJson.lean",
-            "tests/node/plan.py", "tests/node/journey.py", "tests/node/lifecycle.py", "tests/node/ceremony.py"]
+            "tests/node/plan.py", "tests/node/journey.py", "tests/node/lifecycle.py", "tests/node/ceremony.py",
+            "docs/operator-guide.md"]
 targets = ["btc-policy-operator", "btc-policy-verify"]
 checks = ["node-plan"]
 

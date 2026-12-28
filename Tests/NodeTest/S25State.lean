@@ -1,5 +1,6 @@
 import Node.S25.Http
 import Verifier.CoreTransaction
+import Verifier.Validate
 
 namespace Tests.NodeTest.S25State
 
@@ -321,7 +322,21 @@ private def peerReport : IO Unit := do
   peers.expirePartials 91
   check (← reads none) "S25 peer report expired a partial after a reply"
 
+/-- `CHN-34`: a planned fee is a rate times the composer's size, so a guardian that bounds the same
+    transaction higher would withhold its Escape. -/
+private def sizeBounds : IO Unit := do
+  for (threshold, nodes) in [(2, 3), (3, 5), (8, 15)] do
+    let template : Verifier.VaultTemplate := {
+      descriptor := "", userKey := "", threshold, nodeKeys := List.replicate nodes "", recoveryTimelock := 0, recoveryKeys := [] }
+    for inputs in [1, 2, 3, 24, 260] do
+      let bounds := fun user => Node.Request.witnessBounds (8 + S25.compactSizeLength inputs + 41 * inputs + 1)
+        (34 * nodes + 152) threshold (List.replicate inputs user)
+      let planned := fun witness => Verifier.finalizedVsize (witness template) inputs []
+      check ((bounds 72).2 == planned Verifier.maximumWitness && (bounds 9).1 == planned Verifier.minimumWitness)
+        "S25 a guardian and the composer bound a size differently"
+
 def run : IO UInt32 := do
+  sizeBounds
   pinBudget
   peerReport
   let cfg ← config

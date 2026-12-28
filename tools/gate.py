@@ -96,7 +96,7 @@ NODE_CONTROLS = {
     "s25-carrier-answers-during-ruling", "s25-carrier-holds-every-copy", "s25-relay-unmarked-at-first-write",
     "s25-poison-unfreezes-heartbeat", "s25-native-heartbeat-bucket",
     "s25-settlement-unmarks-terminal",
-    "coordinator-signature-unverified", "pin-budget-correct-resets", "pin-budget-forgets-failures",
+    "coordinator-signature-unverified", "signature-bound-widened", "pin-budget-correct-resets", "pin-budget-forgets-failures",
     "s25-settlement-needs-proposal", "s25-settlement-unbounded", "s25-sign-pin-unwiped",
     "s25-tick-skips-volatile-latch",
     "s25-watch-active-stepback", "s25-watch-unlinked-range", "s25-watched-counts-mempool-spends",
@@ -1479,6 +1479,13 @@ def node_controls(plant):
                      "if submitted.isSome then shared.write (markRelayedStep shared.config row state).state",
                      "if false then shared.write (markRelayedStep shared.config row state).state")
         s25_partial_failure(scratch, "--unit", "node-test: S25 held Carrier was not counted once the relay began")
+
+    @plant("signature-bound-widened")
+    def run(scratch):
+        replace_once(scratch / "Node/Request.lean", "(weight 72 + 3) / 4", "(weight 73 + 3) / 4")
+        command(("lake", "build", "node-test"), scratch)
+        expect_failure((".lake/build/bin/node-test", "s25-state"), scratch,
+                       "node-test: S25 a guardian and the composer bound a size differently", exact=True)
 
     @plant("pin-budget-correct-resets")
     def run(scratch):

@@ -185,15 +185,15 @@ private def outputHasDerivation (bytes : @& ByteArray) (entries : Array ParentPr
       hasDerivation := true
   return some hasDerivation
 
-private def witnessBounds (txSize scriptSize threshold : Nat) (entries : List InputFields) :
-    Nat × Nat :=
+/-- `CHN-34`: the least and the most virtual bytes of a finalized member, from the size of each input's user
+    signature. A node's signature is 8 to 71 bytes of DER and its sighash byte. -/
+def witnessBounds (txSize scriptSize threshold : Nat) (users : List Nat) : Nat × Nat :=
   let prefixLength := fun size => (Verifier.Encoding.compactSize size).size
-  let perInput := fun (entry : InputFields) sigSize =>
-    let userSize := (entry.userSignature.map (·.size)).getD 0
+  let perInput := fun userSize sigSize =>
     prefixLength (threshold + 4) + 1 + threshold * (prefixLength sigSize + sigSize) +
       prefixLength userSize + userSize + 2 + prefixLength scriptSize + scriptSize
-  let weight := fun size => txSize * 4 + 2 + (entries.map (perInput · size)).sum
-  ((weight 9 + 3) / 4, (weight 73 + 3) / 4)
+  let weight := fun size => txSize * 4 + 2 + (users.map (perInput · size)).sum
+  ((weight 9 + 3) / 4, (weight 72 + 3) / 4)
 
 /-- Read public outpoints for backend preflight without interpreting PSBT input
     or output maps. The registration decoder owns the full framing decision. -/
@@ -243,7 +243,8 @@ def coreMember (keys : Keys) (threshold federation : Nat) (encoded : @& ByteArra
     else match entry.userSignature with
       | none => []
       | some span => (List.range span.size).map (fun offset => byteAt bytes (span.start + offset))
-  let (sizeLower, sizeUpper) := witnessBounds txBytes.size keys.witnessScript.size threshold entries.toList
+  let (sizeLower, sizeUpper) := witnessBounds txBytes.size keys.witnessScript.size threshold
+    (entries.toList.map fun entry => (entry.userSignature.map (·.size)).getD 0)
   -- Compact length prefixes, key type, compressed key and the largest signature.
   let perSignature := 1 + 1 + 33 + 1 + 73
   let exact := match wireKey with
