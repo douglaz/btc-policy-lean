@@ -364,9 +364,13 @@ Each refusal prints the listed message on standard error and exits with the list
 parser cannot read prints usage on standard error and exits 2. A recognized command exits 1 with
 `refused: <reason>` on standard error when it refuses an option or operation. `status` exits 3 when
 something needs attention, `watch` exits 3 when it raised an alert, and `backup verify` exits 3 when
-a check was not run. `spend plan`, `refresh plan`, `recover plan` and `recover finalize` wait for a
-full UTXO-set scan with no time limit, print its progress on standard error, and exit 1 on an
-interrupt during it. The guide gives one flow per section, each step with its command and the output
+a check was not run. `spend submit`, `refresh submit` and `freeze` exit 0 only when the coordinator's
+own Bitcoin Core showed every transaction, and exit 1 otherwise. Their display and that success go to
+standard output; prompts, warnings and every other report go to standard error.
+[What the end means](operator-guide.md#a-hot-spend)
+
+`spend plan`, `refresh plan`, `recover plan` and `recover finalize` wait for a full UTXO-set scan with
+no time limit, print its progress on standard error, and exit 1 on an interrupt during it. The guide gives one flow per section, each step with its command and the output
 to expect. [Operator guide](operator-guide.md)
 
 ```text
@@ -376,10 +380,11 @@ Usage: btc-policy-operator --help
        btc-policy-operator key new --out FILE
        btc-policy-operator spend plan --sealed DIR --core HOST:PORT --core-auth FILE --amount SATS
            --fee SATS --escape-fee SATS --out DIR [--coin TXID:VOUT]... [--hot-index N] [--escape-index N]
-       btc-policy-operator spend submit --sealed DIR --key FILE --hot FILE --escape FILE [--save FILE]
+       btc-policy-operator spend submit --sealed DIR --key FILE --hot FILE --escape FILE
+           SUBMITTING --valid-secs N [--save NEW_FILE]
        btc-policy-operator refresh plan --sealed DIR --core HOST:PORT --core-auth FILE --fee SATS --out DIR
-       btc-policy-operator refresh submit --sealed DIR --key FILE --psbt FILE
-       btc-policy-operator freeze --sealed DIR --key FILE --request FILE
+       btc-policy-operator refresh submit --sealed DIR --key FILE --psbt FILE... SUBMITTING --valid-secs N
+       btc-policy-operator freeze --sealed DIR --key FILE --request FILE SUBMITTING
        btc-policy-operator test-sign --sealed DIR --key FILE --psbt FILE...
        btc-policy-operator recover plan --sealed DIR --core HOST:PORT --core-auth FILE --to ADDRESS
            --fee SATS --out FILE [--coin TXID:VOUT]...
@@ -391,6 +396,7 @@ Usage: btc-policy-operator --help
            [--tls-seed FILE] [--listen HOST:PORT] [--connections N]
        btc-policy-operator status --sealed DIR [--key FILE] [--bearers FILE] [--journal FILE]
            [--stale-secs N]
+       btc-policy-operator pending --sealed DIR --journal FILE [--key FILE] [--bearers FILE]
        btc-policy-operator watch --sealed DIR [--key FILE] [--bearers FILE] [--journal FILE]
            [--interval SECS] [--once | --count N] [--log FILE] [--on-alert PROGRAM] [--stale-secs N]
            [--burst N] [--burst-secs SECS] [--hook-secs SECS]
@@ -398,8 +404,12 @@ Usage: btc-policy-operator --help
        btc-policy-operator backup verify DIR [--expect-generation HASH] [--cold-proof FILE]
            [--max-age-secs N] [--core HOST:PORT --core-auth FILE --escape-wallet NAME]
        btc-policy-operator retire plan --sealed DIR [--balance SATS] [--successor DIR] [--record FILE]
-       The submitting commands take [--node N] [--valid-secs N] [--journal FILE]; spend submit and
-       freeze read the PIN from standard input. status exits 3 when something needs attention,
+       SUBMITTING is --core HOST:PORT --core-auth FILE --journal FILE --watch-grace-secs N [--node N].
+       spend submit and freeze show the spend, take the word SPEND and then the PIN from standard input.
+       A submitting command exits 0 only when your own Bitcoin Core showed the transaction. One guardian
+       endpoint that answers slowly can use up the time of the ones after it. A pending id cannot say which
+       coins it spends: do not guess; the remedy is a freeze with the Duress PIN.
+       status exits 3 when something needs attention,
        watch exits 3 when it raised an alert, and backup verify exits 3 when a check was not run.
 ```
 
@@ -407,10 +417,11 @@ Usage: btc-policy-operator --help
 | --- | --- |
 | `ceremony assemble`, `ceremony seal` | Build the five public artifacts and one secret-free template per guardian from public values only |
 | `key new` | Make the coordinator's request key, or a throwaway key for the test signer |
-| `spend plan`, `spend submit` | Plan a Hot spend with its Escape as PSBTs and as a request `btc-policy-verify validate` displays, and send the signed pair under a PIN |
-| `refresh plan`, `refresh submit` | Consolidate the vault's coins back into the vault |
-| `freeze` | Send a saved pair again under the second PIN, which locks the federation down |
+| `spend plan`, `spend submit` | Plan a Hot spend with its Escape as PSBTs and as a request `btc-policy-verify validate` displays; then display, confirm, record and send the signed pair under a PIN, and watch for the transaction |
+| `refresh plan`, `refresh submit` | Consolidate the vault's coins back into the vault, one or more batches in order |
+| `freeze` | Send a saved request again, with its own expiry, under the second PIN, which locks the federation down |
 | `status` | Poll every guardian and say what the answers mean for the vault |
+| `pending` | Show what each guardian holds, where they disagree, and what the record does not hold. [Pending](operator-guide.md#pending) |
 | `watch` | Poll on a timer and emit JSON alerts for an unreachable or stale guardian, quorum losses, Lockdown, unavailable Automatic Escape, a recovery-path spend, a burst of freshness rejects, and a pending commitment the journal does not hold. [Watch](operator-guide.md#watch) |
 | `escape-wallet init`, `escape-wallet serve` | Run the escape wallet that pays for a below-floor Escape |
 | `recover plan`, `recover finalize` | Move the coins with two cold keys and no guardian, after the timelock |
