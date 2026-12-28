@@ -86,9 +86,10 @@ structure Core where
 
 /-- `--core HOST:PORT` on this machine and the path `--core-auth`, which is not read here. -/
 def Core.named (args : Args) : Run (String × String) := do
+  let path ← args.one "core-auth"
   let endpoint ← args.one "core"
   unless (Node.Http.loopback endpoint).toOption.isSome do throw "--core must be 127.0.0.1:PORT"
-  return (endpoint, ← args.one "core-auth")
+  return (endpoint, path)
 
 /-- `--core-auth FILE` holds `user:password`, as Bitcoin Core writes its cookie. -/
 def Core.open (args : Args) : Run Core := do
