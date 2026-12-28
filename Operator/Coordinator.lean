@@ -153,16 +153,11 @@ private def refusalCodes : List String :=
 
 private def replayed : String := "refusal NONCE_REPLAYED"
 
-/-- The statuses a guardian answers with beside 200. -/
-private def failureStatuses : List Nat := [400, 401, 404, 405, 408, 413, 429, 500]
-
 /-- What an attempt was, when it was no acceptance of `expected`. `API-16`: nothing else of a reply is
-    kept, because a hostile guardian can write the PIN into any text or number of it. A short PIN fits a
-    status too, so one that no guardian answers with is not repeated. -/
+    kept, because a hostile guardian can write the PIN into any text or number of it. -/
 private def acceptance (expected : String) (reply : Option (Nat × ByteArray)) : Except String Unit := do
   let some (status, bytes) := reply | throw "no answer"
-  unless status == 200 do
-    throw (if failureStatuses.contains status then s!"HTTP {status}" else "an unexpected HTTP status")
+  unless status == 200 do throw (httpFailure status)
   let unreadable := "an unreadable reply"
   let some text := String.fromUTF8? bytes | throw unreadable
   let .ok value := StrictJson.parse text | throw unreadable

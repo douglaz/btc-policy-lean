@@ -87,6 +87,12 @@ private def pendingIds (answer : Answer) : Except String (List String) := do
     | some id => .ok id
     | none => .error "unreadable reply"
 
+/-- What an `/events` entry is (`API-18`). A kind outside the closed list is a guardian's own text, so it is
+    counted and not repeated (`OPR-8`). -/
+private def alertKind (entry : StrictJson.Value) : String :=
+  (((Json.field entry "kind").bind Json.text).filter
+    ["RECOVERY_PATH_SPEND", "UNRECOGNIZED_SPEND", "CHANNEL_FRESHNESS_REJECT"].contains).getD "UNKNOWN"
+
 private def guardian (net : Net) (reads : Reads) (stale : Nat) : Row := Id.run do
   let index := reads.index
   let endpoint := ((item? net.vault.nodes index).bind (·.endpoints[0]?)).getD "?"
@@ -115,9 +121,10 @@ private def guardian (net : Net) (reads : Reads) (stale : Nat) : Row := Id.run d
   let beat := match age with
     | some age => s!"heartbeat {age} s ago" ++ (if old then " STALE" else "")
     | none => "NO HEARTBEAT"
-  let failing := (((Json.field health "peers").bind Json.items).getD #[]).toList.filterMap fun peer =>
-    if flag peer "ok" == some false then (Json.field peer "member").bind Json.nat else none
-  let alerts := entries.filterMap fun alert => (Json.field alert "kind").bind Json.text
+  let failing := (((Json.field health "peers").bind Json.items).getD #[]).toList.filter (flag · "ok" == some false)
+  let members := failing.filterMap fun peer =>
+    ((Json.field peer "member").bind Json.nat).filter (· < net.vault.nodes.length)
+  let alerts := entries.map alertKind
   let wallet := flag health "vault_wallet_serving"
   let vaultSource := match wallet with
     | some true => "descriptor wallet serving"
@@ -129,7 +136,7 @@ private def guardian (net : Net) (reads : Reads) (stale : Nat) : Row := Id.run d
     if flag health "generation_claimed" == some true then "generation claimed" else "GENERATION UNCLAIMED",
     vaultSource, chain, pendingText] ++ events ++
     (if alerts.isEmpty then [] else [s!"ALERTS {alerts}"]) ++
-    (if failing.isEmpty then [] else [s!"DELIVERY FAILING to members {failing}"])
+    (if failing.isEmpty then [] else [s!"DELIVERY FAILING to members {members}"])
   let live := serving && !unread && !old
   let healthy := live && !locked && !unread && events.isEmpty && alerts.isEmpty && failing.isEmpty &&
     wallet == some true && level == "ready"
@@ -202,7 +209,8 @@ def report (vault : Sealed) (key : Option Node.Secret.Key) (bearers : Nat → Op
       s!"Escape has {t} only once the freeze reaches {t - locked} more. Send the freeze again; failing that, " ++
       "Recovery after the timelock is the way out"]
   let pending := if foreign.isEmpty then [] else
-    [s!"PENDING NOT SUBMITTED HERE: {foreign}"]
+    let holders := (rows.filter (·.pending.any foreign.contains)).map (·.index)
+    [s!"PENDING NOT SUBMITTED HERE: {foreign.length} at guardians {holders}; `pending` lists them"]
   let healthy := rows.all (·.healthy) && foreign.isEmpty
   return ("\n".intercalate (rows.map (·.line) ++ [quorum] ++ freeze ++ pending ++ boundLines vault ++
     [if healthy then "status: ok" else "status: ATTENTION"]), healthy)

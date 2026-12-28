@@ -2,8 +2,8 @@
 
 Each fake guardian answers `/healthz`, `/pending` and `/events` from a script with one entry per
 poll, so one `watch --count N --interval 0` run sees every alert class raised and cleared in a
-known order. The hook is a shell script that records its arguments and environment; values the
-guardians send that a shell would expand reach it unexpanded."""
+known order. The hook is a shell script that records its arguments and environment. Nothing the
+guardians choose, text, id or number, reaches it, the log or the output."""
 
 import base64
 from contextlib import ExitStack
@@ -167,7 +167,7 @@ def chain_readiness(ports, operator, sealed, desk, journal):
              "STILL CATCHING UP: AUTOMATIC ESCAPE UNAVAILABLE" in lines[0] and
              "SCANNING 12%" in lines[2] and "LOCKED DOWN" in lines[3] and "UNREACHABLE" in lines[4] and
              any(line.startswith("guardians lost 1 of 5") for line in lines) and
-             any(line.startswith("PENDING NOT SUBMITTED HERE") and pending in line for line in lines),
+             "PENDING NOT SUBMITTED HERE: 1 at guardians [4]; `pending` lists them" in lines,
              f"status accepted persistent catching_up or counted it as a signing loss: {lines}")
     c.insist(16 <= elapsed < 27, f"status did not use one shared recheck period: {elapsed:.1f} s")
     cases = [(sync("ready"), "vault coins at the tip"), (sync("stalled", 100), "SCAN STALLED 100%"),
@@ -227,14 +227,14 @@ def check(root, node, operator, inventory):
     c.insist(not (desk / "hook.inherited").exists(), "the hook inherited an open descriptor")
     lines = records(log)
     moves = [(line["class"], line["state"], line["key"], line["level"]) for line in lines]
-    down, quorum, unreachable = "GUARDIAN_UNREACHABLE_OR_STALE", "QUORUM_LOSSES_REDUCED", "unreachable (HTTP 503)"
+    down, quorum, unreachable = "GUARDIAN_UNREACHABLE_OR_STALE", "QUORUM_LOSSES_REDUCED", "unreachable (an unexpected HTTP status)"
     c.insist(moves == [
         (down, "raised", "guardian 1", unreachable),
         (quorum, "raised", "federation", "1 lost"),
         ("LOCKED_DOWN", "raised", "guardian 2", "latched"),
         ("LOCKED_DOWN", "hook-failed", "guardian 2", "latched"),
-        ("UNREQUESTED_PENDING_COMMITMENT", "raised", theirs, "pending"),
-        ("RECOVERY_PATH_SPEND", "raised", spent, "spent"),
+        ("UNREQUESTED_PENDING_COMMITMENT", "raised", "guardian 3", "1 pending"),
+        ("RECOVERY_PATH_SPEND", "raised", "guardian 0", "spent"),
         (down, "raised", "guardian 0", unreachable),
         (down, "raised", "guardian 2", unreachable),
         (down, "raised", "guardian 3", "stale heartbeat"),
@@ -246,21 +246,22 @@ def check(root, node, operator, inventory):
         (down, "cleared", "guardian 3", "stale heartbeat"),
         (quorum, "cleared", "federation", "quorum lost"),
         ("LOCKED_DOWN", "cleared", "guardian 2", "latched"),
-        ("UNREQUESTED_PENDING_COMMITMENT", "cleared", theirs, "pending"),
+        ("UNREQUESTED_PENDING_COMMITMENT", "cleared", "guardian 3", "1 pending"),
     ], f"watch transitions differ: {moves}. Hook outcomes: {[row['hook'] for row in lines if 'hook' in row]}")
     c.insist({line["class"] for line in lines} == set(CLASSES), "a watch alert class was never raised")
     c.insist(all(line["at"] > 0 and line["summary"] for line in lines), "a watch line lacks its time or summary")
     c.insist(lines[9]["live"] == 1 and lines[9]["threshold"] == 3 and lines[9]["guardians"] == [0, 1, 2, 3],
              f"quorum line: {lines[9]}")
     c.insist(lines[3]["hook"] == "exit 7", "the failing hook was not recorded")
-    c.insist(lines[4]["guardians"] == [3] and lines[10]["rejects"] == 5, "unrequested or burst detail")
+    c.insist(lines[4]["commitments"] == 1 and lines[10]["guardian"] == 4, "unrequested or burst detail")
     calls = [row.split("\t") for row in (desk / "hook.calls").read_text().splitlines()]
     raised = [line for line in lines if line["state"] == "raised"]
     c.insist([call[0] for call in calls] == [line["class"] for line in raised]
              and all(call[0] == call[1] and json.loads(call[3]) == line and call[2] == line["summary"] and call[3] == call[4]
                      for call, line in zip(calls, raised)),
              "the hook was not called once per raised alert with its class, summary and line")
-    c.insist(HOSTILE in calls[4][3] and not (desk / "pwned").exists(), "a guardian's text was run by a shell")
+    told = printed + log.read_text() + (desk / "hook.calls").read_text()
+    c.insist(not any(text in told for text in (HOSTILE, theirs, spent, "HTTP 503")), f"watch repeated what a guardian chose: {told}")
     c.insist(printed.splitlines()[-1] == "watch: ATTENTION, 10 alert(s) raised"
              and printed.count("watch: poll ") == 4, f"watch summary: {printed[-300:]}")
 
@@ -288,6 +289,16 @@ def check(root, node, operator, inventory):
                                     env={}, cwd=desk, capture_output=True, timeout=60)
         c.insist(result.returncode == 0, f"an own spend taken for a foreign one by {command[0]}: "
                  f"{result.stdout.decode()[-600:]}")
+
+    with ExitStack() as stack:
+        peers = {**sync("ready"), "peers": [{"member": 739155, "ok": False}, {"member": 2, "ok": False}]}
+        guardians(stack, ports, [[answer(alerts=[{"kind": HOSTILE}], chain=peers)], [answer(health=False)],
+                                 *([[answer()]] * 3)])
+        result = subprocess.run([operator, "status", "--sealed", vault.sealed], env={}, cwd=desk, capture_output=True,
+                                timeout=60)
+    told = result.stdout.decode()
+    c.insist(result.returncode == 3 and "ALERTS [UNKNOWN], DELIVERY FAILING to members [2]\n" in told
+             and "UNREACHABLE (an unexpected HTTP status)\n" in told and HOSTILE not in told, f"status repeated what a guardian chose: {told}")
 
     # `OPR-53`: what the guardians hold, against each other and the record.
     fresh.unlink()

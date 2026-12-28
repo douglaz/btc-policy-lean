@@ -2,7 +2,7 @@ import Operator.Status
 
 /-! `watch`: the status poll on a timer. Every alert that is raised or cleared becomes one JSON
     line in a log, and a raised alert runs the operator's hook. Nothing the watch writes or hands
-    to the hook holds a credential: it reads with them, and reports what the guardians answered. -/
+    to the hook holds a credential or a text, id or number that a guardian chose (`OPR-8`, `OPR-87`). -/
 
 namespace Operator.Watch
 
@@ -94,11 +94,10 @@ private def freshness (settings : Settings) (memory : Memory) (rows : List Statu
     let total := (rejects.filter (·.2.1 == index)).foldl (· + ·.2.2) 0
     if total == 0 || total < settings.burst then none else some {
       kind := "CHANNEL_FRESHNESS_REJECT_BURST", key := guardianKey index, level := "burst",
-      summary := s!"watch observed {total} stale channel reject(s) from guardian {index} over " ++
+      summary := s!"guardian {index} listed at least {settings.burst} new stale channel rejects within " ++
         s!"{settings.burstSecs} s of polling, including any pre-existing rejects at first read: " ++
-        "check that peer's clock and this link",
-      members := [("guardian", toString index), ("rejects", toString total),
-        ("window_secs", toString settings.burstSecs)] }
+        "check its peers' clocks and links",
+      members := [("guardian", toString index), ("window_secs", toString settings.burstSecs)] }
   return ({ memory with counts, rejects }, alerts)
 
 /-- Recovery-path spends no earlier poll reported, one alert per transaction. -/
@@ -111,13 +110,11 @@ private def recoverySpends (memory : Memory) (rows : List Status.Row) : Memory �
       let some txid := (field alert "spend_txid").bind Json.text | continue
       if spends.contains txid then continue
       spends := spends ++ [txid]
-      let outpoint := ((field alert "outpoint").bind Json.text).getD "?"
       alerts := alerts ++ [{
-        kind := "RECOVERY_PATH_SPEND", key := txid, level := "spent",
-        summary := s!"vault coin {outpoint} left by the recovery branch in {txid}, seen by guardian " ++
-          s!"{row.index}: nobody should have moved it unless Recovery was run",
-        members := [("guardian", toString row.index), ("spend_txid", Json.quote txid),
-          ("outpoint", Json.quote outpoint)] }]
+        kind := "RECOVERY_PATH_SPEND", key := guardianKey row.index, level := "spent",
+        summary := s!"guardian {row.index} reports that a vault coin left by the recovery branch: nobody " ++
+          "should have moved it unless Recovery was run. Look at the vault's coins with your own Bitcoin Core",
+        members := [("guardian", toString row.index)] }]
   return ({ memory with spends }, alerts)
 
 /-- The conditions that hold now, and the events no earlier poll reported. -/
@@ -148,14 +145,13 @@ def assess (vault : Sealed) (settings : Settings) (memory : Memory) (poll : Stat
   let pending := rows.map fun row =>
     (row.index, if row.pendingRead then row.pending else
       ((memory.pending.find? (·.1 == row.index)).map (·.2)).getD [])
-  let unrequested := ((pending.flatMap (·.2)).eraseDups.filter (!poll.journal.contains ·)).map fun id =>
-    let witnesses := (pending.filter (·.2.contains id)).map (·.1)
-    {
-    kind := "UNREQUESTED_PENDING_COMMITMENT", key := id, level := "pending",
-    summary := s!"commitment {id} was reported pending on guardians {witnesses}. " ++
-      "This journal has no matching submission. Freeze before its Hold ends",
-    members := [("commitment_id", Json.quote id),
-      ("guardians", Json.array (witnesses.map toString))] : Alert }
+  let unrequested := pending.filterMap fun (index, ids) =>
+    let count := (ids.eraseDups.filter (!poll.journal.contains ·)).length
+    if count == 0 then none else some {
+      kind := "UNREQUESTED_PENDING_COMMITMENT", key := guardianKey index, level := s!"{count} pending",
+      summary := s!"guardian {index} holds {count} commitment(s) that this journal did not submit. " ++
+        "Freeze before the Hold ends; `pending` lists them",
+      members := [("guardian", toString index), ("commitments", toString count)] : Alert }
   let (memory, bursts) := freshness settings memory rows now
   let (memory, spends) := recoverySpends memory rows
   ({ memory with pending },

@@ -570,8 +570,10 @@ def watched(drill, b, commitment):
          expect=3)
     lines = [json.loads(line) for line in log_file.read_text().splitlines()]
     raised = [(line["class"], line["key"]) for line in lines if line["state"] == "raised"]
-    insist(raised == [("UNREQUESTED_PENDING_COMMITMENT", commitment)] and
-           (b.desk / "hook.calls").read_text() == "UNREQUESTED_PENDING_COMMITMENT\n",
+    keys = [f"guardian {index}" for index in range(5)]
+    insist(raised and all(kind == "UNREQUESTED_PENDING_COMMITMENT" and key in keys for kind, key in raised) and
+           (b.desk / "hook.calls").read_text() == "UNREQUESTED_PENDING_COMMITMENT\n" * len(raised) and
+           commitment not in log_file.read_text(),
            f"watch did not raise the unrequested commitment alone: {lines}")
     insist(time.monotonic() - started < POLICY["hold_secs"], "watch took longer than the Hold")
     drill.step("watch-unrequested", f"a spend entered through another journal: watch raised UNREQUESTED_PENDING_COMMITMENT "

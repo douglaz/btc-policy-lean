@@ -1305,7 +1305,7 @@ def drill_8(pilot, chain):
     commitment = reply.split("commitment_id ")[1].split()[0]
     lines = g.watch_until({"UNREQUESTED_PENDING_COMMITMENT": 1}, 30)
     alerted = time.monotonic() - accepted
-    insist(any(line["key"] == commitment for line in lines) and "UNREQUESTED_PENDING_COMMITMENT" in g.hook.seen(),
+    insist(any(line["key"].startswith("guardian ") for line in lines) and "UNREQUESTED_PENDING_COMMITMENT" in g.hook.seen(),
            f"the unrequested commitment: {lines}")
     g.freeze("spend-1", hot)
     insist(time.monotonic() - accepted < g.policy["hold_secs"], "the freeze came after the Hold")

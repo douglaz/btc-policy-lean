@@ -67,7 +67,7 @@ NODE_CONTROLS = {
     "ceremony-shared-parent-admitted", "ceremony-read-auth-not-boolean", "ceremony-budget-ignored",
     "test-sign-group-unchecked", "watch-hook-inherits-streams", "backup-retired-member-admitted",
     "status-catching-up-accepted", "status-window-per-guardian", "status-recheck-ages-heartbeats", "status-journal-before-answers",
-    "watch-escape-unavailable-omitted",
+    "status-repeats-peer-text", "watch-repeats-peer-text", "watch-escape-unavailable-omitted",
     "receive-chunk-unwiped",
     "read-member-certificate", "read-unauthenticated",
     "receive-head-unwiped", "relay-un-stretched-identity", "revision-five-relay-compared-after-wipe",
@@ -2057,6 +2057,17 @@ def node_controls(plant):
             command(("lake", "build", "btc-policy-node", "btc-policy-operator"), scratch)
             expect_failure((sys.executable, "-I", "tests/node/submit.py", ".lake/build/bin", "--only", case), scratch,
                      "submit: " + diagnostic)
+
+    for name, source, old, new, diagnostic in (
+            ("status-repeats-peer-text", "Status", '.getD "UNKNOWN"',
+             '.getD (((Json.field entry "kind").bind Json.text).getD "UNKNOWN")', "status repeated what a guardian chose: "),
+            ("watch-repeats-peer-text", "Watch", 's!"guardian {row.index} reports that', 's!"guardian {row.index} reports in {txid} that',
+             "watch repeated what a guardian chose: ")):
+        @plant(name)
+        def run(scratch, source=source, old=old, new=new, diagnostic=diagnostic):
+            replace_once(scratch / f"Operator/{source}.lean", old, new)
+            command(("lake", "build", "btc-policy-node", "btc-policy-operator", "btc-policy-verify"), scratch)
+            expect_failure((sys.executable, "-I", "tests/node/kit.py", "--only", "watch"), scratch, "kit: " + diagnostic)
 
     @plant("watch-escape-unavailable-omitted")
     def run(scratch):
