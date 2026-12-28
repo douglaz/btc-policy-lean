@@ -46,7 +46,7 @@ NODE_CONTROLS = {
     "wallet-down-reports-serving",
     "long-operation-deadline", "long-operation-window-fixed", "operator-unanswered-refuses", "operator-walk-root-unchecked",
     "operator-walk-unlinked", "s25-watch-pass-unbounded", "vault-escape-reads-behind-tip", "vault-older-scan-replaces",
-    "wallet-hidden-coin-served", "block-reply-uncut", "watch-lost-block-kept", "watch-returned-fork-kept", "watch-range-checked-first",
+    "wallet-hidden-coin-served", "wallet-locked-coin-served", "submit-takes-another-commitment", "block-reply-uncut", "watch-lost-block-kept", "watch-returned-fork-kept", "watch-range-checked-first",
     "operator-reply-end-unread", "start-output-required", "thread-shortage-fatal",
     "deadline-takes-task-lock", "deadline-stop-from-promise",
     "vault-repair-moves-cache", "vault-scan-needs-its-tip", "wallet-checkpoint-unrecorded", "wallet-import-first-tip", "wallet-range-unbounded",
@@ -1665,6 +1665,9 @@ def node_controls(plant):
          lambda _: (".lake/build/bin/node-test", "backend"), "node-test: a reply did not end with its stream"),
         ("wallet-hidden-coin-served", "Node/S25/VaultWallet.lean", "  if open_.any id then throw .stale\n", "",
          chain, "node-test: a coin with an unconfirmed spend: "),
+        ("wallet-locked-coin-served", "Node/S25/VaultWallet.lean",
+         "  unless (← liftExcept (array (← call c \"listlockunspent\" \"\" h.name))).isEmpty do return .error .locked\n", "",
+         chain, "node-test: a locked coin: "),
         ("block-reply-uncut", "Node/Backend.lean", "limit (cut := true)", "limit",
          lambda _: (".lake/build/bin/node-test", "backend"), "node-test: a block reply is read whole"),
         ("start-output-required", "Node/Guardian.lean", "    discard told.toBaseIO\n", "    told\n",
@@ -1991,6 +1994,14 @@ def node_controls(plant):
         command(("lake", "build", "btc-policy-node", "btc-policy-operator", "btc-policy-verify"), scratch)
         expect_failure((sys.executable, "-I", "tests/node/kit.py", "--only", "watch"), scratch,
                        "kit: an own spend taken for a foreign one by status: ")
+
+    @plant("submit-takes-another-commitment")
+    def run(scratch):
+        replace_once(scratch / "Operator/Coordinator.lean",
+                     "    if (Json.field row \"commitment_id\").bind Json.text != some expected then throw \"another commitment id\"\n", "")
+        command(("lake", "build", "btc-policy-node", "btc-policy-operator", "btc-policy-verify"), scratch)
+        expect_failure((sys.executable, "-I", "tests/node/kit.py", "--only", "watch"), scratch,
+                       "kit: a guardian passed over: ")
 
     @plant("watch-escape-unavailable-omitted")
     def run(scratch):

@@ -315,7 +315,8 @@ full = "These controls rebuild the test binary in isolation."
 
 [[entry]]
 patterns = ["Node/S25/VaultWallet.lean"]
-controls = ["wallet-range-unbounded", "wallet-checkpoint-unrecorded", "wallet-import-first-tip", "wallet-hidden-coin-served"]
+controls = ["wallet-range-unbounded", "wallet-checkpoint-unrecorded", "wallet-import-first-tip", "wallet-hidden-coin-served",
+            "wallet-locked-coin-served"]
 full = "These controls rebuild the test binary in isolation; the journey and the federation run read the wallet live."
 
 [[entry]]
@@ -784,6 +785,11 @@ full = "The operator kit's walk, replay and drill run against the exact candidat
 patterns = ["Operator/Status.lean"]
 controls = ["status-catching-up-accepted", "status-window-per-guardian", "status-recheck-ages-heartbeats", "status-journal-before-answers"]
 full = "The chain readiness controls rebuild the operator and exercise the shared recheck window."
+
+[[entry]]
+patterns = ["Operator/Coordinator.lean", "tests/node/watch.py"]
+controls = ["submit-takes-another-commitment"]
+full = "The submission control rebuilds the operator in isolation."
 
 [[entry]]
 patterns = ["Operator/Watch.lean"]
