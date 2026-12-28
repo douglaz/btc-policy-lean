@@ -332,14 +332,11 @@ def synced(chain):
 
 
 def refresh(soak):
-    vault, chain, pilot, facts = soak.vault, soak.chain, soak.pilot, soak.facts
-    chain.ripen(facts["last_coin"], vault.policy["refresh_min_interval_secs"])
-    out = vault.folder / f"refresh-{facts['refreshes'] + 1}"
-    planned = vault.op("refresh plan", *chain.desk.flags, "--fee", pilot.refresh_fee, "--out", out)
-    txid = planned.split()[1]
-    vault.sign(vault.user, out / "refresh.psbt")
+    vault, chain, facts = soak.vault, soak.chain, soak.facts
+    chain.ripen(facts["last_coin"], 2 * vault.policy["refresh_min_interval_secs"])
+    packet, txid = vault.refresh(f"refresh-{facts['refreshes'] + 1}-{int(time.time())}")
     begin_transaction(soak, "refresh", txid)
-    vault.submit("refresh submit", txid, "--psbt", out / "refresh.psbt", "--node", facts["refreshes"] % 5)
+    vault.submit("refresh submit", txid, "--psbt", packet, "--node", facts["refreshes"] % 5)
     vault.released(txid, 120, "the soak's Refresh")
     return finish_transaction(soak)
 
@@ -347,7 +344,8 @@ def refresh(soak):
 def spend(soak):
     vault, chain, pilot, facts = soak.vault, soak.chain, soak.pilot, soak.facts
     node = facts["spends"] % 5
-    name = f"spend-{facts['spends'] + 1}"
+    # A plan takes a new folder, and a check that failed can have left one of this number.
+    name = f"spend-{facts['spends'] + 1}-{int(time.time())}"
     planned = vault.plan(name, pilot.unit // 20)
     begin_transaction(soak, "spend", planned[1]["hot.psbt"])
     reply, hot, _ = vault.spend(name, pilot.unit // 20, vault.pins[0], node=node, planned=planned)

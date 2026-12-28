@@ -326,26 +326,49 @@ and nothing composed or sent. Bitcoin Core may still finish that scan, and the n
 
 ### A Hot spend
 
-1. Plan. The Hot output pays the first sealed Hot destination at address index 0, and the
-   Escape pays the sealed escape wallet from the same coins. `--hot-index N` and
-   `--escape-index N` choose another address of each, up to `max_derivation_index`.
+1. Plan. You give the address, the amount and a new folder. The address must be one of a sealed Hot
+   destination, at an index up to `max_derivation_index`: take it from the wallet that receives the money.
 
    ```sh
    btc-policy-operator spend plan --sealed desk/assembly/sealed --core 127.0.0.1:8332 \
-       --core-auth desk/core.auth --amount 30000000 --fee 4000 --escape-fee 4000 --out desk/spend-1
+       --core-auth desk/core.auth --destination bcrt1qqps5gledcxqagy8yn766ph4s7skkz3nm68j8t6 \
+       --amount 30000000 --out desk/spend-1
    ```
 
+   The command chooses the rest: the coins, the change back to the vault, the Escape over the same
+   coins to the sealed escape wallet, and both fees from your Bitcoin Core's estimate and its relay
+   floors. It prints the display of step 2, then what that display does not show, and last:
+
    ```text
-   hot.psbt 0219aa03a95f81372cebbe0047ddca49db0501a7dfed405d3725f93aa5b3bdb2
-   escape.psbt 487129d2963ca5d3f11551de202a5fdf1529e569717e183dad8dd10271d3d745
+   hot.psbt 651d43459352eafe5202f0f6edba2886acc23dbc37da03bdcc842d31298e8f9d
+   escape.psbt 4da26dc44246c3f56a90f810edec7923c7a6088395538bb974f3012001ccf5b5
    request.json: btc-policy-verify validate SEALED request.json displays it; read that before signing
-   hot_charge 30004000 of hot_max_per_tx 50000000
+   hot_charge 30000281 of hot_max_per_tx 50000000
    window 100000000 sat per 172800 s on each guardian
    unsigned: the user key signs both before spend submit
    ```
 
-   A guardian counts the output and the fee against its budget: `hot_charge`. A fee above a
-   tenth of the chosen coins is refused here, as every guardian would refuse it.
+   A guardian counts the output and the fee against its budget: `hot_charge`. Run guardians of this same
+   release: an earlier one counts a byte more for a signature, and withholds an Escape that pays exactly its rate.
+
+   The Escape must deliver `escape_coverage_pct` of every coin that the command knows, the ones it
+   leaves out included. If it cannot, nothing is planned:
+
+   | Report | What it means | What to do |
+   | --- | --- | --- |
+   | `the payment cannot be funded` | The coins do not hold the amount and its fee | Send less |
+   | `no covering set exists` | The coins that one transaction can take are too small a part of the vault | Refresh the old coins, or wait for the height that the report gives for new coinbases |
+   | `this search found no covering set` | The program tries a bounded number of sets, and none covers | The same, or try another amount |
+   | `composition budget exhausted: …` | The vault has more coins or larger transactions than one plan may read | Refresh the old coins |
+   | `vault coin unavailable`, `unsupported unconfirmed vault shape`, `unconfirmed vault authority not proved` | A coin of the vault is being spent by a transaction that this plan cannot build on | Send no new request. Check on your own what spends each coin of the vault |
+   | `unconfirmed vault evidence inconsistent`, `unconfirmed vault view changed` | Bitcoin Core's answers do not fit together, or its tip kept moving | Repeat the command. If it goes on, check that Bitcoin Core |
+
+   No refusal names a coin. Where one ends with `Send no new request until an independent check of the chain
+   accounts for every coin of the vault`, do that first: a payment that you did not make may be under way.
+   A plan writes its files after the whole report is out, so an attempt that was refused leaves no folder.
+
+   While a payment of the vault is unconfirmed, the next plan spends its change, and that one alone. While
+   a payment over such change is unconfirmed, no other can be planned.
 
 2. Read what will be signed, on the offline verifier.
 
@@ -355,11 +378,11 @@ and nothing composed or sent. Bitcoin Core may still finish that scan, and the n
 
    ```text
    vault f875a4fb5ac9fe742688a7d4fc98820be9d8de76d7cac6b9fb97dd8e7b81d57d authorization (caller hint; the sealed state is authority)
-   primary hot-destination transaction: 4000 sat fee, 30000000 sat leaving the vault, 1 input(s)
-     output 0: 30000000 sat to bcrt1qzv6cnkhvzwpvwh78kflfyjt0x86xq2n7r6tavp
-     output 1: 69996000 sat to bcrt1ql8sfflntsvnhmdvra38ueg3nhck4xmfn7genxqla4948plnmpwpsr6tcw8 (vault change)
-   escape-destination transaction: 4000 sat fee, 99996000 sat leaving the vault, 1 input(s)
-     output 0: 99996000 sat to bcrt1qkvjp47jpx9zr6a7f3egcvy0e8s57ftl72922p2
+   primary hot-destination transaction: 281 sat fee, 30000000 sat leaving the vault, 1 input(s)
+     output 0: 30000000 sat to bcrt1qqps5gledcxqagy8yn766ph4s7skkz3nm68j8t6
+     output 1: 69999719 sat to bcrt1qyk55wgfm6m2td3akhude030nzyn84kh2fcse4wd2lj9g2qd7wkks9y880u (vault change)
+   escape-destination transaction: 238 sat fee, 99999762 sat leaving the vault, 1 input(s)
+     output 0: 99999762 sat to bcrt1qav5f26q0nvnkxyv53u7zs55d85yl982w2jhn3p
    ```
 
 3. The user's signer signs `hot.psbt` and `escape.psbt` in place. Both are PSBTs in base64
@@ -377,8 +400,8 @@ and nothing composed or sent. Bitcoin Core may still finish that scan, and the n
    only when both have signed:
 
    ```text
-   signed desk/spend-1/hot.psbt 0219aa03a95f81372cebbe0047ddca49db0501a7dfed405d3725f93aa5b3bdb2
-   signed desk/spend-1/escape.psbt 487129d2963ca5d3f11551de202a5fdf1529e569717e183dad8dd10271d3d745
+   signed desk/spend-1/hot.psbt 651d43459352eafe5202f0f6edba2886acc23dbc37da03bdcc842d31298e8f9d
+   signed desk/spend-1/escape.psbt 4da26dc44246c3f56a90f810edec7923c7a6088395538bb974f3012001ccf5b5
    ```
 
    The user key signs only a Spend pair or a Refresh, and a recovery key only a Recovery
@@ -432,8 +455,9 @@ and nothing composed or sent. Bitcoin Core may still finish that scan, and the n
    Then look for the transaction on a synced Bitcoin Core with
    `bitcoin-cli gettxout <hot txid> 1 true`, and in a block explorer or a node with `txindex` if that is empty,
    since the change may be spent already. A transaction that is nowhere can still come: a signed one stays valid
-   for as long as its coins are unspent. If you must go on, plan the next spend from the same coins with
-   `--coin`, so that the chain can take only one of the two.
+   for as long as its coins are unspent. `spend plan` chooses the coins itself, so it cannot promise that
+   a new spend conflicts with the first one. Plan another only when the first has confirmed or one of its coins
+   was spent by another transaction.
 
    `--save` keeps the signed pair and the request's expiry in a new file for a freeze. It never replaces a file.
    A command that stops before it sends anything, on a mistyped PIN for example, removes the file again, so the same
@@ -464,31 +488,92 @@ and nothing composed or sent. Bitcoin Core may still finish that scan, and the n
    have been delivered`, and the watch goes on all the same. A guardian that has seen the request's nonce,
    after an earlier attempt may have delivered it, ends the offer too: that attempt reached a guardian.
 
+### What a Spend's display does not show
+
+`spend plan` prints the lines that apply to its plan, and `btc-policy-operator spend --help` all of them.
+
+1. Each coin is read individually at the same tip; the reads do not prove the coins were live
+   together.
+2. One pending parent only; a second pending parent and change of unconfirmed change are refused.
+3. While a parent is pending, its change is required in the payment and the paired Escape, even
+   when the confirmed coins alone would suffice. If the parent confirms, the signed pair stays
+   valid. If it is replaced, evicted or conflicted, neither can confirm unless that exact change
+   output becomes available again.
+4. A bounded search can miss a covering set that exists. "This search found no covering set", "no
+   covering set exists", an exhausted budget and "the payment cannot be funded" are different
+   outcomes.
+5. Mature confirmed coins left out and verified immature coinbases still count in the floor. The
+   change counts once for the roots its parent spent. Coins left out can later be spent by a
+   Spend, moved by an eligible refresh, or spent through Recovery after their timelock.
+6. While the parent is unconfirmed, a node can assemble the payment only if it accepted the parent
+   itself.
+7. A deposit that confirms after signing can raise a node's floor and leave the Escape
+   unreleasable.
+8. If the change stays unavailable through the sweep window, the Escape misses it. Armed nodes
+   still enter Lockdown, the payment can keep its slot and Hot booking, released shares stay
+   usable if the exact input returns, and the wallet cannot broadcast the parent.
+9. The watch reads only the payment's change. A null is inconclusive (parent gone, payment never
+   appeared, another input spent, or the change already spent) and never permits reissue.
+10. The payment carries one Escape at one signed fee, standalone or CPFP, and nothing raises that
+    fee later. A CPFP Escape needs the escape wallet to build and submit its child before it can
+    confirm.
+11. A node can release an ordinary Hot share and still be unable to assemble. A full quorum can
+    complete the exact signed transaction, and an exposed Hot booking is not refunded at
+    collection.
+12. A node's retained accounting can already set a higher floor than the wallet's at signing, with
+    no later deposit, so a passing preview does not guarantee an emergency exit.
+13. Unconfirmed deposits are outside the wallet's inventory and are never spent or counted until
+    they confirm.
+14. Refusals name no coin. Reconcile independently; an input record from an earlier Spend can
+    help, and a refused attempt writes none.
+15. A Spend is refused with the budget reason whenever more than 1 024 confirmed coins are at the
+    vault address, whatever the amount. Anyone who knows the vault address can cause this, for
+    example with 1 025 deposits of 546 sat (559 650 sat).
+16. The pending parent is proved vault-authorized by user and quorum signatures, not proved to be
+    one this coordinator requested.
+17. After the parent confirms, a node may still count the parent's own Escape and withhold its
+    share for a new Escape that leaves the former change out. A node stops counting that Escape
+    only after the parent has at least ten confirmations at the node's own tip, and never if the
+    node released a share of it; the wallet cannot see either condition, so no wait makes a new
+    Escape certain to be released.
+18. Nothing this program sends can replace a resident Hot payment or raise its fee.
+19. While a payment over pending change is resident, the next Spend is refused; this lasts until
+    the first parent confirms, or the first parent or that payment leaves the mempool, with no
+    protocol time bound. During the Hold the payment is not resident and this does not apply.
+
 ### A Refresh
 
-A Refresh moves the vault's coins back into the vault as one coin. It takes no PIN and no
-hold. A guardian refuses it for a coin confirmed less than `refresh_min_interval_secs` ago:
-30 days in the example policy, 60 seconds in the drill.
+A Refresh moves the vault's coins back into the vault. It takes no PIN and no hold. A guardian refuses it for
+a coin confirmed less than `refresh_min_interval_secs` ago: 30 days in the example policy, 60 seconds in the
+drill. `refresh plan` takes every coin that is older than that by a margin of the same length, a day at most.
+It makes batches of up to 24 coins, the oldest first, each with one output, and only counts the other coins.
 
 ```sh
 btc-policy-operator refresh plan --sealed desk/assembly/sealed --core 127.0.0.1:8332 \
-    --core-auth desk/core.auth --fee 10000 --out desk/refresh-1
-btc-policy-verify validate desk/assembly/sealed desk/refresh-1/request.json
-btc-policy-operator test-sign --sealed desk/assembly/sealed --key keys/user.key --psbt desk/refresh-1/refresh.psbt
+    --core-auth desk/core.auth --out desk/refresh-1
+btc-policy-verify validate desk/assembly/sealed desk/refresh-1/batch-1/request.json
+btc-policy-operator test-sign --sealed desk/assembly/sealed --key keys/user.key --psbt desk/refresh-1/batch-1/refresh.psbt
 btc-policy-operator refresh submit --sealed desk/assembly/sealed --key desk/coordinator.key \
-    --psbt desk/refresh-1/refresh.psbt --core 127.0.0.1:8332 --core-auth desk/core.auth \
+    --psbt desk/refresh-1/batch-1/refresh.psbt --core 127.0.0.1:8332 --core-auth desk/core.auth \
     --journal desk/journal --valid-secs 540 --watch-grace-secs 300
 ```
 
 `refresh submit` displays, sends, watches and ends as a spend submission does, with no `SPEND` and no PIN.
-Give `--psbt` once for each batch. A batch goes out only after the one before it was observed. The first
-that was not leaves the others `unsent`, and the exit is 0 only when all were observed. `refresh plan` prints:
+Validate and sign each batch, and give `--psbt` once for each, in the order of their numbers. A batch goes
+out only after the one before it was observed. The first that was not leaves the others `unsent`, and the exit
+is 0 only when all were observed. `refresh plan` prints:
 
 ```text
-refresh.psbt <txid>
+batch-1/refresh.psbt <txid> 24 input(s)
+batch-2/refresh.psbt <txid> 3 input(s)
+2 coin(s) held back
 request.json: btc-policy-verify validate SEALED request.json displays it; read that before signing
-unsigned: the user key signs it before refresh submit
+unsigned: the user key signs each before refresh submit, which takes them in this order
 ```
+
+With no coin old enough it prints `nothing is eligible for a refresh: N coin(s) held back`, writes nothing and
+exits 0. A batch that no guardian would take, such as one whose fee is above a tenth of its coins, stops the
+command with exit 1: the batches before it are written and usable, and none after it.
 
 ### The freeze
 
@@ -756,13 +841,13 @@ time past of the block before the coin's own.
 
    ```sh
    btc-policy-operator recover plan --sealed desk/assembly/sealed --core 127.0.0.1:8332 \
-       --core-auth desk/core.auth --to bcrt1qckz3p278ve2lace4vf9t2epmjed4wa4uksgw45 \
+       --core-auth desk/core.auth --to bcrt1qq969fyga46mr3aefyvsyrd6umfg4zpzpkm65qt \
        --fee 10000 --out desk/recovery.psbt
    ```
 
    ```text
-   recovery 66c176c1927bc6ae3504e0451f3532737e2a513322bc84acfcfacd4ae0662643 version 2 sequence 4194305 on 1 input(s), 69986000 sat to bcrt1qckz3p278ve2lace4vf9t2epmjed4wa4uksgw45, fee 10000 sat
-   coin 0219aa03a95f81372cebbe0047ddca49db0501a7dfed405d3725f93aa5b3bdb2:1 69996000 sat: spendable at median time past 1797605198, 511 s after the tip's 1797604687
+   recovery 20c8f977f4de231ff418f2bb1072b33f4514fd5c463266c3d1f2337845b9788e version 2 sequence 4194305 on 1 input(s), 69989719 sat to bcrt1qq969fyga46mr3aefyvsyrd6umfg4zpzpkm65qt, fee 10000 sat
+   coin 651d43459352eafe5202f0f6edba2886acc23dbc37da03bdcc842d31298e8f9d:1 69999719 sat: spendable at median time past 1798495429, 511 s after the tip's 1798494918
    unsigned: two of the three recovery keys sign it before recover finalize
    ```
 
@@ -774,7 +859,7 @@ time past of the block before the coin's own.
    ```
 
    Each prints the Recovery transaction's fee and outputs before it opens the key, then
-   `signed desk/recovery.psbt 66c176c1927bc6ae3504e0451f3532737e2a513322bc84acfcfacd4ae0662643`.
+   `signed desk/recovery.psbt 20c8f977f4de231ff418f2bb1072b33f4514fd5c463266c3d1f2337845b9788e`.
    The signer checks that the PSBT is this vault's Recovery shape. Each holder still checks the
    destination against the one the Operator named to them, from their own copy of the
    descriptor backup.
@@ -795,21 +880,21 @@ time past of the block before the coin's own.
    With two, before the lock has matured:
 
    ```text
-   refused: recovery 66c176c1927bc6ae3504e0451f3532737e2a513322bc84acfcfacd4ae0662643: two cold signatures on each of 1 input(s)
-   coin 0219aa03a95f81372cebbe0047ddca49db0501a7dfed405d3725f93aa5b3bdb2:1 69996000 sat: spendable at median time past 1797605198, 511 s after the tip's 1797604687
+   refused: recovery 20c8f977f4de231ff418f2bb1072b33f4514fd5c463266c3d1f2337845b9788e: two cold signatures on each of 1 input(s)
+   coin 651d43459352eafe5202f0f6edba2886acc23dbc37da03bdcc842d31298e8f9d:1 69999719 sat: spendable at median time past 1798495429, 511 s after the tip's 1798494918
    Bitcoin Core does not take it yet: non-BIP68-final (the lock has not matured)
    ```
 
    With two, after:
 
    ```text
-   recovery 66c176c1927bc6ae3504e0451f3532737e2a513322bc84acfcfacd4ae0662643: two cold signatures on each of 1 input(s)
-   coin 0219aa03a95f81372cebbe0047ddca49db0501a7dfed405d3725f93aa5b3bdb2:1 69996000 sat: spendable at median time past 1797605198, reached at the tip's 1797605415
+   recovery 20c8f977f4de231ff418f2bb1072b33f4514fd5c463266c3d1f2337845b9788e: two cold signatures on each of 1 input(s)
+   coin 651d43459352eafe5202f0f6edba2886acc23dbc37da03bdcc842d31298e8f9d:1 69999719 sat: spendable at median time past 1798495429, reached at the tip's 1798495680
    accepted by Bitcoin Core's mempool test; not sent without --broadcast
    ```
 
 4. Send it: the same command with `--broadcast yes`. The last line becomes
-   `broadcast 66c176c1927bc6ae3504e0451f3532737e2a513322bc84acfcfacd4ae0662643`.
+   `broadcast 20c8f977f4de231ff418f2bb1072b33f4514fd5c463266c3d1f2337845b9788e`.
 
 The signatures do not expire. Sign as soon as the plan exists and keep the signed file: then
 only the wait remains. A coin that moves afterwards, by a spend or a Refresh, needs a new
@@ -908,7 +993,7 @@ the sealed set alone. It does not ask the guardians, so run `status` first: rout
 need three guardians that can sign.
 
 ```sh
-btc-policy-operator retire plan --sealed desk/assembly/sealed --balance 69986000 \
+btc-policy-operator retire plan --sealed desk/assembly/sealed --balance 69989719 \
     --record desk/retire-record.json
 ```
 
@@ -917,7 +1002,7 @@ Routes that exist for this vault (protocol revision 5 has no migration transacti
 1. Hot spends within the sealed budget. Each needs the Normal PIN and 3 guardians that are not locked down,
    pays only the 1 sealed Hot destination(s), and is capped at 50000000 sat a spend
    and 100000000 sat per 172800 s on each guardian. The vault stays alive.
-   69986000 sat needs 2 spend(s) or more over 1 window(s) or more: at least 0 s, plus the hold of each spend and its fee
+   69989719 sat needs 2 spend(s) or more over 1 window(s) or more: at least 0 s, plus the hold of each spend and its fee
 2. The Escape: every coin at once to the sealed escape wallet. It needs the Duress PIN and 3 live
    guardians, delivers at least 95% of each spent coin, and is terminal: every guardian
    locks down for good. Cost: the Escape fee, the federation itself, and a new ceremony for
@@ -1127,7 +1212,8 @@ runs the first three, over TLS between separate hosts.
    ```sh
    cli -rpcwallet=miner sendtoaddress "$(cli deriveaddresses "$(cat $S/descriptor.txt)" | jq -r '.[0]')" 1
    cli generatetoaddress 1 "$MINER" > /dev/null
-   SPEND_PLAN=$(btc-policy-operator spend plan --sealed $S $CORE --amount 30000000 --fee 4000 --escape-fee 4000 --out desk/spend-1) || exit 1
+   PAYEE=$(cli -rpcwallet=hot getnewaddress)
+   SPEND_PLAN=$(btc-policy-operator spend plan --sealed $S $CORE --destination "$PAYEE" --amount 30000000 --out desk/spend-1) || exit 1
    printf '%s\n' "$SPEND_PLAN"
    HOT_TXID=$(printf '%s\n' "$SPEND_PLAN" | awk '$1 == "hot.psbt" {print $2}')
    btc-policy-verify validate $S desk/spend-1/request.json
@@ -1196,7 +1282,7 @@ runs the first three, over TLS between separate hosts.
     cli -rpcwallet=miner getreceivedbyaddress "$TO"
     ```
 
-    The last lines are `broadcast <txid>` and `0.69986000`.
+    The last lines are `broadcast <txid>` and `0.69989719`.
 
 11. Check the backup and print the retirement plan (sections 9 and 10).
 
@@ -1206,7 +1292,7 @@ runs the first three, over TLS between separate hosts.
     btc-policy-operator test-sign --sealed $S --key keys/cold-1.key --psbt desk/challenge.psbt
     btc-policy-operator backup verify $S --expect-generation "$(cat $S/manifest-hash.txt)" \
         --cold-proof desk/challenge.psbt $CORE --escape-wallet escape
-    btc-policy-operator retire plan --sealed $S --balance 69986000 --record desk/retire-record.json
+    btc-policy-operator retire plan --sealed $S --balance 69989719 --record desk/retire-record.json
     ```
 
     The check ends with `backup: verified`. The plan lists the three routes for this vault

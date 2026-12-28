@@ -350,16 +350,16 @@ def signet_desk(folder):
 
 
 def amounts(folder):
-    """The unit scales what the drills move; the fees stay at their regtest values until the
-    unit is too small for them."""
+    """The unit scales what the drills move; the Recovery fee stays at its regtest value until
+    the unit is too small for it."""
     insist(drills.funding(drills.ALL, 100_000) == (1_950_000, 1_990_000), "the signet funding of all eleven drills")
     insist(drills.funding((7,), 100_000) == drills.funding((1, 7), 100_000) == (150_000, 154_000),
            "drill 7 funds drill 1's vault once")
     def pilot(network, unit=None):
         state = Path(tempfile.mkdtemp(dir=folder))
         return drills.Pilot(state, network, [], False, unit)
-    fees = {unit: (pilot("signet", unit).fee, pilot("signet", unit).refresh_fee) for unit in (drills.COIN, 100_000)}
-    insist(fees == {drills.COIN: (4000, 10000), 100_000: (2000, 5000)}, f"fees: {fees}")
+    fees = {unit: pilot("signet", unit).recovery_fee for unit in (drills.COIN, 100_000)}
+    insist(fees == {drills.COIN: 10000, 100_000: 5000}, f"fees: {fees}")
     insist(pilot("regtest").unit == drills.COIN and pilot("signet").unit == 100_000, "the default units")
     try:
         pilot("signet", 50_000)

@@ -92,10 +92,10 @@ PORTS = {"regtest": (18443, 18444), "signet": (38332, 38333)}
 ALL = tuple(range(1, 12))
 SMOKE = (1, 4, 5, 8, 9)
 UNIT = {"regtest": COIN, "signet": 100_000}
-# The smallest unit: its fees, a fiftieth and a twentieth of it, still pay 2 sat/vB on a
-# two-input Hot, and the Escape of what drill 1 leaves still delivers 95 % of it.
+# The smallest unit: its Recovery fee, a twentieth of it, still pays 2 sat/vB, and an Escape that
+# pays several times that still delivers 95 % of what drill 1 leaves.
 MIN_UNIT = 100_000
-# The vault funding of each drill in half units. Drill 7 runs inside drill 1, and drill 11
+# The most each drill puts into its vaults, in half units. Drill 3 takes a small part of its share. Drill 7 runs inside drill 1, and drill 11
 # funds one unit per trial, two trials per F22 pair.
 FUNDING = {1: (2, 1), 2: (2,), 3: (2,), 4: (2, 2), 5: (2, 2), 6: (2,), 7: (2, 1), 8: (2,), 9: (), 10: (2, 2)}
 # What the desk wallet pays per funding transaction on signet, at FUND_RATE sat/vB, with room
@@ -105,9 +105,6 @@ FUND_RESERVE = 2_000
 # Public signet: a backend that gains no block for STALL seconds, or a sync past SYNC seconds,
 # fails the run, and progress is logged every PROGRESS seconds.
 SYNC, STALL, PROGRESS = 24 * 3600, 1800, 60
-# Drill 3's Escape fee: at least the sealed 1 sat/vB floor and under the 2 sat/vB relay floor
-# for its one-input transaction of about 250 vB, whatever the unit.
-BELOW_FLOOR = 300
 # Starting a kept signet chain reads its block index before RPC answers.
 WARMUP = {"regtest": 120, "signet": 1800}
 
@@ -226,9 +223,8 @@ class Pilot:
         self.detach = desk is not None
         self.unit = UNIT[network] if unit is None else unit
         insist(self.unit >= MIN_UNIT and self.unit <= COIN, f"--unit-sats is {MIN_UNIT} to {COIN}")
-        # Fees pay for vbytes, so they keep their regtest values until the unit is too small for them.
-        self.fee = min(4000, self.unit // 50)
-        self.refresh_fee = min(10000, self.unit // 20)
+        # A fee pays for vbytes, so it keeps its regtest value until the unit is too small for it.
+        self.recovery_fee = min(10000, self.unit // 20)
         self.flags = ("--allow-weak-kdf",) if weak else ()
         self.env = {"PATH": f"{self.tools}:{os.environ.get('PATH', '')}", "HOME": str(state / "ssh")}
         self.operator, self.verifier = self.bin / "btc-policy-operator", self.bin / "btc-policy-verify"
@@ -548,9 +544,14 @@ class Chain:
         info = self("getmempoolinfo")
         return math.ceil(max(info["mempoolminfee"], info["minrelaytxfee"]) * COIN / 1000)
 
-    def paid(self, txid, fee):
-        """`fee` over `txid`'s vsize, checked against the relay floor; a phrase for the record."""
-        vsize = self("getrawtransaction", txid, True)["vsize"]
+    def fee(self, txid):
+        """What a confirmed transaction paid, and its vsize."""
+        row = self("getrawtransaction", txid, 2)
+        return int(row["fee"] * COIN), row["vsize"]
+
+    def paid(self, txid):
+        """The fee over `txid`'s vsize, checked against the relay floor; a phrase for the record."""
+        fee, vsize = self.fee(txid)
         rate = self.relay_rate()
         insist(fee >= rate * vsize, f"{txid} pays {fee} sat for {vsize} vB, under the {rate} sat/vB relay floor")
         return f"{fee} sat for {vsize} vB, at least the {rate} sat/vB relay floor"
@@ -627,7 +628,7 @@ class Chain:
         self.synced()
 
     def ripen(self, txid, seconds):
-        """The coins `txid` made are `seconds` old by median time past, as a Refresh needs: ten
+        """The coins `txid` made are `seconds` old by median time past, as `refresh plan` needs: ten
         minutes of mock time on regtest; on signet, blocks until the tip's median time past is
         `seconds` past that of the block that confirmed `txid`."""
         if self.regtest:
@@ -945,15 +946,21 @@ class Vault:
     def sign(self, key, *paths):
         self.op("test-sign", "--key", key, *(part for path in paths for part in ("--psbt", path)))
 
-    def plan(self, name, amount, *, fee=None, escape_fee=None):
+    def plan(self, name, amount):
         """The Hot and Escape PSBTs of a spend, signed by the user. Returns their folder and txids."""
         out = self.folder / name
-        fee = self.pilot.fee if fee is None else fee
-        escape_fee = self.pilot.fee if escape_fee is None else escape_fee
-        planned = self.op("spend plan", *self.chain.desk.flags, "--amount", amount, "--fee", fee, "--escape-fee",
-                          escape_fee, "--out", out)
+        payee, = self.chain("deriveaddresses", self.manifest["hot_allowlist"][0], [0, 0])
+        planned = self.op("spend plan", *self.chain.desk.flags, "--destination", payee, "--amount", amount, "--out", out)
         self.sign(self.user, out / "hot.psbt", out / "escape.psbt")
-        return out, dict(line.split()[:2] for line in planned.splitlines()[:2])
+        return out, k.planned(planned)
+
+    def refresh(self, name):
+        """The signed file of a Refresh that takes one batch, and its txid. The coins must be old enough: a
+        minute of interval and as much margin."""
+        out = self.folder / name
+        (batch, txid), = k.planned(self.op("refresh plan", *self.chain.desk.flags, "--out", out)).items()
+        self.sign(self.user, out / batch)
+        return out / batch, txid
 
     def submit(self, words, txid, *args, journal=None, stdin=b""):
         """The report of one submission of `txid`. The command goes on watching until `released` or `stop`."""
@@ -967,8 +974,8 @@ class Vault:
         self.watching[txid] = sent
         return sent.reply
 
-    def spend(self, name, amount, pin, *, escape_fee=None, node=0, save=False, journal=None, planned=None):
-        out, txids = planned or self.plan(name, amount, escape_fee=escape_fee)
+    def spend(self, name, amount, pin, *, node=0, save=False, journal=None, planned=None):
+        out, txids = planned or self.plan(name, amount)
         reply = self.submit("spend submit", txids["hot.psbt"], "--hot", out / "hot.psbt", "--escape", out / "escape.psbt",
                             "--node", node, *(("--save", out / "signed.json") if save else ()), journal=journal,
                             stdin=b"SPEND\n" + pin + b"\n")
@@ -1037,7 +1044,7 @@ class EscapeWallet:
     def serve(self, chain, sealed):
         child = l.Node([self.pilot.operator, "escape-wallet", "serve", "--sealed", sealed, "--credential",
                         self.folder / "credential.hex", "--tls-seed", self.folder / "tls-seed.hex", *chain.desk.flags,
-                        "--wallet", self.core_wallet, "--package-feerate", "20", "--max-child-fee", "100000"],
+                        "--wallet", self.core_wallet, "--package-feerate", "5", "--max-child-fee", "100000"],
                        self.pilot.desk)
         insist(json.loads(child.line())["event"] == "serving", "the escape wallet did not start serving")
         self.pilot.pid_file("btc-policy-operator.escape", child.process)
@@ -1093,15 +1100,13 @@ def drill_1_and_7(pilot, chain, record_deaths):
     absent = a.silent(hot, hold - 5, "the Hot spend")
     a.released(hot, 90, "the Hot spend")
     pilot.step("hot-spend", f"{hot} accepted with a Hold of {hold} s; {absent} from its acceptance, then "
-               f"broadcast and mined; it paid {chain.paid(hot, pilot.fee)}")
-    chain.ripen(hot, a.policy["refresh_min_interval_secs"])
-    planned = a.op("refresh plan", *chain.desk.flags, "--fee", pilot.refresh_fee, "--out", a.folder / "refresh-1")
-    refresh = planned.split()[1]
-    a.sign(a.user, a.folder / "refresh-1" / "refresh.psbt")
-    a.submit("refresh submit", refresh, "--psbt", a.folder / "refresh-1" / "refresh.psbt", "--node", 2)
+               f"broadcast and mined; it paid {chain.paid(hot)}")
+    chain.ripen(hot, 2 * a.policy["refresh_min_interval_secs"])
+    packet, refresh = a.refresh("refresh-1")
+    a.submit("refresh submit", refresh, "--psbt", packet, "--node", 2)
     a.released(refresh, 90, "the Refresh")
     pilot.step("refresh", f"{refresh} consolidated the vault's coins with no PIN and no Hold; it paid "
-               f"{chain.paid(refresh, pilot.refresh_fee)}")
+               f"{chain.paid(refresh)}")
     reply, hot, _ = a.spend("spend-2", pilot.unit // 10, a.pins[0], node=4)
     insist(reply.startswith("node 4 accepted"), f"survivor Hot: {reply}")
     a.everywhere()
@@ -1136,7 +1141,7 @@ def drill_1_and_7(pilot, chain, record_deaths):
     pilot.step("quorum-lost", "watch raised QUORUM_LOSSES_REDUCED (quorum lost); every guardian process is then dead",
                "attention-reported")
     packet, final = a.folder / "recovery.psbt", a.folder / "recovery.hex"
-    planned = a.op("recover plan", *chain.desk.flags, "--to", chain.address, "--fee", pilot.refresh_fee, "--out", packet)
+    planned = a.op("recover plan", *chain.desk.flags, "--to", chain.address, "--fee", pilot.recovery_fee, "--out", packet)
     txid = planned.split()[1]
     finalize = ("recover finalize", *chain.desk.flags, "--psbt", packet, "--out", final)
     a.sign(a.cold[0], packet)
@@ -1175,12 +1180,12 @@ def drill_3(pilot, chain):
     wallet = EscapeWallet(pilot, "escape-b")
     b = Vault(pilot, chain, "b", wallet=wallet)
     k.escape_keys(chain.desk, wallet.core_wallet, b.escape)
-    b.fund(pilot.unit)
+    b.fund(k.SMALL * chain.desk.rate())
     chain.mine()
     listener = wallet.serve(chain, b.sealed)
     try:
         b.start()
-        reply, hot, escape = b.spend("spend-1", pilot.unit // 10, b.pins[0], escape_fee=BELOW_FLOOR, save=True)
+        reply, hot, escape = b.spend("spend-1", 1000, b.pins[0], save=True)
         frozen_at = time.time()
         frozen = b.freeze("spend-1", hot)
         insist(reply == frozen, f"the freeze answer differs: {frozen!r} after {reply!r}")
@@ -1195,11 +1200,11 @@ def drill_3(pilot, chain):
         until(lambda: all(chain.confirmed_on(chain.desk, txid) for txid in (escape, event["child"])), 3600,
               "the Escape package confirmed")
         confirmed = time.time() - frozen_at
-        vsize = chain("getrawtransaction", escape, True)["vsize"]
+        fee, vsize = chain.fee(escape)
         floor = b.policy["escape_feerate_floor"]
         minrelay = chain("getmempoolinfo")["minrelaytxfee"] * COIN / 1000
-        insist(floor * vsize <= BELOW_FLOOR < minrelay * vsize,
-               f"the Escape paid {BELOW_FLOOR} sat for {vsize} vB: not between the sealed {floor} sat/vB floor "
+        insist(floor * vsize <= fee < minrelay * vsize,
+               f"the Escape paid {fee} sat for {vsize} vB: not between the sealed {floor} sat/vB floor "
                f"and the {minrelay} sat/vB minimum relay fee")
     finally:
         listener.kill()
@@ -1210,7 +1215,7 @@ def drill_3(pilot, chain):
                f"{packaged - delay:.0f} s after T (T = the freeze + duress_delay_secs {delay}; export window "
                f"({b.policy['delivery_horizon_secs']}, {b.policy['combine_slack_secs']}] s after T); its child "
                f"{event['child']} paid for both; confirmed about {confirmed - delay:.0f} s after T. The Escape paid "
-               f"{BELOW_FLOOR} sat for {vsize} vB: at least the sealed {floor} sat/vB, under the {minrelay} sat/vB relay floor")
+               f"{fee} sat for {vsize} vB: at least the sealed {floor} sat/vB, under the {minrelay} sat/vB relay floor")
 
 
 def drill_4(pilot, chain):

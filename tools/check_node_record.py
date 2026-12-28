@@ -21,10 +21,10 @@ REQUIRED = ({f"L{i}" for i in range(1, 7)} | {"routes", "bounds"} |
                 "WIR": (4, 7, 14, 15, 21, 33, 34, 37, *range(38, 44)),
                 "MAN": (2, 3, 7, 8, 9, 11, *range(14, 24), 28, 29, 30, 32, 33, 35, 36, 38, 40, 41, 42, 43, 44, 45, 46),
                 "WTC": (2, 4, 5, 6, 7, 8, 9, 10, 13, 14, 15, 24),
-                "OPR": (12, 16, 17, 30, *range(42, 55), 65, 74, 82, *range(86, 93)),
+                "OPR": (12, 16, 17, 30, *range(32, 40), *range(42, 55), 65, 74, *range(82, 93)),
                 "OPS": (2,),
                 "STO": (3, 4, 9, 10, 11, 13, 14, 15, 16),
-                "CNF": (18, 30, 42, 48, 84, 85, 89, 91, 92, 102, 109, *range(119, 124), *range(169, 178), 179, 180, 181, 183, 185),
+                "CNF": (18, 30, 42, 48, 84, 85, 89, 91, 92, 102, 109, 116, *range(119, 124), 151, *range(169, 178), 179, 180, 181, 183, 185),
             }.items() for number in numbers})
 UNSUPPORTED = {"F22", "live-recovery", "live-faults", "separate-backends", "public-networks"}
 # The files each run executes. journey is tests/node/journey.sh, chain-sync is
@@ -43,6 +43,7 @@ RUNS = {
     "node-key-heap": {"tests/node/scan_key_heap.py", "Tests/NodeTest/Kdf.lean"},
     "node-kit": {"tests/node/kit.py", "tests/node/ceremony_desk.py", "tests/node/ceremony_files.py", "tests/node/watch.py",
                  "tests/node/submit.py", "tests/node/escape_wallet.py"},
+    "node-plan": {"tests/node/plan.py"},
     "run": {"tests/regtest/federation.py"},
     "node-walk": {"tools/Walk.lean"},
     "node-tls": {"tests/node/tls.py", "tests/node/tls_checks.py", "tests/node/lifecycle.py", "Tests/NodeTest/Tls.lean"},
@@ -53,10 +54,11 @@ DRIVERS = {
     "node-lifecycle": "tests/node/lifecycle.py", "node-connection-limits": "tests/node/lifecycle.py",
     "s25-state": "s25-state", "s25-ingress": "tests/s25_ingress.py", "revision-five": "tests/revision_five.py",
     "node-config": "node_config", "node-kdf-vectors": "node_kdf_vectors", "node-kit": "tests/node/kit.py",
+    "node-plan": "tests/node/plan.py",
     "node-key-heap": "key_heap_command", "node-walk": "node_walk", "node-tls": "tests/node/tls_checks.py",
 }
 # The prefix each program puts before the failure message it prints.
-PROGRAM = re.compile(r"^(?:node-test|lifecycle|kit|submit): ")
+PROGRAM = re.compile(r"^(?:node-test|lifecycle|kit|submit|plan): ")
 FAILURE = re.compile(r'\b(?:check|throw|logError)\b')
 LEAN_TOKEN = re.compile(r'"(?:\\.|[^"\\])*"|--|/-|-/')
 
@@ -115,7 +117,7 @@ def call_messages(tree, positions, bindings):
 
 def python_failures(source):
     tree = ast.parse(source)
-    yield from call_messages(tree, {"insist": 1, "until": 2, "refused": 2, "says": 3}, {})
+    yield from call_messages(tree, {"insist": 1, "until": 2, "refused": 2, "says": 3, "case": 0}, {})
     for node in ast.walk(tree):
         if isinstance(node, ast.Assert):
             yield from messages(node.msg, {})

@@ -360,7 +360,8 @@ Each refusal prints the listed message on standard error and exits with the list
 
 ## Operator kit
 
-`btc-policy-operator --help` prints every command. An unrecognized command or an argument list the
+`btc-policy-operator --help` prints every command, and `btc-policy-operator spend --help` also what a
+Spend's display does not show. An unrecognized command or an argument list the
 parser cannot read prints usage on standard error and exits 2. A recognized command exits 1 with
 `refused: <reason>` on standard error when it refuses an option or operation. `status` exits 3 when
 something needs attention, `watch` exits 3 when it raised an alert, and `backup verify` exits 3 when
@@ -378,11 +379,11 @@ Usage: btc-policy-operator --help
        btc-policy-operator ceremony assemble --spec FILE --out DIR [--allow-shared-parent]
        btc-policy-operator ceremony seal --assembly DIR [--allow-shared-parent]
        btc-policy-operator key new --out FILE
-       btc-policy-operator spend plan --sealed DIR --core HOST:PORT --core-auth FILE --amount SATS
-           --fee SATS --escape-fee SATS --out DIR [--coin TXID:VOUT]... [--hot-index N] [--escape-index N]
+       btc-policy-operator spend plan --sealed DIR --core HOST:PORT --core-auth FILE
+           --destination ADDRESS --amount SATS --out NEW_DIR
        btc-policy-operator spend submit --sealed DIR --key FILE --hot FILE --escape FILE
            SUBMITTING --valid-secs N [--save NEW_FILE]
-       btc-policy-operator refresh plan --sealed DIR --core HOST:PORT --core-auth FILE --fee SATS --out DIR
+       btc-policy-operator refresh plan --sealed DIR --core HOST:PORT --core-auth FILE --out NEW_DIR
        btc-policy-operator refresh submit --sealed DIR --key FILE --psbt FILE... SUBMITTING --valid-secs N
        btc-policy-operator freeze --sealed DIR --key FILE --request FILE SUBMITTING
        btc-policy-operator test-sign --sealed DIR --key FILE --psbt FILE...
@@ -419,8 +420,8 @@ Usage: btc-policy-operator --help
 | --- | --- |
 | `ceremony assemble`, `ceremony seal` | Build the five public artifacts and one secret-free template per guardian from public values only |
 | `key new` | Make the coordinator's request key, or a throwaway key for the test signer |
-| `spend plan`, `spend submit` | Plan a Hot spend with its Escape as PSBTs and as a request `btc-policy-verify validate` displays; then display, confirm, record and send the signed pair under a PIN, and watch for the transaction |
-| `refresh plan`, `refresh submit` | Consolidate the vault's coins back into the vault, one or more batches in order |
+| `spend plan`, `spend submit` | Choose the coins, the change, the Escape and the fees of a Hot spend, and write the pair as PSBTs and as a request `btc-policy-verify validate` displays; then display, confirm, record and send the signed pair under a PIN, and watch for the transaction |
+| `refresh plan`, `refresh submit` | Move every coin that is old enough back into the vault, in batches of up to 24 in order |
 | `freeze` | Send a saved request again, with its own expiry, under the second PIN, which locks the federation down |
 | `status` | Poll every guardian and say what the answers mean for the vault |
 | `pending` | Show what each guardian holds, where they disagree, and what the record does not hold. [Pending](operator-guide.md#pending) |

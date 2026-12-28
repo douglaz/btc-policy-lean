@@ -109,6 +109,16 @@ class Submission:
         return self.child.wait(timeout=30)
 
 
+def planned(text):
+    """The transaction id of each file that a plan names."""
+    return dict(re.findall(r"^(\S+\.psbt) ([0-9a-f]{64})", text, re.M))
+
+
+# Coins of this many satoshis for each sat/vB of a plan's rate are too few for a standalone Escape that
+# covers 95 % of them, and enough for a Hot fee within a tenth of them.
+SMALL = 3700
+
+
 def fill(template, secrets_by_key):
     """What a guardian does by hand: write its own secrets over the template's placeholders."""
     def secret(match):

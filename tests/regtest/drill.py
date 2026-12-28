@@ -138,7 +138,7 @@ class EscapeWallet:
     def serve(self, drill, sealed):
         child = l.Node([drill.operator, "escape-wallet", "serve", "--sealed", sealed, "--credential",
                         self.folder / "credential.hex", "--tls-seed", self.folder / "tls-seed.hex", *drill.desk.flags,
-                        "--wallet", self.core_wallet, "--package-feerate", "20", "--max-child-fee", "100000"], drill.cwd)
+                        "--wallet", self.core_wallet, "--package-feerate", "5", "--max-child-fee", "100000"], drill.cwd)
         insist(json.loads(child.line())["event"] == "serving", "the escape wallet did not start serving")
         return child
 
@@ -230,12 +230,12 @@ class Vault:
             return self.drill.op(*command, stdin=stdin, expect=expect)
         return k.Submission([self.drill.operator, *command], stdin, self.drill.cwd)
 
-    def spend(self, name, amount, escape_fee, pin, node=0, save=False, expect=0, **options):
+    def spend(self, name, amount, pin, node=0, save=False, expect=0, **options):
         """Plan, sign with the user key, submit under `pin`. Returns the submission and both txids, or a refusal alone."""
         out = self.desk / name
-        planned = self.op("spend plan", *self.drill.desk.flags, "--amount", amount, "--fee", 4000, "--escape-fee",
-                          escape_fee, "--out", out)
-        txids = dict(line.split()[:2] for line in planned.splitlines()[:2])
+        payee, = self.drill.chain("deriveaddresses", self.kit.manifest["hot_allowlist"][0], [0, 0])
+        txids = k.planned(self.op("spend plan", *self.drill.desk.flags, "--destination", payee, "--amount", amount,
+                                  "--out", out))
         self.sign(self.user, out / "hot.psbt", out / "escape.psbt")
         sent = self.submit("spend submit", "--hot", out / "hot.psbt", "--escape", out / "escape.psbt", "--node", node,
                            *(("--save", out / "signed.json") if save else ()), stdin=b"SPEND\n" + pin + b"\n",
@@ -288,12 +288,12 @@ def ceremonies(drill, wallet):
 
 def vault_a(drill, a):
     chain, hold = drill.chain, POLICY["hold_secs"]
-    unsent = a.spend("spend-0", 30_000_000, 4000, a.kit.pins[0], expect=1)
+    unsent = a.spend("spend-0", 30_000_000, a.kit.pins[0], expect=1)
     insist("DEFINITE NO DELIVERY: no /sign request byte was written" in unsent and "watching" not in unsent
            and len(a.entries()) == 1, f"a spend that no guardian could receive: {unsent}")
     drill.step("submit-no-delivery", "with every guardian down a spend was recorded and then reported as DEFINITE NO "
                "DELIVERY, exit 1, with no watch", "refused-as-expected")
-    unwritten = a.spend("spend-unwritten", 30_000_000, 4000, a.kit.pins[0], journal=a.desk / "missing" / "journal",
+    unwritten = a.spend("spend-unwritten", 30_000_000, a.kit.pins[0], journal=a.desk / "missing" / "journal",
                         expect=1)
     insist("nothing was sent: cannot write the journal" in unwritten, f"an unwritable journal: {unwritten}")
     a.start()
@@ -304,7 +304,7 @@ def vault_a(drill, a):
     drill.step("status-wallet", "five serving guardians reported their descriptor wallets serving the vault cache "
                "and the federation-wide Hot bound")
 
-    sent, hot, escape = a.spend("spend-1", 30_000_000, 4000, a.kit.pins[0])
+    sent, hot, escape = a.spend("spend-1", 30_000_000, a.kit.pins[0])
     insist(sent.reply.startswith("node 0 accepted") and hot not in chain.pool(), f"Hot spend: {sent.reply}")
     entry = a.entries()[1]
     insist(f"commitment_id {entry['commitment_id']}\n" in sent.reply and entry["txids"] == [hot, escape],
@@ -322,17 +322,17 @@ def vault_a(drill, a):
     chain("setmocktime", int(time.time()) + 600)
     chain.mine(11)
     chain("setmocktime", 0)
-    planned = a.op("refresh plan", *drill.desk.flags, "--fee", 10000, "--out", a.desk / "refresh-1")
-    refresh = planned.split()[1]
-    a.sign(a.user, a.desk / "refresh-1" / "refresh.psbt")
-    sent = a.submit("refresh submit", "--psbt", a.desk / "refresh-1" / "refresh.psbt", "--node", 2)
+    batches = k.planned(a.op("refresh plan", *drill.desk.flags, "--out", a.desk / "refresh-1"))
+    (batch, refresh), = batches.items()
+    a.sign(a.user, a.desk / "refresh-1" / batch)
+    sent = a.submit("refresh submit", "--psbt", a.desk / "refresh-1" / batch, "--node", 2)
     a.released(refresh, hold, "the Refresh")
     sent.end()
     drill.step("refresh", f"{refresh} consolidated the vault's coins with no PIN and no hold; refresh submit saw it "
                "and exited 0")
 
     a.kill(0)
-    sent, hot, _ = a.spend("spend-2", 10_000_000, 4000, a.kit.pins[0])
+    sent, hot, _ = a.spend("spend-2", 10_000_000, a.kit.pins[0])
     insist(sent.reply.startswith("node 1 accepted after no answer from [0]"), f"failover reply: {sent.reply}")
     a.released(hot, hold + 25, "the Hot spend after the failover")
     drill.step("failover", f"guardian 0 killed; the same signed request went on to guardian 1; {hot} mined")
@@ -520,9 +520,9 @@ def vault_b(drill, b, wallet):
     k.escape_keys(drill.desk, wallet.core_wallet, b.kit.destinations[0])
     listener = wallet.serve(drill, b.sealed)
     b.start()
-    # 300 sat meets the sealed 1 sat/vB floor and is below this chain's 2 sat/vB standalone relay.
+    # The coin is too small for an Escape that pays its own way into a mempool, so the plan makes one for a child.
     # It goes to another journal, as a spend by someone else holding the coordinator key would.
-    sent, hot, escape = b.spend("spend-1", 10_000_000, 300, b.kit.pins[0], save=True, journal=b.desk / "other-journal")
+    sent, hot, escape = b.spend("spend-1", 1000, b.kit.pins[0], save=True, journal=b.desk / "other-journal")
     commitment = sent.reply.split("commitment_id ")[1].split()[0]
     watched(drill, b, commitment)
     insist(sent.kill(signal.SIGINT) == -signal.SIGINT, "Ctrl-C did not end the watch")
@@ -589,7 +589,7 @@ def vault_c(drill, cv):
     """A spend entered under the Duress PIN: the same answer, Lockdown, and the Escape alone."""
     chain = drill.chain
     cv.start()
-    sent, hot, escape = cv.spend("spend-1", 10_000_000, 4000, cv.kit.pins[1], node=3, ttl=120)
+    sent, hot, escape = cv.spend("spend-1", 10_000_000, cv.kit.pins[1], node=3, ttl=120)
     insist(sent.reply.startswith("node 3 accepted"), "Duress spend answer")
     cv.status(3, "FROZEN: 5 guardians are locked down")
     drill.step("duress-freeze", "a spend under the Duress PIN was accepted like any other; five guardians locked down",
@@ -605,7 +605,7 @@ GUIDE = Path(__file__).resolve().parents[2] / "docs/operator-guide.md"
 REHEARSAL = ("assembled 5 unsigned templates", "sealed 12 public files", "serving point reached", "descriptor wallet serving",
              "status: ok", "node 0 accepted", "pending 1", "exit 0", "observed: ", "0.30000000", "configuration generation has already run", "exit 123",
              "guardian signing public key is absent from the vault descriptor", "exit 113", "QUORUM LOST", "exit 3", "Recovery needs 2", "exit 1", "the lock has not matured", "exit 1", "broadcast ",
-             "0.69986000", "backup: verified", "audit record written to desk/retire-record.json",
+             "0.69989719", "backup: verified", "audit record written to desk/retire-record.json",
              "Bitcoin Core stopping")
 
 
@@ -654,7 +654,7 @@ def drill(bindir, record_path):
             # Every deposit is mined before the first mock-time jump: Bitcoin Core schedules its
             # transaction announcements on the mocked clock, so the miner relays nothing for a
             # while after a jump is undone.
-            for vault, amount in ((a, COIN), (a, COIN // 2), (b, COIN), (cv, COIN)):
+            for vault, amount in ((a, COIN), (a, COIN // 2), (b, k.SMALL * desk.rate()), (cv, COIN)):
                 vault.fund(amount)
             chain.mine()
             vault_a(run, a)

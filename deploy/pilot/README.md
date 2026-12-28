@@ -109,10 +109,10 @@ of public signet takes hours.
 Every amount a drill moves is a share of `--unit-sats`: a vault gets one or two units, a Hot
 spend moves a tenth or three tenths of one. The unit is 100,000,000 sats on regtest and
 100,000 on signet, the smallest that keeps every fee over the relay floor and every Escape over
-the 95 % coverage. Fees stay at their regtest values, 4,000 sats for a spend and 10,000 for a
-Refresh or Recovery, until the unit is too small for them: a fiftieth and a twentieth of it
-then. Drill 3's Escape always pays 300 sats, under the 2 sat/vB relay floor and at least the
-sealed 1 sat/vB floor, and the drill checks both on the mined transaction.
+the 95 % coverage. The plans choose their own fees. A Recovery pays 10,000 sats, or a twentieth
+of the unit where that is less. Drill 3 puts less than its share into its vault: a coin so small
+that an Escape at the relay rate would take over 5 % of it. The planned Escape then pays the sealed
+1 sat/vB floor and leaves the rest to a child, and the drill checks its fee on the mined transaction.
 
 | Drills on signet at 100,000 sats | Into vaults | With the wallet's fees |
 | --- | --- | --- |

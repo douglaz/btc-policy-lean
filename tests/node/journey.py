@@ -19,6 +19,7 @@ from decimal import Decimal
 import hmac
 import http.client
 import json
+import math
 import os
 from pathlib import Path
 import shutil
@@ -136,6 +137,12 @@ class Core:
     @property
     def up(self):
         return self.child is not None
+
+    def rate(self):
+        """The rate in sat/vB that a plan made now pays (OPR-36)."""
+        pool = self("getmempoolinfo")
+        floors = [pool[name] for name in ("mempoolminfee", "minrelaytxfee", "incrementalrelayfee")]
+        return math.ceil(max(*floors, self("estimatesmartfee", 6, "CONSERVATIVE").get("feerate", 0)) * COIN / 1000)
 
     def miner(self):
         self("createwallet", "miner")

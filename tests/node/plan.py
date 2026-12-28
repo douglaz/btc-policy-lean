@@ -435,7 +435,10 @@ def early(desk):
     run = desk.spend(vault, 1_000_000, to=vault.payee.upper())
     insist(run.returncode == 0, f"an address in capitals: {run.err}")
     shown = subprocess.run([desk.operator, "spend", "plan", "--help"], env={}, capture_output=True, text=True, timeout=30)
-    insist(shown.returncode == 0 and "--destination ADDRESS" in shown.stdout and "\n  19. " in shown.stdout, f"help: {shown}")
+    listed = re.findall(r"^  (\d+\. .*)$", shown.stdout, re.M)
+    guide = " ".join((Path(__file__).resolve().parents[2] / "docs/operator-guide.md").read_text(encoding="utf-8").split())
+    insist(shown.returncode == 0 and "--destination ADDRESS" in shown.stdout and len(listed) == 19 and
+           all(item in guide for item in listed), f"the help and the guide differ on what a display cannot show: {shown}")
 
 
 def refreshes(desk):
@@ -454,8 +457,7 @@ def refreshes(desk):
         # A minute of interval and as much margin; blocks 40 s apart put one coin on the limit itself.
         ready = sorted((point for point in coins if tip - born[point] >= 120), key=lambda point: (born[point], point))
         insist(any(tip - when == 120 for when in born.values()) and len(ready) > 24, f"the ages of the coins: {tip} {born}")
-        estimate = core("estimatesmartfee", 6, "CONSERVATIVE").get("feerate", 0)
-        rate = max(RATE, (int(estimate * j.COIN) + 999) // 1000)
+        rate = core.rate()
         run = desk.refresh(vault)
         insist(run.returncode == 0 and f"{28 - len(ready)} coin(s) held back" in run.out, f"a refresh: {run.out}{run.err}")
         batches = []

@@ -145,13 +145,12 @@ def trial(pilot, chain, Vault, name, arm, programs):
 
 
 def steady(vault):
-    """A plan whose user signatures are 70 DER bytes, ground by a one-satoshi fee step. Relays pad
+    """A plan whose user signatures are 70 DER bytes, ground by a one-satoshi step of the amount. Relays pad
     the PIN, nonce and coordinator signature but carry the PSBTs as they are, so this gives both
     arms of a pair one length on every link."""
     marker = bytes([34, 2]) + c.public(vault.user_scalar) + bytes([71])
     for step in range(64):
-        fee = vault.pilot.fee + step
-        planned = vault.plan(f"plan-{step}", vault.pilot.unit // 10, fee=fee, escape_fee=fee)
+        planned = vault.plan(f"plan-{step}", vault.pilot.unit // 10 + step)
         packets = [base64.b64decode((planned[0] / name).read_bytes()) for name in ("hot.psbt", "escape.psbt")]
         if all(packet.count(marker) == 1 for packet in packets):
             return planned, tuple(map(len, packets))
