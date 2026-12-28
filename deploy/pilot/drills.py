@@ -1182,7 +1182,8 @@ def drill_3(pilot, chain):
         b.start()
         reply, hot, escape = b.spend("spend-1", pilot.unit // 10, b.pins[0], escape_fee=BELOW_FLOOR, save=True)
         frozen_at = time.time()
-        insist(reply == b.freeze("spend-1", hot), "the freeze answer differs")
+        frozen = b.freeze("spend-1", hot)
+        insist(reply == frozen, f"the freeze answer differs: {frozen!r} after {reply!r}")
         b.locked(5)
         event = {"event": "refused"}
         deadline = time.monotonic() + b.policy["duress_delay_secs"] + b.policy["combine_slack_secs"] + 60

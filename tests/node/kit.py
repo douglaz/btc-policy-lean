@@ -85,7 +85,9 @@ class Submission:
             self.kill()
             raise ValueError(f"nothing was submitted: {''.join(self.lines)[-900:]}")
         warned = next(at for at, line in enumerate(self.lines) if "NEVER reissue" in line)
-        self.reply = "".join(self.lines[warned + 1:])
+        # The first poll reports right after this line, and that is no part of the answer.
+        last = next(at for at, line in enumerate(self.lines) if line.startswith("watching "))
+        self.reply = "".join(self.lines[warned + 1:last + 1])
 
     def follow(self):
         for line in self.child.stderr:

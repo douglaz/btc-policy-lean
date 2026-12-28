@@ -533,7 +533,8 @@ def vault_b(drill, b, wallet):
     drill.step("watch-stopped", "Ctrl-C ended spend submit during its watch after the warning; the record and the saved "
                "request were complete, and pending found the commitment on all five guardians")
     frozen = b.submit("freeze", "--request", b.desk / "spend-1" / "signed.json", stdin=b"SPEND\n" + b.kit.pins[1] + b"\n")
-    insist(sent.reply == frozen.reply and b.entries()[0]["commitment_id"] == commitment, "the freeze answer differs")
+    insist(sent.reply == frozen.reply and b.entries()[0]["commitment_id"] == commitment,
+           f"the freeze answer differs: {frozen.reply!r} after {sent.reply!r}")
     b.status(3, "FROZEN: 5 guardians are locked down")
     drill.step("second-pin-freeze", "the saved pair resubmitted under the second PIN got the Normal answer, and "
                "five guardians locked down; status reports FROZEN", "attention-reported")
