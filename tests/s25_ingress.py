@@ -555,7 +555,7 @@ def relay_dispatch(executable, root, mode):
         listener.settimeout(12)
         endpoint = f"127.0.0.1:{listener.getsockname()[1]}"
         with subprocess.Popen([executable, "s25-relay-dispatch", root, endpoint, mode], stdin=subprocess.PIPE,
-                              stdout=subprocess.PIPE, env={}) as node:
+                              stdout=subprocess.PIPE, env=KEEP_FREED) as node:
             try:
                 asked = None
                 for answer in answers:
