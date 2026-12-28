@@ -387,6 +387,9 @@ and nothing composed or sent. Bitcoin Core may still finish that scan, and the n
    transaction was broadcast. `--valid-secs` is how long a guardian may act on the request. Give it at least
    the hold and `combine_slack_secs` together. A guardian refuses a request that lives longer than
    `max_commitment_age_secs` by its own clock, so stay a minute below that: 540 for the 600 of the example policy.
+   `--watch-grace-secs` is how long the command goes on looking after the request has expired. Give it at least
+   the longest `combine_slack_secs` of any guardian and 60 seconds more, the time between two looks: 240 with the
+   default of 180. When the sealed templates show that it is shorter, the command says so before the PIN and goes on.
 
    ```sh
    btc-policy-operator spend submit --sealed desk/assembly/sealed --key desk/coordinator.key \
@@ -417,9 +420,9 @@ and nothing composed or sent. Bitcoin Core may still finish that scan, and the n
    | Report | Exit | What happened | What to do |
    | --- | --- | --- | --- |
    | `observed: …` | 0 | Your Bitcoin Core has the transaction. It may still be unconfirmed | Wait for its confirmations |
-   | `DEFINITE NO DELIVERY: …`, then `no-delivery` | 1 | No guardian could be reached, and no byte of the request left | Repair the connection and submit again |
+   | `DEFINITE NO DELIVERY: …`, then `no-delivery` | 1 | No guardian could be reached, and no byte of the request left | Repair the connection and submit again, with another name for `--save` |
    | `inconclusive: …` | 1 | The request and the grace ended and the transaction was not seen. It may be out all the same | Do not submit another spend. Follow "After an inconclusive end" |
-   | `refused: the watch ended …` | 1 | Every guardian that was reached refused, and the transaction was not seen | The same |
+   | `refused: the watch ended …` | 1 | Every guardian was reached and each one refused, and the transaction was not seen. When one of them gave no answer or one that is no refusal, the report is `inconclusive` | The same |
    | `refused: …`, before the first warning | 1 | The command stopped before it sent anything | Correct what it names |
 
    **After an inconclusive end**, or after a command that was stopped during its watch: a new spend over other
@@ -431,6 +434,9 @@ and nothing composed or sent. Bitcoin Core may still finish that scan, and the n
    `--coin`, so that the chain can take only one of the two.
 
    `--save` keeps the signed pair and the request's expiry in a new file for a freeze. It never replaces a file.
+   A command that stops before it sends anything, on a mistyped PIN for example, removes the file again, so the same
+   command can be repeated. One that was killed at the PIN prompt leaves half a file. `freeze` calls that not a
+   finished saved request: delete it, and give the two signed PSBTs to `spend submit`.
 
    **The record.** `--journal` is the authorization record. Before the request is sent one JSON line goes in:
    the commitment id, the transaction ids, the display, the time and, for a spend, the coins it takes. That is
@@ -495,7 +501,10 @@ btc-policy-operator freeze --sealed desk/assembly/sealed --key desk/coordinator.
 ```
 
 The output is the one a Normal PIN gets, line for line. The request goes out with the expiry it was saved
-with, so it is the same commitment. After that expiry `freeze` refuses the file and sends nothing: give the
+with, so it is the same commitment. A freeze goes out also while your own Bitcoin Core is down and its cookie
+file is gone: the watch reads the file again at each look. When the report is `no-delivery` nothing was frozen, and
+the saved spend may still be pending from its first submission and go out: repair the connection and send the freeze
+again at once. After that expiry `freeze` refuses the file and sends nothing: give the
 signed pair to `spend submit` under the Duress PIN, which makes a new request of it. The watch looks for the
 Hot transaction here too. A freeze that worked therefore ends as `inconclusive` with exit 1. You need not wait
 for that: once a guardian has accepted, Ctrl-C ends the watch and changes nothing, and `status` shows the
@@ -1097,6 +1106,7 @@ runs the first three, over TLS between separate hosts.
        btc-policy-node --start $g $g/config.toml
    done
    sleep 3; tail -n 1 g0/node.log
+   (umask 077; : >> desk/journal)
    until btc-policy-operator status --sealed $S --journal desk/journal > desk/status.txt; do sleep 2; done
    cat desk/status.txt
    ```
@@ -1106,7 +1116,6 @@ runs the first three, over TLS between separate hosts.
    loop runs `status` until it exits 0, and the report shows all five guardians with
    `descriptor wallet serving` and ends with `status: ok`. These guardians are on loopback, so
    `status` needs no `--key`.
-   (umask 077; : >> desk/journal)
 
 8. Fund the vault with one bitcoin and spend 0.3 of it (section 5). The hold is 15 seconds.
 
@@ -1120,7 +1129,7 @@ runs the first three, over TLS between separate hosts.
    btc-policy-operator test-sign --sealed $S --key keys/user.key --psbt desk/spend-1/hot.psbt --psbt desk/spend-1/escape.psbt
    printf 'SPEND\ncorrect horse\n' | btc-policy-operator spend submit --sealed $S --key desk/coordinator.key \
        --hot desk/spend-1/hot.psbt --escape desk/spend-1/escape.psbt $CORE --journal desk/journal \
-       --valid-secs 540 --watch-grace-secs 60 --save desk/spend-1/signed.json > desk/spend-1/submit.txt 2>&1 &
+       --valid-secs 540 --watch-grace-secs 240 --save desk/spend-1/signed.json > desk/spend-1/submit.txt 2>&1 &
    SUBMIT=$!
    for _ in $(seq 1 60); do grep -q "^watching" desk/spend-1/submit.txt && break; sleep 1; done
    cat desk/spend-1/submit.txt

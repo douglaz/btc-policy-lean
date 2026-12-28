@@ -39,12 +39,13 @@ private def modes : String :=
   "\n           [--max-age-secs N] [--core HOST:PORT --core-auth FILE --escape-wallet NAME]" ++
   "\n       btc-policy-operator retire plan --sealed DIR [--balance SATS] [--successor DIR] [--record FILE]" ++
   "\n       SUBMITTING is --core HOST:PORT --core-auth FILE --journal FILE --watch-grace-secs N [--node N]." ++
+  "\n       Give --watch-grace-secs at least the guardians' longest combine_slack_secs and 60 more." ++
   "\n       spend submit and freeze show the spend, take the word SPEND and then the PIN from standard input." ++
   "\n       A submitting command exits 0 only when your own Bitcoin Core showed the transaction. One guardian" ++
   "\n       endpoint that answers slowly can use up the time of the ones after it. A pending id cannot say which" ++
   "\n       coins it spends: do not guess; the remedy is a freeze with the Duress PIN." ++
-  "\n       status exits 3 when something needs attention," ++
   "\n       status, pending and watch refuse a --journal that does not exist: a new desk's is an empty file." ++
+  "\n       status exits 3 when something needs attention," ++
   "\n       watch exits 3 when it raised an alert, and backup verify exits 3 when a check was not run."
 
 def usage : String := "Usage: btc-policy-operator --help" ++ modes
@@ -58,7 +59,9 @@ private def coordinatorKey (vault : Sealed) (path : String) : Run Node.Secret.Ke
   return key
 
 /-- What every submitting command is given. Everything here is refused before a secret is opened
-    (`OPR-42`); `ttl` is how long the request lives, where the command takes it. -/
+    (`OPR-42`); `ttl` is how long the request lives, where the command takes it. A freeze takes none, and
+    goes out also while the desk's Bitcoin Core is down: Core deletes its cookie file when it stops. The
+    watch reads the file for each poll and counts one it cannot read as no answer (`OPR-51`). -/
 private def submitting (args : Args) (ttl : Bool := true) : Run (Sealed × Coordinator.Route × Nat) := do
   let positive := fun name => do
     let value ← args.nat name
@@ -68,21 +71,24 @@ private def submitting (args : Args) (ttl : Bool := true) : Run (Sealed × Coord
   let graceSecs ← positive "watch-grace-secs"
   unless validSecs + graceSecs < 2 ^ 64 do throw "--valid-secs and --watch-grace-secs are too large"
   let (key, journal, first) := (← args.one "key", ← args.one "journal", (← args.optNat "node").getD 0)
-  let _ ← Core.open args
+  let _ ← Core.named args
+  if ttl then discard (Core.open args)
   let vault ← Sealed.load (← args.one "sealed")
+  if let some short ← Coordinator.shortGrace vault graceSecs then
+    attempt (IO.eprintln short) "nothing was sent: standard error cannot be written"
   return (vault, { key := coordinatorKey vault key, core := Core.open args, journal, first, graceSecs }, validSecs)
 
 /-- `status`, `pending` and `watch` read with the coordinator key's certificate, or with the bearer
     credentials of a file that holds one `INDEX HEX` line per guardian. Loopback guardians need
     neither. A record that is not there is refused before any guardian is read. -/
 private def reader (args : Args) : Run (Sealed × Option Node.Secret.Key × (Nat → Option String)) := do
+  let _ ← Status.journalRows (← args.opt "journal")
   let vault ← Sealed.load (← args.one "sealed")
   let key ← (← args.opt "key").mapM (coordinatorKey vault)
   let rows := fun (text : Option String) => ((text.getD "").splitOn "\n").filter (· != "")
   let bearers := (rows (← (← args.opt "bearers").mapM readText)).filterMap fun line =>
     match line.splitOn " " with
     | [index, credential] => index.toNat?.map (·, credential)
-  let _ ← Status.journalRows (← args.opt "journal")
     | _ => none
   return (vault, key, fun index => (bearers.find? (·.1 == index)).map (·.2))
 

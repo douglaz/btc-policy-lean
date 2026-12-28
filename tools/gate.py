@@ -65,12 +65,13 @@ NODE_CONTROLS = {
     "node-mainnet-without-pilot", "operator-test-signer-signs-mainnet", "escape-wallet-admits-unbound",
     "escape-child-fee-unbounded", "sign-pin-bound-widened", "ceremony-seal-fixed-staging",
     "ceremony-shared-parent-admitted", "ceremony-read-auth-not-boolean", "ceremony-budget-ignored",
+    "freeze-needs-cookie",
     "test-sign-group-unchecked", "watch-hook-inherits-streams", "backup-retired-member-admitted",
     "status-catching-up-accepted", "status-window-per-guardian", "status-recheck-ages-heartbeats", "status-journal-before-answers",
     "status-repeats-peer-text", "watch-repeats-peer-text", "watch-escape-unavailable-omitted",
-    "receive-chunk-unwiped",
     "status-count-unbounded", "watch-counts-foreign", "watch-second-foreign-silent", "pending-prints-foreign-id",
     "record-missing-reads-empty",
+    "receive-chunk-unwiped",
     "read-member-certificate", "read-unauthenticated",
     "receive-head-unwiped", "relay-un-stretched-identity", "revision-five-relay-compared-after-wipe",
     "s25-canonical-relay-boxed", "s25-carrier-ignores-ruling-owner", "s25-channel-envelope-unwiped",
@@ -2036,12 +2037,12 @@ def node_controls(plant):
              '  let _ ← Node.Secret.confirmLine "SPEND"\n', "a spend went on without its exact confirmation: "),
             ("submit-pin-kept-in-watch", "wiped", """  let delivery ← withPin fun pin => deliver vault route approved pin expiryAt keep
   let failed ← IO.mkRef false
-  let observed ← settle route approved delivery "" failed
+  let observed ← settle route approved delivery "" failed undelivered
   return observed && !(← failed.get)
 """, """  withPin fun pin => do
     let delivery ← deliver vault route approved pin expiryAt keep
     let failed ← IO.mkRef false
-    let observed ← settle route approved delivery "" failed
+    let observed ← settle route approved delivery "" failed undelivered
     return observed && !(← failed.get)
 """,
              "secrets in memory during the watch: "),
@@ -2050,8 +2051,8 @@ def node_controls(plant):
             ("refresh-batch-after-unobserved", "batches", "=> going ← settle route approved delivery label failed\n",
              "=> let _ ← settle route approved delivery label failed\n",
              "a batch went out after one that was not observed: "),
-            ("freeze-draws-expiry", "frozen", "  sendSpend vault route approved (fun _ => expiry)\n",
-             "  sendSpend vault route approved (· + 1200)\n", "freeze did not send the saved request again: "),
+            ("freeze-draws-expiry", "frozen", "  sendSpend vault route approved (fun _ => expiry) (undelivered :=\n",
+             "  sendSpend vault route approved (· + 1200) (undelivered :=\n", "freeze did not send the saved request again: "),
     ):
         @plant(name)
         def run(scratch, case=case, old=old, new=new, diagnostic=diagnostic):
@@ -2081,6 +2082,13 @@ def node_controls(plant):
             replace_once(scratch / f"Operator/{source}.lean", old, new)
             command(("lake", "build", "btc-policy-node", "btc-policy-operator", "btc-policy-verify"), scratch)
             expect_failure((sys.executable, "-I", "tests/node/kit.py", "--only", "watch"), scratch, "kit: " + diagnostic)
+
+    @plant("freeze-needs-cookie")
+    def run(scratch):
+        replace_once(scratch / "Operator/Main.lean", "  if ttl then discard (Core.open args)\n", "  discard (Core.open args)\n")
+        command(("lake", "build", "btc-policy-node", "btc-policy-operator"), scratch)
+        expect_failure((sys.executable, "-I", "tests/node/submit.py", ".lake/build/bin", "--only", "frozen"), scratch,
+                       "submit: a freeze waited for Bitcoin Core's cookie: ")
 
     @plant("watch-escape-unavailable-omitted")
     def run(scratch):

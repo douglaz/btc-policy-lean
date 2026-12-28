@@ -219,6 +219,24 @@ private def offer (net : Net) (body : ByteArray) (first deadline : Nat) (start :
       if begins what "refusal " then refused := some index
   return state
 
+/-- The `combine_slack_secs` of member `index`'s sealed template. A template states no default. -/
+private def combineSlack (vault : Sealed) (index : Nat) : Run Nat := do
+  let name := s!"node-{index}.toml"
+  let doc ← need (Node.Toml.parse (← readArtifact s!"{vault.directory}/{name}" name)).toOption s!"{name} does not parse"
+  match doc.top.find? (·.1 == "combine_slack_secs") with
+  | some (_, .number value) => need value.toNat? s!"{name} states no whole number"
+  | _ => return S25.Figures.defaultCombineSlack
+
+/-- `OPR-47`: what to say of a watch grace below the longest combine slack plus the time between two polls,
+    where the sealed templates show it. A guardian can be configured otherwise, so this refuses nothing. -/
+def shortGrace (vault : Sealed) (graceSecs : Nat) : Run (Option String) := do
+  let mut longest := 0
+  for index in List.range vault.nodes.length do
+    if let .ok (.ok slack) := ← (combineSlack vault index).run.toBaseIO then longest := max longest slack
+  if longest == 0 || longest + 60 ≤ graceSecs then return none
+  return some (s!"warning: --watch-grace-secs {graceSecs} is below {longest + 60}, the longest combine_slack_secs of the " ++
+    s!"sealed templates ({longest}) and the 60 s between two polls: the watch can end before a late broadcast")
+
 /-- The PIN is one line of standard input, read with the terminal echo off. It is wiped when `use` ends. -/
 private def withPin (use : ByteArray → Run α) : Run α := do
   let some pin ← Node.Secret.readSecretLine "PIN: " | throw "the PIN must be one line of 1 to 63 bytes"
@@ -367,10 +385,10 @@ private def watch (route : Route) (approved : Approved) (deadline : Nat) (failed
 /-- Reports the delivery and watches for the transaction. `label` names the batch. True only when the
     transaction was observed. -/
 private def settle (route : Route) (approved : Approved) (delivery : Delivery) (label : String)
-    (failed : IO.Ref Bool) : BaseIO Bool := do
+    (failed : IO.Ref Bool) (undelivered := "") : BaseIO Bool := do
   unless delivery.possible do
     say failed (noDelivery ++ s!"{label}no-delivery{passedOver delivery.passed}: a new command may be started once " ++
-      "the connection to the guardians is repaired\n")
+      s!"the connection to the guardians is repaired{undelivered}\n")
     return false
   say failed (match delivery.accepted with
     | some index => s!"node {index} accepted{passedOver delivery.passed}\ncommitment_id {delivery.id}\n"
@@ -393,10 +411,10 @@ private def confirmed (approved : Approved) : Run Unit := do
   unless ← Node.Secret.confirmLine "SPEND" do throw "not confirmed: nothing was sent"
 
 private def sendSpend (vault : Sealed) (route : Route) (approved : Approved) (expiryAt : Nat → Nat)
-    (keep : Nat → Run Unit := fun _ => pure ()) : Run Bool := do
+    (keep : Nat → Run Unit := fun _ => pure ()) (undelivered := "") : Run Bool := do
   let delivery ← withPin fun pin => deliver vault route approved pin expiryAt keep
   let failed ← IO.mkRef false
-  let observed ← settle route approved delivery "" failed
+  let observed ← settle route approved delivery "" failed undelivered
   return observed && !(← failed.get)
 
 /-- True when the transaction was observed and every report was written. -/
@@ -404,31 +422,35 @@ def submitSpend (vault : Sealed) (route : Route) (hotPath escapePath : String) (
     (save : Option String) : Run Bool := do
   let approved ← approve vault (← Packet.read hotPath, hotPath) (some (← Packet.read escapePath, escapePath))
   confirmed approved
+  let some path := save | sendSpend vault route approved (· + validSecs)
   -- The pair is saved here, and its expiry once the clock is read: an unfinished file is refused by `freeze`.
-  let saving ← save.mapM fun path => do
-    let file ← attempt (IO.FS.Handle.mk path .writeNew) s!"cannot make the new file {path}"
-    let pair := [("wallet_id", hexEncode vault.vault.walletId), ("spend", approved.primary.text),
-      ("escape", (approved.escape.map (·.text)).getD "")]
-    let put := fun text => attempt (do file.putStr text; file.flush) s!"cannot write {path}"
+  let file ← attempt (IO.FS.Handle.mk path .writeNew) s!"cannot make the new file {path}"
+  let put := fun text => attempt (do file.putStr text; file.flush) s!"cannot write {path}"
+  let pair := [("wallet_id", hexEncode vault.vault.walletId), ("spend", approved.primary.text),
+    ("escape", (approved.escape.map (·.text)).getD "")]
+  let send := do
     put ("{\n  \"spend\": " ++ Json.object (pair.map fun (name, value) => (name, Json.quote value)) "  " ++ ",\n")
-    return put
-  sendSpend vault route approved (· + validSecs) fun expiry => do
-    if let some put := saving then put s!"  \"expiry\": {expiry}\n}\n"
+    sendSpend vault route approved (· + validSecs) fun expiry => put s!"  \"expiry\": {expiry}\n}\n"
+  -- A failure here sent nothing. The new file goes, so that the same command can run again.
+  tryCatch send fun reason => do
+    let _ ← (IO.FS.removeFile path).toBaseIO
+    throw reason
 
 /-- `OPR-90`: the saved pair again, with its own expiry and a fresh nonce, under the PIN now typed. A
     guardian that holds the pair stages this request under its own reading of the PIN. -/
 def freeze (vault : Sealed) (route : Route) (saved : String) : Run Bool := do
-  let value ← Json.parse (← readText saved) saved
+  let other := "send the signed pair as a new request through spend submit"
+  let value ← need (StrictJson.parse (← readText saved)).toOption s!"{saved} is not a finished saved request: {other}"
   let pair ← need (Json.field value "spend") s!"{saved} is not a saved spend request"
   unless (Json.field pair "wallet_id").bind Json.text == some (hexEncode vault.vault.walletId) do
     throw s!"{saved} is a request of another vault"
-  let other := "a signed pair goes out as a new request through spend submit"
   let expiry ← need ((Json.field value "expiry").bind Json.nat) s!"{saved} states no expiry: {other}"
   let approved ← approve vault (← Packet.ofText (← Json.str pair "spend") saved, saved)
     (some (← Packet.ofText (← Json.str pair "escape") saved, saved))
   unless (← unixNow) < expiry do throw s!"the request in {saved} has expired: {other}"
   confirmed approved
-  sendSpend vault route approved (fun _ => expiry)
+  sendSpend vault route approved (fun _ => expiry) (undelivered :=
+    ". Nothing was frozen: the saved spend may still be pending and go out. Send the freeze again")
 
 /-- `OPR-65`: each batch is its own request. The next one goes out only when the one before it was
     observed, and the first that was not leaves the others unsent. -/

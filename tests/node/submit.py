@@ -36,6 +36,9 @@ ABSENT, LOST, FOREIGN, ACCEPT = object(), object(), object(), object()
 NULL, ERROR = object(), object()
 # The shortest watch of a run that must end by its deadline: a loaded machine still reaches every guardian in it.
 TTL, GRACE = 6, 1
+# The templates of these guardians state no combine slack, so it is the default of 180 seconds.
+SHORT = (f"warning: --watch-grace-secs {GRACE} is below 240, the longest combine_slack_secs of the sealed templates (180) and "
+         "the 60 s between two polls: the watch can end before a late broadcast\n")
 
 
 class Run:
@@ -49,7 +52,7 @@ class Run:
         self.posts, self.polled, self.on_post, self.on_poll = [], 0, None, None
         self.status = self.out = self.err = None
 
-    def start(self, *command, key=None, core=None, stderr=None, before=None):
+    def start(self, *command, key=None, core=None, auth=None, stderr=None, before=None):
         for primary in self.primary if isinstance(self.primary, list) else [self.primary]:
             self.desk.runs[primary] = self
         self.core = http.server.ThreadingHTTPServer((l.HOST, 0), Core)
@@ -59,7 +62,7 @@ class Run:
             self.child = subprocess.Popen(
                 [str(a) for a in (self.desk.operator, *command, "--sealed", self.desk.vault.sealed, "--key",
                                   key or self.desk.key, "--core", core or f"{l.HOST}:{self.core.server_port}",
-                                  "--core-auth", self.desk.auth, "--journal", self.journal)],
+                                  "--core-auth", auth or self.desk.auth, "--journal", self.journal)],
                 env={}, cwd=self.folder, stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=stderr or errors,
                 preexec_fn=before)
         return self
@@ -165,9 +168,9 @@ class Desk:
         return run.start("spend", "submit", "--hot", run.folder / "hot", "--escape", run.folder / "escape", "--valid-secs", ttl,
                          "--watch-grace-secs", grace, *extra, **options)
 
-    def freeze(self, name, saved, primary, *, polls=None, answers=None, extra=()):
+    def freeze(self, name, saved, primary, *, polls=None, answers=None, extra=(), **options):
         run = Run(self, name, primary, polls or [(j.COIN - 1_005_000, self.script)], answers)
-        return run.start("freeze", "--request", saved, "--watch-grace-secs", GRACE, *extra)
+        return run.start("freeze", "--request", saved, "--watch-grace-secs", GRACE, *extra, **options)
 
     def typed(self, pin=None):
         return b"SPEND\n" + (pin or self.normal) + b"\n"
@@ -182,7 +185,7 @@ def observed(desk):
     c.insist(len(post["journal"]) == 1, "the record was not written before the first request byte")
     c.insist(run.status == 0 and run.polled == 2 and "observed: " in run.out, f"a mismatched output ended the watch: {run}")
     c.insist(run.asked == ("gettxout", [run.txids[0], 1, True]), f"the watch asked for another output: {run.asked}")
-    c.insist(post["stderr"] == "Type SPEND to authorize:PIN: \n" + WARNING,
+    c.insist(post["stderr"] == SHORT + "Type SPEND to authorize:PIN: \n" + WARNING,
              f"the warning was not complete before the first request byte: {post['stderr']!r}")
     txid, vout, _ = run.coin
     entry, = post["journal"]
@@ -198,7 +201,8 @@ def observed(desk):
     c.insist(run.err.count(WARNING) == 2 and not any(
         text in run.err for text in (*run.txids, txid, entry["outpoints_v1"][0], desk.normal.decode())),
         f"standard error: {run.err}")
-    again = desk.spend("save-again", extra=("--save", saved)).end(desk.typed())
+    again = desk.spend("save-again", extra=("--save", saved), grace=240).end(desk.typed())
+    c.insist("warning: " not in again.err, f"a grace that is long enough was called short: {again}")
     c.insist(again.status == 1 and not again.posts and json.loads(saved.read_text()) == kept, f"a saved request was replaced: {again}")
 
 
@@ -222,11 +226,11 @@ def lost_streams(desk):
     limit = 1 << 20
 
     def full():
-        """Standard error is a file with room for the two prompts alone."""
+        """Standard error is a file with room for the first warning and the two prompts alone."""
         signal.signal(signal.SIGXFSZ, signal.SIG_IGN)
         resource.setrlimit(resource.RLIMIT_FSIZE, (limit, limit))
 
-    prompts = "Type SPEND to authorize:PIN: \n"
+    prompts = SHORT + "Type SPEND to authorize:PIN: \n"
     with (desk.folder / "full").open("ab") as errors:
         errors.write(bytes(limit - len(prompts)))
         errors.flush()
@@ -251,6 +255,15 @@ def unconfirmed(desk):
                  f"a spend went on without its exact confirmation: {run}")
 
 
+def mistyped(desk):
+    """A PIN that is no PIN sends nothing and leaves no file, so the same command runs again."""
+    saved = desk.folder / "mistyped.json"
+    for index, pin in enumerate((b"7" * 64, b"", b"\xff")):
+        run = desk.spend(f"mistyped-{index}", extra=("--save", saved)).end(desk.typed(pin + b"\n" + desk.normal))
+        c.insist(run.status == 1 and "refused: the PIN must be" in run.err and not run.posts and not saved.exists(),
+                 f"a mistyped PIN left its saved request: {run}")
+
+
 def refused_early(desk):
     """Each is refused before the confirmation and with no credential to open."""
     missing = desk.folder / "missing"
@@ -258,6 +271,7 @@ def refused_early(desk):
             ("no-ttl", {"ttl": 0}, None, "--valid-secs must be at least 1"),
             ("no-grace", {"grace": 0}, None, "--watch-grace-secs must be at least 1"),
             ("far", {"ttl": 2 ** 64 - 1}, None, "are too large"),
+            ("no-cookie", {"auth": missing}, None, "cannot read"),
             ("remote", {}, "192.0.2.1:8332", "--core must be 127.0.0.1:PORT")):
         run = desk.spend(name, key=missing, core=core, **extra).end()
         c.insist(run.status == 1 and reason in run.err and not run.out, f"{name}: {run}")
@@ -314,9 +328,17 @@ def frozen(desk):
                  f"freeze did not send the saved request again: {run}")
         seen.append((run.status, run.out, run.err))
     c.insist(seen[0] == seen[1], f"the output tells the PINs apart: {seen}")
+    # Bitcoin Core deletes its cookie when it stops, and writes one when it starts.
+    cookie = desk.folder / "cookie"
+    run = desk.freeze("no-cookie-yet", saved, first.primary, auth=cookie)
+    run.on_post = lambda: c.write_private(cookie, desk.auth.read_text())
+    run.end(desk.typed(desk.duress))
+    cookie.unlink(missing_ok=True)
+    c.insist(run.status == 0 and len(run.posts) == 1, f"a freeze waited for Bitcoin Core's cookie: {run}")
     kept = json.loads(saved.read_text())
-    for name, change in (("expired", {"expiry": int(time.time()) - 1}), ("no-expiry", {"expiry": None})):
-        saved.write_text(json.dumps(kept | change))
+    for name, text in (("expired", json.dumps(kept | {"expiry": int(time.time()) - 1})),
+                       ("no-expiry", json.dumps(kept | {"expiry": None})), ("half-written", json.dumps(kept)[:-20])):
+        saved.write_text(text)
         run = desk.freeze(name, saved, first.primary).end(desk.typed())
         c.insist(run.status == 1 and "through spend submit" in run.err and not run.posts, f"freeze of an {name} request: {run}")
 
@@ -393,12 +415,16 @@ def passed_over(desk, double):
 
 
 def undelivered(desk):
-    run = desk.spend("undelivered", [NULL]).end(desk.typed())
+    saved = desk.folder / "undelivered.json"
+    run = desk.spend("undelivered", [NULL], ttl=600, extra=("--save", saved)).end(desk.typed())
     c.insist(run.status == 1 and not run.polled and len(run.entries()) == 1 and run.err.count(WARNING) == 1
              and NO_DELIVERY + "no-delivery" in run.err, f"a request no guardian could receive: {run}")
+    run = desk.freeze("undelivered-freeze", saved, run.primary, polls=[NULL]).end(desk.typed(desk.duress))
+    c.insist(run.status == 1 and NO_DELIVERY + "no-delivery" in run.err and "Nothing was frozen: the saved spend may still be "
+             "pending" in run.err, f"a freeze no guardian could receive: {run}")
 
 
-CASES = (observed, unobserved, refused, lost_streams, unconfirmed, refused_early, parents, frozen, batches, wiped)
+CASES = (observed, unobserved, refused, lost_streams, unconfirmed, mistyped, refused_early, parents, frozen, batches, wiped)
 
 
 def check(bindir, only):

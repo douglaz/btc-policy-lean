@@ -405,12 +405,13 @@ Usage: btc-policy-operator --help
            [--max-age-secs N] [--core HOST:PORT --core-auth FILE --escape-wallet NAME]
        btc-policy-operator retire plan --sealed DIR [--balance SATS] [--successor DIR] [--record FILE]
        SUBMITTING is --core HOST:PORT --core-auth FILE --journal FILE --watch-grace-secs N [--node N].
+       Give --watch-grace-secs at least the guardians' longest combine_slack_secs and 60 more.
        spend submit and freeze show the spend, take the word SPEND and then the PIN from standard input.
        A submitting command exits 0 only when your own Bitcoin Core showed the transaction. One guardian
        endpoint that answers slowly can use up the time of the ones after it. A pending id cannot say which
        coins it spends: do not guess; the remedy is a freeze with the Duress PIN.
-       status exits 3 when something needs attention,
        status, pending and watch refuse a --journal that does not exist: a new desk's is an empty file.
+       status exits 3 when something needs attention,
        watch exits 3 when it raised an alert, and backup verify exits 3 when a check was not run.
 ```
 

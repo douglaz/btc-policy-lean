@@ -84,13 +84,17 @@ def scriptAt (descriptor : String) (index : Nat) : Run ByteArray := do
 structure Core where
   client : Node.Rpc.Client
 
-/-- `--core HOST:PORT` on this machine and `--core-auth FILE` holding `user:password`, as
-    Bitcoin Core writes its cookie. -/
-def Core.open (args : Args) : Run Core := do
-  let auth ← readLine (← args.one "core-auth")
-  unless (auth.splitOn ":").length ≥ 2 do throw "--core-auth must hold user:password"
+/-- `--core HOST:PORT` on this machine and the path `--core-auth`, which is not read here. -/
+def Core.named (args : Args) : Run (String × String) := do
   let endpoint ← args.one "core"
   unless (Node.Http.loopback endpoint).toOption.isSome do throw "--core must be 127.0.0.1:PORT"
+  return (endpoint, ← args.one "core-auth")
+
+/-- `--core-auth FILE` holds `user:password`, as Bitcoin Core writes its cookie. -/
+def Core.open (args : Args) : Run Core := do
+  let (endpoint, path) ← Core.named args
+  let auth ← readLine path
+  unless (auth.splitOn ":").length ≥ 2 do throw "--core-auth must hold user:password"
   return ⟨Node.Rpc.localCore endpoint (Psbt.base64 auth.toUTF8) (toEnd := true)⟩
 
 def lift (action : Node.Http.Call α) (what : String) : Run α := do

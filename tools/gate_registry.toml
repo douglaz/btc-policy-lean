@@ -801,6 +801,11 @@ controls = ["submit-takes-another-commitment", "submit-delivery-forgotten", "sub
 full = "The submission controls rebuild the operator in isolation and run it against scripted guardians."
 
 [[entry]]
+patterns = ["Operator/Main.lean", "tests/node/submit.py"]
+controls = ["freeze-needs-cookie"]
+full = "The cookie control rebuilds the operator in isolation and sends a freeze to scripted guardians."
+
+[[entry]]
 patterns = ["Operator/Watch.lean"]
 controls = ["watch-escape-unavailable-omitted", "watch-repeats-peer-text", "watch-counts-foreign", "watch-second-foreign-silent"]
 full = "The watch controls rebuild the operator and exercise alert transitions."
