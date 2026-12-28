@@ -17,7 +17,7 @@ private def maturity (vault : Sealed) (accepted : Accepted) (coins : List Row) :
   let span := (vault.lock - 0x00400000) * 512
   let mut rows := []
   let mut mature := true
-  for ⟨coin, since⟩ in coins do
+  for { coin, since, .. } in coins do
     let due := since + span
     if now < due then mature := false
     rows := rows ++ [s!"coin {coin.name} {coin.amount} sat: spendable at median time past {due}, " ++

@@ -101,10 +101,63 @@ def openSecret (path : String) (limit : Nat) : Run ByteArray := do
 /-- The most bytes the cookie file may hold (`OPR-17`). -/
 def cookieLimit : Nat := 4096
 
+/-- `OPR-84`: what the composition of a Spend may take in one bracket, and in memory over the whole
+    command. Only a test gives other values. -/
+structure Budget where
+  rows : Nat := 1024
+  calls : Nat := 7173
+  raw : Nat := 1073741824
+  decoded : Nat := 268435456
+  parents : Nat := 134217728
+  live : Nat := 536870912
+
+/-- What one bracket has taken. -/
+structure Spent where
+  calls : Nat := 0
+  raw : Nat := 0
+  decoded : Nat := 0
+  parents : Nat := 0
+
+structure Meter where
+  budget : Budget
+  spent : IO.Ref Spent
+  /-- The size of the last complete reply. -/
+  last : IO.Ref Nat
+
+/-- The refusal when a limit of `OPR-84` is used up. -/
+def exhausted (what : String) (limit : Nat) : String := s!"composition budget exhausted: {limit} {what}"
+
+/-- Charges one call, and gives the most its reply may hold with the refusal of a larger one. -/
+def Meter.open (meter : Meter) (hex : Bool) (most : Nat) : Run (Nat × Option String) := do
+  let (spent, budget) := (← meter.spent.get, meter.budget)
+  unless spent.calls < budget.calls do throw (exhausted "backend calls" budget.calls)
+  meter.spent.modify fun spent => { spent with calls := spent.calls + 1 }
+  let raw := budget.raw - spent.raw
+  let decoded := (budget.decoded - spent.decoded) * (if hex then 2 else 1)
+  return if most ≤ raw && most ≤ decoded then (most, none)
+    else if raw ≤ decoded then (raw, some (exhausted "bytes of raw replies" budget.raw))
+    else (decoded, some (exhausted "bytes of decoded data" budget.decoded))
+
+/-- Charges the reply that came. -/
+def Meter.close (meter : Meter) (hex : Bool) : Run Unit := do
+  let size ← meter.last.get
+  meter.spent.modify fun spent =>
+    { spent with raw := spent.raw + size, decoded := spent.decoded + (if hex then size / 2 else size) }
+
 /-- The operator's own Bitcoin Core and the path of its credential. -/
 structure Core where
   client : Node.Rpc.Client
   auth : String := ""
+  meter : Option Meter := none
+
+/-- The same Bitcoin Core with every read of a bracket charged to a new meter. -/
+def Core.metered (core : Core) (budget : Budget) : BaseIO (Core × Meter) := do
+  let meter : Meter := ⟨budget, ← IO.mkRef {}, ← IO.mkRef 0⟩
+  let post := fun path payload limit millis fence => do
+    let reply ← core.client.post path payload limit millis fence
+    meter.last.set reply.size
+    return reply
+  return ({ core with client := { core.client with post }, meter := some meter }, meter)
 
 /-- `--core HOST:PORT` on this machine and the path `--core-auth`, which is not read here. -/
 def Core.named (args : Args) : Run (String × String) := do

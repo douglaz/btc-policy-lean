@@ -149,7 +149,7 @@ private def oddReplies : IO Unit := do
     check ((begun.zip begun.tail).map (fun (a, b) => (b - a) / 1000) == [2, 3, 5, 9, 17, 33, 61, 61])
       s!"malformed scan replies were retried at {begun}"
     let m ← start
-    let .error said ← (Operator.Core.inventory ⟨odd m 1 instead, ""⟩ vault).run
+    let .error said ← (Operator.Core.inventory { client := odd m 1 instead } vault).run
       | throw (IO.userError "a malformed scan reply gave an inventory")
     check ((said.splitOn "scantxoutset failed: a reply outside its shape").length > 1 && (← scans m) == 1)
       s!"a malformed scan reply: {said}"
@@ -485,7 +485,7 @@ private def states : IO Unit := do
 
 /-- The operator's own read, with what it says on the error stream. -/
 private def operate (m : Model) : IO (String × Except String Operator.Accepted) :=
-  IO.FS.withIsolatedStreams (Operator.Core.inventory ⟨m.client, ""⟩ vault).run
+  IO.FS.withIsolatedStreams (Operator.Core.inventory { client := m.client } vault).run
 
 /-- The read gives the vault at the tip after `count` scans, and says each of `told` on the way. -/
 private def accepts (m : Model) (label : String) (count := 1) (told : List String := []) : IO Unit := do
@@ -529,7 +529,7 @@ private def operatorWalk : IO Unit := do
     m.at 500 (for i in [:4] do arrive m i)
     faulty m (fun method _ => method == call) 4 fun nth => return some (.error (unanswered nth))
     accepts m s!"four unanswered {call} calls" (told := (List.range 4).map
-      fun nth => s!"Bitcoin Core {call}: Bitcoin Core did not answer ({Operator.Core.explain ⟨m.client, ""⟩ (unanswered nth)}); asking again")
+      fun nth => s!"Bitcoin Core {call}: Bitcoin Core did not answer ({Operator.Core.explain { client := m.client } (unanswered nth)}); asking again")
     check ((← m.count "getblockchaininfo") == 2) s!"an unanswered {call} call cost a bracket"
   for (call, failure) in [("getblock", .rpc (-1)), ("getrawtransaction", .rpc (-5)), ("getblockheader", .oversized), ("getblockhash", .malformed)] do
     let m ← start
@@ -538,7 +538,7 @@ private def operatorWalk : IO Unit := do
     refuses m s!"a failed {call} call" call
   let m ← start
   let cut := { m.client with limits.quick := 60000, long := fun _ _ _ _ => throw .oversized }
-  check ((← (Operator.Core.inventory ⟨cut, ""⟩ vault).run) matches .error _) "a scan reply over the cap gave an inventory"
+  check ((← (Operator.Core.inventory { client := cut } vault).run) matches .error _) "a scan reply over the cap gave an inventory"
   -- Bad evidence in the walk: another block, a missing transaction, a block of another branch.
   let m ← start
   m.at 500 (arrive m 0)
