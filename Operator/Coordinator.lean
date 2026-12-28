@@ -139,35 +139,54 @@ private def record (path id : String) : Run Unit := do
     file.putStr s!"{start}{id}\n"
     file.flush) s!"nothing was sent: cannot write the journal {path} (without --journal the request is sent unrecorded)"
 
-/-- The members passed over so far, for the final message. -/
-private def passedOver (silent other : List Nat) : String :=
-  let parts := [("no answer", silent), ("another commitment id", other)].filter (!·.2.isEmpty)
-  if parts.isEmpty then "" else " after " ++ " and ".intercalate (parts.map fun (what, nodes) => s!"{what} from {nodes}")
+/-- `API-13`: every refusal code. -/
+private def refusalCodes : List String :=
+  ["WRONG_DESCRIPTOR", "UNKNOWN_INPUT", "DEST_NOT_ALLOWED", "CHANGE_NOT_DERIVABLE", "FEE_EXCEEDS_CAP", "BAD_SIGHASH",
+   "USER_SIG_INVALID", "COMMITMENT_EXPIRED", "PSBT_INCONSISTENT", "BAD_PIN", "FRAUD_SUSPECTED", "COORD_AUTH_INVALID",
+   "NONCE_REPLAYED", "COORD_NONCE_CAPACITY", "CANDIDATE_CAPACITY", "EXPIRY_TOO_SHORT", "REFRESH_TOO_SOON",
+   "REFRESH_FEE_EXCEEDS_CAP", "REFRESH_SUBORDINATED", "HOT_BUDGET_EXCEEDED", "HOT_VELOCITY_EXCEEDED", "HISTORY_CAPACITY"]
 
-/-- API-16: the same signed body, nonce included, goes to the members in turn until one
-    gives a policy answer. A member that is down, cut off or poisoned is passed over, and so is
-    one that accepts another commitment id (`OPR-49`). -/
+private def replayed : String := "refusal NONCE_REPLAYED"
+
+/-- The hold an acceptance of `expected` states, or what the attempt was instead. `API-16`: nothing else
+    of a reply is kept, because a hostile guardian can write the PIN into any text of it. -/
+private def acceptance (expected : String) (reply : Option (Nat × ByteArray)) : Except String String := do
+  let some (200, bytes) := reply | throw "no answer"
+  let unreadable := "an unreadable reply"
+  let some text := String.fromUTF8? bytes | throw unreadable
+  let .ok value := StrictJson.parse text | throw unreadable
+  if let some row := Json.field value "accepted" then
+    if (Json.field row "commitment_id").bind Json.text != some expected then throw "another commitment id"
+    let stated := fun name => ((Json.field row name).bind Json.nat).elim "not stated" toString
+    return s!"first_seen {stated "first_seen"}\nremaining_secs {stated "remaining_secs"}"
+  let code := ((Json.field value "refusal").bind (Json.field · "code")).bind Json.text
+  let some code := code.filter refusalCodes.contains | throw unreadable
+  throw s!"refusal {code}"
+
+/-- The members passed over so far, for the final message. -/
+private def passedOver (passed : List (String × Nat)) : String :=
+  let parts := (passed.map (·.1)).eraseDups.map fun what =>
+    s!"{what} from {(passed.filter (·.1 == what)).map (·.2)}"
+  if parts.isEmpty then "" else " after " ++ " and ".intercalate parts
+
+/-- `API-16`, `OPR-49`: the same signed body, nonce included, goes to the members in turn until one
+    accepts this commitment. Any other outcome goes on to the next member, except a replayed nonce
+    once an earlier member may have received the request: then that one has it. -/
 def submit (net : Net) (body : ByteArray) (first : Nat) (expected : String) : Run String := do
   let count := net.vault.nodes.length
-  let mut silent : List Nat := []
-  let mut other : List Nat := []
+  let mut passed : List (String × Nat) := []
+  let mut delivered := false
   for offset in [:count] do
     let index := (first + offset) % count
-    let some (200, reply) ← net.exchange index "POST" "/sign" body
-      | silent := silent ++ [index]
-    let passed := passedOver silent other
-    let value ← Json.parse ((String.fromUTF8? reply).getD "") s!"the reply of node {index}{passed}"
-    if let some row := Json.field value "accepted" then
-      if (Json.field row "commitment_id").bind Json.text != some expected then
-        other := other ++ [index]
-        continue
-      return s!"node {index} accepted{passed}\ncommitment_id {expected}\n" ++
-        s!"first_seen {← Json.num row "first_seen"}\nremaining_secs {← Json.num row "remaining_secs"}"
-    let row ← need (Json.field value "refusal") s!"node {index} gave neither an acceptance nor a refusal{passed}"
-    let part := fun name => ((Json.field row name).bind Json.text).getD "-"
-    throw s!"node {index} refused{passed}: {part "code"} check {part "check"} detail {part "detail"}"
-  if other.isEmpty then throw s!"no guardian answered: {silent}"
-  throw s!"no guardian accepted commitment_id {expected}{passedOver silent other}; the request may have been delivered"
+    let (received, reply) ← net.offer index "POST" "/sign" body
+    match acceptance expected reply with
+    | .ok hold => return s!"node {index} accepted{passedOver passed}\ncommitment_id {expected}\n{hold}"
+    | .error what =>
+      passed := passed ++ [(what, index)]
+      if delivered && what == replayed then break
+      delivered := delivered || received
+  unless delivered do throw s!"no guardian answered: {passed.map (·.2)}"
+  throw s!"no guardian accepted commitment_id {expected}{passedOver passed}; the request may have been delivered"
 
 /-- The PIN is one line of standard input, read with the terminal echo off. -/
 private def withPin (use : ByteArray → Run α) : Run α := do

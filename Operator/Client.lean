@@ -32,14 +32,17 @@ def Net.open (vault : Sealed) (key : Option Node.Secret.Key)
   let tls ← need tls "the TLS identity could not be created"
   return { vault, linker := guard.linker (some tls), bearers }
 
-/-- One request to one member over its first endpoint that answers. `none` is a member that
-    could not be reached or did not prove its sealed key. -/
-def Net.exchange (net : Net) (index : Nat) (method path : String) (body : ByteArray := .empty)
-    (millis := 10000) : BaseIO (Option (Nat × ByteArray)) := do
-  let some node := item? net.vault.nodes index | return none
+/-- One request to one member over its first endpoint that answers, and whether the member may have
+    received it (`OPR-49`): it has not while every connect failed. No answer is a member that could
+    not be reached, did not prove its sealed key or was lost before its reply was complete. -/
+def Net.offer (net : Net) (index : Nat) (method path : String) (body : ByteArray := .empty)
+    (millis := 10000) : BaseIO (Bool × Option (Nat × ByteArray)) := do
+  let some node := item? net.vault.nodes index | return (false, none)
   let proof : Node.Http.Proof := if net.vault.routable then .member index else .plain
+  let mut delivered := false
   for endpoint in node.endpoints do
     let some link ← Node.Http.connectLink net.linker endpoint millis proof | continue
+    delivered := true
     let length := if method == "GET" then "" else
       s!"Content-Type: application/json\r\nContent-Length: {body.size}\r\n"
     let authorization := match net.bearers index with
@@ -48,12 +51,12 @@ def Net.exchange (net : Net) (index : Nat) (method path : String) (body : ByteAr
     let head := s!"{method} {path} HTTP/1.1\r\nHost: {endpoint}\r\n{authorization}{length}Connection: close\r\n\r\n"
     let reply ← (Node.Http.roundTrip link head.toUTF8 body 1048576).run.toBaseIO
     link.close
-    if let .ok (.ok answer) := reply then return some answer
-  return none
+    if let .ok (.ok answer) := reply then return (true, some answer)
+  return (delivered, none)
 
 /-- A read surface of one member as JSON, or why it has none. -/
 def Net.read (net : Net) (index : Nat) (path : String) : BaseIO (Except String StrictJson.Value) := do
-  let some (status, body) ← net.exchange index "GET" path | return .error "unreachable"
+  let (_, some (status, body)) ← net.offer index "GET" path | return .error "unreachable"
   unless status == 200 do return .error s!"HTTP {status}"
   let some text := String.fromUTF8? body | return .error "unreadable reply"
   match StrictJson.parse text with

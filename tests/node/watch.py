@@ -55,7 +55,7 @@ class Guardian(http.server.BaseHTTPRequestHandler):
         pass
 
     def reply(self, status, value):
-        body = json.dumps(value).encode()
+        body = value.encode() if isinstance(value, str) else json.dumps(value).encode()
         self.send_response(status)
         self.send_header("Content-Type", "application/json")
         self.send_header("Content-Length", str(len(body)))
@@ -89,11 +89,13 @@ class Guardian(http.server.BaseHTTPRequestHandler):
 
 
     def do_POST(self):
-        """Accepts under the id that the journal already holds, or under one of its own."""
+        """Accepts under the id that the journal already holds or under one of its own, or sends a given body."""
         self.rfile.read(int(self.headers["Content-Length"]))
         accepts = self.server.script[0]["accepts"]
         if accepts is None:
             return self.reply(503, {"error": "down"})
+        if isinstance(accepts, (dict, str)):
+            return self.reply(200, accepts)
         self.reply(200, {"accepted": {"commitment_id": accepts.read_text().split()[-1] if accepts else "dd" * 32,
                                       "first_seen": 1, "remaining_secs": 2}})
 
@@ -206,8 +208,9 @@ def chain_readiness(ports, operator, sealed, desk, journal):
              "watch dropped the Automatic Escape alert while its guardian was unreachable")
 
 
-def other_commitment(ports, operator, vault, desk):
-    """`OPR-49`: an acceptance of another commitment id is none. The saved pair states no witness script."""
+def passed_over(ports, operator, vault, desk):
+    """`OPR-49`: only an acceptance of this commitment, or a replayed nonce after a possible delivery, ends the
+    offer. `API-16`: no other text of a reply is printed. The saved pair states no witness script."""
     script = b"\x00\x20" + bytes(32)
     tx = l.le(2, 4) + b"\x01" + bytes(36) + b"\x00" + l.le(0xfffffffd, 4) + b"\x01" + l.txout(90_000, script) + l.le(0, 4)
     pair = base64.b64encode(b"psbt\xff" + l.psbt_map([(b"\x00", tx)]) + l.psbt_map([(b"\x01", l.txout(100_000, script))]) +
@@ -215,16 +218,27 @@ def other_commitment(ports, operator, vault, desk):
     saved, key, journal = desk / "saved.json", desk / "freeze.key", desk / "freeze-journal"
     saved.write_text(json.dumps({"spend": {"wallet_id": vault.manifest["wallet_id"], "spend": pair, "escape": pair}}))
     c.write_private(key, vault.coordinator.hex() + "\n")
+    pin = vault.pins[1].decode()
+    refused = lambda code: {"refusal": {"code": code, "check": pin, "detail": pin}}
     try:
-        for last, status, said in ((journal, 0, "node 2 accepted after no answer from [0] and another commitment id from [1]\n"),
-                                   (None, 1, " after no answer from [0, 2, 3, 4] and another commitment id from [1]; ")):
+        for answers, status, said in (
+            ((None, False, journal, None, None), 0,
+             "node 2 accepted after no answer from [0] and another commitment id from [1]\n"),
+            ((None, False, None, None, None), 1,
+             " after no answer from [0, 2, 3, 4] and another commitment id from [1]; "),
+            (("not JSON", {"neither": pin}, refused("BAD_PIN"), refused(pin), journal), 0,
+             "node 4 accepted after an unreadable reply from [0, 1, 3] and refusal BAD_PIN from [2]\n"),
+            ((refused("NONCE_REPLAYED"), refused("NONCE_REPLAYED"), journal, None, None), 1,
+             " after refusal NONCE_REPLAYED from [0, 1]; the request may have been delivered\n"),
+        ):
             with ExitStack() as stack:
-                guardians(stack, ports, [[answer(accepts=how)] for how in (None, False, last, None, None)])
+                guardians(stack, ports, [[answer(accepts=how)] for how in answers])
                 result = subprocess.run([str(a) for a in (operator, "freeze", "--sealed", vault.sealed, "--key", key, "--request",
                                                           saved, "--journal", journal)], input=vault.pins[1] + b"\n", env={},
                                         cwd=desk, capture_output=True, timeout=60)
-            c.insist(result.returncode == status and said in (result.stdout + result.stderr).decode(),
-                     f"an acceptance of another commitment id: {result}")
+            printed = (result.stdout + result.stderr).decode()
+            c.insist(result.returncode == status and said in printed, f"a guardian passed over: {result}")
+            c.insist(pin not in printed.replace(journal.read_text().split()[-1], ""), "a guardian's text reached the output")
     finally:
         key.unlink()
 
@@ -322,7 +336,7 @@ def check(root, node, operator, inventory):
                  f"{result.stdout.decode()[-600:]}")
 
     chain_readiness(ports, operator, vault.sealed, desk, journal)
-    other_commitment(ports, operator, vault, desk)
+    passed_over(ports, operator, vault, desk)
 
     slow = desk / "slow-hook.sh"
     sleep = shlex.quote(shutil.which("sleep"))
