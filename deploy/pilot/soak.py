@@ -242,7 +242,7 @@ class Soak:
         vault.pins = tuple(pin.encode() for pin in secrets["pins"])
         vault.vms = facts["vms"]
         vault.members = [SoakGuardian(vault, vm, attach=True) for vm in vault.vms]
-        vault.guardians = dict(enumerate(vault.members))
+        vault.guardians, vault.watching = dict(enumerate(vault.members)), {}
         return vault
 
     def watch(self):
@@ -339,8 +339,7 @@ def refresh(soak):
     txid = planned.split()[1]
     vault.sign(vault.user, out / "refresh.psbt")
     begin_transaction(soak, "refresh", txid)
-    vault.op("refresh submit", "--key", vault.key, "--psbt", out / "refresh.psbt", "--journal", vault.journal,
-             "--node", facts["refreshes"] % 5)
+    vault.submit("refresh submit", txid, "--psbt", out / "refresh.psbt", "--node", facts["refreshes"] % 5)
     vault.released(txid, 120, "the soak's Refresh")
     return finish_transaction(soak)
 

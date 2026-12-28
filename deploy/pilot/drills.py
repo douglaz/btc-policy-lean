@@ -788,7 +788,7 @@ class Vault:
         self.journal = self.folder / "journal"
         self.journal.write_text("")
         self.log = self.folder / "watch.jsonl"
-        self.guardians = {}
+        self.guardians, self.watching = {}, {}
         pilot.vaults.append(self)
         self.ceremony(wallet, programs)
 
@@ -874,7 +874,10 @@ class Vault:
             self.guardians.pop(node).kill()
 
     def stop(self):
-        """Ends every guardian of the vault, started or not."""
+        """Ends every guardian of the vault, started or not, and every submission that still watches."""
+        for sent in self.watching.values():
+            sent.kill()
+        self.watching.clear()
         self.guardians.clear()
         with ExitStack() as cleanup:
             for member in self.members:
@@ -952,12 +955,29 @@ class Vault:
         self.sign(self.user, out / "hot.psbt", out / "escape.psbt")
         return out, dict(line.split()[:2] for line in planned.splitlines()[:2])
 
-    def spend(self, name, amount, pin, *, escape_fee=None, node=0, save=False, journal=True, planned=None):
+    def submit(self, words, txid, *args, journal=None, stdin=b""):
+        """The report of one submission of `txid`. The command goes on watching until `released` or `stop`."""
+        # The VMs' clocks may be behind the desk's, and a guardian refuses an expiry past its own clock and the age.
+        ttl = () if words == "freeze" else ("--valid-secs", self.policy["max_commitment_age_secs"] - 60)
+        sent = k.Submission([self.pilot.operator, *words.split(), "--sealed", self.sealed, "--key", self.key,
+                             *self.chain.desk.flags, "--journal", journal or self.journal, "--watch-grace-secs", 300,
+                             *ttl, *args], stdin, self.pilot.desk)
+        if earlier := self.watching.pop(txid, None):
+            earlier.kill()
+        self.watching[txid] = sent
+        return sent.reply
+
+    def spend(self, name, amount, pin, *, escape_fee=None, node=0, save=False, journal=None, planned=None):
         out, txids = planned or self.plan(name, amount, escape_fee=escape_fee)
-        reply = self.op("spend submit", "--key", self.key, "--hot", out / "hot.psbt", "--escape", out / "escape.psbt",
-                        "--node", node, *(("--journal", self.journal) if journal else ()),
-                        *(("--save", out / "request.json") if save else ()), stdin=pin + b"\n")
+        reply = self.submit("spend submit", txids["hot.psbt"], "--hot", out / "hot.psbt", "--escape", out / "escape.psbt",
+                            "--node", node, *(("--save", out / "signed.json") if save else ()), journal=journal,
+                            stdin=b"SPEND\n" + pin + b"\n")
         return reply, txids["hot.psbt"], txids["escape.psbt"]
+
+    def freeze(self, name, hot, node=0):
+        """The saved request of the spend `name` again, under the second PIN."""
+        return self.submit("freeze", hot, "--request", self.folder / name / "signed.json", "--node", node,
+                           stdin=b"SPEND\n" + self.pins[1] + b"\n")
 
     def silent(self, txid, seconds, what):
         """`txid` stays out of every mempool and every public signet block for `seconds`. Returns what was
@@ -974,6 +994,9 @@ class Vault:
         if not self.chain.confirmed_on(self.chain.desk, txid):
             self.chain.mine()
         until(lambda: self.chain.confirmed(txid), 3600, f"{what} confirmed")
+        # The submission sees it on the desk's Bitcoin Core at its next look and exits 0.
+        if sent := self.watching.pop(txid, None):
+            sent.end()
 
     def status_result(self):
         return subprocess.run([str(self.pilot.operator), "status", "--sealed", str(self.sealed), "--key", str(self.key),
@@ -1075,8 +1098,7 @@ def drill_1_and_7(pilot, chain, record_deaths):
     planned = a.op("refresh plan", *chain.desk.flags, "--fee", pilot.refresh_fee, "--out", a.folder / "refresh-1")
     refresh = planned.split()[1]
     a.sign(a.user, a.folder / "refresh-1" / "refresh.psbt")
-    a.op("refresh submit", "--key", a.key, "--psbt", a.folder / "refresh-1" / "refresh.psbt", "--journal", a.journal,
-         "--node", 2)
+    a.submit("refresh submit", refresh, "--psbt", a.folder / "refresh-1" / "refresh.psbt", "--node", 2)
     a.released(refresh, 90, "the Refresh")
     pilot.step("refresh", f"{refresh} consolidated the vault's coins with no PIN and no Hold; it paid "
                f"{chain.paid(refresh, pilot.refresh_fee)}")
@@ -1160,9 +1182,7 @@ def drill_3(pilot, chain):
         b.start()
         reply, hot, escape = b.spend("spend-1", pilot.unit // 10, b.pins[0], escape_fee=BELOW_FLOOR, save=True)
         frozen_at = time.time()
-        frozen = b.op("freeze", "--key", b.key, "--request", b.folder / "spend-1" / "request.json", "--journal",
-                      b.journal, stdin=b.pins[1] + b"\n")
-        insist(reply.splitlines()[0] == frozen.splitlines()[0], "the freeze answer differs")
+        insist(reply == b.freeze("spend-1", hot), "the freeze answer differs")
         b.locked(5)
         event = {"event": "refused"}
         deadline = time.monotonic() + b.policy["duress_delay_secs"] + b.policy["combine_slack_secs"] + 60
@@ -1236,8 +1256,7 @@ def drill_5(pilot, chain):
         insist(reply.startswith("node 0 accepted"), f"Hot before the partition: {reply}")
         e.everywhere()
         partition(pilot, cut, rest)
-        duress = e.op("freeze", "--key", e.key, "--request", e.folder / "spend-1" / "request.json", "--journal",
-                      e.journal, "--node", 1, stdin=e.pins[1] + b"\n")
+        duress = e.freeze("spend-1", hot, node=1)
         insist(duress.startswith("node 1 accepted"), f"Duress during the partition: {duress}")
         policy = e.policy
         window = policy["hold_secs"] + policy["duress_delay_secs"] + policy["combine_slack_secs"] + 10
@@ -1281,15 +1300,14 @@ def drill_8(pilot, chain):
     g.fund(pilot.unit)
     chain.mine()
     g.start()
-    reply, hot, escape = g.spend("spend-1", pilot.unit // 10, g.pins[0], save=True, journal=False)
+    reply, hot, escape = g.spend("spend-1", pilot.unit // 10, g.pins[0], save=True, journal=g.folder / "other-journal")
     accepted = time.monotonic()
     commitment = reply.split("commitment_id ")[1].split()[0]
     lines = g.watch_until({"UNREQUESTED_PENDING_COMMITMENT": 1}, 30)
     alerted = time.monotonic() - accepted
     insist(any(line["key"] == commitment for line in lines) and "UNREQUESTED_PENDING_COMMITMENT" in g.hook.seen(),
            f"the unrequested commitment: {lines}")
-    g.op("freeze", "--key", g.key, "--request", g.folder / "spend-1" / "request.json", "--journal", g.journal,
-         stdin=g.pins[1] + b"\n")
+    g.freeze("spend-1", hot)
     insist(time.monotonic() - accepted < g.policy["hold_secs"], "the freeze came after the Hold")
     g.locked(5)
     g.watch_until({"LOCKED_DOWN": 5})
@@ -1353,8 +1371,7 @@ def drill_10(pilot, chain):
         lines = h.watch_until({"CHANNEL_FRESHNESS_REJECT_BURST": 1}, 60, "--burst", 1)
         h.silent(hot, 10, "the Hot under a stepped clock")
         insist(not chain.broadcast(hot), "the Hot left early")
-        h.op("freeze", "--key", h.key, "--request", h.folder / "spend-1" / "request.json", "--journal", h.journal,
-             stdin=h.pins[1] + b"\n")
+        h.freeze("spend-1", hot)
         status = h.lockdowns(3)
     finally:
         pilot.ssh(vm, f"date -s @{time.time():.3f}")
