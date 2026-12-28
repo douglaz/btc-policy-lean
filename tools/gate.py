@@ -681,8 +681,8 @@ def spend_controls(plant):
         "      spend.outpoints.toArray.all escape.outpoints.contains do"
     )
     coverage = "  unless delivered * 100 ≥ total * vault.escapeCoveragePct do throw (.escape .transactionClass)\n"
-    spend_first = "  let spend ← (readMember vault primary).mapError ValidationRefusal.spend\n"
-    escape_second = "  let escape ← (readMember vault recovery).mapError ValidationRefusal.escape\n"
+    spend_first = "  let spend ← (readMember vault parents primary).mapError ValidationRefusal.spend\n"
+    escape_second = "  let escape ← (readMember vault parents recovery).mapError ValidationRefusal.escape\n"
     escape_class = escape + "PSBT_INCONSISTENT:escape:transaction_class"
     mutations = (
         ("budget-before-destination", destinations + totals + fee + budget + dust,

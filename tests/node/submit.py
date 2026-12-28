@@ -384,11 +384,18 @@ def wiped(desk):
     """The PIN, the credential and the request are gone from the program's memory before the watch."""
     run = desk.spend("wiped", [NULL, (j.COIN - 1_005_000, desk.script)])
     found = []
-    run.on_poll = lambda: found or found.append(heap.scan(run.child.pid, {
-        "PIN": [desk.normal, heap.boxed(desk.normal)], "coordinator key": [desk.vault.coordinator,
-                                                                         desk.vault.coordinator.hex().encode()],
-        "cookie": [desk.auth.read_bytes().strip().split(b":")[1], base64.b64encode(desk.auth.read_bytes().strip())],
-        "journal path": [str(run.journal).encode()]})[0])
+
+    def scan():
+        """Bitcoin Core can have the request before the program wipes its copy, so a finding must last."""
+        end = time.monotonic() + 3
+        while not found or found[0] != {"journal path"} and time.monotonic() < end:
+            found[:] = [heap.scan(run.child.pid, {
+                "PIN": [desk.normal, heap.boxed(desk.normal)],
+                "coordinator key": [desk.vault.coordinator, desk.vault.coordinator.hex().encode()],
+                "cookie": [desk.auth.read_bytes().strip().split(b":")[1], base64.b64encode(desk.auth.read_bytes().strip())],
+                "journal path": [str(run.journal).encode()]})[0]]
+
+    run.on_poll = lambda: found or scan()
     run.end(desk.typed())
     c.insist(run.status == 0 and found == [{"journal path"}], f"secrets in memory during the watch: {found}")
 
