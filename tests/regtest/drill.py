@@ -29,6 +29,7 @@ from pathlib import Path
 import re
 import shlex
 import shutil
+import signal
 import subprocess
 import sys
 import textwrap
@@ -49,12 +50,12 @@ from journey import COIN, log, until
 LOCK = f.LOCK
 POLICY = k.POLICY | j.TIMING | {"refresh_min_interval_secs": 60}
 WEAK = ("--allow-weak-kdf",)
-STEPS = ("ceremony", "isolation", "mainnet-refusals", "startup", "status-wallet", "hot-spend", "refresh",
+STEPS = ("ceremony", "isolation", "mainnet-refusals", "submit-no-delivery", "startup", "status-wallet", "hot-spend",
+         "spend-observed", "refresh",
          "failover", "status-one-lost", "restart-refused", "clone-fault", "status-no-spare", "quorum-loss",
-         "recovery-one-key", "recovery-before-lock", "recovery", "watch-unrequested", "second-pin-freeze",
-         "escape-package",
-         "duress-freeze", "standalone-escape", "backup-verify", "backup-refusals", "retire-plan",
-         "successor-refusals", "guide-rehearsal", "secret-scan")
+         "recovery-one-key", "recovery-before-lock", "recovery", "watch-unrequested", "watch-stopped",
+         "second-pin-freeze", "escape-package", "duress-freeze", "standalone-escape", "backup-verify", "backup-refusals", "retire-plan",
+         "successor-refusals", "guide-rehearsal", "spend-inconclusive", "secret-scan")
 
 
 class DeskCore(j.Core):
@@ -220,21 +221,29 @@ class Vault:
     def sign(self, key, *paths):
         self.op("test-sign", "--key", key, *(part for path in paths for part in ("--psbt", path)))
 
-    def spend(self, name, amount, escape_fee, pin, node=0, save=False, journal=True, expect=0):
-        """Plan, sign with the user key, submit under `pin`. Returns the reply and both txids, or a refusal alone.
-        `journal` is a path, or whether to write the vault's own journal."""
-        journal = self.desk / "journal" if journal is True else journal
+    def submit(self, words, *args, journal=None, ttl=540, stdin=b"", expect=0):
+        """Submits and goes on while the command watches, or returns the text of an expected refusal."""
+        command = (*words.split(), "--sealed", self.sealed, "--key", self.key, *self.drill.desk.flags, "--journal",
+                   journal or self.desk / "journal", "--watch-grace-secs", 5,
+                   *(("--valid-secs", ttl) if words != "freeze" else ()), *args)
+        if expect:
+            return self.drill.op(*command, stdin=stdin, expect=expect)
+        return k.Submission([self.drill.operator, *command], stdin, self.drill.cwd)
+
+    def spend(self, name, amount, escape_fee, pin, node=0, save=False, expect=0, **options):
+        """Plan, sign with the user key, submit under `pin`. Returns the submission and both txids, or a refusal alone."""
         out = self.desk / name
         planned = self.op("spend plan", *self.drill.desk.flags, "--amount", amount, "--fee", 4000, "--escape-fee",
                           escape_fee, "--out", out)
         txids = dict(line.split()[:2] for line in planned.splitlines()[:2])
         self.sign(self.user, out / "hot.psbt", out / "escape.psbt")
-        reply = self.op("spend submit", "--key", self.key, "--hot", out / "hot.psbt", "--escape", out / "escape.psbt",
-                        *(("--journal", journal) if journal else ()), "--node", node,
-                        *(("--save", out / "request.json") if save else ()), stdin=pin + b"\n", expect=expect)
-        if expect:
-            return reply
-        return reply, txids["hot.psbt"], txids["escape.psbt"]
+        sent = self.submit("spend submit", "--hot", out / "hot.psbt", "--escape", out / "escape.psbt", "--node", node,
+                           *(("--save", out / "signed.json") if save else ()), stdin=b"SPEND\n" + pin + b"\n",
+                           expect=expect, **options)
+        return sent if expect else (sent, txids["hot.psbt"], txids["escape.psbt"])
+
+    def entries(self, journal="journal"):
+        return [json.loads(line) for line in (self.desk / journal).read_text().splitlines()]
 
     def released(self, txid, seconds, what):
         chain = self.drill.chain
@@ -279,11 +288,11 @@ def ceremonies(drill, wallet):
 
 def vault_a(drill, a):
     chain, hold = drill.chain, POLICY["hold_secs"]
-    journal = a.desk / "journal"
     unsent = a.spend("spend-0", 30_000_000, 4000, a.kit.pins[0], expect=1)
-    insist("no guardian answered" in unsent and len(journal.read_text().split()) == 1,
-           f"the journal did not hold a spend before it was sent: {unsent}")
-    # With every guardian down, only a journal written before the first attempt gives this reason.
+    insist("DEFINITE NO DELIVERY: no /sign request byte was written" in unsent and "watching" not in unsent
+           and len(a.entries()) == 1, f"a spend that no guardian could receive: {unsent}")
+    drill.step("submit-no-delivery", "with every guardian down a spend was recorded and then reported as DEFINITE NO "
+               "DELIVERY, exit 1, with no watch", "refused-as-expected")
     unwritten = a.spend("spend-unwritten", 30_000_000, 4000, a.kit.pins[0], journal=a.desk / "missing" / "journal",
                         expect=1)
     insist("nothing was sent: cannot write the journal" in unwritten, f"an unwritable journal: {unwritten}")
@@ -295,15 +304,20 @@ def vault_a(drill, a):
     drill.step("status-wallet", "five serving guardians reported their descriptor wallets serving the vault cache "
                "and the federation-wide Hot bound")
 
-    reply, hot, _ = a.spend("spend-1", 30_000_000, 4000, a.kit.pins[0])
-    insist(reply.startswith("node 0 accepted") and "WARNING" not in reply and hot not in chain.pool(), "Hot spend")
-    insist(reply.split("commitment_id ")[1].split()[0] == journal.read_text().split()[1], "the journal's commitment id")
+    sent, hot, escape = a.spend("spend-1", 30_000_000, 4000, a.kit.pins[0])
+    insist(sent.reply.startswith("node 0 accepted") and hot not in chain.pool(), f"Hot spend: {sent.reply}")
+    entry = a.entries()[1]
+    insist(f"commitment_id {entry['commitment_id']}\n" in sent.reply and entry["txids"] == [hot, escape],
+           "the record is not of the accepted commitment")
     insist("PENDING NOT SUBMITTED HERE" not in a.status(0, "pending 1"), "status does not know its own commitment")
     a.released(hot, hold + 25, "the Hot spend")
     # A node subordinates a Refresh until its own watch pass has seen the Hot confirmed.
     until(lambda: a.status(0).count("pending 0") == 5, 40, "every guardian to clear the mined Hot")
     drill.step("hot-spend", f"{hot} planned, signed by the user key, accepted, held {hold} s, broadcast and mined; "
                "every guardian cleared it")
+    sent.end()
+    drill.step("spend-observed", "spend submit went on watching the operator's own Bitcoin Core and exited 0 once its "
+               "change output was there")
 
     chain("setmocktime", int(time.time()) + 600)
     chain.mine(11)
@@ -311,14 +325,15 @@ def vault_a(drill, a):
     planned = a.op("refresh plan", *drill.desk.flags, "--fee", 10000, "--out", a.desk / "refresh-1")
     refresh = planned.split()[1]
     a.sign(a.user, a.desk / "refresh-1" / "refresh.psbt")
-    a.op("refresh submit", "--key", a.key, "--psbt", a.desk / "refresh-1" / "refresh.psbt", "--journal",
-         a.desk / "journal", "--node", 2)
+    sent = a.submit("refresh submit", "--psbt", a.desk / "refresh-1" / "refresh.psbt", "--node", 2)
     a.released(refresh, hold, "the Refresh")
-    drill.step("refresh", f"{refresh} consolidated the vault's coins with no PIN and no hold")
+    sent.end()
+    drill.step("refresh", f"{refresh} consolidated the vault's coins with no PIN and no hold; refresh submit saw it "
+               "and exited 0")
 
     a.kill(0)
-    reply, hot, _ = a.spend("spend-2", 10_000_000, 4000, a.kit.pins[0])
-    insist(reply.startswith("node 1 accepted after no answer from [0]"), f"failover reply: {reply}")
+    sent, hot, _ = a.spend("spend-2", 10_000_000, 4000, a.kit.pins[0])
+    insist(sent.reply.startswith("node 1 accepted after no answer from [0]"), f"failover reply: {sent.reply}")
     a.released(hot, hold + 25, "the Hot spend after the failover")
     drill.step("failover", f"guardian 0 killed; the same signed request went on to guardian 1; {hot} mined")
     a.status(3, "guardians lost 1 of 5; 1 more can be lost")
@@ -330,6 +345,7 @@ def vault_a(drill, a):
     drill.step("restart-refused", "a new guardian in the dead guardian's folder does not start its configuration "
                "again (exit 123)", "refused-as-expected")
     clone_fault(drill, a)
+    sent.end()
 
     a.kill(1)
     a.status(3, "one more loss leaves Recovery as the only exit")
@@ -505,12 +521,19 @@ def vault_b(drill, b, wallet):
     listener = wallet.serve(drill, b.sealed)
     b.start()
     # 300 sat meets the sealed 1 sat/vB floor and is below this chain's 2 sat/vB standalone relay.
-    # It goes in without the journal, as a spend by someone else holding the coordinator key would.
-    reply, hot, escape = b.spend("spend-1", 10_000_000, 300, b.kit.pins[0], save=True, journal=False)
-    watched(drill, b, reply.split("commitment_id ")[1].split()[0])
-    frozen = b.op("freeze", "--key", b.key, "--request", b.desk / "spend-1" / "request.json", "--journal",
-                  b.desk / "journal", stdin=b.kit.pins[1] + b"\n")
-    insist(reply.splitlines()[0] == frozen.splitlines()[0] == "node 0 accepted", "the freeze answer differs")
+    # It goes to another journal, as a spend by someone else holding the coordinator key would.
+    sent, hot, escape = b.spend("spend-1", 10_000_000, 300, b.kit.pins[0], save=True, journal=b.desk / "other-journal")
+    commitment = sent.reply.split("commitment_id ")[1].split()[0]
+    watched(drill, b, commitment)
+    insist(sent.kill(signal.SIGINT) == -signal.SIGINT, "Ctrl-C did not end the watch")
+    entry, = b.entries("other-journal")
+    held = b.op("pending", "--key", b.key, "--journal", b.desk / "other-journal")
+    insist(entry["commitment_id"] == commitment and entry["txids"] == [hot, escape]
+           and f"{commitment}: agreed across all 5\n" in held, f"what a stopped watch left: {entry} {held}")
+    drill.step("watch-stopped", "Ctrl-C ended spend submit during its watch after the warning; the record and the saved "
+               "request were complete, and pending found the commitment on all five guardians")
+    frozen = b.submit("freeze", "--request", b.desk / "spend-1" / "signed.json", stdin=b"SPEND\n" + b.kit.pins[1] + b"\n")
+    insist(sent.reply == frozen.reply and b.entries()[0]["commitment_id"] == commitment, "the freeze answer differs")
     b.status(3, "FROZEN: 5 guardians are locked down")
     drill.step("second-pin-freeze", "the saved pair resubmitted under the second PIN got the Normal answer, and "
                "five guardians locked down; status reports FROZEN", "attention-reported")
@@ -530,6 +553,7 @@ def vault_b(drill, b, wallet):
     until(lambda: all(daemon("getbestblockhash") == block for daemon in chain.daemons), 60,
           "the escape wallet's block on every backend")
     insist(chain.confirmed(escape) and chain.confirmed(event["child"]), "the Escape package was not confirmed")
+    frozen.kill()
     b.kill(*range(5))
     drill.step("escape-package", f"the below-floor Escape {escape} went to escape-wallet serve over TLS; its child "
                f"{event['child']} paid for both in one submitpackage; mined; the frozen Hot never left")
@@ -550,7 +574,7 @@ def watched(drill, b, commitment):
            (b.desk / "hook.calls").read_text() == "UNREQUESTED_PENDING_COMMITMENT\n",
            f"watch did not raise the unrequested commitment alone: {lines}")
     insist(time.monotonic() - started < POLICY["hold_secs"], "watch took longer than the Hold")
-    drill.step("watch-unrequested", f"a spend entered without the journal: watch raised UNREQUESTED_PENDING_COMMITMENT "
+    drill.step("watch-unrequested", f"a spend entered through another journal: watch raised UNREQUESTED_PENDING_COMMITMENT "
                f"for {commitment[:16]} and ran the alert program, inside the Hold", "attention-reported")
 
 
@@ -558,8 +582,8 @@ def vault_c(drill, cv):
     """A spend entered under the Duress PIN: the same answer, Lockdown, and the Escape alone."""
     chain = drill.chain
     cv.start()
-    reply, hot, escape = cv.spend("spend-1", 10_000_000, 4000, cv.kit.pins[1], node=3)
-    insist(reply.startswith("node 3 accepted"), "Duress spend answer")
+    sent, hot, escape = cv.spend("spend-1", 10_000_000, 4000, cv.kit.pins[1], node=3, ttl=120)
+    insist(sent.reply.startswith("node 3 accepted"), "Duress spend answer")
     cv.status(3, "FROZEN: 5 guardians are locked down")
     drill.step("duress-freeze", "a spend under the Duress PIN was accepted like any other; five guardians locked down",
                "attention-reported")
@@ -567,11 +591,12 @@ def vault_c(drill, cv):
     insist(hot not in chain.pool(), "the Duress Hot left the federation")
     cv.kill(*range(5))
     drill.step("standalone-escape", f"the Escape {escape} was broadcast by the guardians and mined; the Hot never left")
+    return sent
 
 
 GUIDE = Path(__file__).resolve().parents[2] / "docs/operator-guide.md"
 REHEARSAL = ("assembled 5 unsigned templates", "sealed 12 public files", "serving point reached", "descriptor wallet serving",
-             "status: ok", "node 0 accepted", "pending 1", "0.30000000", "configuration generation has already run", "exit 123",
+             "status: ok", "node 0 accepted", "pending 1", "exit 0", "observed: ", "0.30000000", "configuration generation has already run", "exit 123",
              "guardian signing public key is absent from the vault descriptor", "exit 113", "QUORUM LOST", "exit 3", "Recovery needs 2", "exit 1", "the lock has not matured", "exit 1", "broadcast ",
              "0.69986000", "backup: verified", "audit record written to desk/retire-record.json",
              "Bitcoin Core stopping")
@@ -627,10 +652,13 @@ def drill(bindir, record_path):
             chain.mine()
             vault_a(run, a)
             vault_b(run, b, wallet)
-            vault_c(run, cv)
+            frozen = vault_c(run, cv)
             backup(run, a, b)
             retire(run, a, cv, shorter, reused)
             guide_rehearsal(run)
+            insist("inconclusive: " in frozen.end(observed=False), "the watch of a Hot that never left")
+            run.step("spend-inconclusive", "the submission whose Hot never left ended its watch with exit 1, the "
+                     "inconclusive report and the warning not to reissue", "attention-reported")
             files = 0
             for vault in (a, b, cv, shorter, reused):
                 # Everything the coordinator side wrote, against every secret but its own auth key.

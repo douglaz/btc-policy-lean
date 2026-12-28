@@ -383,42 +383,76 @@ and nothing composed or sent. Bitcoin Core may still finish that scan, and the n
    transaction or a backup challenge. A group that is none of these, or a PSBT with an input
    that is not the vault's, is refused before the key file is opened, and no file changes.
 
-4. Submit. The command prints nothing while it waits: the user types the Normal PIN and
-   Enter. It is not echoed.
+4. Submit. `--core` is your own Bitcoin Core again: the command asks it, and no guardian, whether the
+   transaction was broadcast. `--valid-secs` is how long a guardian may act on the request. Give it at least
+   the hold and `combine_slack_secs` together. A guardian refuses a request that lives longer than
+   `max_commitment_age_secs` by its own clock, so stay a minute below that: 540 for the 600 of the example policy.
 
    ```sh
    btc-policy-operator spend submit --sealed desk/assembly/sealed --key desk/coordinator.key \
-       --hot desk/spend-1/hot.psbt --escape desk/spend-1/escape.psbt \
-       --journal desk/journal --save desk/spend-1/signed.json
+       --hot desk/spend-1/hot.psbt --escape desk/spend-1/escape.psbt --core 127.0.0.1:8332 \
+       --core-auth desk/core.auth --journal desk/journal --valid-secs 540 --watch-grace-secs 300 \
+       --save desk/spend-1/signed.json
    ```
+
+   The command checks both transactions and the user's signatures and prints the display of step 2 for what it
+   is about to send. Read it, type `SPEND` and Enter, and at the next prompt the Normal PIN and Enter. The PIN
+   is not echoed. Anything but the exact word `SPEND` ends the command with nothing sent.
 
    ```text
+   Type SPEND to authorize:PIN:
+   delivery may already have happened; terminating ingress/watch is NOT proof the transaction did not/will not broadcast; the change may already be spent; NEVER reissue without an independent chain check.
    node 0 accepted
    commitment_id 8c9fc96ad4a532ac2598947d42dc289a8f25eadb324b0dbf69f45390049c36ab
-   first_seen 1797604690
-   remaining_secs 16
+   delivery may already have happened; terminating ingress/watch is NOT proof the transaction did not/will not broadcast; the change may already be spent; NEVER reissue without an independent chain check.
+   watching your own Bitcoin Core for the transaction
    ```
 
-   `remaining_secs` is what is left of the hold, here of a `hold_secs` of 15. When it ends the guardians sign and broadcast the Hot
-   transaction through their own Bitcoin Core. `--save` keeps the signed pair for a freeze,
-   and `--journal` records the commitment so that `status` knows it is yours. Its id is written
-   before the request is sent. If the journal cannot be written, the command ends with exit 1 and
-   sends nothing: a freeze that cannot wait is repeated without `--journal`. The id of a request
-   that was refused or got no answer stays in the journal.
+   The first warning is written before the first byte leaves. From there on, Ctrl-C, a crash or a lost
+   connection proves nothing about the money. When the hold ends the guardians sign and broadcast the Hot
+   transaction, and the command asks once a minute until your Bitcoin Core shows its change output.
+
+   **What the end means.**
+
+   | Report | Exit | What happened | What to do |
+   | --- | --- | --- | --- |
+   | `observed: …` | 0 | Your Bitcoin Core has the transaction. It may still be unconfirmed | Wait for its confirmations |
+   | `DEFINITE NO DELIVERY: …`, then `no-delivery` | 1 | No guardian could be reached, and no byte of the request left | Repair the connection and submit again |
+   | `inconclusive: …` | 1 | The request and the grace ended and the transaction was not seen. It may be out all the same | Do not submit another spend. Follow "After an inconclusive end" |
+   | `refused: the watch ended …` | 1 | Every guardian that was reached refused, and the transaction was not seen | The same |
+   | `refused: …`, before the first warning | 1 | The command stopped before it sent anything | Correct what it names |
+
+   **After an inconclusive end**, or after a command that was stopped during its watch: a new spend over other
+   coins could pay a second time. Run `pending` (section 7) to see whether guardians still hold the commitment.
+   Then look for the transaction on a synced Bitcoin Core with
+   `bitcoin-cli gettxout <hot txid> 1 true`, and in a block explorer or a node with `txindex` if that is empty,
+   since the change may be spent already. A transaction that is nowhere can still come: a signed one stays valid
+   for as long as its coins are unspent. If you must go on, plan the next spend from the same coins with
+   `--coin`, so that the chain can take only one of the two.
+
+   `--save` keeps the signed pair and the request's expiry in a new file for a freeze. It never replaces a file.
+
+   **The record.** `--journal` is the authorization record. Before the request is sent one JSON line goes in:
+   the commitment id, the transaction ids, the display, the time and, for a spend, the coins it takes. That is
+   how `status`, `pending` and `watch` know a commitment as yours, and where you look up a transaction id after
+   a crash. Keep the file private. If it cannot be written nothing is sent. The line of a request that was
+   refused or not delivered stays. Nothing protects the record from a coordinator that is already hostile: it
+   shows a user key and a PIN that were stolen and used elsewhere, and not a takeover of this machine, whose
+   remedy is the power switch.
 
    If the first guardian does not answer, the same signed request goes to the next one, and
    the reply says so: `node 1 accepted after no answer from [0]`. `no answer` is a guardian that
    could not be reached, did not prove its sealed key or gave no valid HTTP reply. A guardian that
    accepts under another commitment id, refuses, answers with an HTTP error or sends a reply that
-   cannot be read counts as no acceptance: the next one is asked, and the last message names it:
+   cannot be read counts as no acceptance: the next one is asked, and the report names it:
    `after HTTP 429 from [0]`. A guardian with several endpoints is asked over each in turn until it
-   accepts or refuses. `--node N` chooses where to start. When no guardian accepts, the command ends
-   with exit 1 and what each one it asked said, a refusal by its code alone and an HTTP error by its
-   status alone. A status that no guardian uses is given as `an unexpected HTTP status`:
-   `refused: no guardian accepted commitment_id <id> after refusal BAD_PIN from [0] and refusal
-   NONCE_REPLAYED from [1]; the request may have been delivered`. A guardian that has seen the
-   request's nonce, after an earlier attempt may have delivered the request, ends the command too: that
-   attempt reached a guardian, and `status` shows whether the commitment is pending.
+   accepts or refuses. Each endpoint has 60 seconds within `--valid-secs`, so slow ones can use up the
+   time of the ones after them, which are then listed as `no time left`. `--node N` chooses where to start.
+   A refusal is given by its code alone and an HTTP error by its status alone. A status that no guardian
+   uses is given as `an unexpected HTTP status`. When no guardian accepts, the line is
+   `no guardian accepted after refusal BAD_PIN from [0] and refusal NONCE_REPLAYED from [1]; the request may
+   have been delivered`, and the watch goes on all the same. A guardian that has seen the request's nonce,
+   after an earlier attempt may have delivered it, ends the offer too: that attempt reached a guardian.
 
 ### A Refresh
 
@@ -432,10 +466,13 @@ btc-policy-operator refresh plan --sealed desk/assembly/sealed --core 127.0.0.1:
 btc-policy-verify validate desk/assembly/sealed desk/refresh-1/request.json
 btc-policy-operator test-sign --sealed desk/assembly/sealed --key keys/user.key --psbt desk/refresh-1/refresh.psbt
 btc-policy-operator refresh submit --sealed desk/assembly/sealed --key desk/coordinator.key \
-    --psbt desk/refresh-1/refresh.psbt --journal desk/journal
+    --psbt desk/refresh-1/refresh.psbt --core 127.0.0.1:8332 --core-auth desk/core.auth \
+    --journal desk/journal --valid-secs 540 --watch-grace-secs 300
 ```
 
-`refresh submit` prints the four lines of a spend submission. `refresh plan` prints:
+`refresh submit` displays, sends, watches and ends as a spend submission does, with no `SPEND` and no PIN.
+Give `--psbt` once for each batch. A batch goes out only after the one before it was observed. The first
+that was not leaves the others `unsent`, and the exit is 0 only when all were observed. `refresh plan` prints:
 
 ```text
 refresh.psbt <txid>
@@ -446,22 +483,21 @@ unsigned: the user key signs it before refresh submit
 ### The freeze
 
 Two ways, with the same result. Either type the Duress PIN at `spend submit` in place of the
-Normal one, or send a pair saved by `--save` again. `freeze` waits for the Duress PIN in the
-same way:
+Normal one, or send a pair saved by `--save` again. `freeze` displays the pair and asks for `SPEND` and then for the
+PIN in the same way. Type the Duress PIN:
 
 ```sh
 btc-policy-operator freeze --sealed desk/assembly/sealed --key desk/coordinator.key \
-    --request desk/spend-1/signed.json --journal desk/journal
+    --request desk/spend-1/signed.json --core 127.0.0.1:8332 --core-auth desk/core.auth \
+    --journal desk/journal --watch-grace-secs 300
 ```
 
-```text
-node 0 accepted
-commitment_id <64 hex characters>
-first_seen <unix time>
-remaining_secs <seconds>
-```
-
-The answer is the one a Normal PIN gets. When the hold ends the guardians lock down instead
+The output is the one a Normal PIN gets, line for line. The request goes out with the expiry it was saved
+with, so it is the same commitment. After that expiry `freeze` refuses the file and sends nothing: give the
+signed pair to `spend submit` under the Duress PIN, which makes a new request of it. The watch looks for the
+Hot transaction here too. A freeze that worked therefore ends as `inconclusive` with exit 1. You need not wait
+for that: once a guardian has accepted, Ctrl-C ends the watch and changes nothing, and `status` shows the
+freeze. When the hold ends the guardians lock down instead
 of releasing the Hot transaction, and the Escape leaves for the escape wallet. `status` then
 reports it and exits 3:
 
@@ -476,7 +512,7 @@ process is a new key, and its start is refused (section 1).
 The drill sends the freeze while the first submission is still in its hold. A freeze with a
 pair whose coins have already moved is not exercised. To be sure of a freeze at any time,
 keep a signed pair over the vault's current coins: plan and sign a small spend after every
-spend and Refresh, and do not submit it.
+spend and Refresh, do not submit it, and give it to `spend submit` under the Duress PIN when you need it.
 
 ## 6. The escape wallet
 
@@ -607,6 +643,27 @@ counts against three guardians' windows, so five guardians together release up t
 `5 × hot_max_per_window / 3` in one window, and more once guardian keys are extracted. The
 `hot bound` lines state the proved numbers for this vault. Size `hot_max_per_window` with the
 first of them in mind, not the configured value alone.
+
+### Pending
+
+`pending` shows what every guardian holds, guardian by guardian, and compares it with the record:
+
+```sh
+btc-policy-operator pending --sealed desk/assembly/sealed --key desk/coordinator.key --journal desk/journal
+```
+
+```text
+node 0: pending 1
+  8c9fc96ad4a532ac2598947d42dc289a8f25eadb324b0dbf69f45390049c36ab
+node 1: pending 0
+…
+8c9fc96ad4a532ac2598947d42dc289a8f25eadb324b0dbf69f45390049c36ab: DIVERGENT: at nodes [0], not at nodes [1, 2, 3, 4]
+```
+
+A commitment is `agreed across all 5` or `DIVERGENT`. Divergence that lasts longer than a relay takes, a few
+seconds, means the guardians do not see the same requests: check the links between them. `UNRECOGNIZED` is a commitment
+this record does not hold. **A pending id cannot say which coins it spends. Do not guess, and do not send a new
+spend to find out.** The remedy is a freeze with the Duress PIN, which needs no knowledge of the coins.
 
 ### Watch
 
@@ -884,7 +941,7 @@ tests/regtest/drill.sh
 …
 [ 144.3s] guide-rehearsal: section 13 of the operator guide, run as printed: a spending vault, the refused restart and copy, Recovery refused twice and then confirmed, the backup verified
 [ 145.9s] secret-scan: 173 coordinator files and the drill record hold none of the 311 scalars, PINs and credentials of the run
-[ 147.5s] drill: PASS, 27 steps recorded in .lake/drill-record.json
+[ 147.5s] drill: PASS, 31 steps recorded in .lake/drill-record.json
 ```
 
 The record lists every step with its outcome: `ok`, `refused-as-expected`,
@@ -892,8 +949,9 @@ The record lists every step with its outcome: `ok`, `refused-as-expected`,
 steps are the ceremony, the isolation check, the mainnet refusals, startup, a Hot spend, a
 Refresh, failover past a dead guardian, status after one, two and three losses, the refused
 restart and the refused copies of section 1, Recovery refused with one key, refused before the
-lock and confirmed after it with no guardian alive, a spend entered without the journal that
-`watch` raises as `UNREQUESTED_PENDING_COMMITMENT` inside its Hold, the second-PIN freeze, the Escape
+lock and confirmed after it with no guardian alive, a spend entered through another journal that
+`watch` raises as `UNREQUESTED_PENDING_COMMITMENT` inside its Hold, the four ends of a submission (observed, no
+delivery, inconclusive, and stopped during its watch), the second-PIN freeze, the Escape
 package through the escape wallet, the Duress freeze, the standalone Escape, the backup check
 and its refusals, the retirement plan and its refusals, the rehearsal of section 13 pasted as
 this guide prints it (`not-run` on a machine without `jq`), and the scan of everything the
@@ -1041,8 +1099,12 @@ runs the first three, over TLS between separate hosts.
    HOT_TXID=$(printf '%s\n' "$SPEND_PLAN" | awk '$1 == "hot.psbt" {print $2}')
    btc-policy-verify validate $S desk/spend-1/request.json
    btc-policy-operator test-sign --sealed $S --key keys/user.key --psbt desk/spend-1/hot.psbt --psbt desk/spend-1/escape.psbt
-   echo "correct horse" | btc-policy-operator spend submit --sealed $S --key desk/coordinator.key \
-       --hot desk/spend-1/hot.psbt --escape desk/spend-1/escape.psbt --journal desk/journal --save desk/spend-1/signed.json
+   printf 'SPEND\ncorrect horse\n' | btc-policy-operator spend submit --sealed $S --key desk/coordinator.key \
+       --hot desk/spend-1/hot.psbt --escape desk/spend-1/escape.psbt $CORE --journal desk/journal \
+       --valid-secs 540 --watch-grace-secs 60 --save desk/spend-1/signed.json > desk/spend-1/submit.txt 2>&1 &
+   SUBMIT=$!
+   for _ in $(seq 1 60); do grep -q "^watching" desk/spend-1/submit.txt && break; sleep 1; done
+   cat desk/spend-1/submit.txt
    btc-policy-operator status --sealed $S --journal desk/journal
    for _ in $(seq 1 90); do
        cli getrawmempool | jq -e --arg tx "$HOT_TXID" 'index($tx) != null' >/dev/null && break
@@ -1050,13 +1112,17 @@ runs the first three, over TLS between separate hosts.
    done
    cli getrawmempool | jq -e --arg tx "$HOT_TXID" 'select(index($tx) != null)' || exit 1
    cli generatetoaddress 1 "$MINER" > /dev/null
+   wait $SUBMIT; echo "exit $?"
+   tail -n 1 desk/spend-1/submit.txt
    cli -rpcwallet=hot getbalance
    ```
 
    In order: the deposit's transaction id; the plan; the display of both transactions, from the
-   verifier and again from the test signer before it reads the key; two `signed` lines; `node 0 accepted` with its commitment; a status with `pending 1` on
-   guardian 0 and `status: ok`; the `hot.psbt` transaction id from the plan, in the mempool;
-   and the Hot wallet's balance, `0.30000000`.
+   verifier, from the test signer before it reads the key and from the submission, which runs in the
+   background here; two `signed` lines; `node 0 accepted` with its commitment and the warning; a status with
+   `pending 1` on guardian 0 and `status: ok`; the `hot.psbt` transaction id from the plan, in the mempool;
+   after up to a minute `exit 0` and the `observed` line, when the submission's next look at Bitcoin Core
+   finds the transaction; and the Hot wallet's balance, `0.30000000`.
 
 9. Lose every guardian, then recover the remaining coin with two cold keys (section 8).
    `kill` stops the five guardians this shell started, and the shell reports each as
