@@ -313,7 +313,7 @@ private def Network.flavor : Network → ExtendedKeyFlavor
   | .bitcoin => .xpub
   | _ => .tpub
 
-private def readNetwork : String → Except Error Network
+def readNetwork : String → Except Error Network
   | "bitcoin" => pure .bitcoin
   | "signet" => pure .signet
   | "regtest" => pure .regtest

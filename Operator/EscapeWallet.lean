@@ -1,3 +1,4 @@
+import Operator.Compose
 import Operator.Coordinator
 import Node.S25.Operator
 import Node.Server
@@ -100,8 +101,7 @@ private def child (wallet : Wallet) (txid hex : String) (vsize fee : Nat) (outpu
     prevouts := prevouts ++
       [s!"\{\"txid\":\"{txid}\",\"vout\":{index},\"scriptPubKey\":\"{hexEncode script}\",\"amount\":{btc amount}}"]
     total := total + amount
-  let size := 54 + 68 * outputs.length
-  let childFee := max (wallet.rate * (vsize + size) - fee) size
+  let childFee := Compose.childFee wallet.rate vsize fee outputs.length
   -- `OPR-86` step 2, before the wallet is asked for anything and before any submission.
   unless childFee ≤ wallet.maxChildFee do
     throw s!"the package feerate needs a {childFee} sat child fee, above --max-child-fee {wallet.maxChildFee}"

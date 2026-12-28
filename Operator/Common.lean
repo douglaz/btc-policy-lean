@@ -114,8 +114,11 @@ def readRegular (path : System.FilePath) (name missing irregular : String) : Run
 def readLine (path : String) : Run String :=
   return (← readText path).trimAscii.toString
 
-def writeText (path : System.FilePath) (text : String) : Run Unit :=
-  attempt (IO.FS.writeFile path text) s!"cannot write {path}"
+/-- One file from its parts in order. Large parts are never joined in memory. -/
+def writeParts (path : System.FilePath) (parts : List String) : Run Unit :=
+  attempt (IO.FS.withFile path .write fun file => parts.forM file.putStr) s!"cannot write {path}"
+
+def writeText (path : System.FilePath) (text : String) : Run Unit := writeParts path [text]
 
 def hexBytes (text : String) (size : Nat) (what : String) : Run ByteArray := do
   let some bytes := hexDecode text | throw s!"{what} is not hex"

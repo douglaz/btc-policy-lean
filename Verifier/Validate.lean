@@ -200,6 +200,10 @@ def hotOutflow (outputs : List (DestinationScan.Kind × Nat)) : Nat :=
 def maximumWitness (template : VaultTemplate) : Nat :=
   73 * template.threshold + 34 * template.nodeKeys.length + 232
 
+/-- `CHN-34`'s `L`: the lightest witness of one Normal-path input, with the shortest user signature too. -/
+def minimumWitness (template : VaultTemplate) : Nat :=
+  10 * template.threshold + 9 + 34 * template.nodeKeys.length + 160
+
 /-- `CHN-34`: the virtual size of a vault transaction once every input has a witness of `witness` weight
     units. An empty scriptSig takes one byte of the legacy serialization. -/
 def finalizedVsize (witness inputs : Nat) (outputs : List ByteArray) : Nat :=

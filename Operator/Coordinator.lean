@@ -11,74 +11,15 @@ import Verifier.CoreTransaction
 namespace Operator.Coordinator
 
 open Verifier
-open Psbt (Coin Packet)
+open Psbt (Packet)
 
 def escapeSequence : Nat := 0xfffffffd
 
-private def total (coins : List Coin) : Nat := coins.foldl (· + ·.amount) 0
-
-private def packet (vault : Sealed) (coins : List Coin) (outputs : List (ByteArray × Nat)) : Run Packet := do
-  -- `CHN-19`: each output against its own script's dust threshold, equality passing.
-  for (script, amount) in outputs do
-    unless S25.aboveDust S25.dustRelayFee ⟨script.data.toList, amount⟩ do
-      throw s!"an output of {amount} sat is below the {S25.dustThreshold script.data.toList} sat dust threshold of its script"
-  need (Packet.build (Psbt.spending coins escapeSequence outputs) coins vault.witness)
-    "the planned transaction does not encode"
-
-private def write (directory name : String) (packet : Packet) : Run String := do
-  writeText s!"{directory}/{name}" (packet.text ++ "\n")
-  return s!"{name} {packet.txid}"
-
 /-- A request as `btc-policy-verify validate` reads it, so that the plan can be read on the
     offline verifier's display before anyone signs, and a signed pair can be sent again. -/
-def requestFile (vault : Sealed) (arm : String) (members : List (String × String)) : String :=
-  Json.object [(arm, Json.object ([("wallet_id", Json.quote (hexEncode vault.vault.walletId))] ++
-    members.map fun (name, value) => (name, Json.quote value)) "  ")] ++ "\n"
-
-private def review : String :=
-  "request.json: btc-policy-verify validate SEALED request.json displays it; read that before signing"
-
-/-- Every guardian and the offline validator refuse a fee above a tenth of the coins spent. -/
-private def feeCap (fee funds : Nat) : Run Unit := do
-  unless fee * 100 ≤ 10 * funds do
-    throw s!"a fee of {fee} sat is above 10% of the {funds} sat the chosen coins hold"
-
-/-- A Hot spend with vault change and its Escape over the same coins. The Hot charge a
-    guardian reserves is the destination output plus the fee. -/
-def planSpend (vault : Sealed) (coins : List Coin) (amount fee escapeFee hotIndex escapeIndex : Nat)
-    (out : String) : Run String := do
-  let hot ← need vault.vault.allowlist[0]? "the sealed set has no Hot destination"
-  let funds := total coins
-  let charge := amount + fee
-  unless charge ≤ vault.vault.hotMaxPerTx do
-    throw s!"Hot charge {charge} sat (output {amount} + fee {fee}) is above hot_max_per_tx {vault.vault.hotMaxPerTx}"
-  -- `CHN-18`: a spend always returns change to the vault. `OPR-51` watches that output.
-  unless charge < funds do
-    throw s!"the chosen coins hold {funds} sat: this spend takes {charge} sat and must leave change for the vault"
-  feeCap fee funds
-  feeCap escapeFee funds
-  let change := funds - charge
-  let spend ← packet vault coins [(← scriptAt hot hotIndex, amount), (vault.script, change)]
-  unless escapeFee < funds do throw "the Escape fee takes the whole value"
-  unless (funds - escapeFee) * 100 ≥ funds * vault.vault.escapeCoveragePct do
-    throw s!"the Escape would deliver under {vault.vault.escapeCoveragePct}% of the coins"
-  let escape ← packet vault coins [(← scriptAt vault.vault.escapeDescriptor escapeIndex, funds - escapeFee)]
-  attempt (IO.FS.createDirAll out) s!"cannot create {out}"
-  let rows ← [("hot.psbt", spend), ("escape.psbt", escape)].mapM fun (name, packet) => write out name packet
-  writeText s!"{out}/request.json" (requestFile vault "spend" [("spend", spend.text), ("escape", escape.text)])
-  return "\n".intercalate (rows ++ [review, s!"hot_charge {charge} of hot_max_per_tx {vault.vault.hotMaxPerTx}",
-    s!"window {vault.vault.hotMaxPerWindow} sat per {vault.vault.hotWindowSecs} s on each guardian",
-    "unsigned: the user key signs both before spend submit"])
-
-/-- One vault output that consolidates the chosen coins. -/
-def planRefresh (vault : Sealed) (coins : List Coin) (fee : Nat) (out : String) : Run String := do
-  let funds := total coins
-  unless fee < funds do throw "the fee takes the whole value"
-  feeCap fee funds
-  let refresh ← packet vault coins [(vault.script, funds - fee)]
-  attempt (IO.FS.createDirAll out) s!"cannot create {out}"
-  writeText s!"{out}/request.json" (requestFile vault "refresh" [("refresh", refresh.text)])
-  return (← write out "refresh.psbt" refresh) ++ s!"\n{review}\nunsigned: the user key signs it before refresh submit"
+def writeRequest (path : System.FilePath) (vault : Sealed) (arm : String) (members : List (String × String)) : Run Unit :=
+  writeParts path ([s!"\{\n  \"{arm}\": \{\n    \"wallet_id\": \"{hexEncode vault.vault.walletId}\""] ++
+    members.flatMap (fun (name, text) => [s!",\n    \"{name}\": \"", text, "\""]) ++ ["\n  }\n}\n"])
 
 private def userSigned (vault : Sealed) (packet : Packet) (what : String) : Run Unit := do
   let user ← hexBytes vault.vault.template.userKey 33 "user key"
@@ -98,16 +39,15 @@ private def frame (vault : Sealed) (primary : String) (escape : Option String) (
     s!",\"nonce\":\"{nonce}\",\"expiry\":{expiry},\"policy_version\":{vault.manifest.policyVersion.toNat}," ++
       s!"\"coord_sig\":\"{signature}\"}}")
 
-/-- `OPR-46`: the largest request these transactions can make must fit a guardian's body limit (`API-4`)
-    and the sealed channel envelope (`NCH-43`). -/
-private def fits (vault : Sealed) (primary : String) (escape : Option String) : Run Unit := do
+/-- `OPR-46`: whether the largest request with transactions of these text lengths fits a guardian's body
+    limit (`API-4`) and the sealed channel envelope (`NCH-43`). -/
+def taken (vault : Sealed) (primary : Nat) (escape : Option Nat) : Bool :=
   let size := fun (nonce signature pin : Nat) =>
     let zeros := fun count => String.ofList (List.replicate count '0')
-    let (before, after) := frame vault primary escape (zeros nonce) (2 ^ 64 - 1) (zeros signature)
-    before.utf8ByteSize + after.utf8ByteSize + if escape.isSome then pin + 2 else 0
-  unless size 64 144 (6 * 64) ≤ Node.Wire.maxBodyBytes &&
-      Node.Framing.padLength escape.isSome (size 0 0 0) ≤ Node.Framing.maxPayload vault.vault.maxMsgBytes.toNat do
-    throw "the request would be larger than a guardian takes: plan it over fewer coins"
+    let (before, after) := frame vault "" (escape.map fun _ => "") (zeros nonce) (2 ^ 64 - 1) (zeros signature)
+    before.utf8ByteSize + after.utf8ByteSize + primary + escape.elim 0 (· + pin + 2)
+  size 64 144 (6 * 64) ≤ Node.Wire.maxBodyBytes &&
+    Node.Framing.padLength escape.isSome (size 0 0 0) ≤ Node.Framing.maxPayload vault.vault.maxMsgBytes.toNat
 
 /-- WIR-21: the request in canonical member order, signed by the coordinator key over the
     tagged digest of its fields. The body holds the PIN and is wiped by the caller. The PIN is
@@ -282,10 +222,11 @@ private def approve (vault : Sealed) (primary : Packet × String) (escape : Opti
   if escape.isNone && spend.tx.outputs.size != 1 then throw s!"{primary.2}: a Refresh has exactly one output"
   let some output := spend.tx.outputs[vout]?.filter (·.script == vault.script)
     | throw s!"{primary.2}: output {vout} does not pay the vault, so the watch could not see this transaction"
-  fits vault spend.text (sweep.map (·.text))
+  unless taken vault spend.text.utf8ByteSize (sweep.map (·.text.utf8ByteSize)) do
+    throw "the request would be larger than a guardian takes: plan it over fewer coins"
   return { primary := spend, escape := sweep, display := group.display, vout, output }
 
-private def write? (stream : IO IO.FS.Stream) (text : String) : BaseIO Bool := do
+def write? (stream : IO IO.FS.Stream) (text : String) : BaseIO Bool := do
   let written ← (do
     let stream ← stream
     stream.putStr text

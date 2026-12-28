@@ -1,4 +1,5 @@
 import Operator.Ceremony
+import Operator.Plan
 import Operator.Recovery
 import Operator.EscapeWallet
 import Operator.Watch
@@ -12,11 +13,11 @@ private def modes : String :=
   "\n       btc-policy-operator ceremony assemble --spec FILE --out DIR [--allow-shared-parent]" ++
   "\n       btc-policy-operator ceremony seal --assembly DIR [--allow-shared-parent]" ++
   "\n       btc-policy-operator key new --out FILE" ++
-  "\n       btc-policy-operator spend plan --sealed DIR --core HOST:PORT --core-auth FILE --amount SATS" ++
-  "\n           --fee SATS --escape-fee SATS --out DIR [--coin TXID:VOUT]... [--hot-index N] [--escape-index N]" ++
+  "\n       btc-policy-operator spend plan --sealed DIR --core HOST:PORT --core-auth FILE" ++
+  "\n           --destination ADDRESS --amount SATS --out NEW_DIR" ++
   "\n       btc-policy-operator spend submit --sealed DIR --key FILE --hot FILE --escape FILE" ++
   "\n           SUBMITTING --valid-secs N [--save NEW_FILE]" ++
-  "\n       btc-policy-operator refresh plan --sealed DIR --core HOST:PORT --core-auth FILE --fee SATS --out DIR" ++
+  "\n       btc-policy-operator refresh plan --sealed DIR --core HOST:PORT --core-auth FILE --out NEW_DIR" ++
   "\n       btc-policy-operator refresh submit --sealed DIR --key FILE --psbt FILE... SUBMITTING --valid-secs N" ++
   "\n       btc-policy-operator freeze --sealed DIR --key FILE --request FILE SUBMITTING" ++
   "\n       btc-policy-operator test-sign --sealed DIR --key FILE --psbt FILE..." ++
@@ -150,6 +151,13 @@ private def submit (args : Args) : Option (Run Bool) :=
     Coordinator.freeze vault route (← args.one "request")
   | _ => none
 
+/-- What both plans take: the sealed set and its network, with a new folder named and a local backend. -/
+private def composing (args : Args) (out : String) : Run (Sealed × Node.Configuration.Network) := do
+  let _ ← Core.named args
+  Plan.newFolder out
+  let vault ← Sealed.load (← args.one "sealed")
+  return (vault, ← need (Node.Configuration.readNetwork vault.vault.network).toOption "the sealed set names no known network")
+
 private def dispatch (args : Args) : Run String := do
   match args.words with
   | ["ceremony", "assemble"] =>
@@ -162,20 +170,21 @@ private def dispatch (args : Args) : Run String := do
     args.only 2 ["out"]
     newKey (← args.one "out")
   | ["spend", "plan"] =>
-    args.only 2 ["sealed", "core", "core-auth", "coin", "amount", "fee", "escape-fee", "out", "hot-index", "escape-index"]
-    let vault ← Sealed.load (← args.one "sealed")
-    -- The scan can take hours, so every option is read before it.
-    let index := fun name => return (← args.optNat name).getD 0
-    let (amount, fee, escapeFee) := (← args.nat "amount", ← args.nat "fee", ← args.nat "escape-fee")
-    let (hotIndex, escapeIndex, out) := (← index "hot-index", ← index "escape-index", ← args.one "out")
-    let coins := (← (← Core.open args).chosen vault args).2.map (·.coin)
-    Coordinator.planSpend vault coins amount fee escapeFee hotIndex escapeIndex out
+    args.only 2 ["sealed", "core", "core-auth", "destination", "amount", "out"]
+    -- The scan can take hours, so everything that needs no chain is refused before it.
+    let (address, amount, out) := (← args.one "destination", ← args.nat "amount", ← args.one "out")
+    let (vault, network) ← composing args out
+    let destination ← Plan.destination vault address
+    let dust := S25.dustThreshold destination.data.toList
+    unless max dust 1 ≤ amount do throw s!"--amount {amount} is below the {dust} sat dust threshold of the destination"
+    unless amount ≤ vault.vault.hotMaxPerTx do
+      throw s!"--amount {amount} is above hot_max_per_tx {vault.vault.hotMaxPerTx}"
+    Plan.writeSpend vault (← Core.open args) network destination amount out
   | ["refresh", "plan"] =>
-    args.only 2 ["sealed", "core", "core-auth", "coin", "fee", "out"]
-    let vault ← Sealed.load (← args.one "sealed")
-    let (fee, out) := (← args.nat "fee", ← args.one "out")
-    let coins := (← (← Core.open args).chosen vault args).2.map (·.coin)
-    Coordinator.planRefresh vault coins fee out
+    args.only 2 ["sealed", "core", "core-auth", "out"]
+    let out ← args.one "out"
+    let (vault, network) ← composing args out
+    Plan.writeRefresh vault (← Core.open args) network out
   | ["test-sign"] =>
     args.only 1 ["sealed", "key", "psbt"]
     TestSign.run (← Sealed.load (← args.one "sealed")) (← args.one "key") (args.all "psbt")
@@ -212,8 +221,9 @@ private def dispatch (args : Args) : Run String := do
   | _ => throw ""
 
 def run (arguments : List String) : IO UInt32 := do
-  if arguments == ["--help"] then
-    IO.println usage
+  if arguments.getLast? == some "--help" then
+    IO.println (if arguments.head? == some "spend" then usage ++ "\n\nWhat a Spend's display does not show:\n" ++ Notice.help
+      else usage)
     return 0
   -- The kit reads keys and PINs: like the node, it leaves no core dump behind.
   Node.Secret.abortOnPanic
