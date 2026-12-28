@@ -65,7 +65,7 @@ NODE_CONTROLS = {
     "node-mainnet-without-pilot", "operator-test-signer-signs-mainnet", "escape-wallet-admits-unbound",
     "escape-child-fee-unbounded", "sign-pin-bound-widened", "ceremony-seal-fixed-staging",
     "ceremony-shared-parent-admitted", "ceremony-read-auth-not-boolean", "ceremony-budget-ignored",
-    "freeze-needs-cookie",
+    "freeze-needs-cookie", "cookie-link-followed", "cookie-shared-admitted", "cookie-limit-widened", "cookie-head-unwiped",
     "test-sign-group-unchecked", "watch-hook-inherits-streams", "backup-retired-member-admitted",
     "status-catching-up-accepted", "status-window-per-guardian", "status-recheck-ages-heartbeats", "status-journal-before-answers",
     "status-repeats-peer-text", "watch-repeats-peer-text", "watch-escape-unavailable-omitted",
@@ -2104,6 +2104,22 @@ def node_controls(plant):
         command(("lake", "build", "btc-policy-node", "btc-policy-operator"), scratch)
         expect_failure((sys.executable, "-I", "tests/node/submit.py", ".lake/build/bin", "--only", "frozen"), scratch,
                        "submit: a freeze waited for Bitcoin Core's cookie: ")
+
+    for name, source, old, new, case, diagnostic in (
+            ("cookie-link-followed", "c/node.c", "O_RDONLY | O_CLOEXEC | O_NOFOLLOW | O_NONBLOCK", "O_RDONLY | O_CLOEXEC | O_NONBLOCK",
+             "refused_early", "a cookie file was not judged as opened: link"),
+            ("cookie-shared-admitted", "c/node.c", "info.st_uid != geteuid() || (info.st_mode & 077) != 0", "info.st_uid != geteuid()",
+             "refused_early", "a cookie file was not judged as opened: shared"),
+            ("cookie-limit-widened", "Operator/Vault.lean", "def cookieLimit : Nat := 4096", "def cookieLimit : Nat := 4097",
+             "refused_early", "a cookie file was not judged as opened: large"),
+            ("cookie-head-unwiped", "Node/Http.lean", "    Secret.wipe header\n", "", "wiped",
+             "secrets in memory during the watch: ")):
+        @plant(name)
+        def run(scratch, source=source, old=old, new=new, case=case, diagnostic=diagnostic):
+            replace_once(scratch / source, old, new)
+            command(("lake", "build", "btc-policy-node", "btc-policy-operator"), scratch)
+            expect_failure((sys.executable, "-I", "tests/node/submit.py", ".lake/build/bin", "--only", case), scratch,
+                           "submit: " + diagnostic)
 
     @plant("watch-escape-unavailable-omitted")
     def run(scratch):

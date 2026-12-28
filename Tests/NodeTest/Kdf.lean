@@ -184,7 +184,7 @@ def keyHeap (positive : Bool) : IO UInt32 := do
     are the backend's times in milliseconds, scaled down so that a long scan takes seconds. -/
 def guardian (folder keyFile : String) (weak : Bool) (limits : Rpc.Limits := {}) : IO UInt32 := do
   let held : ExceptT Configuration.Error IO Secret.Key := do
-    let some text ← Secret.readSecretFile keyFile | throw .keyLock
+    let .ok text ← Secret.readSecretFile keyFile 256 | throw .keyLock
     let scalar ← decoded text 32
     Secret.wipe text
     let some scalar := scalar | throw .keyLock

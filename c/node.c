@@ -1945,26 +1945,55 @@ static bool secret_space(unsigned char c)
     return c == ' ' || c == '\t' || c == '\n' || c == '\r';
 }
 
-/* A secret file's contents without surrounding white space, read into locked memory that is
-   wiped before return, so the returned array is the only copy. A file over 256 bytes, or one
-   that cannot be read whole, gives none. */
-LEAN_EXPORT lean_obj_res btc_policy_node_read_secret_file(b_lean_obj_arg path)
+enum secret_fault {
+    SECRET_READ = 0, SECRET_MISSING = 1, SECRET_LINK = 2, SECRET_IRREGULAR = 3, SECRET_SHARED = 4,
+    SECRET_LARGE = 5
+};
+
+/* Opens a secret file without following a last link and without waiting for the writer of a pipe.
+   The checks read the opened file, so they are about the bytes that are read. */
+static int open_secret(const char *path, enum secret_fault *fault)
 {
-    enum { capacity = 256 };
-    unsigned char *buffer = mmap(NULL, capacity + 1, PROT_READ | PROT_WRITE, MAP_PRIVATE | MAP_ANONYMOUS, -1, 0);
-    if (buffer == MAP_FAILED)
-        return lean_box(0);
-    if (mlock(buffer, capacity + 1) != 0) {
-        munmap(buffer, capacity + 1);
-        return lean_box(0);
+    struct stat info;
+    int fd = open(path, O_RDONLY | O_CLOEXEC | O_NOFOLLOW | O_NONBLOCK);
+    if (fd < 0) {
+        *fault = errno == ENOENT ? SECRET_MISSING : errno == ELOOP ? SECRET_LINK :
+                 errno == ENXIO ? SECRET_IRREGULAR : SECRET_READ;
+        return -1;
     }
+    if (fstat(fd, &info) != 0)
+        *fault = SECRET_READ;
+    else if (!S_ISREG(info.st_mode))
+        *fault = SECRET_IRREGULAR;
+    else if (info.st_uid != geteuid() || (info.st_mode & 077) != 0)
+        *fault = SECRET_SHARED;
+    else
+        return fd;
+    close(fd);
+    return -1;
+}
+
+/* A secret file's contents without surrounding white space, read into locked memory that is
+   wiped before return, so the returned array is the only copy. More than `capacity` bytes, or a
+   file that cannot be read whole, is a fault. */
+LEAN_EXPORT lean_obj_res btc_policy_node_read_secret_file(b_lean_obj_arg path, uint32_t capacity)
+{
+    enum secret_fault fault = SECRET_READ;
     lean_object *bytes = NULL;
+    size_t size = (size_t)capacity + 1;
+    unsigned char *buffer = mmap(NULL, size, PROT_READ | PROT_WRITE, MAP_PRIVATE | MAP_ANONYMOUS, -1, 0);
+    if (buffer == MAP_FAILED)
+        goto refused;
+    if (mlock(buffer, size) != 0) {
+        munmap(buffer, size);
+        goto refused;
+    }
     size_t len = 0;
-    bool whole = false;
-    int fd = open(lean_string_cstr(path), O_RDONLY | O_CLOEXEC);
+    int fd = open_secret(lean_string_cstr(path), &fault);
     if (fd >= 0) {
-        while (len <= capacity) {
-            ssize_t count = read(fd, buffer + len, capacity + 1 - len);
+        bool whole = false;
+        while (len < size) {
+            ssize_t count = read(fd, buffer + len, size - len);
             if (count < 0 && errno == EINTR)
                 continue;
             if (count <= 0) {
@@ -1974,23 +2003,28 @@ LEAN_EXPORT lean_obj_res btc_policy_node_read_secret_file(b_lean_obj_arg path)
             len += (size_t)count;
         }
         close(fd);
+        if (len == size)
+            fault = SECRET_LARGE;
+        else if (whole) {
+            size_t start = 0;
+            while (start < len && secret_space(buffer[start]))
+                ++start;
+            while (len > start && secret_space(buffer[len - 1]))
+                --len;
+            bytes = lean_alloc_sarray(1, len - start, len - start);
+            memcpy(lean_sarray_cptr(bytes), buffer + start, len - start);
+        }
     }
-    if (whole) {
-        size_t start = 0;
-        while (start < len && secret_space(buffer[start]))
-            ++start;
-        while (len > start && secret_space(buffer[len - 1]))
-            --len;
-        bytes = lean_alloc_sarray(1, len - start, len - start);
-        memcpy(lean_sarray_cptr(bytes), buffer + start, len - start);
+    WIPE(buffer, size);
+    munlock(buffer, size);
+    munmap(buffer, size);
+    if (bytes != NULL) {
+        RESULT(ok, 1, bytes);
+        return ok;
     }
-    WIPE(buffer, capacity + 1);
-    munlock(buffer, capacity + 1);
-    munmap(buffer, capacity + 1);
-    if (bytes == NULL)
-        return lean_box(0);
-    RESULT(some, 1, bytes);
-    return some;
+refused:;
+    RESULT(error, 0, lean_box(fault));
+    return error;
 }
 
 LEAN_EXPORT uint8_t btc_policy_node_harden_process(void)

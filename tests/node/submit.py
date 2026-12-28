@@ -275,6 +275,21 @@ def refused_early(desk):
             ("remote", {}, "192.0.2.1:8332", "--core must be 127.0.0.1:PORT")):
         run = desk.spend(name, key=missing, core=core, **extra).end()
         c.insist(run.status == 1 and reason in run.err and not run.out, f"{name}: {run}")
+    # `OPR-16` and `OPR-17`: the cookie file itself, owner-only and of at most 4096 bytes, in one line of text.
+    cookie = b"fixture:" + b"a" * 4088
+    for name, make, reason in (
+            ("link", lambda path: path.symlink_to(desk.auth), "is a symbolic link"),
+            ("pipe", os.mkfifo, "is not a regular file"),
+            ("shared", lambda path: (path.write_bytes(cookie), path.chmod(0o640)), "is not owner-only"),
+            ("large", lambda path: c.write_private(path, (cookie + b"a").decode()), "holds more than 4096 bytes"),
+            ("binary", lambda path: (path.touch(0o600), path.write_bytes(b"fixture:\xff")), "one line of UTF-8 text"),
+            ("two-lines", lambda path: c.write_private(path, "fixture:a\nfixture:b"), "one line of UTF-8 text"),
+            ("whole", lambda path: c.write_private(path, cookie.decode()), "no_such_key")):
+        make(path := desk.folder / f"{name}.cookie")
+        run = desk.spend(f"cookie-{name}", auth=path, key=desk.folder / "no_such_key", polls=[NULL]).end(desk.typed())
+        path.unlink()
+        c.insist(run.status == 1 and reason in run.err and (name == "whole" or str(path) in run.err)
+                 and not run.posts and "aaaa" not in run.err, f"a cookie file was not judged as opened: {name}: {run}")
     run = desk.spend("no-such-node", key=missing, extra=("--node", 5)).end()
     c.insist(run.status == 1 and "--node 5 is no guardian of this vault" in run.err and not run.out,
              f"a guardian past the last one was taken: {run}")
@@ -372,6 +387,7 @@ def wiped(desk):
     run.on_poll = lambda: found or found.append(heap.scan(run.child.pid, {
         "PIN": [desk.normal, heap.boxed(desk.normal)], "coordinator key": [desk.vault.coordinator,
                                                                          desk.vault.coordinator.hex().encode()],
+        "cookie": [desk.auth.read_bytes().strip().split(b":")[1], base64.b64encode(desk.auth.read_bytes().strip())],
         "journal path": [str(run.journal).encode()]})[0])
     run.end(desk.typed())
     c.insist(run.status == 0 and found == [{"journal path"}], f"secrets in memory during the watch: {found}")

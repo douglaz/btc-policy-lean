@@ -87,7 +87,9 @@ private def reader (args : Args) : Run (Sealed × Option Node.Secret.Key × (Nat
   let vault ← Sealed.load (← args.one "sealed")
   let key ← (← args.opt "key").mapM (coordinatorKey vault)
   let rows := fun (text : Option String) => ((text.getD "").splitOn "\n").filter (· != "")
-  let bearers := (rows (← (← args.opt "bearers").mapM readText)).filterMap fun line =>
+  let text ← (← args.opt "bearers").mapM fun path => do
+    need (String.fromUTF8? (← openSecret path 4096)) s!"{path} is not UTF-8 text"
+  let bearers := (rows text).filterMap fun line =>
     match line.splitOn " " with
     | [index, credential] => index.toNat?.map (·, credential)
     | _ => none

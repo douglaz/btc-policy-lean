@@ -809,6 +809,17 @@ controls = ["freeze-needs-cookie", "submit-node-wraps"]
 full = "These controls rebuild the operator in isolation and run a submission against scripted guardians."
 
 [[entry]]
+patterns = ["c/node.c"]
+functions = ["open_secret", "btc_policy_node_read_secret_file"]
+checks = ["node-kit"]
+controls = ["cookie-link-followed", "cookie-shared-admitted", "cookie-limit-widened"]
+
+[[entry]]
+patterns = ["Operator/Vault.lean", "Node/Http.lean", "Node/Rpc.lean", "Node/Secret.lean", "tests/node/submit.py"]
+controls = ["cookie-link-followed", "cookie-shared-admitted", "cookie-limit-widened", "cookie-head-unwiped"]
+full = "The cookie controls rebuild the operator in isolation and run a submission against scripted guardians."
+
+[[entry]]
 patterns = ["Operator/Watch.lean"]
 controls = ["watch-escape-unavailable-omitted", "watch-repeats-peer-text", "watch-counts-foreign", "watch-second-foreign-silent"]
 full = "The watch controls rebuild the operator and exercise alert transitions."

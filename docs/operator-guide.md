@@ -313,7 +313,9 @@ bitcoin-cli deriveaddresses "$(cat desk/assembly/sealed/descriptor.txt)"
 
 The coordinator plans, the user reads and signs, the coordinator submits. `--core` is the
 coordinator's own Bitcoin Core on `127.0.0.1`, and `--core-auth` a file that holds
-`user:password`.
+`user:password` in one line, such as Core's own `.cookie`. The file must be yours alone (mode 0600),
+no symbolic link and at most 4096 bytes. It is read again for each call, so a restarted Core needs no
+new command.
 
 `spend plan`, `refresh plan`, `recover plan` and `recover finalize` first scan that Core's whole
 UTXO set for the vault's coins. On mainnet this takes minutes, and hours on a slow disk. The

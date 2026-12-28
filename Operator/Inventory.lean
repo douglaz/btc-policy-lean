@@ -55,8 +55,8 @@ private def persist (core : Core) (what : String) (call : Node.Http.Call α) : R
     match ← call.run with
     | .ok value => return value
     | .error failure =>
-      unless unanswered failure do throw s!"{what} failed: {repr failure}"
-      say s!"{what}: Bitcoin Core did not answer ({repr failure}); asking again"
+      unless unanswered failure do throw s!"{what} failed: {core.explain failure}"
+      say s!"{what}: Bitcoin Core did not answer ({core.explain failure}); asking again"
       pause core.client pace
   throw "unreachable"
 
@@ -175,7 +175,7 @@ def Core.inventory (core : Core) (script : ByteArray) (keep : Node.Backend.Point
       scanning.modify fun _ => true
       progress last (.running none)
       let terminal := fun failure => !unanswered failure && !Node.Supervisor.busy (.scan script) failure
-      let mut inventory ← lift (Node.Supervisor.scan core.client script (progress last) (terminal := terminal)
+      let mut inventory ← core.lift (Node.Supervisor.scan core.client script (progress last) (terminal := terminal)
         (limit := replyLimit)) "Bitcoin Core scantxoutset"
       scanning.modify fun _ => false
       say s!"the scan is complete at height {inventory.anchor.height}"

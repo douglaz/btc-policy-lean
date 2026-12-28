@@ -133,10 +133,11 @@ opaque createPrivate (path : @& String) : BaseIO Bool := pure false
 opaque writePrivate (path : @& String) (bytes : @& ByteArray) : BaseIO Bool := pure false
 
 /-- A secret file's bytes without surrounding white space, read through locked native memory,
-    so that the returned array, which the caller wipes, is the only copy. `none` when the file
-    cannot be read or holds more than 256 bytes. -/
+    so that the returned array, which the caller wipes, is the only copy. The opened file must be
+    regular and owner-only. Errors: 1 no such file, 2 a link, 3 no regular file, 4 not owner-only,
+    5 more than `limit` bytes, 0 any other failure. -/
 @[extern "btc_policy_node_read_secret_file"]
-opaque readSecretFile (path : @& String) : BaseIO (Option ByteArray) := pure none
+opaque readSecretFile (path : @& String) (limit : UInt32) : BaseIO (Except Nat ByteArray) := pure (.error 0)
 
 private def lowerHexDigit (c : UInt8) : Bool := (48 ≤ c && c ≤ 57) || (97 ≤ c && c ≤ 102)
 
@@ -178,6 +179,19 @@ def quoteJson (bytes : @& ByteArray) : ByteArray := Id.run do
 def joined (parts : List ByteArray) : ByteArray :=
   parts.foldl (fun out part => part.copySlice 0 out out.size part.size)
     (ByteArray.emptyWithCapacity (parts.foldl (· + ·.size) 0))
+
+/-- Standard base64 in one array of its exact size. -/
+def base64 (bytes : @& ByteArray) : ByteArray := Id.run do
+  let digits := "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/".toUTF8
+  let mut out := buffer ((bytes.size + 2) / 3 * 4)
+  for i in [:(bytes.size + 2) / 3] do
+    let (a, b, c) := (byteAt bytes (3 * i), byteAt bytes (3 * i + 1), byteAt bytes (3 * i + 2))
+    let rest := bytes.size - 3 * i
+    out := put out (4 * i) (byteAt digits (a >>> 2).toNat)
+    out := put out (4 * i + 1) (byteAt digits (((a &&& 3) <<< 4) ||| (b >>> 4)).toNat)
+    out := put out (4 * i + 2) (if rest > 1 then byteAt digits (((b &&& 15) <<< 2) ||| (c >>> 6)).toNat else 61)
+    out := put out (4 * i + 3) (if rest > 2 then byteAt digits (c &&& 63).toNat else 61)
+  return out
 
 @[extern "btc_policy_node_harden_process"]
 opaque hardenProcess : BaseIO Bool := pure false

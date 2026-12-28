@@ -11,6 +11,8 @@ inductive Failure where
   | address | transport | timeout | framing | redirect | oversized | malformed
   /-- HTTP 503: the backend can serve no call at the moment. -/
   | unavailable
+  /-- The credential file gave no credential, for this reason. Nothing was sent. -/
+  | credential (reason : Nat)
   | rpc (code : Int)
   | chain | downloading | index | relay | stale | internal | cancelled
   deriving BEq, Repr
@@ -454,24 +456,28 @@ private def receiveResponse (read : Nat → Call ByteArray) (limit : Nat) (onlyO
 def receive (read : Nat → Call ByteArray) (limit : Nat) (cut := false) (toEnd := false) : Call ByteArray :=
   receiveResponse read limit true (fun _ body => pure body) cut toEnd
 
-/-- If the send races the timeout, the runtime still owns its write buffer until
-    the completion callback. Give it a separate allocation with the same lifetime. -/
+/-- If the send races the timeout, the runtime still owns its write buffers until
+    the completion callback. The payload gets a separate allocation with the same lifetime. The header
+    may hold a credential, and the caller gives it up. -/
 private def sendPayload (socket : TCP.Socket) (header payload : ByteArray) (alarm : IO.Promise Unit)
     (fence : WriteFence) : IO (Option Write) := do
   let own := payload.copySlice 0 (Secret.buffer payload.size) 0 payload.size
+  let clear : BaseIO Unit := do
+    Secret.wipe own
+    Secret.wipe header
   try
     let started ← fence do
       if ← IO.hasFinished alarm.result? then return none
       some <$> socket.send #[header, own]
     match started with
     | none =>
-      Secret.wipe own
+      clear
       return none
     | some sent =>
-      let _ ← BaseIO.mapTask (fun _ => Secret.wipe own) sent.result? (sync := true)
+      let _ ← BaseIO.mapTask (fun _ => clear) sent.result? (sync := true)
       return some sent
   catch e =>
-    Secret.wipe own
+    clear
     throw e
 
 /-- An empty chunk is the end of the stream. -/
@@ -501,36 +507,47 @@ private def linkedExchange (link : Link) (header payload : ByteArray) (fence : W
     let some bytes ← link.recv count.toUInt32 | throw .transport
     return bytes
 
-private def postHead (endpoint path auth : String) (size : Nat) (keepAlive : Bool := false) : ByteArray :=
-  let credentials := if auth.isEmpty then "" else s!"Authorization: Basic {auth}\r\n"
+/-- `auth` is base64 text, or empty for none. It is copied into the one array of the head alone. -/
+private def postHead (endpoint path : String) (auth : ByteArray) (size : Nat) (keepAlive : Bool := false) : ByteArray :=
+  let credentials := if auth.isEmpty then [] else ["Authorization: Basic ".toUTF8, auth, "\r\n".toUTF8]
   let connection := if keepAlive then "keep-alive" else "close"
-  s!"POST {path} HTTP/1.1\r\nHost: {endpoint}\r\n{credentials}Content-Type: application/json\r\nContent-Length: {size}\r\nConnection: {connection}\r\n\r\n".toUTF8
+  Secret.joined ([s!"POST {path} HTTP/1.1\r\nHost: {endpoint}\r\n".toUTF8] ++ credentials ++
+    [s!"Content-Type: application/json\r\nContent-Length: {size}\r\nConnection: {connection}\r\n\r\n".toUTF8])
 
-/-- One plaintext exchange on a new loopback socket. The alarm ends it at any point. -/
-private def loopbackExchange (port : UInt16) (header payload : ByteArray) (alarm : IO.Promise Unit)
+/-- The head of one exchange. The credential is asked for here and wiped once it is in the head. -/
+private def headOf (endpoint path : String) (credential : Call ByteArray) (size : Nat) : Call ByteArray := do
+  let visible := fun (byte : UInt8) => 33 ≤ byte && byte ≤ 126
+  unless path.toList.head? == some '/' && !Secret.anyByte path.toUTF8 (!visible ·) do throw .framing
+  let head ← liftM <| Secret.withBytes (← credential) fun auth =>
+    pure (if Secret.anyByte auth (!visible ·) then none else some (postHead endpoint path auth size))
+  let some head := head | throw .framing
+  return head
+
+/-- One plaintext exchange on a new loopback socket. The alarm ends it at any point. The head is made
+    once the connection stands. -/
+private def loopbackExchange (port : UInt16) (head : Call ByteArray) (payload : ByteArray) (alarm : IO.Promise Unit)
     (receive : (Nat → Call ByteArray) → Call α) (fence : WriteFence) : Call α := do
   let socket ← TCP.Socket.new
   try
     timed alarm (← socket.connect (.v4 ⟨.ofParts 127 0 0 1, port⟩))
+    let header ← head
     let some sent ← sendPayload socket header payload alarm fence
       | if ← IO.hasFinished alarm.result? then throw .timeout else throw .cancelled
     timed alarm sent
     receive (readChunk socket alarm)
   finally socket.cancelRecv
 
-private def checkHead (path auth : String) : Except Failure Unit :=
-  unless path.toList.head? == some '/' && (path ++ auth).toList.all (fun c => 33 ≤ c.toNat && c.toNat ≤ 126) do
-    throw .framing
-
-private def exchange (endpoint path auth : String) (payload : ByteArray) (millis : Nat)
+private def exchange (endpoint path : String) (credential : Call ByteArray) (payload : ByteArray) (millis : Nat)
     (receive : (Nat → Call ByteArray) → Call α) (fence : WriteFence) (link : Option Linker := none)
     (proof : Proof := .plain) : Call α := do
   let dial ← liftExcept (Dial.to endpoint proof)
-  liftExcept (checkHead path auth)
-  let header := postHead endpoint path auth payload.size
+  let head := headOf endpoint path credential payload.size
   ExceptT.mk do
     try
       if let some linker := link then
+        let header ← match ← head.run with
+          | .ok header => pure header
+          | .error failure => return .error failure
         let some link ← linker dial (min millis (UInt64.size - 1)).toUInt64 | return .error .transport
         try return ← (linkedExchange link header payload fence receive).run
         finally link.close
@@ -538,14 +555,14 @@ private def exchange (endpoint path auth : String) (payload : ByteArray) (millis
       let .plain := dial.proof | return .error .transport
       let timer ← Timer.mk millis.toUInt64 false
       let alarm ← timer.next
-      try (loopbackExchange dial.port header payload alarm receive fence).run
+      try (loopbackExchange dial.port head payload alarm receive fence).run
       finally timer.stop
     catch _ => return .error .transport
 
 def postChannel (endpoint : String) (payload : ByteArray) (limit millis : Nat)
     (consume : Nat → ByteArray → IO α) (fence : WriteFence) (link : Option Linker := none)
     (proof : Proof := .plain) : Call α :=
-  exchange endpoint "/channel" "" payload millis
+  exchange endpoint "/channel" (pure .empty) payload millis
     (fun read => receiveResponse read limit false (fun status body => Secret.withBytes body (consume status)))
     fence link proof
 
@@ -553,7 +570,7 @@ def postChannel (endpoint : String) (payload : ByteArray) (limit millis : Nat)
 def postOperator (link : Link) (endpoint : String) (payload : ByteArray) (limit : Nat)
     (consume : Nat → ByteArray → IO α) (fence : WriteFence) (exportMs : UInt64 := 0) : Call α :=
   let session := exportMs == 0
-  let header := postHead endpoint (if session then "/session" else "/export") "" payload.size session
+  let header := postHead endpoint (if session then "/session" else "/export") .empty payload.size session
   linkedExchange link header payload fence
     (fun read => receiveResponse read limit false (fun status body => Secret.withBytes body (consume status)))
     exportMs
@@ -565,16 +582,20 @@ def roundTrip (link : Link) (head payload : ByteArray) (limit : Nat) : Call (Nat
 
 def post (endpoint path auth : String) (payload : ByteArray) (limit millis : Nat) (fence : WriteFence)
     (link : Option Linker := none) (cut := false) (toEnd := false) : Call ByteArray :=
-  exchange endpoint path auth payload millis (receive · limit cut toEnd) fence link
+  exchange endpoint path (pure auth.toUTF8) payload millis (receive · limit cut toEnd) fence link
+
+/-- `OPR-17`: `post` on this machine with a credential that is asked for in each exchange. -/
+def postWith (endpoint path : String) (credential : Call ByteArray) (payload : ByteArray) (limit millis : Nat)
+    (fence : WriteFence) (cut := false) : Call ByteArray :=
+  exchange endpoint path credential payload millis (receive · limit cut (toEnd := true)) fence
 
 /-- One exchange with no deadline, for `WTC-4`'s long operations alone. It ends with the complete
     reply, a transport failure, or when its supervisor resolves `closed`. -/
-def postLong (endpoint path auth : String) (payload : ByteArray) (limit : Nat) (closed : IO.Promise Unit)
+def postLong (endpoint path : String) (credential : Call ByteArray) (payload : ByteArray) (limit : Nat) (closed : IO.Promise Unit)
     (toEnd := false) : Call ByteArray := do
   let port ← liftExcept (loopbackPort endpoint)
-  liftExcept (checkHead path auth)
   ExceptT.mk do
-    try (loopbackExchange port (postHead endpoint path auth payload.size) payload closed
+    try (loopbackExchange port (headOf endpoint path credential payload.size) payload closed
       (receive · limit (toEnd := toEnd)) .allow).run
     catch _ => return .error .transport
 

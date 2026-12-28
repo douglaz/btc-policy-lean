@@ -42,12 +42,19 @@ structure Client where
   wait : List (Task Unit) → Nat → IO Unit := waitReal
   limits : Limits := {}
 
-/-- With `toEnd` a reply other than a cut one is complete at the end of the stream (`OPR-50`). -/
-def localCore (endpoint auth : String) (limits : Limits := {}) (toEnd := false) : Client :=
-  { post := fun path payload limit millis fence => Http.post endpoint path auth payload limit millis fence (toEnd := toEnd)
+def localCore (endpoint auth : String) (limits : Limits := {}) : Client :=
+  { post := fun path payload limit millis fence => Http.post endpoint path auth payload limit millis fence
     now := IO.monoMsNow
     postCut := fun path payload limit millis => Http.post endpoint path auth payload limit millis .allow (cut := true)
-    long := fun path payload limit closed => Http.postLong endpoint path auth payload limit closed toEnd, limits }
+    long := fun path payload limit closed => Http.postLong endpoint path (pure auth.toUTF8) payload limit closed, limits }
+
+/-- The operator's own backend. `credential` gives the base64 credential for one exchange, which wipes it
+    (`OPR-17`). A reply other than a cut one is complete at the end of the stream (`OPR-50`). -/
+def cookieCore (endpoint : String) (credential : Call ByteArray) : Client :=
+  { post := fun path payload limit millis fence => Http.postWith endpoint path credential payload limit millis fence
+    now := IO.monoMsNow
+    postCut := fun path payload limit millis => Http.postWith endpoint path credential payload limit millis .allow (cut := true)
+    long := fun path payload limit closed => Http.postLong endpoint path credential payload limit closed (toEnd := true) }
 
 /-- Every write of this client goes through a link of the given poison guard. -/
 def linkedCore (endpoint auth : String) (link : Linker) : Client :=

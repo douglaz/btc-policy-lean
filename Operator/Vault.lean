@@ -81,8 +81,30 @@ def scriptAt (descriptor : String) (index : Nat) : Run ByteArray := do
   | .ok (some script) => return script
   | _ => throw s!"descriptor has no script at index {index}"
 
+/-- What is wrong with a secret file, by the reason its reader gave (`OPR-16`). The path is named, and
+    nothing of the file. -/
+def secretFault (path : String) (limit : Nat) : Nat → String
+  | 1 => s!"cannot read {path}: there is no such file"
+  | 2 => s!"cannot read {path}: it is a symbolic link. Name the file itself"
+  | 3 => s!"cannot read {path}: it is not a regular file"
+  | 4 => s!"cannot read {path}: it is not owner-only. Make it yours alone, with mode 0600"
+  | 5 => s!"cannot read {path}: it holds more than {limit} bytes"
+  | 6 => s!"{path} must hold one line of UTF-8 text, user:password"
+  | _ => s!"cannot read {path}"
+
+/-- The bytes of a secret file, which the caller wipes. -/
+def openSecret (path : String) (limit : Nat) : Run ByteArray := do
+  match ← Node.Secret.readSecretFile path limit.toUInt32 with
+  | .ok text => return text
+  | .error reason => throw (secretFault path limit reason)
+
+/-- The most bytes the cookie file may hold (`OPR-17`). -/
+def cookieLimit : Nat := 4096
+
+/-- The operator's own Bitcoin Core and the path of its credential. -/
 structure Core where
   client : Node.Rpc.Client
+  auth : String := ""
 
 /-- `--core HOST:PORT` on this machine and the path `--core-auth`, which is not read here. -/
 def Core.named (args : Args) : Run (String × String) := do
@@ -91,17 +113,48 @@ def Core.named (args : Args) : Run (String × String) := do
   unless (Node.Http.loopback endpoint).toOption.isSome do throw "--core must be 127.0.0.1:PORT"
   return (endpoint, path)
 
-/-- `--core-auth FILE` holds `user:password`, as Bitcoin Core writes its cookie. -/
+/-- `OPR-17`: the credential of one exchange in base64, which the exchange wipes. `--core-auth FILE` holds
+    `user:password`, as Bitcoin Core writes its cookie. Its other copy is wiped here. -/
+private def credential (path : String) : Node.Http.Call ByteArray := do
+  match ← Node.Secret.readSecretFile path cookieLimit.toUInt32 with
+  | .error reason => throw (.credential reason)
+  | .ok text =>
+    let encoded ← liftM <| Node.Secret.withBytes text fun text => pure
+      (if text.validateUTF8 && Node.Secret.anyByte text (· == 58) && !Node.Secret.anyByte text (· < 32) then
+        some (Node.Secret.base64 text) else none)
+    let some encoded := encoded | throw (.credential 6)
+    return encoded
+
+/-- Bitcoin Core writes a new cookie at each start, so the file is read again for each exchange. One
+    that is gone then means that Core stopped, like a refused connection. -/
 def Core.open (args : Args) : Run Core := do
   let (endpoint, path) ← Core.named args
-  let auth ← readLine path
-  unless (auth.splitOn ":").length ≥ 2 do throw "--core-auth must hold user:password"
-  return ⟨Node.Rpc.localCore endpoint (Psbt.base64 auth.toUTF8) (toEnd := true)⟩
+  match ← (credential path).run with
+  | .ok first => Node.Secret.wipe first
+  | .error (.credential reason) => throw (secretFault path cookieLimit reason)
+  | .error _ => throw s!"cannot read {path}"
+  let again := tryCatch (credential path) fun failure =>
+    throw (if failure == .credential 1 then .transport else failure)
+  return { client := Node.Rpc.cookieCore endpoint again, auth := path }
 
-def lift (action : Node.Http.Call α) (what : String) : Run α := do
+/-- A failed call in closed words. A number that Bitcoin Core chose is named only when it is one of its
+    own error codes (`OPR-8`). -/
+def Core.explain (core : Core) : Node.Http.Failure → String
+  | .timeout => "no complete reply before the deadline"
+  | .transport => "no connection, or it was lost"
+  | .unavailable => "Bitcoin Core can serve no call at the moment"
+  | .oversized => "the reply is over the limit"
+  | .rpc code =>
+    if [-1, -3, -4, -5, -8, -18, -19, -20, -22, -25, -26, -27, -28, -32600, -32601, -32602, -32603, -32700].contains code then
+      s!"error {code}" else "an unknown error"
+  | .credential reason => secretFault core.auth cookieLimit reason
+  | .framing | .redirect => "no usable HTTP reply. Is the credential right?"
+  | _ => "a reply outside its shape"
+
+def Core.lift (core : Core) (action : Node.Http.Call α) (what : String) : Run α := do
   match ← action.run with
   | .ok value => return value
-  | .error failure => throw s!"{what} failed: {repr failure}"
+  | .error failure => throw s!"{what} failed: {core.explain failure}"
 
 /-- `OPR-50`'s cap on one reply. -/
 def replyLimit : Nat := 16 * 1024 * 1024
@@ -109,7 +162,7 @@ def replyLimit : Nat := 16 * 1024 * 1024
 /-- One ordinary read, under `WTC-4`'s quick deadline. The vault's coins come from
     `Core.inventory` alone. -/
 def Core.call (core : Core) (method : String) (params := "") (wallet := "") : Run J :=
-  lift (Node.Rpc.call core.client method params wallet replyLimit) s!"Bitcoin Core {method}"
+  core.lift (Node.Rpc.call core.client method params wallet replyLimit) s!"Bitcoin Core {method}"
 
 def read (value : Node.BackendJson.Read α) (what : String) : Run α :=
   need value.toOption s!"unexpected Bitcoin Core reply: {what}"
@@ -129,7 +182,7 @@ def writeSecret (path : String) (secret : ByteArray) : Run Unit := do
 /-- A file of `size` secret bytes as one line of lowercase hex, read and decoded as bytes that
     are wiped, never as a string. -/
 def readSecret (path : String) (size : Nat) (what : String) : Run ByteArray := do
-  let some text ← Node.Secret.readSecretFile path | throw s!"cannot read {path}"
+  let text ← openSecret path 256
   let decoded ← attempt (Node.Secret.withBytes text fun text => pure (Node.Secret.decodeHex text size))
     s!"cannot read {path}"
   need decoded s!"{what} must be {size} bytes of lowercase hex"
