@@ -191,7 +191,6 @@ def manifest_cases(root):
         ("node-endpoint:1", lambda x: x["nodes"][0].update(transport_endpoints=["node0.vault.test:19001"])),
         ("node-channel-point:0", lambda x: x["nodes"][0].update(channel_pubkey="02" + "ff"*32)),
         ("channel-coordinator:0", lambda x: x["nodes"][0].update(channel_pubkey=POINTS[7])),
-        ("channel-repeated:1", lambda x: x["nodes"][1].update(channel_pubkey=x["nodes"][0]["channel_pubkey"])),
         ("policy-range:max_msg_bytes", lambda x: x.update(max_msg_bytes=510)),
         ("policy-range:hot_max_per_tx", lambda x: x.update(hot_max_per_tx=200001)),
         ("policy-range:hot_window_secs", lambda x: x.update(hot_window_secs=0)),

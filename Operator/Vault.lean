@@ -19,7 +19,8 @@ structure Sealed where
   script : ByteArray
 
 /-- Every command starts from a set the offline verifier's reader accepts. `cold` is for Recovery
-    alone, which keeps the reader that predates revision 5's later limits (`OPR-12`). -/
+    alone, which keeps the reader that predates revision 5's later limits and the refusal of a
+    repeated channel key (`OPR-12`). -/
 def Sealed.load (directory : String) (cold := false) : Run Sealed := do
   let vault ← match ← readArtifacts directory cold with
     | .ok vault => pure vault

@@ -568,6 +568,11 @@ controls = [
 ]
 
 [[entry]]
+patterns = ["Verifier/Reader.lean", "tests/node/ceremony_files.py"]
+controls = ["recovery-refuses-repeated-channel"]
+full = "The cold reader's control rebuilds the operator in isolation."
+
+[[entry]]
 patterns = ["Verifier/StrictJson.lean", "Verifier/ArtifactSchema.lean"]
 controls = ["integer-range-widened"]
 

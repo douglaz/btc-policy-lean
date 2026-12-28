@@ -84,12 +84,12 @@ requirements:
     owning_clause: 17-operator-program.md#OPR-12
     source_paths: ["Verifier/Reader.lean","Verifier/StrictJson.lean","Operator/Vault.lean"]
     proof_refs: []
-    test_refs: ["tests/reader_sets/cases.json | revision cases","tests/node/ceremony_files.py | recover on sets sealed before the integer, depth and byte limits"]
-    negative_controls: ["recovery-reads-live-limits"]
+    test_refs: ["tests/reader_sets/cases.json | revision cases","tests/node/ceremony_files.py | recover on sets sealed before the integer, depth and byte limits and the refusal of a repeated channel key"]
+    negative_controls: ["recovery-reads-live-limits","recovery-refuses-repeated-channel"]
     evidence_refs: ["docs/trust-boundary.md | JSON profile and byte limits"]
     premises: []
     excluded_cases: ["A manifest of revision 4","A cold path from the descriptor backup alone (OPR-74)"]
-    findings: ["The reader of recover keeps the wider integer range, descriptor depth and descriptor backup size of the revision-5 sets sealed before those limits. It has no revision-4 manifest reader."]
+    findings: ["The reader of recover keeps the wider integer range, descriptor depth and descriptor backup size of the revision-5 sets sealed before those limits, and accepts a channel key that two guardians share. It has no revision-4 manifest reader."]
   - id: OPR-13
     status: partial
     owning_clause: 17-operator-program.md#OPR-13

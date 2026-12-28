@@ -385,7 +385,7 @@ evidence:
   seal-values: {run: node-kit, source: tests/node/ceremony_files.py, assertion: "the seal took a refused value", plants: []}
   seal-values-valid: {run: node-kit, source: tests/node/ceremony_files.py, assertion: "the seal refused a valid value", plants: []}
   ceremony-integer: {run: node-kit, source: tests/node/ceremony_files.py, assertion: "assembly with the integer ", plants: []}
-  older-set-recovers: {run: node-kit, source: tests/node/ceremony_files.py, assertion: "recover refused an older set: ", plants: [recovery-reads-live-limits]}
+  older-set-recovers: {run: node-kit, source: tests/node/ceremony_files.py, assertion: "recover refused an older set: ", plants: [recovery-reads-live-limits, recovery-refuses-repeated-channel]}
   older-set-refused: {run: node-kit, source: tests/node/ceremony_files.py, assertion: "status took the older set ", plants: []}
   namespace-parent: {run: node-kit, source: tests/node/ceremony_desk.py, assertion: "a group-writable assembly parent was not refused", plants: [ceremony-shared-parent-admitted]}
   namespace-assembly: {run: node-kit, source: tests/node/ceremony_desk.py, assertion: "an other-writable assembly folder was not refused", plants: []}

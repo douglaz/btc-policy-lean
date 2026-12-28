@@ -270,8 +270,9 @@ private def checkRevision (text : String) : Except Refusal Unit := do
   requireRevision version Encoding.wireRevision
 
 /-- `cold` is the reader Recovery keeps (`OPR-12`, `ADR-0030` decision 5): a set sealed before the
-    integer bound of `WIR-1` and the nesting limit of `MAN-39` stays recoverable. Assembly, seal,
-    offline verification, startup and every live command read with both limits. -/
+    integer bound of `WIR-1`, the nesting limit of `MAN-39` and the refusal of a repeated channel key
+    stays recoverable. Assembly, seal, offline verification, startup and every live command read with
+    all three. -/
 def decodeManifest (text : String) (phase : ArtifactSchema.Phase) (cold := false) :
     Except Refusal ArtifactSchema.Manifest := do
   let value ← (if cold then StrictJson.parseCold text else StrictJson.parse text).mapError Refusal.json
@@ -443,15 +444,16 @@ private def checkPublicRanges (m : ArtifactSchema.Manifest) (cold : Bool) : Exce
     unless valid do throw (.policyRange field)
 
 /-- `NCH-4` derives each channel key from its node's own signing key, so no two members share one.
+    A `cold` read leaves that check out: Recovery uses no channel key.
     Every endpoint has one form, loopback or routable. Host names are pinned as written.
     Literals use the same address comparison as the listener, including IPv4-mapped IPv6. -/
-private def checkPublicMembers (m : ArtifactSchema.Manifest) : Except Refusal Unit := do
+private def checkPublicMembers (m : ArtifactSchema.Manifest) (cold : Bool) : Except Refusal Unit := do
   let mut pinned := []
   let mut forms := []
   let mut channels := []
   for (entry, i) in m.nodes.toList.zipIdx do
     if entry.channelPubkey == m.coordinatorAuthPubkey then throw (.channelCoordinator i)
-    if channels.contains entry.channelPubkey then throw (.channelRepeated i)
+    if !cold && channels.contains entry.channelPubkey then throw (.channelRepeated i)
     channels := entry.channelPubkey :: channels
     if entry.endpoints.isEmpty then throw (.nodeEndpoint i)
     for endpoint in entry.endpoints do
@@ -484,7 +486,7 @@ def validateAssembly (m : ArtifactSchema.Manifest) (descriptor wallet coordinato
   if (template.userKey :: template.nodeKeys ++ template.recoveryKeys).contains coordinator then
     throw .coordinatorRole
   checkNodes m template
-  checkPublicMembers m
+  checkPublicMembers m cold
   checkPublicRanges m cold
   let some manifestHash := Seal.digest m network | throw .manifestWidths
   let roles := namedRoles template coordinator

@@ -96,7 +96,7 @@ NODE_CONTROLS = {
     "tls-shared-binding-tag",
     "artifact-limit-widened", "backup-index-any-name", "backup-index-open", "ceremony-file-mode-from-umask",
     "config-backend-host-name", "config-size-unbounded", "independence-record-unwritten", "query-ignored-everywhere",
-    "read-body-bounded", "recovery-reads-live-limits", "request-finalized-input-admitted",
+    "read-body-bounded", "recovery-reads-live-limits", "recovery-refuses-repeated-channel", "request-finalized-input-admitted",
     "request-witness-script-unmatched", "template-local-values-unchecked", "template-operator-unpinned",
     "template-spelling-unchecked", "tls-date-day-unchecked", "tls-second-certificate-admitted",
 }
@@ -1919,6 +1919,8 @@ def node_controls(plant):
              "modes are not 0700 and 0600: "),
             ("recovery-reads-live-limits", "Operator/Main.lean", '(← args.one "sealed") (cold := true)',
              '(← args.one "sealed")', "recover refused an older set: plan on integer-hot-window-secs"),
+            ("recovery-refuses-repeated-channel", "Verifier/Reader.lean", "    if !cold && channels.contains", "    if channels.contains",
+             "recover refused an older set: plan on node-channel-repeated"),
             ("independence-record-unwritten", "Operator/Ceremony.lean", '[("independence.txt", independence), ',
              '[("independence.txt", ""), ', "independence.txt lacks a compared key")):
         @plant(name)

@@ -2026,6 +2026,9 @@
   "node-channel-point": {
     "refusal": "node-channel-point:0"
   },
+  "node-channel-repeated": {
+    "refusal": "channel-repeated:1"
+  },
   "node-id": {
     "refusal": "node-id:0"
   },

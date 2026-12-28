@@ -93,7 +93,8 @@ private def watch (args : Args) : Run (String × Bool) := do
 
 /-- `OPS-26`: Recovery needs the descriptor backup. Its `vault_descriptor` and `network` must be
     the sealed set's before Bitcoin Core is contacted (`OPS-23`). A set sealed before the current
-    integer, nesting and size limits still recovers (`OPR-12`, `OPR-74`). -/
+    integer, nesting and size limits, or with a channel key that two guardians share, still recovers
+    (`OPR-12`, `OPR-74`). -/
 private def recoverySet (args : Args) : Run Sealed := do
   let vault ← Sealed.load (← args.one "sealed") (cold := true)
   let _ ← vault.descriptorBackup (cold := true)

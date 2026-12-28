@@ -511,6 +511,8 @@ def wallet_network_and_nodes(c):
            edit=lambda m: m["nodes"][0].update(signing_pubkey=c.points[42]))
     c.case("node-channel-point", "node-channel-point:0",
            edit=lambda m: m["nodes"][0].update(channel_pubkey=BAD_POINT))
+    c.case("node-channel-repeated", "channel-repeated:1", sign_for_control=True,
+           edit=lambda m: m["nodes"][1].update(channel_pubkey=m["nodes"][0]["channel_pubkey"]))
     for name, endpoint in (
         ("ipv4-leading-zero", "127.00.0.1:0"), ("ipv4-octet-range", "256.0.0.1:1"),
         ("ipv4-count", "127.0.1:1"), ("port-leading-zero", "[::1]:01"),

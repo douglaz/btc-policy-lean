@@ -5,7 +5,8 @@ byte. `MAN-28`: `independence.txt` records the check. `MAN-32`, `MAN-40`: folder
 0600 under any umask, and no reader refuses a public file for its mode. `MAN-33`: each file's byte
 limit, and the closed `backup-index.json`. `MAN-35`, `MAN-41`, `OPR-92`: the template check, with the
 guardian's own timing rules, at assembly, at the seal and in `backup verify`. `OPR-12`: `recover`
-still reads a set sealed before `WIR-1`, `MAN-33` and `MAN-39` had these limits."""
+still reads a set sealed before `WIR-1`, `MAN-33` and `MAN-39` had these limits, or with one channel
+key for two guardians."""
 
 import json
 from pathlib import Path
@@ -281,10 +282,11 @@ def local_values(desk):
 
 
 def older_sets(desk):
-    """OPR-12: the limits of `WIR-1`, `MAN-33` and `MAN-39` close no recovery of a set sealed before them.
+    """OPR-12: the limits of `WIR-1`, `MAN-33` and `MAN-39` and the refusal of a repeated channel key close
+    no recovery of a set sealed before them.
     `recover` reads such a set and stops only for want of a Bitcoin Core. Every other command refuses it."""
     for name, needle in (("integer-hot-window-secs", "unsafe-integer"), ("integer-max-msg-bytes", "unsafe-integer"),
-                         ("destination-nested-33", "too-deep")):
+                         ("destination-nested-33", "too-deep"), ("node-channel-repeated", "channel-repeated:1")):
         folder = desk.fresh(TESTS / "reader_sets" / name)
         manifest = json.loads((folder / "manifest.json").read_text())
         backup = json.dumps({key: manifest[key] for key in ("vault_descriptor", "network")})
