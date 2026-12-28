@@ -268,7 +268,9 @@ theorem registerSpendCharge (cfg : Config) (s : NodeState) (env : StepEnv) (req 
 /-- `law5` over whole charges: for Hot members with distinct commitment ids, each booked at
     its destination outputs plus its miner fee in the trailing window of at least `q` of the
     `honest` nodes, `q` times the total of outflow and fees is at most one window budget a
-    node. Miner fees count against the window like any other value leaving the vault. -/
+    node. Miner fees count against the window like any other value leaving the vault. A charge is
+    in a node's window by the time that node reserved it, not by the time its spend is released or
+    mined, so the bound is on what the nodes authorize in one window. -/
 theorem law5HotCharge (cfg : FederationConfig) (trace : List FederationAction)
     (honest : List NodeId) (cohort : List CheckedTx) (clock : NodeId → Nat) (q : Nat)
     (distinctNodes : honest.Nodup) (distinct : (cohort.map CheckedTx.commitId).Nodup)
@@ -286,9 +288,10 @@ theorem law5HotCharge (cfg : FederationConfig) (trace : List FederationAction)
       exact supported c inCohort)
   simpa [List.map_map, Function.comp_def] using bound
 
-/-- The federation-wide spending bound an operator sizes the window by: the Hot value that
-    can leave in one window, fees included, is at most `honest / q` window budgets, where
-    `honest` nodes keep ledgers and each spend needs `q` of them. -/
+/-- The federation-wide spending bound an operator sizes the window by: the Hot value reserved
+    in one trailing window, fees included, is at most `honest / q` window budgets, where
+    `honest` nodes keep ledgers and each spend needs `q` of them. Spends reserved in different
+    windows can still be mined close together. -/
 theorem federationSpendBound (cfg : FederationConfig) (trace : List FederationAction)
     (honest : List NodeId) (cohort : List CheckedTx) (clock : NodeId → Nat) (q : Nat)
     (distinctNodes : honest.Nodup) (distinct : (cohort.map CheckedTx.commitId).Nodup)
@@ -303,7 +306,7 @@ theorem federationSpendBound (cfg : FederationConfig) (trace : List FederationAc
     exact law5HotCharge cfg trace honest cohort clock q distinctNodes distinct positive members supported)
 
 /-- A clean 3-of-5 vault: five honest ledgers, three signers a spend. Three times the Hot
-    value leaving in one window is at most five window budgets, so 5/3 of a window. -/
+    value reserved in one window is at most five window budgets, so 5/3 of a window. -/
 theorem threeOfFiveSpendBound (cfg : FederationConfig) (trace : List FederationAction)
     (honest : List NodeId) (cohort : List CheckedTx) (clock : NodeId → Nat)
     (five : honest.length = 5)
@@ -316,7 +319,7 @@ theorem threeOfFiveSpendBound (cfg : FederationConfig) (trace : List FederationA
   five ▸ law5HotCharge cfg trace honest cohort clock 3 distinctNodes distinct (by decide) members supported
 
 /-- The same vault with two signing keys extracted: three honest ledgers, and one honest
-    signer completes a quorum. The Hot value leaving in one window is at most three window
+    signer completes a quorum. The Hot value reserved in one window is at most three window
     budgets. -/
 theorem twoExtractedSpendBound (cfg : FederationConfig) (trace : List FederationAction)
     (honest : List NodeId) (cohort : List CheckedTx) (clock : NodeId → Nat)

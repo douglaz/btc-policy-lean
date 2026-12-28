@@ -527,6 +527,13 @@ holds the keys of the sealed `escape_descriptor`.
    It prints one line per event and keeps running. It serves up to 128 connections side by side,
    so a caller that connects and stalls holds up no guardian.
 
+   The wallet builds one child for each Escape and keeps it in memory: a guardian that exports the
+   same Escape again gets the same child at the same fee, whatever the fee market did meanwhile. To
+   raise the fee, stop `escape-wallet serve` and start it again with a higher `--package-feerate`,
+   and a higher `--max-child-fee` if the child needs it. The next export then gets a new child, which
+   Bitcoin Core takes in place of the old one only if it pays enough more. Exports end at
+   `combine_slack_secs` after the release time; after that, raise the fee from the escape wallet itself.
+
    | Event | Meaning |
    | --- | --- |
    | `session` with `"exported":false` | A guardian proved the credential and sent no parent. Expected outside the export window |
