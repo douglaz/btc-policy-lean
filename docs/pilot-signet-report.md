@@ -44,7 +44,7 @@ Per drill, state what the table does not:
 | 5 | The cut; the Hot's absence across the window; guardians locked down on each side | |
 | 6 | The outage around T; the latch on the guardian without a backend; the Escape's confirmation | |
 | 7 | The `watch` line for each death; the spend at one and at two lost; Recovery confirmation after the lock | |
-| 8 | Seconds into Hold at which `watch` raised `UNREQUESTED_PENDING_COMMITMENT`; seconds to the freeze | |
+| 8 | Seconds from the submission's reply to the end of the `watch` run that raised `UNREQUESTED_PENDING_COMMITMENT`; seconds to the freeze | |
 | 9 | Exit status of a new guardian's start on the dead one's configuration; what `/guardian` held after the reboot | |
 | 10 | The clock step; the burst `watch` reported; seconds to Lockdown | |
 | 11 | Pairs; serialized PSBT lengths; byte differences per link; round-trip medians and p-values; PIN markers found on the wire | |

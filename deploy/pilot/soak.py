@@ -25,7 +25,8 @@ one JSON line to DIR/soak/log.jsonl and rewrites DIR/soak/report.md.
 
 status prints the vault's age, its checkpoints, the alerts and which processes run. stop ends
 `watch`, the guardians and the six Bitcoin Core instances, writes the retirement plan of what
-the vault still holds, and the final report.
+the vault still holds, scans the soak's folder for every scalar, PIN and credential of the soak, as the
+drills do, and writes the final report. A secret found there makes stop fail.
 
 The operator's keys, PINs and Bitcoin Core RPC credentials are kept in tmpfs.
 """
@@ -219,6 +220,7 @@ class Soak:
         for core in self.chain.vms:
             core.backend["auth"], core.running, core.fresh = core.auth, True, False
         self.vault = self.attach(secrets)
+        self.pilot.inventory.extend(map(bytes.fromhex, secrets.get("inventory", ())))
 
     def attach(self, secrets):
         """The sealed vault init made, without a new ceremony."""
@@ -348,9 +350,9 @@ def spend(soak):
     begin_transaction(soak, "spend", planned[1]["hot.psbt"])
     reply, hot, _ = vault.spend(name, pilot.unit // 20, vault.pins[0], node=node, planned=planned)
     insist(reply.startswith(f"node {node} accepted"), f"the soak's Hot spend: {reply}")
-    vault.silent(hot, vault.policy["hold_secs"] - 5, "the soak's Hot spend")
+    absent = vault.silent(hot, vault.policy["hold_secs"] - 5, "the soak's Hot spend")
     vault.released(hot, 120, "the soak's Hot spend")
-    return finish_transaction(soak)
+    return finish_transaction(soak), absent
 
 
 def begin_transaction(soak, kind, txid):
@@ -378,12 +380,13 @@ def report(soak):
              f"{sum(row['kind'] == 'check' and row['outcome'] != 'ok' for row in rows)} failed. "
              f"Hot spends: {facts['spends']}. Refreshes: {facts['refreshes']}.", "",
              *d.mixed_report(facts).splitlines(),
-             "| At (UTC) | Kind | Outcome | Guardians up | New alerts | Desk height | Spend | Refresh | Detail |",
-             "| --- | --- | --- | --- | --- | --- | --- | --- | --- |"]
+             "| At (UTC) | Kind | Outcome | Host load | Guardians up | New alerts | Desk height | Spend | Refresh | Detail |",
+             "| --- | --- | --- | --- | --- | --- | --- | --- | --- | --- |"]
     for row in rows:
         up = sum(row.get("guardians", {}).values())
         detail = " ".join(row.get("detail", "").splitlines()).replace("|", "\\|")
-        lines.append(f"| {utc(row['at'])} | {row['kind']} | {row['outcome']} | {up} of 5 | "
+        lines.append(f"| {utc(row['at'])} | {row['kind']} | {row['outcome']} | "
+                     f"{row.get('load', [''])[0]} | {up} of 5 | "
                      f"{sum(row.get('alerts', {}).values())} | {row.get('heights', {}).get('desk', '')} | "
                      f"{row.get('spend') or ''} | {row.get('refresh') or ''} | {detail} |")
     d.c.write_private(soak.folder / "report.md", "\n".join(lines) + "\n")
@@ -424,7 +427,8 @@ def init(args):
         soak.facts.update({"vms": vault.vms, "policy": vault.policy, "wallet_id": vault.manifest.get("wallet_id", ""),
                            "desk_rpc": chain.desk.rpc, "miner": chain.address if chain.regtest else None})
         d.c.write_private(soak.secrets, json.dumps({"pins": [pin.decode() for pin in vault.pins],
-                                                   "cores": [core.password for core in chain.daemons]}) + "\n")
+                                                   "cores": [core.password for core in chain.daemons],
+                                                   "inventory": [value.hex() for value in pilot.inventory]}) + "\n")
         soak.facts["funding"] = funding = []
         # Persist the metadata before the first wallet call. Its response can be lost after broadcast.
         soak.save()
@@ -478,7 +482,7 @@ def check(args):
     soak.load()
     insist(not soak.facts.get("stopped"), "the soak was stopped")
     insist(soak.facts.get("phase") == "running", "the soak did not finish initialization")
-    row = {"kind": "check", "at": int(time.time())}
+    row = {"kind": "check", "at": int(time.time()), "load": d.host_load()}
     done = []
     try:
         soak.open(attach=True)
@@ -496,8 +500,8 @@ def check(args):
             row["refresh"] = refresh(soak)
             done.append("the Refresh mined")
         if args.spend and resumed != "spend":
-            row["spend"] = spend(soak)
-            done.append("the Hot spend silent through its Hold, then mined")
+            row["spend"], absent = spend(soak)
+            done.append(f"the Hot spend {absent} from its acceptance, then mined")
         after = probe(soak)
         row.update({key: value for key, value in after.items() if key not in ("status", "problems")})
         insist(not after["problems"], "; ".join(after["problems"]))
@@ -542,6 +546,18 @@ def status(args):
     return 0 if not seen["problems"] else 1
 
 
+def secret_scan(soak):
+    """The drills' scan of the desk folder, over the soak's: (outcome, what it found)."""
+    inventory = soak.pilot.inventory if getattr(soak, "vault", None) else []
+    if not inventory:
+        return "ok", "no secret scan: the soak's secrets are not on record"
+    try:
+        files = d.c.scan_evidence(soak.folder, inventory, excluded=d.SCAN_EXCLUDED)[0]
+    except (ValueError, OSError) as error:
+        return "FAILED", f"secret scan: {error}"
+    return "ok", f"{files} files of the soak hold none of its {len(inventory)} scalars, PINs and credentials"
+
+
 def stop(args):
     soak = Soak(args.state_dir)
     soak.load()
@@ -566,10 +582,11 @@ def stop(args):
         for core in soak.chain.vms:
             core.running = True
         soak.cleanup(attached=True)
+        outcome, scanned = secret_scan(soak)
+        detail.append(scanned)
         shutil.rmtree(soak.ram)
         soak.facts["stopped"] = at
         soak.save()
-        outcome = "ok"
     except (ValueError, OSError, subprocess.SubprocessError) as error:
         outcome = "FAILED"
         detail.append(f"cleanup incomplete: {error}")

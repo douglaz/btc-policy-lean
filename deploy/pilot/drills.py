@@ -31,7 +31,7 @@ flags, the ceremony and the desk's programs. The record and the report then name
 program and the SHA-256 of every program the run used.
 
   1  Hot spend and Refresh; a Hot whose accepting guardian dies in Hold is released by the
-     four survivors on its schedule
+     four survivors
   2  Duress PIN: the Normal answer, Lockdown on every guardian, the standalone Escape
   3  a below-floor Escape paid for by `escape-wallet serve` over TLS 1.3 in its export window
   4  netem delay and loss on one link, then on all five: no early release, no missed Lockdown
@@ -196,6 +196,15 @@ def remote_process(file, action):
     return f"file={file};\n{REMOTE_IDENTITY}\n{action}"
 
 
+# What a scan for secrets leaves out of the desk folder: the holders' keys and the desk's Bitcoin Core.
+SCAN_EXCLUDED = ("keys", "core-desk")
+
+
+def host_load():
+    """The host's load averages over 1, 5 and 15 minutes: a loaded host stretches every time a drill measures."""
+    return [round(value, 1) for value in os.getloadavg()]
+
+
 class Pilot:
     """The running pilot as the desk sees it."""
 
@@ -247,7 +256,7 @@ class Pilot:
 
     def step(self, name, detail, outcome="ok"):
         self.record.append({"drill": self.drill, "step": len(self.record) + 1, "name": name, "outcome": outcome,
-                            "detail": detail, "at": int(time.time())})
+                            "detail": detail, "at": int(time.time()), "load": host_load()})
         log(f"drill {self.drill} {name}: {detail}")
 
     def ssh_args(self, vm, command):
@@ -951,11 +960,14 @@ class Vault:
         return reply, txids["hot.psbt"], txids["escape.psbt"]
 
     def silent(self, txid, seconds, what):
-        """`txid` stays out of every mempool and every public signet block for `seconds`."""
-        end = time.monotonic() + seconds
+        """`txid` stays out of every mempool and every public signet block for `seconds`. Returns what was
+        measured, for a record."""
+        end, checks = time.monotonic() + seconds, 0
         while time.monotonic() < end:
             insist(not self.chain.broadcast(txid), f"{what} left early")
+            checks += 1
             time.sleep(1)
+        return f"broadcast at none of {checks} checks over {seconds} s"
 
     def released(self, txid, seconds, what):
         until(lambda: self.chain.broadcast(txid), seconds, what)
@@ -1055,10 +1067,10 @@ def drill_1_and_7(pilot, chain, record_deaths):
     pilot.step("startup", f"five guardians of vault a serve on five VMs over TLS 1.3 on lan0; status: {status}; watch: ok")
     reply, hot, _ = a.spend("spend-1", 3 * pilot.unit // 10, a.pins[0])
     insist(reply.startswith("node 0 accepted"), f"Hot spend: {reply}")
-    a.silent(hot, hold - 5, "the Hot spend")
+    absent = a.silent(hot, hold - 5, "the Hot spend")
     a.released(hot, 90, "the Hot spend")
-    pilot.step("hot-spend", f"{hot} accepted, silent for its {hold} s Hold, released by the guardians and mined; "
-               f"it paid {chain.paid(hot, pilot.fee)}")
+    pilot.step("hot-spend", f"{hot} accepted with a Hold of {hold} s; {absent} from its acceptance, then "
+               f"broadcast and mined; it paid {chain.paid(hot, pilot.fee)}")
     chain.ripen(hot, a.policy["refresh_min_interval_secs"])
     planned = a.op("refresh plan", *chain.desk.flags, "--fee", pilot.refresh_fee, "--out", a.folder / "refresh-1")
     refresh = planned.split()[1]
@@ -1072,10 +1084,10 @@ def drill_1_and_7(pilot, chain, record_deaths):
     insist(reply.startswith("node 4 accepted"), f"survivor Hot: {reply}")
     a.everywhere()
     a.kill(4)
-    a.silent(hot, hold - 5, "the survivors' Hot")
+    absent = a.silent(hot, hold - 5, "the survivors' Hot")
     a.released(hot, 120, "the Hot after its accepting guardian died")
-    pilot.step("hot-survivors", f"{hot} accepted by node 4, which was then killed in Hold; the four survivors "
-               "released it on its schedule")
+    pilot.step("hot-survivors", f"{hot} accepted by node 4, which was then killed in Hold; {absent} from "
+               "the kill, then broadcast and mined with the four survivors up")
     if not record_deaths:
         a.stop()
         return
@@ -1286,10 +1298,10 @@ def drill_8(pilot, chain):
     g.released(escape, policy["duress_delay_secs"] + policy["combine_slack_secs"] + 60, "the Escape after the freeze")
     insist(not chain.broadcast(hot), "the unrequested Hot left")
     g.stop()
-    pilot.step("unrequested-pending", f"a commitment the journal does not hold ({commitment[:16]}…): watch raised "
-               f"UNREQUESTED_PENDING_COMMITMENT {alerted:.0f} s into its {policy['hold_secs']} s Hold and ran the "
-               "hook; freeze under the second PIN locked five guardians down; the Hot never left and the Escape was "
-               "mined", "attention-reported")
+    pilot.step("unrequested-pending", f"a commitment the journal does not hold ({commitment[:16]}…, Hold "
+               f"{policy['hold_secs']} s): a watch run that ended {alerted:.1f} s after the reply to the submission "
+               "raised UNREQUESTED_PENDING_COMMITMENT and ran the hook; freeze under the second PIN locked five "
+               "guardians down; the Hot never left and the Escape was mined", "attention-reported")
 
 
 def drill_9(pilot, chain):
@@ -1392,9 +1404,11 @@ def report(record, path):
     rows = "\n".join(f"| {row['drill']} | {row['name']} | {row['outcome']} | {row['detail']} |" for row in record["steps"])
     started = min((row["at"] for row in record["steps"]), default=0)
     ended = max((row["at"] for row in record["steps"]), default=0)
+    loads = [row["load"][0] for row in record["steps"] if "load" in row]
+    load = f" Host load over one minute, at the steps: {min(loads)} to {max(loads)}." if loads else ""
     text = (f"# Pilot drill report\n\nNetwork: {record['network']}. Steps: {len(record['steps'])}. "
             f"Window: {time.strftime('%Y-%m-%dT%H:%M:%SZ', time.gmtime(started))} to "
-            f"{time.strftime('%Y-%m-%dT%H:%M:%SZ', time.gmtime(ended))}.\n\n{mixed_report(record)}"
+            f"{time.strftime('%Y-%m-%dT%H:%M:%SZ', time.gmtime(ended))}.{load}\n\n{mixed_report(record)}"
             "| Drill | Step | Outcome | Detail |\n| --- | --- | --- | --- |\n" + rows + "\n")
     Path(path).write_text(text, encoding="utf-8")
 
@@ -1460,7 +1474,7 @@ def run(args):
                 else:
                     globals()[f"drill_{number}"](pilot, chain)
             pilot.drill = 0
-            files = c.scan_evidence(pilot.desk, inventory, excluded=("keys", "core-desk"))[0]
+            files = c.scan_evidence(pilot.desk, inventory, excluded=SCAN_EXCLUDED)[0]
             pilot.step("secret-scan", f"{files} desk files hold none of the {len(inventory)} scalars, PINs and "
                        "credentials of the run")
         except (ValueError, OSError, KeyError, IndexError, subprocess.SubprocessError) as error:

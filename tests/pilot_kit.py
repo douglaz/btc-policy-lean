@@ -67,6 +67,9 @@ def byte_count(folder):
     ]))
     links = f22_pilot.link_bytes(path, Vault)
     insist(links == {(0, 1): 110, (1, 0): 40}, f"link bytes: {links}")
+    insist(f22_pilot.repeated_connections(path, Vault) == {}, "one connection was reported as repeated")
+    path.write_bytes(pcap([frame("10.77.0.13", "10.77.0.11", port, 7001, 1, b"a") for port in (40000, 40002)]))
+    insist(f22_pilot.repeated_connections(path, Vault) == {(0, 1): 2}, "a repeated connection was not named")
     path.write_bytes(path.read_bytes()[:-1])
     try:
         f22_pilot.link_bytes(path, Vault)
@@ -417,6 +420,19 @@ def stop_after_partial_soak_init(folder):
     insist(survivor.rows()[0]["outcome"] == "ok", "the partial teardown was not recorded")
 
 
+def soak_secret_scan(folder):
+    """A secret in the soak's folder fails the stop; one where the drills' scan does not look does not."""
+    state = folder / "scanned-soak"
+    state.mkdir()
+    survivor = soak.Soak(state)
+    (survivor.folder / "core-desk").mkdir(parents=True)
+    survivor.pilot, survivor.vault = SimpleNamespace(inventory=[b"0123456789abcdef"]), object()
+    (survivor.folder / "core-desk" / "bitcoin.conf").write_bytes(b"rpcpassword=0123456789abcdef")
+    insist(soak.secret_scan(survivor)[0] == "ok", "the scan read the desk's Bitcoin Core")
+    (survivor.folder / "log.jsonl").write_bytes(b"0123456789abcdef".hex().encode())
+    insist(soak.secret_scan(survivor)[0] == "FAILED", "the scan missed a secret in the soak's folder")
+
+
 def main():
     for name in SCRIPTS:
         subprocess.run(["bash", "-n", KIT / name], check=True)
@@ -435,6 +451,7 @@ def main():
         sync_stops_on_a_dead_daemon()
         soak_safety(folder)
         stop_after_partial_soak_init(folder)
+        soak_secret_scan(folder)
     print("pilot kit: scripts and vm.nix parse, byte count, report, mixed members, up.sh refusals, down.sh spares strangers, "
           "signet configurations, amounts, sync fail-fast: PASS")
 

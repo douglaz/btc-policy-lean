@@ -93,6 +93,17 @@ def link_bytes(path, vault):
     return links
 
 
+def repeated_connections(path, vault):
+    """How many connections each link opened to the vault's port, where it opened more than one. A guardian
+    that lost a reply sends again on a new connection, and that adds bytes to its link."""
+    node_of = {f"{GUARDIANS}{vm}": node for node, vm in enumerate(vault.vms)}
+    links = {}
+    for source, destination, sport, dport, _, _ in packets(path):
+        if source in node_of and destination in node_of and dport == vault.port:
+            links.setdefault((node_of[source], node_of[destination]), set()).add(sport)
+    return {link: len(ports) for link, ports in sorted(links.items()) if len(ports) > 1}
+
+
 def pin_markers(pins, buffers):
     markers = {pin: (pin, pin.hex().encode(), pin.hex().upper().encode(), base64.b64encode(pin)) for pin in pins}
     return {pin for data in buffers for pin, forms in markers.items() if any(form in data for form in forms)}
@@ -128,7 +139,8 @@ def trial(pilot, chain, Vault, name, arm, programs):
     insist(sniffer.returncode == 0 and re.search(rb"(?m)^0 packets dropped by kernel$", capture_stats),
            "tcpdump failed or dropped packets")
     leaked = pin_markers(vault.pins, [capture.read_bytes(), *(data for _, data in streams(capture))])
-    return {"round_trip": round_trip, "links": link_bytes(capture, vault), "leaked": len(leaked), "psbt": lengths,
+    return {"round_trip": round_trip, "links": link_bytes(capture, vault),
+            "repeated": repeated_connections(capture, vault), "leaked": len(leaked), "psbt": lengths,
             "programs": vault.programs}
 
 
@@ -159,7 +171,9 @@ def audit(pilot, chain, Vault):
         duress.append(results["duress"]["round_trip"])
         leaks += results["normal"]["leaked"] + results["duress"]["leaked"]
         if results["normal"]["links"] != results["duress"]["links"]:
-            differences.append((pair, results["normal"]["links"], results["duress"]["links"]))
+            repeated = "; ".join(f"{arm} repeated connections (link: count): {results[arm]['repeated'] or 'none'}"
+                                 for arm in ("normal", "duress"))
+            differences.append((pair, results["normal"]["links"], results["duress"]["links"], repeated))
         insist(results["normal"]["psbt"] == results["duress"]["psbt"], "paired PSBT lengths differ")
         insist({node for link in results["normal"]["links"] for node in link} == set(range(5)),
                "the capture does not cover all five guardians")

@@ -154,6 +154,10 @@ its drill, outcome and detail; `--report` writes the same rows as the markdown t
 | 10 | One guardian's clock stepped: freshness rejects, a `watch` burst alert, no early release, Lockdown lands |
 | 11 | Equal serialized PSBT lengths and TCP payload bytes per link, paired timing, and a PIN-marker scan of the captures |
 
+Each step of the record and each checkpoint of the soak carries the host's load averages, because a
+loaded host stretches every time it measures. When the bytes of a pair differ, drill 11 names the
+links that opened more than one connection in each arm.
+
 Drill 11's default four pairs exercise the capture and byte comparisons and provide a small
 timing sample. With `--rust-members` the second arm of a pair redraws its keys until each node runs
 the same guardian program as in the first, about ten draws a pair with two Rust members, because
@@ -192,7 +196,9 @@ through its Hold until it is mined; `--refresh` consolidates the vault's coins o
 With both, the Refresh goes first. Each command appends a JSON line to
 `STATE/soak/log.jsonl` and rewrites `STATE/soak/report.md`. `stop` writes the retirement plan
 for what the vault holds to `STATE/soak/retire.json`, then ends `watch`, the guardians and the
-six instances, and marks the soak stopped. `drills.py` refuses to run while a soak serves.
+six instances, scans `STATE/soak` for the soak's scalars, PINs and credentials, and marks the soak
+stopped. The scan leaves out what the drills' scan does; if it finds a secret, `stop` records
+`FAILED` and exits 1. `drills.py` refuses to run while a soak serves.
 
 The coordinator, user and cold keys, PINs and RPC configuration live on tmpfs in
 `/dev/shm` on the desk and on the guardians' own tmpfs. Use a host with RAM-backed swap or
