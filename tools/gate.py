@@ -18,7 +18,7 @@ import signal
 import stat
 import subprocess
 import sys
-from tempfile import NamedTemporaryFile, TemporaryDirectory, mkdtemp
+from tempfile import NamedTemporaryFile, TemporaryDirectory, gettempdir, mkdtemp
 from threading import Lock, Thread
 import time
 import tomllib
@@ -3214,7 +3214,17 @@ def memory_peak():
     return None
 
 
+def require_disk(folder, advice):
+    """The configuration checks need a file outside memory, and look for one beside the built programs."""
+    while not folder.exists():
+        folder = folder.parent
+    kind = command(("stat", "--file-system", "--format=%T", folder), ROOT, capture=True).strip()
+    require(kind not in ("tmpfs", "ramfs"), f"the full gate needs a work folder on a disk, and {folder} is on {kind}: {advice}")
+
+
 def setup_frozen(options, source, result):
+    work = Path(gettempdir()) if options.work is None else options.work.absolute()
+    require_disk(work, "name another with --work")
     result["commit"] = git(source, "rev-parse", "--verify", "--end-of-options",
                            f"{options.frozen}^{{commit}}").decode().strip()
     commit = result["commit"]
@@ -3357,6 +3367,7 @@ def main():
     root = ROOT
     limited_cpus()
     (root / ".lake").mkdir(exist_ok=True)
+    require_disk(root / ".lake", "run it from a checkout on a disk")
     with stage("lockfiles"):
         lockfiles(root)
     with stage("build"):

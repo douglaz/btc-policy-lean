@@ -99,7 +99,10 @@ blocks the next merge. Pass the candidate commit and a result file. The gate
 clones the source with `--no-local` into a new work directory,
 checks out the commit detached and enters that clone's pinned shell. The source
 defaults to this checkout and the work directory defaults to a fresh directory
-under the system temporary directory.
+under the system temporary directory. The configuration stage reads a file that is not in
+memory, so the work directory must be on a disk: the gate refuses a `tmpfs` or `ramfs` one
+before it clones. Where the system temporary directory is in memory, name another with
+`--work`. Keep its path short: a Unix socket path under it may have at most 107 bytes.
 
 ```sh
 nix develop --no-update-lock-file --command python3 -I tools/gate.py full \
