@@ -40,7 +40,7 @@ def Net.endpoints (net : Net) (index : Nat) : List String :=
     has not when the connect failed. No answer is an endpoint that could not be reached, did not prove
     the member's sealed key or gave no valid HTTP reply. -/
 def Net.offer (net : Net) (index : Nat) (endpoint method path : String) (body : ByteArray := .empty)
-    (millis := 10000) : BaseIO (Bool × Option (Nat × ByteArray)) := do
+    (millis := 10000) (limit := 1048576) : BaseIO (Bool × Option (Nat × ByteArray)) := do
   let proof : Node.Http.Proof := if net.vault.routable then .member index else .plain
   let some link ← Node.Http.connectLink net.linker endpoint millis proof | return (false, none)
   let length := if method == "GET" then "" else
@@ -49,7 +49,7 @@ def Net.offer (net : Net) (index : Nat) (endpoint method path : String) (body : 
     | some credential => s!"Authorization: Bearer {credential}\r\n"
     | none => ""
   let head := s!"{method} {path} HTTP/1.1\r\nHost: {endpoint}\r\n{authorization}{length}Connection: close\r\n\r\n"
-  let reply ← (Node.Http.roundTrip link head.toUTF8 body 1048576).run.toBaseIO
+  let reply ← (Node.Http.roundTrip link head.toUTF8 body limit).run.toBaseIO
   link.close
   if let .ok (.ok answer) := reply then return (true, some answer)
   return (true, none)
@@ -66,14 +66,5 @@ def Net.read (net : Net) (index : Nat) (path : String) : BaseIO (Except String S
   match StrictJson.parse text with
   | .ok value => return .ok value
   | .error _ => return .error "unreadable reply"
-
-/-- A node-local number the sealed templates state, such as the commitment age. -/
-def Sealed.localNumber (vault : Sealed) (name : String) : Run Nat := do
-  let bytes ← readArtifact s!"{vault.directory}/node-0.toml" "node-0.toml"
-  let doc ← need (Node.Toml.parse bytes).toOption "node-0.toml does not parse"
-  let stated : Option Node.Toml.Value := (doc.top.find? (·.1 == name)).map (·.2)
-  match stated with
-  | some (Node.Toml.Value.number value) => return value.toNat
-  | _ => throw s!"node-0.toml does not state {name}"
 
 end Operator

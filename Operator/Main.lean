@@ -14,10 +14,11 @@ private def modes : String :=
   "\n       btc-policy-operator key new --out FILE" ++
   "\n       btc-policy-operator spend plan --sealed DIR --core HOST:PORT --core-auth FILE --amount SATS" ++
   "\n           --fee SATS --escape-fee SATS --out DIR [--coin TXID:VOUT]... [--hot-index N] [--escape-index N]" ++
-  "\n       btc-policy-operator spend submit --sealed DIR --key FILE --hot FILE --escape FILE [--save FILE]" ++
+  "\n       btc-policy-operator spend submit --sealed DIR --key FILE --hot FILE --escape FILE" ++
+  "\n           SUBMITTING --valid-secs N [--save NEW_FILE]" ++
   "\n       btc-policy-operator refresh plan --sealed DIR --core HOST:PORT --core-auth FILE --fee SATS --out DIR" ++
-  "\n       btc-policy-operator refresh submit --sealed DIR --key FILE --psbt FILE" ++
-  "\n       btc-policy-operator freeze --sealed DIR --key FILE --request FILE" ++
+  "\n       btc-policy-operator refresh submit --sealed DIR --key FILE --psbt FILE... SUBMITTING --valid-secs N" ++
+  "\n       btc-policy-operator freeze --sealed DIR --key FILE --request FILE SUBMITTING" ++
   "\n       btc-policy-operator test-sign --sealed DIR --key FILE --psbt FILE..." ++
   "\n       btc-policy-operator recover plan --sealed DIR --core HOST:PORT --core-auth FILE --to ADDRESS" ++
   "\n           --fee SATS --out FILE [--coin TXID:VOUT]..." ++
@@ -36,14 +37,17 @@ private def modes : String :=
   "\n       btc-policy-operator backup verify DIR [--expect-generation HASH] [--cold-proof FILE]" ++
   "\n           [--max-age-secs N] [--core HOST:PORT --core-auth FILE --escape-wallet NAME]" ++
   "\n       btc-policy-operator retire plan --sealed DIR [--balance SATS] [--successor DIR] [--record FILE]" ++
-  "\n       The submitting commands take [--node N] [--valid-secs N] [--journal FILE]; spend submit and" ++
-  "\n       freeze read the PIN from standard input. status exits 3 when something needs attention," ++
+  "\n       SUBMITTING is --core HOST:PORT --core-auth FILE --journal FILE --watch-grace-secs N [--node N]." ++
+  "\n       spend submit and freeze show the spend, take the word SPEND and then the PIN from standard input." ++
+  "\n       A submitting command exits 0 only when your own Bitcoin Core showed the transaction. One guardian" ++
+  "\n       endpoint that answers slowly can use up the time of the ones after it. A pending id cannot say which" ++
+  "\n       coins it spends: do not guess; the remedy is a freeze with the Duress PIN." ++
+  "\n       status exits 3 when something needs attention," ++
   "\n       watch exits 3 when it raised an alert, and backup verify exits 3 when a check was not run."
 
 def usage : String := "Usage: btc-policy-operator --help" ++ modes
 
-/-- What every submitting command opens: the sealed set, the coordinator key, the first
-    member to try and the request lifetime. -/
+/-- The coordinator key, which must be this vault's. -/
 private def coordinatorKey (vault : Sealed) (path : String) : Run Node.Secret.Key := do
   let key ← loadKey path "the coordinator key"
   let some point ← Node.Secret.publicKey key | throw "the coordinator key has no public key"
@@ -51,11 +55,20 @@ private def coordinatorKey (vault : Sealed) (path : String) : Run Node.Secret.Ke
     throw "the key is not this vault's coordinator auth key"
   return key
 
-private def submitting (args : Args) : Run (Sealed × Node.Secret.Key × Coordinator.Route) := do
+/-- What every submitting command is given. Everything here is refused before a secret is opened
+    (`OPR-42`); `ttl` is how long the request lives, where the command takes it. -/
+private def submitting (args : Args) (ttl : Bool := true) : Run (Sealed × Coordinator.Route × Nat) := do
+  let positive := fun name => do
+    let value ← args.nat name
+    unless 0 < value do throw s!"--{name} must be at least 1"
+    return value
+  let validSecs ← if ttl then positive "valid-secs" else pure 0
+  let graceSecs ← positive "watch-grace-secs"
+  unless validSecs + graceSecs < 2 ^ 64 do throw "--valid-secs and --watch-grace-secs are too large"
+  let (key, journal, first) := (← args.one "key", ← args.one "journal", (← args.optNat "node").getD 0)
+  let _ ← Core.open args
   let vault ← Sealed.load (← args.one "sealed")
-  return (vault, ← coordinatorKey vault (← args.one "key"),
-    { first := (← args.optNat "node").getD 0
-      validSecs := ← args.optNat "valid-secs", journal := ← args.opt "journal" })
+  return (vault, { key := coordinatorKey vault key, core := Core.open args, journal, first, graceSecs }, validSecs)
 
 /-- `status` and `watch` read with the coordinator key's certificate, or with the bearer
     credentials of a file that holds one `INDEX HEX` line per guardian. Loopback guardians need
@@ -107,6 +120,24 @@ private def backupVerify (args : Args) : Run (String × Bool) := do
   Backup.verify directory (← args.opt "expect-generation") (← args.opt "cold-proof")
     ((← args.optNat "max-age-secs").getD 86400) escape
 
+/-- The commands that send a request. Each is true only when its own Bitcoin Core showed the effect. -/
+private def submit (args : Args) : Option (Run Bool) :=
+  let shared := ["sealed", "key", "core", "core-auth", "journal", "watch-grace-secs", "node"]
+  match args.words with
+  | ["spend", "submit"] => some do
+    args.only 2 (shared ++ ["hot", "escape", "save", "valid-secs"])
+    let (vault, route, validSecs) ← submitting args
+    Coordinator.submitSpend vault route (← args.one "hot") (← args.one "escape") validSecs (← args.opt "save")
+  | ["refresh", "submit"] => some do
+    args.only 2 (shared ++ ["psbt", "valid-secs"])
+    let (vault, route, validSecs) ← submitting args
+    Coordinator.submitRefresh vault route (args.all "psbt") validSecs
+  | ["freeze"] => some do
+    args.only 1 (shared ++ ["request"])
+    let (vault, route, _) ← submitting args (ttl := false)
+    Coordinator.freeze vault route (← args.one "request")
+  | _ => none
+
 private def dispatch (args : Args) : Run String := do
   match args.words with
   | ["ceremony", "assemble"] =>
@@ -136,18 +167,6 @@ private def dispatch (args : Args) : Run String := do
   | ["test-sign"] =>
     args.only 1 ["sealed", "key", "psbt"]
     TestSign.run (← Sealed.load (← args.one "sealed")) (← args.one "key") (args.all "psbt")
-  | ["spend", "submit"] =>
-    args.only 2 ["sealed", "key", "hot", "escape", "save", "node", "valid-secs", "journal"]
-    let (vault, key, route) ← submitting args
-    Coordinator.submitSpend vault key (← args.one "hot") (← args.one "escape") (← args.opt "save") route
-  | ["refresh", "submit"] =>
-    args.only 2 ["sealed", "key", "psbt", "node", "valid-secs", "journal"]
-    let (vault, key, route) ← submitting args
-    Coordinator.submitRefresh vault key (← args.one "psbt") route
-  | ["freeze"] =>
-    args.only 1 ["sealed", "key", "request", "node", "valid-secs", "journal"]
-    let (vault, key, route) ← submitting args
-    Coordinator.freeze vault key (← args.one "request") route
   | ["recover", "plan"] =>
     args.only 2 ["sealed", "core", "core-auth", "coin", "to", "fee", "out"]
     let vault ← recoverySet args
@@ -188,6 +207,12 @@ def run (arguments : List String) : IO UInt32 := do
     else if arguments.head? == some "ceremony" then ["allow-shared-parent"] else []
   let some args := Args.parseWith switches arguments
     | IO.eprintln usage; return 2
+  if let some submit := submit args then
+    match ← submit.run with
+    | .ok observed => return if observed then 0 else 1
+    | .error reason =>
+      IO.eprintln s!"refused: {reason}"
+      return 1
   let reporting := match args.words with
     | ["status"] => some (status args)
     | ["watch"] => some (watch args)

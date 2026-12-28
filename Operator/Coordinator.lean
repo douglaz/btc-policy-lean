@@ -1,4 +1,6 @@
 import Operator.Client
+import Operator.Record
+import Node.Wire
 import Std.Time
 import Node.TaggedHash
 import Verifier.CoreTransaction
@@ -50,12 +52,13 @@ def planSpend (vault : Sealed) (coins : List Coin) (amount fee escapeFee hotInde
   let charge := amount + fee
   unless charge ≤ vault.vault.hotMaxPerTx do
     throw s!"Hot charge {charge} sat (output {amount} + fee {fee}) is above hot_max_per_tx {vault.vault.hotMaxPerTx}"
-  unless charge ≤ funds do throw s!"the chosen coins hold {funds} sat, below the {charge} sat this spend needs"
+  -- `CHN-18`: a spend always returns change to the vault. `OPR-51` watches that output.
+  unless charge < funds do
+    throw s!"the chosen coins hold {funds} sat: this spend takes {charge} sat and must leave change for the vault"
   feeCap fee funds
   feeCap escapeFee funds
   let change := funds - charge
-  let spend ← packet vault coins
-    ([(← scriptAt hot hotIndex, amount)] ++ (if change == 0 then [] else [(vault.script, change)]))
+  let spend ← packet vault coins [(← scriptAt hot hotIndex, amount), (vault.script, change)]
   unless escapeFee < funds do throw "the Escape fee takes the whole value"
   unless (funds - escapeFee) * 100 ≥ funds * vault.vault.escapeCoveragePct do
     throw s!"the Escape would deliver under {vault.vault.escapeCoveragePct}% of the coins"
@@ -85,38 +88,50 @@ private def userSigned (vault : Sealed) (packet : Packet) (what : String) : Run 
 def unixNow : IO Nat :=
   return (← Std.Time.Timestamp.now).toSecondsSinceUnixEpoch.val.toNat
 
-inductive Kind where
-  | spend (escape : String) (pin : ByteArray)
-  | refresh
+/-- The JSON of a request around its PIN, in canonical member order: all before the PIN's value and all
+    after it. A Refresh has no PIN, and the two parts are its whole text. -/
+private def frame (vault : Sealed) (primary : String) (escape : Option String) (nonce : String) (expiry : Nat)
+    (signature : String) : String × String :=
+  let name := if escape.isSome then "spend" else "refresh"
+  (s!"\{\"{name}\":\{\"{name}\":{Json.quote primary}" ++
+      (escape.map fun escape => s!",\"escape\":{Json.quote escape},\"pin\":").getD "",
+    s!",\"nonce\":\"{nonce}\",\"expiry\":{expiry},\"policy_version\":{vault.manifest.policyVersion.toNat}," ++
+      s!"\"coord_sig\":\"{signature}\"}}")
+
+/-- `OPR-46`: the largest request these transactions can make must fit a guardian's body limit (`API-4`)
+    and the sealed channel envelope (`NCH-43`). -/
+private def fits (vault : Sealed) (primary : String) (escape : Option String) : Run Unit := do
+  let size := fun (nonce signature pin : Nat) =>
+    let zeros := fun count => String.ofList (List.replicate count '0')
+    let (before, after) := frame vault primary escape (zeros nonce) (2 ^ 64 - 1) (zeros signature)
+    before.utf8ByteSize + after.utf8ByteSize + if escape.isSome then pin + 2 else 0
+  unless size 64 144 (6 * 64) ≤ Node.Wire.maxBodyBytes &&
+      Node.Framing.padLength escape.isSome (size 0 0 0) ≤ Node.Framing.maxPayload vault.vault.maxMsgBytes.toNat do
+    throw "the request would be larger than a guardian takes: plan it over fewer coins"
 
 /-- WIR-21: the request in canonical member order, signed by the coordinator key over the
     tagged digest of its fields. The body holds the PIN and is wiped by the caller. The PIN is
     only ever copied into exact-size byte arrays that are wiped, never into a string. -/
-def requestBody (vault : Sealed) (key : Node.Secret.Key) (primary : String) (kind : Kind)
-    (expiry : Nat) : Run ByteArray := do
+def requestBody (vault : Sealed) (key : Node.Secret.Key) (primary : String) (escape : Option String)
+    (pin : ByteArray) (expiry : Nat) : Run ByteArray := do
   let some random ← Node.Secret.randomBytes 32 | throw "no randomness for the nonce"
   let nonce := hexEncode random
-  let version := vault.manifest.policyVersion.toNat
   let framed := fun (text : String) => Encoding.framed text.toUTF8
-  let (code, name, middle) : UInt8 × String × List ByteArray := match kind with
-    | .spend escape pin => (1, "spend", [framed escape, Encoding.le 4 pin.size, pin])
-    | .refresh => (2, "refresh", [])
+  let (code, middle) : UInt8 × List ByteArray := match escape with
+    | some escape => (1, [framed escape, Encoding.le 4 pin.size, pin])
+    | none => (2, [])
   let message := Node.Secret.joined ([vault.vault.walletId, Encoding.le 4 Encoding.wireRevision, ⟨#[code]⟩,
-    framed primary] ++ middle ++ [framed nonce, Encoding.le 8 expiry, Encoding.le 4 version])
+    framed primary] ++ middle ++
+    [framed nonce, Encoding.le 8 expiry, Encoding.le 4 vault.manifest.policyVersion.toNat])
   -- The message holds the PIN. It is hashed, signed over and wiped in this order, in IO.
   let signed ← attempt (Node.Secret.withBytes message fun message =>
     Node.TaggedHash.withTaggedHash "btc-policy/coord-request/v0" message fun digest =>
       Node.Secret.signDigest key digest) "the request digest could not be computed"
   let some signature := signed | throw "the coordinator key did not sign"
-  let head := s!"\{\"{name}\":\{\"{name}\":{Json.quote primary}"
-  let tail := s!",\"nonce\":\"{nonce}\",\"expiry\":{expiry},\"policy_version\":{version}," ++
-    s!"\"coord_sig\":\"{hexEncode signature}\"}}"
-  match kind with
-  | .spend escape pin =>
-    attempt (Node.Secret.withBytes (Node.Secret.quoteJson pin) fun quoted => pure (Node.Secret.joined
-      [head.toUTF8, s!",\"escape\":{Json.quote escape},\"pin\":".toUTF8, quoted, tail.toUTF8]))
-      "the request could not be written"
-  | .refresh => return (head ++ tail).toUTF8
+  let (before, after) := frame vault primary escape nonce expiry (hexEncode signature)
+  if escape.isNone then return (before ++ after).toUTF8
+  attempt (Node.Secret.withBytes (Node.Secret.quoteJson pin) fun quoted => pure (Node.Secret.joined
+    [before.toUTF8, quoted, after.toUTF8])) "the request could not be written"
 
 /-- `CHN-26`: the id every guardian gives this request. -/
 def commitmentId (vault : Sealed) (packet : Packet) (expiry : Nat) : Run String := do
@@ -128,16 +143,6 @@ def commitmentId (vault : Sealed) (packet : Packet) (expiry : Nat) : Run String 
   return hexEncode (Encoding.be 32 (CoreTransaction.commitmentHash {
     wallet := Encoding.bigValue vault.vault.walletId, policyVersion := vault.manifest.policyVersion.toNat,
     unsigned := tx, fee := funds - paid, expiry }))
-
-/-- `OPR-54`: one line is added before the first request byte, so no poll can meet a commitment of
-    this coordinator that the journal does not hold yet. -/
-private def record (path id : String) : Run Unit := do
-  attempt (do
-    let known ← if ← System.FilePath.pathExists path then IO.FS.readBinFile path else pure .empty
-    let start := if known.data.back?.all (· == 10) then "" else "\n"
-    let file ← IO.FS.Handle.mk path .append
-    file.putStr s!"{start}{id}\n"
-    file.flush) s!"nothing was sent: cannot write the journal {path} (without --journal the request is sent unrecorded)"
 
 /-- `API-13`: every refusal code. -/
 private def refusalCodes : List String :=
@@ -151,10 +156,10 @@ private def replayed : String := "refusal NONCE_REPLAYED"
 /-- The statuses a guardian answers with beside 200. -/
 private def failureStatuses : List Nat := [400, 401, 404, 405, 408, 413, 429, 500]
 
-/-- The hold an acceptance of `expected` states, or what the attempt was instead. `API-16`: nothing else
-    of a reply is kept, because a hostile guardian can write the PIN into any text of it. A short PIN
-    fits a status too, so one that no guardian answers with is not repeated. -/
-private def acceptance (expected : String) (reply : Option (Nat × ByteArray)) : Except String String := do
+/-- What an attempt was, when it was no acceptance of `expected`. `API-16`: nothing else of a reply is
+    kept, because a hostile guardian can write the PIN into any text or number of it. A short PIN fits a
+    status too, so one that no guardian answers with is not repeated. -/
+private def acceptance (expected : String) (reply : Option (Nat × ByteArray)) : Except String Unit := do
   let some (status, bytes) := reply | throw "no answer"
   unless status == 200 do
     throw (if failureStatuses.contains status then s!"HTTP {status}" else "an unexpected HTTP status")
@@ -163,96 +168,296 @@ private def acceptance (expected : String) (reply : Option (Nat × ByteArray)) :
   let .ok value := StrictJson.parse text | throw unreadable
   if let some row := Json.field value "accepted" then
     if (Json.field row "commitment_id").bind Json.text != some expected then throw "another commitment id"
-    let stated := fun name => ((Json.field row name).bind Json.nat).elim "not stated" toString
-    return s!"first_seen {stated "first_seen"}\nremaining_secs {stated "remaining_secs"}"
+    return
   let code := ((Json.field value "refusal").bind (Json.field · "code")).bind Json.text
   let some code := code.filter refusalCodes.contains | throw unreadable
   throw s!"refusal {code}"
 
-/-- The members passed over so far, for the final message. -/
+/-- Reads the reply here and wipes it. The call is not inlined, so the reading ends before the wipe. -/
+@[noinline] private def judge (expected : String) (reply : Option (Nat × ByteArray)) : BaseIO (Except String Unit) :=
+  pure (acceptance expected reply)
+
+/-- What the offer of one request came to. No part of the request or of a reply is in it. -/
+private structure Delivery where
+  id : String
+  accepted : Option Nat := none
+  /-- The members that did not accept, with what each attempt was. -/
+  passed : List (String × Nat) := []
+  /-- `OPR-49`: an attempt may have delivered the request. It never becomes false again. -/
+  possible : Bool := false
+  /-- The monotonic end of the watch, in milliseconds. -/
+  watchUntil : Nat
+
+/-- The members passed over, as the report names them. -/
 private def passedOver (passed : List (String × Nat)) : String :=
   let parts := (passed.map (·.1)).eraseDups.map fun what =>
     s!"{what} from {((passed.filter (·.1 == what)).map (·.2)).eraseDups}"
   if parts.isEmpty then "" else " after " ++ " and ".intercalate parts
 
-/-- `API-16`, `OPR-49`: the same signed body, nonce included, goes to the members' endpoints in turn
-    until one accepts this commitment. Any other outcome goes on to the next endpoint, except a replayed
-    nonce once an earlier attempt may have delivered the request: then a guardian has it. A member that
-    refused is not asked again over its other endpoints: it would answer that with a replayed nonce,
-    which would keep the request from the members after it. -/
-def submit (net : Net) (body : ByteArray) (first : Nat) (expected : String) : Run String := do
+/-- `API-16`, `OPR-48`, `OPR-49`: the same signed body, nonce included, goes to the members' endpoints in
+    turn until one accepts this commitment. Any other outcome goes on to the next endpoint, except a
+    replayed nonce once an earlier attempt may have delivered the request: then a guardian has it. A member
+    that refused is not asked again over its other endpoints: it would answer that with a replayed nonce,
+    which would keep the request from the members after it. An attempt ends at 60 seconds or at `deadline`,
+    and none starts after it. Nothing here can fail: whatever happens, the caller learns of the delivery. -/
+private def offer (net : Net) (body : ByteArray) (first deadline : Nat) (start : Delivery) : BaseIO Delivery := do
   let count := net.vault.nodes.length
-  let mut passed : List (String × Nat) := []
-  let mut delivered := false
+  let mut state := start
   let mut refused := none
   let members := (List.range count).map fun offset => (first + offset) % count
   for (index, endpoint) in members.flatMap fun index => (net.endpoints index).map (index, ·) do
     if refused == some index then continue
-    let (received, reply) ← net.offer index endpoint "POST" "/sign" body
-    match acceptance expected reply with
-    | .ok hold => return s!"node {index} accepted{passedOver passed}\ncommitment_id {expected}\n{hold}"
+    let now ← IO.monoMsNow
+    if deadline ≤ now then
+      state := { state with passed := state.passed ++ [("no time left", index)] }
+      continue
+    let (received, reply) ← net.offer index endpoint "POST" "/sign" body (min 60000 (deadline - now)) 65536
+    let outcome ← judge state.id reply
+    if let some (_, bytes) := reply then Node.Secret.wipe bytes
+    let earlier := state.possible
+    state := { state with possible := earlier || received }
+    match outcome with
+    | .ok () => return { state with accepted := some index }
     | .error what =>
-      passed := passed ++ [(what, index)]
-      if delivered && what == replayed then break
+      state := { state with passed := state.passed ++ [(what, index)] }
+      if earlier && what == replayed then break
       if begins what "refusal " then refused := some index
-      delivered := delivered || received
-  unless delivered do throw s!"no guardian answered: {(passed.map (·.2)).eraseDups}"
-  throw s!"no guardian accepted commitment_id {expected}{passedOver passed}; the request may have been delivered"
+  return state
 
-/-- The PIN is one line of standard input, read with the terminal echo off. -/
+/-- The PIN is one line of standard input, read with the terminal echo off. It is wiped when `use` ends. -/
 private def withPin (use : ByteArray → Run α) : Run α := do
-  let some pin ← Node.Secret.readSecretLine | throw "the PIN must be one line of 1 to 63 bytes"
+  let some pin ← Node.Secret.readSecretLine "PIN: " | throw "the PIN must be one line of 1 to 63 bytes"
   try
     unless pin.validateUTF8 do throw "the PIN must be text"
     use pin
   finally Node.Secret.wipe pin
 
-/-- Where a submitting command starts, how long its request lives, and the journal that
-    records each commitment this coordinator asked for. -/
+/-- What every submitting command is given beside its transactions. The key and the chain access are
+    actions: the key is opened after the PIN and dropped before the first request byte (`OPR-19`), and the
+    access is read again for each poll, because Bitcoin Core writes a new cookie when it starts. -/
 structure Route where
+  key : Run Node.Secret.Key
+  core : Run Core
+  journal : String
   first : Nat := 0
-  validSecs : Option Nat := none
-  journal : Option String := none
+  graceSecs : Nat
 
-private def send (vault : Sealed) (key : Node.Secret.Key) (packet : Packet) (kind : Kind)
-    (route : Route) : Run String := do
-  let ⟨first, validSecs, journal⟩ := route
-  let validSecs ← match validSecs with
-    | some secs => pure secs
-    | none => pure ((← vault.localNumber "max_commitment_age_secs") - 30)
+/-- The transactions of one request as a guardian takes them, once the operator's checks passed. -/
+private structure Approved where
+  primary : Packet
+  escape : Option Packet := none
+  display : String
+  /-- The output the watch looks for, which pays the vault. -/
+  vout : Nat
+  output : TxOutput
+
+/-- `OPR-46`: a full parent that a signer left in an input must be the one the input names. A guardian
+    takes none, so it goes no further. -/
+private def withoutParents (packet : Packet) (what : String) : Run Packet := do
+  for (map, index) in packet.inputs.zipIdx do
+    for entry in map do
+      if entry.type != 0 then continue
+      let proved : Option Unit := do
+        let input ← packet.tx.inputs[index]?
+        let parent ← (Node.Backend.parseRaw entry.value (keepStacks := false)).toOption
+        guard (Node.BackendJson.le 32 parent.id == input.txid)
+        guard (packet.utxo index == some (← parent.tx.outputs[input.vout]?))
+      unless proved.isSome do throw s!"{what}: input {index} carries a previous transaction that is not its own"
+  return { packet with inputs := packet.inputs.map (·.filter (·.type != 0)) }
+
+/-- `OPR-45`: the signed transactions checked as a signer checks them, with the user's signature on every
+    input. The offline validator reads no signature, so it is given the packets without them. -/
+private def approve (vault : Sealed) (primary : Packet × String) (escape : Option (Packet × String)) : Run Approved := do
+  let read := fun (given : Packet × String) => withoutParents given.1 given.2
+  let bare := fun (packet : Packet) =>
+    Packet.text { packet with inputs := packet.inputs.map (·.filter (·.type != 2)) }
+  let spend ← read primary
+  let sweep ← escape.mapM read
+  let arm := match sweep with
+    | some sweep => RequestArm.spend (bare spend) (bare sweep)
+    | none => .refresh (bare spend)
+  let group ← match validateRequest vault.vault arm with
+    | .ok group => pure group
+    | .error reason => throw s!"{primary.2}: {reason.code}: {reason.explanation}"
+  userSigned vault spend primary.2
+  if let (some sweep, some (_, what)) := (sweep, escape) then userSigned vault sweep what
+  let vout := if escape.isSome then 1 else 0
+  if escape.isNone && spend.tx.outputs.size != 1 then throw s!"{primary.2}: a Refresh has exactly one output"
+  let some output := spend.tx.outputs[vout]?.filter (·.script == vault.script)
+    | throw s!"{primary.2}: output {vout} does not pay the vault, so the watch could not see this transaction"
+  fits vault spend.text (sweep.map (·.text))
+  return { primary := spend, escape := sweep, display := group.display, vout, output }
+
+private def write? (stream : IO IO.FS.Stream) (text : String) : BaseIO Bool := do
+  let written ← (do
+    let stream ← stream
+    stream.putStr text
+    stream.flush : IO Unit).toBaseIO
+  return written.isOk
+
+/-- `OPR-51`, word for word. -/
+private def warning : String :=
+  "delivery may already have happened; terminating ingress/watch is NOT proof the transaction did not/will not " ++
+  "broadcast; the change may already be spent; NEVER reissue without an independent chain check.\n"
+
+private def noDelivery : String :=
+  "DEFINITE NO DELIVERY: no /sign request byte was written; the earlier pre-ingress warning does not apply to this batch\n"
+
+/-- `OPR-47`: the credential signs one request for one reading of the two clocks and is dropped when this
+    returns. `expiryAt` gives the expiry for the wall clock. The delivery is the state before any attempt. -/
+private def build (vault : Sealed) (route : Route) (approved : Approved) (pin : ByteArray)
+    (expiryAt : Nat → Nat) : Run (Net × ByteArray × Nat × Nat × Nat × Delivery) := do
+  let key ← route.key
+  let wall ← unixNow
+  let start ← IO.monoMsNow
+  let expiry := expiryAt wall
+  unless wall < expiry && expiry < 2 ^ 64 do throw "the request has expired, or its expiry is out of range: nothing was sent"
+  let deadline := start + (expiry - wall) * 1000
   let net ← Net.open vault (some key)
-  let expiry := (← unixNow) + validSecs
-  let id ← commitmentId vault packet expiry
-  let body ← requestBody vault key packet.text kind expiry
+  let id ← commitmentId vault approved.primary expiry
+  let body ← requestBody vault key approved.primary.text (approved.escape.map (·.text)) pin expiry
+  return (net, body, wall, expiry, deadline, { id, watchUntil := deadline + route.graceSecs * 1000 })
+
+/-- `OPR-43`, from the credential to the last attempt. A refusal here sent nothing. The body is wiped when
+    this returns, before anything is reported or watched. -/
+private def deliver (vault : Sealed) (route : Route) (approved : Approved) (pin : ByteArray)
+    (expiryAt : Nat → Nat) (keep : Nat → Run Unit := fun _ => pure ()) : Run Delivery := do
+  let (net, body, wall, expiry, deadline, start) ← build vault route approved pin expiryAt
   try
-    if let some path := journal then record path id
-    submit net body first id
+    unless body.size ≤ Node.Wire.maxBodyBytes do throw "the request is larger than a guardian takes: nothing was sent"
+    keep expiry
+    let points := approved.primary.tx.inputs.toList.map fun input => input.txid ++ Encoding.le 4 input.vout
+    Record.add route.journal {
+      id := start.id, txids := (approved.primary :: approved.escape.toList).map (·.txid)
+      display := approved.display, time := wall, outpoints := approved.escape.map fun _ => points }
+    unless ← write? IO.getStderr warning do throw "nothing was sent: the warning could not be written"
+    offer net body route.first deadline start
   finally Node.Secret.wipe body
 
-def submitSpend (vault : Sealed) (key : Node.Secret.Key) (hotPath escapePath : String) (save : Option String)
-    (route : Route) : Run String := do
-  let hot ← Packet.read hotPath
-  let escape ← Packet.read escapePath
-  userSigned vault hot hotPath
-  userSigned vault escape escapePath
-  if let some path := save then
-    writeText path (requestFile vault "spend" [("spend", hot.text), ("escape", escape.text)])
-  withPin fun pin => send vault key hot (.spend escape.text pin) route
+/-- Writes to standard error once delivery is possible. A failure is remembered and stops nothing: it
+    makes the exit 1 whatever the watch sees (`OPR-51`). -/
+private def say (failed : IO.Ref Bool) (text : String) : BaseIO Unit := do
+  unless ← write? IO.getStderr text do failed.set true
 
-def submitRefresh (vault : Sealed) (key : Node.Secret.Key) (path : String) (route : Route) : Run String := do
-  let refresh ← Packet.read path
-  userSigned vault refresh path
-  send vault key refresh .refresh route
+/-- One `gettxout` of the watched output: whether it is there with its exact value and script. An error is
+    neither. -/
+private def poll (route : Route) (approved : Approved) : BaseIO (Option Bool) := do
+  let ask : Run Bool := do
+    let row ← (← route.core).call "gettxout" s!"\"{approved.primary.txid}\",{approved.vout},true"
+    if row matches .null then return false
+    let output : Node.BackendJson.Read TxOutput := do
+      return ⟨← Node.BackendJson.field row "value" >>= Node.BackendJson.amount,
+        ← Node.BackendJson.field row "scriptPubKey" >>= (Node.BackendJson.field · "hex") >>= Node.BackendJson.hex⟩
+    return (← read output "gettxout") == approved.output
+  match ← ask.run.toBaseIO with
+  | .ok (.ok seen) => return some seen
+  | _ => return none
 
-/-- The saved pair again, with a fresh nonce, under the PIN now typed. Under the Duress PIN
-    the guardians arm, and their answer is the one a Normal PIN gets. -/
-def freeze (vault : Sealed) (key : Node.Secret.Key) (saved : String) (route : Route) : Run String := do
+/-- `OPR-51`: one poll a minute until the exact output appears, and one last poll at the deadline or after
+    it. Nothing else ends the watch. -/
+private def watch (route : Route) (approved : Approved) (deadline : Nat) (failed : IO.Ref Bool) : BaseIO Bool := do
+  let mut told := none
+  repeat
+    let started ← IO.monoMsNow
+    let seen ← poll route approved
+    if seen == some true then return true
+    if deadline ≤ started then return false
+    if told != some seen then
+      say failed (if seen.isSome then "watch: the transaction is not on this Bitcoin Core yet; asking once a minute\n"
+        else "watch: Bitcoin Core gave no usable answer; asking once a minute\n")
+      told := some seen
+    IO.sleep (min deadline (started + 60000) - (← IO.monoMsNow)).toUInt32
+  return false
+
+/-- Reports the delivery and watches for the transaction. `label` names the batch. True only when the
+    transaction was observed. -/
+private def settle (route : Route) (approved : Approved) (delivery : Delivery) (label : String)
+    (failed : IO.Ref Bool) : BaseIO Bool := do
+  unless delivery.possible do
+    say failed (noDelivery ++ s!"{label}no-delivery{passedOver delivery.passed}: a new command may be started once " ++
+      "the connection to the guardians is repaired\n")
+    return false
+  say failed (match delivery.accepted with
+    | some index => s!"node {index} accepted{passedOver delivery.passed}\ncommitment_id {delivery.id}\n"
+    | none => s!"no guardian accepted{passedOver delivery.passed}; the request may have been delivered\n" ++
+        s!"commitment_id {delivery.id}\n")
+  say failed (warning ++ "watching your own Bitcoin Core for the transaction\n")
+  if ← watch route approved delivery.watchUntil failed then
+    unless ← write? IO.getStdout (s!"{label}observed: the transaction is broadcast, and its output {approved.vout} " ++
+        s!"returns {approved.output.amount} sat to the vault. Broadcast is not confirmation\n") do failed.set true
+    return true
+  let refused := delivery.passed.all fun (what, _) => begins what "refusal "
+  say failed (s!"{label}{if delivery.accepted.isNone && refused then "refused" else "inconclusive"}: the watch ended " ++
+    "without seeing the transaction\n" ++ warning)
+  return false
+
+/-- `OPR-44`, `OPR-45`: what will be sent is shown, and only the exact word goes on. -/
+private def confirmed (approved : Approved) : Run Unit := do
+  unless ← write? IO.getStdout approved.display do throw "the display could not be written: nothing was sent"
+  unless ← write? IO.getStderr "Type SPEND to authorize:" do throw "the prompt could not be written: nothing was sent"
+  unless ← Node.Secret.confirmLine "SPEND" do throw "not confirmed: nothing was sent"
+
+private def sendSpend (vault : Sealed) (route : Route) (approved : Approved) (expiryAt : Nat → Nat)
+    (keep : Nat → Run Unit := fun _ => pure ()) : Run Bool := do
+  let delivery ← withPin fun pin => deliver vault route approved pin expiryAt keep
+  let failed ← IO.mkRef false
+  let observed ← settle route approved delivery "" failed
+  return observed && !(← failed.get)
+
+/-- True when the transaction was observed and every report was written. -/
+def submitSpend (vault : Sealed) (route : Route) (hotPath escapePath : String) (validSecs : Nat)
+    (save : Option String) : Run Bool := do
+  let approved ← approve vault (← Packet.read hotPath, hotPath) (some (← Packet.read escapePath, escapePath))
+  confirmed approved
+  -- The pair is saved here, and its expiry once the clock is read: an unfinished file is refused by `freeze`.
+  let saving ← save.mapM fun path => do
+    let file ← attempt (IO.FS.Handle.mk path .writeNew) s!"cannot make the new file {path}"
+    let pair := [("wallet_id", hexEncode vault.vault.walletId), ("spend", approved.primary.text),
+      ("escape", (approved.escape.map (·.text)).getD "")]
+    let put := fun text => attempt (do file.putStr text; file.flush) s!"cannot write {path}"
+    put ("{\n  \"spend\": " ++ Json.object (pair.map fun (name, value) => (name, Json.quote value)) "  " ++ ",\n")
+    return put
+  sendSpend vault route approved (· + validSecs) fun expiry => do
+    if let some put := saving then put s!"  \"expiry\": {expiry}\n}\n"
+
+/-- `OPR-90`: the saved pair again, with its own expiry and a fresh nonce, under the PIN now typed. A
+    guardian that holds the pair stages this request under its own reading of the PIN. -/
+def freeze (vault : Sealed) (route : Route) (saved : String) : Run Bool := do
   let value ← Json.parse (← readText saved) saved
   let pair ← need (Json.field value "spend") s!"{saved} is not a saved spend request"
   unless (Json.field pair "wallet_id").bind Json.text == some (hexEncode vault.vault.walletId) do
     throw s!"{saved} is a request of another vault"
-  let hot ← Packet.ofText (← Json.str pair "spend") saved
-  let escape ← Json.str pair "escape"
-  withPin fun pin => send vault key hot (.spend escape pin) route
+  let other := "a signed pair goes out as a new request through spend submit"
+  let expiry ← need ((Json.field value "expiry").bind Json.nat) s!"{saved} states no expiry: {other}"
+  let approved ← approve vault (← Packet.ofText (← Json.str pair "spend") saved, saved)
+    (some (← Packet.ofText (← Json.str pair "escape") saved, saved))
+  unless (← unixNow) < expiry do throw s!"the request in {saved} has expired: {other}"
+  confirmed approved
+  sendSpend vault route approved (fun _ => expiry)
+
+/-- `OPR-65`: each batch is its own request. The next one goes out only when the one before it was
+    observed, and the first that was not leaves the others unsent. -/
+def submitRefresh (vault : Sealed) (route : Route) (paths : List String) (validSecs : Nat) : Run Bool := do
+  if paths.isEmpty then throw "refresh submit needs at least one --psbt"
+  let failed ← IO.mkRef false
+  let mut going := true
+  for (path, index) in paths.zipIdx 1 do
+    let label := if paths.length == 1 then "" else s!"batch {index} of {paths.length}: "
+    if !going then
+      say failed s!"{label}unsent\n"
+      continue
+    let sent : Run (Approved × Delivery) := do
+      let approved ← approve vault (← Packet.read path, path) none
+      unless ← write? IO.getStdout approved.display do throw "the display could not be written: nothing was sent"
+      return (approved, ← deliver vault route approved .empty (· + validSecs))
+    match ← sent.run.toBaseIO with
+    | .ok (.ok (approved, delivery)) => going ← settle route approved delivery label failed
+    | .ok (.error reason) =>
+      say failed s!"{label}locally refused: {reason}\n"
+      going := false
+    | .error _ =>
+      say failed s!"{label}locally refused\n"
+      going := false
+  return going && !(← failed.get)
 
 end Operator.Coordinator

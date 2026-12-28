@@ -42,7 +42,7 @@ RUNS = {
     "node-kdf-vectors": {"tests/node/kdf_vectors.py", "Tests/NodeTest/Kdf.lean"},
     "node-key-heap": {"tests/node/scan_key_heap.py", "Tests/NodeTest/Kdf.lean"},
     "node-kit": {"tests/node/kit.py", "tests/node/ceremony_desk.py", "tests/node/ceremony_files.py", "tests/node/watch.py",
-                 "tests/node/escape_wallet.py"},
+                 "tests/node/submit.py", "tests/node/escape_wallet.py"},
     "run": {"tests/regtest/federation.py"},
     "node-walk": {"tools/Walk.lean"},
     "node-tls": {"tests/node/tls.py", "tests/node/tls_checks.py", "tests/node/lifecycle.py", "Tests/NodeTest/Tls.lean"},
@@ -56,7 +56,7 @@ DRIVERS = {
     "node-key-heap": "key_heap_command", "node-walk": "node_walk", "node-tls": "tests/node/tls_checks.py",
 }
 # The prefix each program puts before the failure message it prints.
-PROGRAM = re.compile(r"^(?:node-test|lifecycle|kit): ")
+PROGRAM = re.compile(r"^(?:node-test|lifecycle|kit|submit): ")
 FAILURE = re.compile(r'\b(?:check|throw|logError)\b')
 LEAN_TOKEN = re.compile(r'"(?:\\.|[^"\\])*"|--|/-|-/')
 

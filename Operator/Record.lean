@@ -1,0 +1,52 @@
+import Operator.Common
+
+/-! `OPR-54`: the authorization record, an append-only local file. Every submitting command adds one
+    line before its first request byte, so no poll can meet a commitment of this coordinator that the
+    record does not hold yet. Nothing protects it from a coordinator that is already hostile. -/
+
+namespace Operator.Record
+
+open Verifier
+
+structure Entry where
+  id : String
+  /-- The unsigned txids in request order, as Bitcoin Core prints them. -/
+  txids : List String
+  /-- What the operator read before the request was sent. -/
+  display : String
+  /-- The wall clock, in Unix seconds. -/
+  time : Nat
+  /-- A Spend's inputs in transaction order, each as the transaction holds it: 32 bytes of txid and
+      4 of index. This field is private and reaches no diagnostic (`OPR-8`). -/
+  outpoints : Option (List ByteArray)
+
+private def Entry.line (entry : Entry) : String :=
+  let members := [("v", "1"), ("commitment_id", Json.quote entry.id),
+    ("txids", Json.array (entry.txids.map Json.quote)), ("display", Json.quote entry.display),
+    ("time", toString entry.time)] ++
+    (entry.outpoints.map fun points => ("outpoints_v1", Json.array (points.map (Json.quote ∘ hexEncode)))).toList
+  "{" ++ ", ".intercalate (members.map fun (name, value) => s!"{Json.quote name}: {value}") ++ "}"
+
+/-- Adds one whole line. A new file is owner-only from the start. -/
+def add (path : String) (entry : Entry) : Run Unit := do
+  attempt (do
+    let _ ← Node.Secret.createPrivate path
+    let file ← IO.FS.Handle.mk path .append
+    file.lock
+    let known ← IO.FS.readBinFile path
+    let start := if known.data.back?.all (· == 10) then "" else "\n"
+    file.putStr s!"{start}{entry.line}\n"
+    file.flush) s!"nothing was sent: cannot write the journal {path}"
+
+/-- The commitment ids a record holds. A line of an earlier version is the id alone. A line that
+    does not read as this version's gives none, so its commitment is reported as unrecognized. -/
+def ids (text : String) : List String :=
+  (text.splitOn "\n").filterMap fun line =>
+    if line == "" then none
+    else if line.toList.head? != some '{' then some line
+    else do
+      let value ← (StrictJson.parse line).toOption
+      guard ((Json.field value "v").bind Json.nat == some 1)
+      (Json.field value "commitment_id").bind Json.text
+
+end Operator.Record

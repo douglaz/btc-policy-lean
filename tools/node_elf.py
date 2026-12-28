@@ -39,6 +39,7 @@ NATIVE_SYMBOLS = {
     "btc_policy_node_latch_sync",
     "btc_policy_node_read_secret_line",
     "btc_policy_node_read_pin_lines",
+    "btc_policy_node_confirm_line",
     "btc_policy_node_ceremony_listen",
     "btc_policy_node_ceremony_accept",
     "btc_policy_node_ceremony_reply",

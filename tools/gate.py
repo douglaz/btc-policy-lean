@@ -46,7 +46,10 @@ NODE_CONTROLS = {
     "wallet-down-reports-serving",
     "long-operation-deadline", "long-operation-window-fixed", "operator-unanswered-refuses", "operator-walk-root-unchecked",
     "operator-walk-unlinked", "s25-watch-pass-unbounded", "vault-escape-reads-behind-tip", "vault-older-scan-replaces",
-    "wallet-hidden-coin-served", "wallet-locked-coin-served", "submit-takes-another-commitment", "block-reply-uncut", "watch-lost-block-kept", "watch-returned-fork-kept", "watch-range-checked-first",
+    "wallet-hidden-coin-served", "wallet-locked-coin-served", "submit-takes-another-commitment",
+    "submit-warning-unchecked", "submit-record-after-offer", "submit-delivery-forgotten", "submit-watch-takes-any-output",
+    "submit-unconfirmed", "submit-pin-kept-in-watch", "submit-body-unwiped", "submit-lost-report-ignored",
+    "submit-saved-replaced", "refresh-batch-after-unobserved", "freeze-draws-expiry", "block-reply-uncut", "watch-lost-block-kept", "watch-returned-fork-kept", "watch-range-checked-first",
     "operator-reply-end-unread", "start-output-required", "thread-shortage-fatal",
     "deadline-takes-task-lock", "deadline-stop-from-promise",
     "vault-repair-moves-cache", "vault-scan-needs-its-tip", "wallet-checkpoint-unrecorded", "wallet-import-first-tip", "wallet-range-unbounded",
@@ -1997,13 +2000,63 @@ def node_controls(plant):
         expect_failure((sys.executable, "-I", "tests/node/kit.py", "--only", "watch"), scratch,
                        "kit: an own spend taken for a foreign one by status: ")
 
-    @plant("submit-takes-another-commitment")
-    def run(scratch):
-        replace_once(scratch / "Operator/Coordinator.lean",
-                     "    if (Json.field row \"commitment_id\").bind Json.text != some expected then throw \"another commitment id\"\n", "")
-        command(("lake", "build", "btc-policy-node", "btc-policy-operator", "btc-policy-verify"), scratch)
-        expect_failure((sys.executable, "-I", "tests/node/kit.py", "--only", "watch"), scratch,
-                       "kit: a guardian passed over: ")
+    for name, case, old, new, diagnostic in (
+            ("submit-takes-another-commitment", "passed_over",
+             "    if (Json.field row \"commitment_id\").bind Json.text != some expected then throw \"another commitment id\"\n",
+             "", "a guardian passed over: "),
+            ("submit-delivery-forgotten", "passed_over", "possible := earlier || received }", "possible := received }",
+             "a guardian passed over: "),
+            ("submit-warning-unchecked", "lost_streams",
+             '    unless ← write? IO.getStderr warning do throw "nothing was sent: the warning could not be written"\n',
+             "    let _ ← write? IO.getStderr warning\n", "a request went out without its warning: "),
+            ("submit-lost-report-ignored", "lost_streams", "  unless ← write? IO.getStderr text do failed.set true\n",
+             "  let _ ← write? IO.getStderr text\n", "a lost report ended the watch: "),
+            ("submit-record-after-offer", "observed", """    Record.add route.journal {
+      id := start.id, txids := (approved.primary :: approved.escape.toList).map (·.txid)
+      display := approved.display, time := wall, outpoints := approved.escape.map fun _ => points }
+    unless ← write? IO.getStderr warning do throw "nothing was sent: the warning could not be written"
+    offer net body route.first deadline start
+""", """    unless ← write? IO.getStderr warning do throw "nothing was sent: the warning could not be written"
+    let sent ← offer net body route.first deadline start
+    Record.add route.journal {
+      id := start.id, txids := (approved.primary :: approved.escape.toList).map (·.txid)
+      display := approved.display, time := wall, outpoints := approved.escape.map fun _ => points }
+    return sent
+""", "the record was not written before the first request byte"),
+            ("submit-watch-takes-any-output", "observed", """    return (← read output "gettxout") == approved.output
+""", """    let _ ← read output "gettxout"
+    return true
+""", "a mismatched output ended the watch: "),
+            ("submit-saved-replaced", "observed", "(IO.FS.Handle.mk path .writeNew)", "(IO.FS.Handle.mk path .write)",
+             "a saved request was replaced: "),
+            ("submit-unconfirmed", "unconfirmed",
+             '  unless ← Node.Secret.confirmLine "SPEND" do throw "not confirmed: nothing was sent"\n',
+             '  let _ ← Node.Secret.confirmLine "SPEND"\n', "a spend went on without its exact confirmation: "),
+            ("submit-pin-kept-in-watch", "wiped", """  let delivery ← withPin fun pin => deliver vault route approved pin expiryAt keep
+  let failed ← IO.mkRef false
+  let observed ← settle route approved delivery "" failed
+  return observed && !(← failed.get)
+""", """  withPin fun pin => do
+    let delivery ← deliver vault route approved pin expiryAt keep
+    let failed ← IO.mkRef false
+    let observed ← settle route approved delivery "" failed
+    return observed && !(← failed.get)
+""",
+             "secrets in memory during the watch: "),
+            ("submit-body-unwiped", "wiped", "  finally Node.Secret.wipe body\n", "  finally pure ()\n",
+             "secrets in memory during the watch: "),
+            ("refresh-batch-after-unobserved", "batches", "=> going ← settle route approved delivery label failed\n",
+             "=> let _ ← settle route approved delivery label failed\n",
+             "a batch went out after one that was not observed: "),
+            ("freeze-draws-expiry", "frozen", "  sendSpend vault route approved (fun _ => expiry)\n",
+             "  sendSpend vault route approved (· + 1200)\n", "freeze did not send the saved request again: "),
+    ):
+        @plant(name)
+        def run(scratch, case=case, old=old, new=new, diagnostic=diagnostic):
+            replace_once(scratch / "Operator/Coordinator.lean", old, new)
+            command(("lake", "build", "btc-policy-node", "btc-policy-operator"), scratch)
+            expect_failure((sys.executable, "-I", "tests/node/submit.py", ".lake/build/bin", "--only", case), scratch,
+                     "submit: " + diagnostic)
 
     @plant("watch-escape-unavailable-omitted")
     def run(scratch):

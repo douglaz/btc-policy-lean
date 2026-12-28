@@ -2346,8 +2346,24 @@ static size_t read_pin_line(unsigned char *buffer)
     return 0;
 }
 
-/* Keep the terminal silent across all requested lines. */
-static lean_object *read_pins(bool two_lines)
+static bool prompt_write(const char *text)
+{
+    size_t left = strlen(text);
+    while (left > 0) {
+        ssize_t count = write(STDERR_FILENO, text, left);
+        if (count < 0 && errno == EINTR)
+            continue;
+        if (count <= 0)
+            return false;
+        text += count;
+        left -= (size_t)count;
+    }
+    return true;
+}
+
+/* Keep the terminal silent across all requested lines. A prompt is written once it is silent, and
+   nothing is read when that write fails. */
+static lean_object *read_pins(bool two_lines, const char *prompt)
 {
     enum { capacity = 2 * PIN_CAPACITY };
     size_t first = 0, second = 0;
@@ -2373,7 +2389,11 @@ static lean_object *read_pins(bool two_lines)
             goto cleanup;
     }
 
+    if (prompt != NULL && !prompt_write(prompt))
+        goto cleanup;
     first = read_pin_line(buffer);
+    if (prompt != NULL && !prompt_write("\n"))
+        first = 0;
     if (first && two_lines)
         second = read_pin_line(buffer + PIN_CAPACITY);
 
@@ -2406,14 +2426,37 @@ cleanup:
     return some;
 }
 
-LEAN_EXPORT lean_obj_res btc_policy_node_read_secret_line(void)
+LEAN_EXPORT lean_obj_res btc_policy_node_read_secret_line(b_lean_obj_arg prompt)
 {
-    return read_pins(false);
+    return read_pins(false, lean_string_cstr(prompt));
+}
+
+/* One line of standard input, byte by byte and no further. True for exactly the expected text and
+   a newline. The rest of a wrong line is read too, so that it reaches no later reader. */
+LEAN_EXPORT uint8_t btc_policy_node_confirm_line(b_lean_obj_arg expected)
+{
+    const char *text = lean_string_cstr(expected);
+    size_t size = strlen(text), at = 0;
+    bool same = true;
+    for (;;) {
+        char byte = 0;
+        ssize_t count = read(STDIN_FILENO, &byte, 1);
+        if (count < 0 && errno == EINTR)
+            continue;
+        if (count != 1)
+            return false;
+        bool ended = byte == '\n';
+        if (!ended)
+            same = same && at < size && byte == text[at++];
+        WIPE(&byte, 1);
+        if (ended)
+            return same && at == size;
+    }
 }
 
 LEAN_EXPORT lean_obj_res btc_policy_node_read_pin_lines(void)
 {
-    return read_pins(true);
+    return read_pins(true, NULL);
 }
 
 /* The ceremony socket: one owner-only Unix stream socket, DIR/ceremony.sock, through which the

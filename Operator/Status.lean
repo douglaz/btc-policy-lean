@@ -78,16 +78,20 @@ private def recheck (net : Net) (reads : Reads) (deadline : Nat) : IO Reads := d
       IO.sleep ((min deadline (now + 1000) - (← IO.monoMsNow)).toUInt32)
   return { reads with asked, health }
 
+/-- The commitment ids of a `/pending` answer. Anything else in its place makes it unreadable, so nothing
+    but an id is printed. -/
+private def pendingIds (answer : Answer) : Except String (List String) := do
+  let some items := (Json.field (← answer) "pending").bind Json.items | throw "unreadable reply"
+  items.toList.mapM fun item =>
+    match (Json.text item).filter fun id => (hexDecode id).any fun bytes => bytes.size == 32 && hexEncode bytes == id with
+    | some id => .ok id
+    | none => .error "unreadable reply"
+
 private def guardian (net : Net) (reads : Reads) (stale : Nat) : Row := Id.run do
   let index := reads.index
   let endpoint := ((item? net.vault.nodes index).bind (·.endpoints[0]?)).getD "?"
   let name := s!"guardian {index} {endpoint}"
-  let pending := reads.pending.bind fun value =>
-    match (Json.field value "pending").bind Json.items with
-    | some items => if items.all (fun item => (Json.text item).isSome)
-        then .ok (items.toList.filterMap Json.text) else .error "unreadable reply"
-    | none => .error "unreadable reply"
-  let (pendingText, ids, poisoned, unread) := match pending with
+  let (pendingText, ids, poisoned, unread) := match pendingIds reads.pending with
     | .ok ids => (s!"pending {ids.length}", ids, false, false)
     | .error "HTTP 500" => ("pending unreadable: POISONED", [], true, true)
     | .error why => (s!"PENDING UNREAD ({why})", [], false, true)
@@ -157,11 +161,11 @@ structure Poll where
   journal : List String
   foreign : List String
 
-/-- The commitment ids in the journal. One no submission has written yet is empty. -/
+/-- The commitment ids in the journal (`OPR-54`). One no submission has written yet is empty. -/
 def journalRows (path : Option String) : Run (List String) := do
   let some path := path | return []
   unless ← System.FilePath.pathExists path do return []
-  return ((← readText path).splitOn "\n").filter (· != "")
+  return Record.ids (← readText path)
 
 def poll (net : Net) (path : Option String) (stale : Nat) : Run Poll := do
   let first ← (List.range net.vault.nodes.length).mapM fun index => readGuardian net index

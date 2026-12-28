@@ -196,9 +196,15 @@ opaque closeConfigFile (file : @& ConfigFile) : BaseIO Unit := pure ()
 def openConfig (path : String) (allowDurable : Bool) : BaseIO (Except Nat (ByteArray × Bool)) := do
   return (← openConfigFile path allowDurable).map Prod.snd
 
-/-- One nonempty line of at most 63 bytes, read with the terminal echo off. -/
+/-- One nonempty line of at most 63 bytes, read with the terminal echo off. The prompt goes to
+    standard error once the echo is off. `none` also when it could not be written. -/
 @[extern "btc_policy_node_read_secret_line"]
-opaque readSecretLine : BaseIO (Option ByteArray) := pure none
+opaque readSecretLine (prompt : @& String) : BaseIO (Option ByteArray) := pure none
+
+/-- Whether the next line of standard input is exactly `expected` and a newline. No byte after the
+    newline is read. -/
+@[extern "btc_policy_node_confirm_line"]
+opaque confirmLine (expected : @& String) : BaseIO Bool := pure false
 
 /-- Two nonempty lines of at most 63 bytes, read with echo off throughout. -/
 @[extern "btc_policy_node_read_pin_lines"]

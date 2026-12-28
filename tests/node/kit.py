@@ -17,9 +17,11 @@ import pty
 import re
 import select
 import shutil
+import signal
 import subprocess
 import sys
 import termios
+import threading
 import time
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
@@ -64,6 +66,45 @@ def run(args, stdin=b"", cwd=None, expect=0):
     c.insist(result.returncode == expect,
              f"{Path(args[0]).name} {args[1]} exited {result.returncode}, not {expect}: {result.stderr.decode()[:300]}")
     return result
+
+
+class Submission:
+    """A submitting command, which goes on watching while the test does. `reply` is what it reported once the
+    guardians had answered."""
+
+    def __init__(self, args, stdin, cwd):
+        self.lines, self.sent = [], threading.Event()
+        self.child = subprocess.Popen([str(a) for a in args], cwd=cwd, env={}, stdin=subprocess.PIPE,
+                                      stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True)
+        self.reader = threading.Thread(target=self.follow, daemon=True)
+        self.reader.start()
+        self.child.stdin.write(stdin.decode())
+        self.child.stdin.close()
+        watching = self.sent.wait(180) and any(line.startswith("watching ") for line in self.lines)
+        if not watching:
+            self.kill()
+            raise ValueError(f"nothing was submitted: {''.join(self.lines)[-900:]}")
+        warned = next(at for at, line in enumerate(self.lines) if "NEVER reissue" in line)
+        self.reply = "".join(self.lines[warned + 1:])
+
+    def follow(self):
+        for line in self.child.stderr:
+            self.lines.append(line)
+            if line.startswith("watching "):
+                self.sent.set()
+        self.sent.set()
+
+    def end(self, observed=True, seconds=150):
+        """Waits for the watch to end. Exit 0 means this vault's Bitcoin Core showed the transaction."""
+        status = self.child.wait(timeout=seconds)
+        self.reader.join(timeout=10)
+        said = self.child.stdout.read() + "".join(self.lines)
+        c.insist(status == (0 if observed else 1) and ("observed: " in said) == observed, f"a watch exited {status}: {said[-900:]}")
+        return said
+
+    def kill(self, how=signal.SIGKILL):
+        self.child.send_signal(how)
+        return self.child.wait(timeout=30)
 
 
 def fill(template, secrets_by_key):
@@ -293,10 +334,18 @@ def startup(root, node, operator, verifier, inventory):
     print("generated configurations: verifier PASS, installed node started on 2 of them, restart refused")
 
 
+def submission(folder):
+    """The submitting commands of the programs in `folder`, in a namespace of their own. Its tmpfs hides this run's."""
+    script = Path(__file__).resolve().with_name("submit.py")
+    result = subprocess.run([sys.executable, "-I", script, folder], capture_output=True, text=True, timeout=400)
+    c.insist(result.returncode == 0, result.stderr.strip()[-3000:])
+    print(result.stdout, end="")
+
+
 def main():
     parser = argparse.ArgumentParser()
     parser.add_argument("--bin", type=Path, default=BIN)
-    parser.add_argument("--only", choices=("echo", "start", "refuse", "watch", "escape", "desk"))
+    parser.add_argument("--only", choices=("echo", "start", "refuse", "watch", "submit", "escape", "desk"))
     args = parser.parse_args()
     inventory = []
     with c.ram_folder("btc-policy-kit-") as root, l.stopping_guardians():
@@ -311,6 +360,7 @@ def main():
                             ("start", lambda folder: startup(folder, node, operator, verifier, inventory)),
                             ("refuse", lambda folder: refusals(folder, node, operator, inventory)),
                             ("watch", lambda folder: watch.check(folder, node, operator, inventory)),
+                            ("submit", lambda folder: submission(args.bin.resolve())),
                             ("escape", lambda folder: escape_wallet.check(folder, node, operator, inventory)),
                             ("desk", lambda folder: ceremony_desk.check(folder, node, operator, inventory))):
             if args.only in (None, name):

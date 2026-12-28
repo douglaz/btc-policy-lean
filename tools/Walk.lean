@@ -65,6 +65,7 @@ private def allowedExtern (moduleName name : Name) (data : ExternAttrData) : Boo
     | `Node.Http, `Node.Http.Listener.bind, [.standard `all "btc_policy_node_tls_listen"]
     | `Node.Http, `Node.Http.Listener.accept, [.standard `all "btc_policy_node_tls_accept"]
     | `Node.Secret, `Node.Secret.readSecretLine, [.standard `all "btc_policy_node_read_secret_line"]
+    | `Node.Secret, `Node.Secret.confirmLine, [.standard `all "btc_policy_node_confirm_line"]
     | `Node.Secret, `Node.Secret.readPinLines, [.standard `all "btc_policy_node_read_pin_lines"]
     | `Node.Secret, `Node.Secret.ceremonyListen, [.standard `all "btc_policy_node_ceremony_listen"]
     | `Node.Secret, `Node.Secret.ceremonyAccept, [.standard `all "btc_policy_node_ceremony_accept"]
