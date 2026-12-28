@@ -79,8 +79,8 @@ nix develop --no-update-lock-file --command deploy/pilot/desk.sh --state-dir "$S
     --rust-members 0,1 --record "$HOME/pilot-record.json" --report "$HOME/pilot-report.md"
 ```
 
-The Rust guardian keeps no descriptor wallet. `status` therefore shows it as `VAULT SCAN FALLBACK` and ends with
-`status: ATTENTION`. The drills and the soak accept that one complaint, from the Rust guardians only.
+The Rust guardian of commit `85b9041` keeps a descriptor wallet; the one of `6206dd1` does not, and `status` shows it as `VAULT SCAN FALLBACK` and
+ends with `status: ATTENTION`. The drills and the soak accept that one complaint, from the Rust guardians only.
 
 Build the Rust programs on this host in their own repository's `nix develop`: the VMs load their
 libraries from the host's `/nix/store`.
