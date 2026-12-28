@@ -407,15 +407,18 @@ and nothing composed or sent. Bitcoin Core may still finish that scan, and the n
    that was refused or got no answer stays in the journal.
 
    If the first guardian does not answer, the same signed request goes to the next one, and
-   the reply says so: `node 1 accepted after no answer from [0]`. A guardian that accepts under
-   another commitment id, refuses, or sends a reply that cannot be read counts as no acceptance:
-   the next one is asked, and the last message names it: `after another commitment id from [0]`.
-   `--node N` chooses where to start. When no guardian accepts, the command ends with exit 1 and
-   what each one said, a refusal by its code alone:
+   the reply says so: `node 1 accepted after no answer from [0]`. `no answer` is a guardian that
+   could not be reached, did not prove its sealed key or gave no valid HTTP reply. A guardian that
+   accepts under another commitment id, refuses, answers with an HTTP error or sends a reply that
+   cannot be read counts as no acceptance: the next one is asked, and the last message names it:
+   `after HTTP 429 from [0]`. A guardian with several endpoints is asked over each in turn until it
+   accepts or refuses. `--node N` chooses where to start. When no guardian accepts, the command ends
+   with exit 1 and what each one it asked said, a refusal by its code alone and an HTTP error by its
+   status alone. A status that no guardian uses is given as `an unexpected HTTP status`:
    `refused: no guardian accepted commitment_id <id> after refusal BAD_PIN from [0] and refusal
    NONCE_REPLAYED from [1]; the request may have been delivered`. A guardian that has seen the
-   request's nonce, after an earlier one may have received the request, ends the command too: the
-   earlier one passed the request on, and `status` shows whether the commitment is pending.
+   request's nonce, after an earlier attempt may have delivered the request, ends the command too: that
+   attempt reached a guardian, and `status` shows whether the commitment is pending.
 
 ### A Refresh
 

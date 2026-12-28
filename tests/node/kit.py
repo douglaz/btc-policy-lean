@@ -79,11 +79,11 @@ def fill(template, secrets_by_key):
 
 def ceremony(root, node, operator, inventory, *, ports, backends, hosts=("127.0.0.1",) * 5, network="regtest",
              recovery_lock=c.RECOVERY_LOCK, policy=POLICY, escape_operator=None, flags=("--allow-weak-kdf",),
-             secrets_for=lambda index: {}, inside=lambda index, folder, command: command, recovery=None):
+             secrets_for=lambda index: {}, inside=lambda index, folder, command: command, recovery=None, more=()):
     """One vault from five guardian processes in folders of their own and one coordinator folder.
     `inside(k, folder, command)` wraps every command of the guardian spawned k-th: its host and
     its namespaces. That guardian serves at hosts[k], ports[k], beside backends[k], with
-    `secrets_for(k)`, whatever node id its key gives it."""
+    `secrets_for(k)`, whatever node id its key gives it. The first also pins the endpoints in `more`."""
     testnet = network != "bitcoin"
     pins = (b"1" + c.secret(inventory, 8).hex().encode(), b"9" + c.secret(inventory, 8).hex().encode())
     inventory.extend(pins)
@@ -123,7 +123,7 @@ def ceremony(root, node, operator, inventory, *, ports, backends, hosts=("127.0.
             "coordinator_auth_pubkey": c.public(coordinator).hex(), "escape_descriptor": escape.descriptor,
             "hot_allowlist": [hot.descriptor], "policy": policy, "read_auth": hosts[0] != "127.0.0.1",
             "guardians": [{"signing_pubkey": g.signing_pubkey, "channel_pubkey": g.channel_pubkey,
-                           "endpoints": [f"{hosts[g.spawn_index]}:{ports[g.spawn_index]}"],
+                           "endpoints": [f"{hosts[g.spawn_index]}:{ports[g.spawn_index]}", *(() if g.spawn_index else more)],
                            "chain_backend": backends[g.spawn_index]} for g in guardians]}
     if escape_operator is not None:
         spec["escape_operator"] = escape_operator

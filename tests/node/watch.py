@@ -47,6 +47,10 @@ def stale(peer, count):
     return {"kind": "CHANNEL_FRESHNESS_REJECT", "peer_node_id": peer, "reject_count": count, "skew_secs": -400}
 
 
+# What a stand-in does with a request beside answering it: no listener at all, or no reply.
+ABSENT, LOST = object(), object()
+
+
 class Guardian(http.server.BaseHTTPRequestHandler):
     """Serves a script indexed by health reads of this guardian or by a ready poll marker."""
     protocol_version = "HTTP/1.1"
@@ -89,11 +93,15 @@ class Guardian(http.server.BaseHTTPRequestHandler):
 
 
     def do_POST(self):
-        """Accepts under the id that the journal already holds or under one of its own, or sends a given body."""
+        """Accepts under the id that the journal already holds or under one of its own, sends a given body or
+        status and body, or hangs up."""
         self.rfile.read(int(self.headers["Content-Length"]))
         accepts = self.server.script[0]["accepts"]
-        if accepts is None:
-            return self.reply(503, {"error": "down"})
+        if accepts is LOST:
+            self.close_connection = True
+            return None
+        if isinstance(accepts, tuple):
+            return self.reply(*accepts)
         if isinstance(accepts, (dict, str)):
             return self.reply(200, accepts)
         self.reply(200, {"accepted": {"commitment_id": accepts.read_text().split()[-1] if accepts else "dd" * 32,
@@ -208,9 +216,10 @@ def chain_readiness(ports, operator, sealed, desk, journal):
              "watch dropped the Automatic Escape alert while its guardian was unreachable")
 
 
-def passed_over(ports, operator, vault, desk):
+def passed_over(ports, spare, double, operator, vault, desk):
     """`OPR-49`: only an acceptance of this commitment, or a replayed nonce after a possible delivery, ends the
-    offer. `API-16`: no other text of a reply is printed. The saved pair states no witness script."""
+    offer. `API-16`: no other text of a reply is printed. The saved pair states no witness script.
+    Node `double` also serves on `spare`; each case names the nodes in the order they are asked."""
     script = b"\x00\x20" + bytes(32)
     tx = l.le(2, 4) + b"\x01" + bytes(36) + b"\x00" + l.le(0xfffffffd, 4) + b"\x01" + l.txout(90_000, script) + l.le(0, 4)
     pair = base64.b64encode(b"psbt\xff" + l.psbt_map([(b"\x00", tx)]) + l.psbt_map([(b"\x01", l.txout(100_000, script))]) +
@@ -220,38 +229,53 @@ def passed_over(ports, operator, vault, desk):
     c.write_private(key, vault.coordinator.hex() + "\n")
     pin = vault.pins[1].decode()
     refused = lambda code: {"refusal": {"code": code, "check": pin, "detail": pin}}
+    down, large, again = (503, pin), (413, {"error": pin}), refused("NONCE_REPLAYED")
+    last, first = double + 1, double
     try:
-        for answers, status, said in (
-            ((None, False, journal, None, None), 0,
-             "node 2 accepted after no answer from [0] and another commitment id from [1]\n"),
-            ((None, False, None, None, None), 1,
-             " after no answer from [0, 2, 3, 4] and another commitment id from [1]; "),
-            (("not JSON", {"neither": pin}, refused("BAD_PIN"), refused(pin), journal), 0,
-             "node 4 accepted after an unreadable reply from [0, 1, 3] and refusal BAD_PIN from [2]\n"),
-            ((refused("NONCE_REPLAYED"), refused("NONCE_REPLAYED"), journal, None, None), 1,
-             " after refusal NONCE_REPLAYED from [0, 1]; the request may have been delivered\n"),
+        for start, answers, second, status, said in (
+            (last, (down, False, journal, down, down), ABSENT, 0,
+             "node {2} accepted after an unexpected HTTP status from [{0}] and another commitment id from [{1}]\n"),
+            (last, (down, False, down, down, down), ABSENT, 1, " after an unexpected HTTP status from [{0}, {2}, {3}, {4}] and "
+             "another commitment id from [{1}] and no answer from [{4}]; "),
+            (last, ("not JSON", {"neither": pin}, refused("BAD_PIN"), refused(pin), journal), ABSENT, 0,
+             "node {4} accepted after an unreadable reply from [{0}, {1}, {3}] and refusal BAD_PIN from [{2}]\n"),
+            (last, (again, again, journal, down, down), ABSENT, 1,
+             " after refusal NONCE_REPLAYED from [{0}, {1}]; the request may have been delivered\n"),
+            # A connect that failed delivered nothing, so the replayed nonce after it is someone else's.
+            (last, (ABSENT, again, journal, down, down), ABSENT, 0,
+             "node {2} accepted after no answer from [{0}] and refusal NONCE_REPLAYED from [{1}]\n"),
+            # One guardian's two endpoints: asked in turn, and no more once it refused.
+            (first, (large, down, down, down, down), journal, 0, "node {0} accepted after HTTP 413 from [{0}]\n"),
+            (first, (LOST, journal, down, down, down), again, 1,
+             " after no answer from [{0}] and refusal NONCE_REPLAYED from [{0}]; the request may have been delivered\n"),
+            (first, (refused("BAD_PIN"), journal, down, down, down), again, 0,
+             "node {1} accepted after refusal BAD_PIN from [{0}]\n"),
         ):
+            order = [(start + offset) % 5 for offset in range(5)]
+            serving = [(port, [answer(accepts=how)]) for port, how in
+                       (*zip((ports[node] for node in order), answers), (spare, second)) if how is not ABSENT]
             with ExitStack() as stack:
-                guardians(stack, ports, [[answer(accepts=how)] for how in answers])
+                guardians(stack, *zip(*serving))
                 result = subprocess.run([str(a) for a in (operator, "freeze", "--sealed", vault.sealed, "--key", key, "--request",
-                                                          saved, "--journal", journal)], input=vault.pins[1] + b"\n", env={},
-                                        cwd=desk, capture_output=True, timeout=60)
+                                                          saved, "--journal", journal, "--node", order[0])],
+                                        input=vault.pins[1] + b"\n", env={}, cwd=desk, capture_output=True, timeout=60)
             printed = (result.stdout + result.stderr).decode()
-            c.insist(result.returncode == status and said in printed, f"a guardian passed over: {result}")
+            c.insist(result.returncode == status and said.format(*order) in printed, f"a guardian passed over: {result}")
             c.insist(pin not in printed.replace(journal.read_text().split()[-1], ""), "a guardian's text reached the output")
     finally:
         key.unlink()
 
 
 def check(root, node, operator, inventory):
-    ports = l.available_ports(5)
+    *ports, spare = l.available_ports(6)
     auth = {"auth": base64.b64encode(b"fixture:" + c.secret(inventory, 16)).decode()}
     (root / "vault").mkdir()
     vault = k.ceremony(root / "vault", node, operator, inventory, ports=ports, backends=["127.0.0.1:8332"] * 5,
-                       secrets_for=lambda _: auth)
+                       secrets_for=lambda _: auth, more=[f"{l.HOST}:{spare}"])
     # The stand-ins answer for the sealed guardians, and node i serves where its guardian was spawned.
     with vault:
-        ports = [ports[guardian.spawn_index] for guardian in vault.guardians]
+        spawned = [guardian.spawn_index for guardian in vault.guardians]
+        ports = [ports[index] for index in spawned]
     desk = root / "desk"
     desk.mkdir()
     (desk / "journal").write_text("aa" * 32 + "\n")
@@ -336,7 +360,7 @@ def check(root, node, operator, inventory):
                  f"{result.stdout.decode()[-600:]}")
 
     chain_readiness(ports, operator, vault.sealed, desk, journal)
-    passed_over(ports, operator, vault, desk)
+    passed_over(ports, spare, spawned.index(0), operator, vault, desk)
 
     slow = desk / "slow-hook.sh"
     sleep = shlex.quote(shutil.which("sleep"))

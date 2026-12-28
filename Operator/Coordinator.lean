@@ -148,10 +148,16 @@ private def refusalCodes : List String :=
 
 private def replayed : String := "refusal NONCE_REPLAYED"
 
+/-- The statuses a guardian answers with beside 200. -/
+private def failureStatuses : List Nat := [400, 401, 404, 405, 408, 413, 429, 500]
+
 /-- The hold an acceptance of `expected` states, or what the attempt was instead. `API-16`: nothing else
-    of a reply is kept, because a hostile guardian can write the PIN into any text of it. -/
+    of a reply is kept, because a hostile guardian can write the PIN into any text of it. A short PIN
+    fits a status too, so one that no guardian answers with is not repeated. -/
 private def acceptance (expected : String) (reply : Option (Nat × ByteArray)) : Except String String := do
-  let some (200, bytes) := reply | throw "no answer"
+  let some (status, bytes) := reply | throw "no answer"
+  unless status == 200 do
+    throw (if failureStatuses.contains status then s!"HTTP {status}" else "an unexpected HTTP status")
   let unreadable := "an unreadable reply"
   let some text := String.fromUTF8? bytes | throw unreadable
   let .ok value := StrictJson.parse text | throw unreadable
@@ -166,26 +172,31 @@ private def acceptance (expected : String) (reply : Option (Nat × ByteArray)) :
 /-- The members passed over so far, for the final message. -/
 private def passedOver (passed : List (String × Nat)) : String :=
   let parts := (passed.map (·.1)).eraseDups.map fun what =>
-    s!"{what} from {(passed.filter (·.1 == what)).map (·.2)}"
+    s!"{what} from {((passed.filter (·.1 == what)).map (·.2)).eraseDups}"
   if parts.isEmpty then "" else " after " ++ " and ".intercalate parts
 
-/-- `API-16`, `OPR-49`: the same signed body, nonce included, goes to the members in turn until one
-    accepts this commitment. Any other outcome goes on to the next member, except a replayed nonce
-    once an earlier member may have received the request: then that one has it. -/
+/-- `API-16`, `OPR-49`: the same signed body, nonce included, goes to the members' endpoints in turn
+    until one accepts this commitment. Any other outcome goes on to the next endpoint, except a replayed
+    nonce once an earlier attempt may have delivered the request: then a guardian has it. A member that
+    refused is not asked again over its other endpoints: it would answer that with a replayed nonce,
+    which would keep the request from the members after it. -/
 def submit (net : Net) (body : ByteArray) (first : Nat) (expected : String) : Run String := do
   let count := net.vault.nodes.length
   let mut passed : List (String × Nat) := []
   let mut delivered := false
-  for offset in [:count] do
-    let index := (first + offset) % count
-    let (received, reply) ← net.offer index "POST" "/sign" body
+  let mut refused := none
+  let members := (List.range count).map fun offset => (first + offset) % count
+  for (index, endpoint) in members.flatMap fun index => (net.endpoints index).map (index, ·) do
+    if refused == some index then continue
+    let (received, reply) ← net.offer index endpoint "POST" "/sign" body
     match acceptance expected reply with
     | .ok hold => return s!"node {index} accepted{passedOver passed}\ncommitment_id {expected}\n{hold}"
     | .error what =>
       passed := passed ++ [(what, index)]
       if delivered && what == replayed then break
+      if begins what "refusal " then refused := some index
       delivered := delivered || received
-  unless delivered do throw s!"no guardian answered: {passed.map (·.2)}"
+  unless delivered do throw s!"no guardian answered: {(passed.map (·.2)).eraseDups}"
   throw s!"no guardian accepted commitment_id {expected}{passedOver passed}; the request may have been delivered"
 
 /-- The PIN is one line of standard input, read with the terminal echo off. -/
