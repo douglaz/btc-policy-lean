@@ -2326,7 +2326,8 @@ static void echo_guard(bool install)
 
 enum { PIN_CAPACITY = 64 };
 
-/* One nonempty line, ending at the first newline even on a pipe. */
+/* One nonempty line, ending at the first newline even on a pipe. The rest of a line that is too long is
+   read too, so that it reaches no later reader. */
 static size_t read_pin_line(unsigned char *buffer)
 {
     size_t len = 0;
@@ -2343,7 +2344,13 @@ static size_t read_pin_line(unsigned char *buffer)
             return len && buffer[len - 1] == '\r' ? len - 1 : len;
         }
     }
-    return 0;
+    for (;;) {
+        ssize_t count = read(STDIN_FILENO, buffer, 1);
+        if (count < 0 && errno == EINTR)
+            continue;
+        if (count != 1 || buffer[0] == '\n')
+            return 0;
+    }
 }
 
 static bool prompt_write(const char *text)

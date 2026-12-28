@@ -1075,6 +1075,14 @@ def native_input_checks(node_test, root, evidence):
                f"PIN input refusal differs for {len(sample)} bytes")
         insist(run.stdout == (b"PIN lines accepted\n" if expected == 0 else b""), "PIN input stdout differs")
 
+    # A line that is too long is read to its end, so that the shell does not get the rest of a PIN.
+    unread, typed = os.pipe()
+    with open(unread, "rb") as left:
+        os.write(typed, b"7" * 90 + b"\n5678\n")
+        os.close(typed)
+        run = subprocess.run([node_test, "pin-check"], stdin=left, capture_output=True, timeout=10)
+        insist(run.returncode == 137 and left.read() == b"5678\n", "the rest of an over-long PIN line was left unread")
+
     master, slave = pty.openpty()
     try:
         original = termios.tcgetattr(slave)
