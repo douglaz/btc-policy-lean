@@ -88,22 +88,28 @@ private def fault (lifecycle : Lifecycle.Loaded) (serve : Server.Handlers → IO
 
 /-- The deadline keeps its second while a refused thread start holds the runtime's task lock. The test
     refuses each thread its later starts for about five seconds, so the drivers that follow the deadline
-    thread are late. The PIN slot files are in `dir`. -/
+    thread are late. The time without a tick counts from before the start to the end of the test, so it
+    also shows a deadline thread that was held up before its first tick or has not ticked since. The
+    PIN slot files are in `dir`. -/
 private def refusedStart (dir : System.FilePath) : IO UInt32 := do
   let clock ← Clock.system
-  let ticks ← IO.mkRef (none, 0)
-  let unix := do
+  let ticks ← IO.mkRef (0, 0)
+  let tick := do
     let now ← IO.monoMsNow
-    ticks.modify fun (last, gap) => (some now, max gap (now - last.getD now))
+    ticks.modify fun (last, gap) => (now, max gap (now - last))
+  let unix := do
+    tick
     clock.unix
   let service ← Tests.NodeTest.S25Ingress.fixture dir (source := some { clock with unix })
   let rt ← Tests.NodeTest.S25Assembly.runtime service { now := pure 0, post := fun _ _ _ _ _ => throw .transport }
   let waited ← thread fun _ => do
     let began ← IO.monoMsNow
+    ticks.modify fun _ => (began, 0)
     discard <| S25Runtime.start rt ⟨0, 0⟩
     return (← IO.monoMsNow) - began
   check (4000 ≤ waited) "no thread start was refused"
   IO.sleep 1500
+  tick
   check ((← ticks.get).2 < 3000) "the deadline stood still"
   tell "deadline kept"
   IO.Process.exit 0
