@@ -71,6 +71,7 @@ inductive Refusal where
   | nodeEndpoint (index : Nat)
   | nodeChannelPoint (index : Nat)
   | channelCoordinator (index : Nat)
+  | channelRepeated (index : Nat)
   | policyRange (field : String)
   | independence (reason : ManifestIndependence.Error)
   | manifestWidths
@@ -174,6 +175,7 @@ def Refusal.code : Refusal → String
   | .nodeEndpoint index => s!"node-endpoint:{index}"
   | .nodeChannelPoint index => s!"node-channel-point:{index}"
   | .channelCoordinator index => s!"channel-coordinator:{index}"
+  | .channelRepeated index => s!"channel-repeated:{index}"
   | .descriptorMismatch => "descriptor-mismatch"
   | .walletIdMismatch => "wallet-id-mismatch"
   | .templateClaimsMismatch => "template-claims-mismatch"
@@ -440,13 +442,17 @@ private def checkPublicRanges (m : ArtifactSchema.Manifest) (cold : Bool) : Exce
   for (field, valid) in (if cold then [] else boundedIntegers m) ++ ranges do
     unless valid do throw (.policyRange field)
 
-/-- Every endpoint has one form, loopback or routable. Host names are pinned as written.
+/-- `NCH-4` derives each channel key from its node's own signing key, so no two members share one.
+    Every endpoint has one form, loopback or routable. Host names are pinned as written.
     Literals use the same address comparison as the listener, including IPv4-mapped IPv6. -/
 private def checkPublicMembers (m : ArtifactSchema.Manifest) : Except Refusal Unit := do
   let mut pinned := []
   let mut forms := []
+  let mut channels := []
   for (entry, i) in m.nodes.toList.zipIdx do
     if entry.channelPubkey == m.coordinatorAuthPubkey then throw (.channelCoordinator i)
+    if channels.contains entry.channelPubkey then throw (.channelRepeated i)
+    channels := entry.channelPubkey :: channels
     if entry.endpoints.isEmpty then throw (.nodeEndpoint i)
     for endpoint in entry.endpoints do
       let some parsed := SocketAddress.parse endpoint | throw (.nodeEndpoint i)

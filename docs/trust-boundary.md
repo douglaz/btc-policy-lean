@@ -136,7 +136,7 @@ The first stderr line of a `verify` refusal is a reader code. The second line is
 | `network:expected-bitcoin-signet-regtest` | Network outside the supported set |
 | `destination:<role>:<reason>`, `allowlist-order` | Destination descriptor, key flavour or canonical ordering |
 | `coordinator-point`, `coordinator-mismatch` | Coordinator public key invalid or inconsistent |
-| `node-id:<i>`, `node-signing-key:<i>`, `node-endpoint:<i>`, `node-channel-point:<i>` | Node binding or channel field invalid |
+| `node-id:<i>`, `node-signing-key:<i>`, `node-endpoint:<i>`, `node-channel-point:<i>`, `channel-coordinator:<i>`, `channel-repeated:<i>` | Node binding or channel field invalid, or a channel key that the coordinator or an earlier node has too |
 | `manifest-widths`, `manifest-hash-mismatch`, `max-msg-bytes-width` | Manifest integer width or recomputed hash |
 | `endorsement:<reason>:<i>` | Node endorsement encoding, preimage or signature refusal |
 
