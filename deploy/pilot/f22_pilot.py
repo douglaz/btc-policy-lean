@@ -30,6 +30,8 @@ REPO = Path(__file__).resolve().parents[2]
 sys.path[:0] = [str(REPO / "tests/regtest"), str(REPO / "tests"), str(REPO / "tests/node")]
 import f22_audit as audit_stats  # noqa: E402
 import ceremony as c  # noqa: E402
+import lifecycle as l  # noqa: E402
+import plan  # noqa: E402
 from ceremony import insist  # noqa: E402
 from journey import until  # noqa: E402
 
@@ -145,16 +147,27 @@ def trial(pilot, chain, Vault, name, arm, programs):
 
 
 def steady(vault):
-    """A plan whose user signatures are 70 DER bytes, ground by a one-satoshi step of the amount. Relays pad
-    the PIN, nonce and coordinator signature but carry the PSBTs as they are, so this gives both
-    arms of a pair one length on every link."""
-    marker = bytes([34, 2]) + c.public(vault.user_scalar) + bytes([71])
-    for step in range(64):
-        planned = vault.plan(f"plan-{step}", vault.pilot.unit // 10 + step)
-        packets = [base64.b64decode((planned[0] / name).read_bytes()) for name in ("hot.psbt", "escape.psbt")]
-        if all(packet.count(marker) == 1 for packet in packets):
-            return planned, tuple(map(len, packets))
-    raise ValueError("no plan with 70-byte user signatures in 64 tries")
+    """A plan whose user signatures are 70 DER bytes. Relays pad the PIN, nonce and coordinator signature but
+    carry the PSBTs as they are, so this gives both arms of a pair one length on every link. The lengths are
+    those of the PSBTs on the wire, without the previous transactions."""
+    planned = vault.plan("plan", vault.pilot.unit // 10)
+    return planned, tuple(shortened(vault.user_scalar, planned[0] / name) for name in ("hot.psbt", "escape.psbt"))
+
+
+def shortened(user, path):
+    """Signs the one input of a planned file again until its signature has 70 DER bytes."""
+    raw = base64.b64decode(path.read_text())
+    first, rest = plan.fields(raw[5:])
+    tx, row = first[b"\0"], plan.fields(rest)[0]
+    insist(tx[4] == 1, "a planned transaction has more than one input")
+    point, sequence, old = tx[5:41], tx[42:46], row[b"\2" + c.public(user)]
+    digest = l.hash256(tx[:4] + l.hash256(point) + l.hash256(sequence) + point + l.blob(row[b"\5"]) + row[b"\1"][:8] +
+                       sequence + l.hash256(tx[47:-4]) + tx[-4:] + l.le(1, 4))
+    while len(new := l.low_s(user, digest)) != 70:
+        pass
+    raw = raw.replace(l.blob(old), l.blob(new + b"\1"))
+    path.write_text(base64.b64encode(raw).decode() + "\n")
+    return len(raw) - len(b"\1\0" + l.blob(row[b"\0"]))
 
 
 def audit(pilot, chain, Vault):

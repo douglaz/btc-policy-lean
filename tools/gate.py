@@ -624,7 +624,7 @@ def validator_controls(plant):
          "common.digest input (scriptCode.extract 0 (scriptCode.size - 1)) prevout.amount",
          seed, "digests differ"),
         ("base64-trailing-bits-accepted", "Request",
-         "final && d == 61 && b &&& 15 == 0", "final && d == 61",
+         "final && c &&& 3 == 0", "final",
          "base64-trailing-bits", "expected " + stage2 + "base64, got accepted"),
         ("foreign-input-owned", "Validate",
          "  if claimed.any (·.script != vaultScript) then throw (.policy .UNKNOWN_INPUT .inputOwnership)\n", "",
