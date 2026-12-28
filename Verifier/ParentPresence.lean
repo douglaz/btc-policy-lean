@@ -118,7 +118,4 @@ private def frame (maxUnsigned : Option Nat) : Parser Frame := do
 def inspect (bytes : ByteArray) (maxUnsigned : Option Nat := none) : Except Binary.Error Frame :=
   Binary.exact (frame maxUnsigned) bytes
 
-/-- `SPN-8`, after `OPR-46` strips it: a PSBT carrying a `non_witness_utxo` is refused. -/
-def admitsParent (present : Bool) : Bool := !present
-
 end Verifier.ParentPresence

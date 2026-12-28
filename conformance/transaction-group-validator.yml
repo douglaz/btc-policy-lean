@@ -255,9 +255,9 @@ requirements:
 - id: CHN-22
   status: partial
   owning_clause: 02-onchain-contract.md#CHN-22
-  property: The witness_utxo half of the rule (explicit SIGHASH_ALL, a witness UTXO whose script is the vault's,
-    the sealed witness script when one is supplied, no scriptSig, witness or repeated outpoint) with every full
-    parent (non_witness_utxo) refused
+  property: Every input carries its full previous transaction (non_witness_utxo), which hashes to the input's txid
+    and holds its vout; an explicit SIGHASH_ALL, a witness UTXO equal to that output and paying the vault, the sealed
+    witness script when one is supplied, no scriptSig, witness or repeated outpoint
   source_paths:
   - Verifier/Psbt.lean
   - Verifier/Transaction.lean
@@ -276,9 +276,15 @@ requirements:
   - validator:spend-spend-missing-witness-utxo
   - validator:vault-3-of-5-signet-refresh-sighash
   - validator:non-witness-utxo
+  - validator:non-witness-utxo-missing
+  - validator:non-witness-utxo-framing
+  - validator:non-witness-utxo-vout
+  - validator:non-witness-utxo-amount
   - validator:non-witness-utxo-before-witness-utxo
   - validator:spend-spend-non-witness-utxo
   - validator:spend-escape-non-witness-utxo
+  - validator:spend-spend-missing-non-witness-utxo
+  - validator:spend-escape-missing-non-witness-utxo
   - stage:validator-cases
   published_vectors: []
   negative_controls:
@@ -286,29 +292,25 @@ requirements:
   - unsealed-witness-script
   - foreign-input-owned
   - non-witness-utxo-admitted
+  - signer-parent-optional
+  - witness-utxo-unproved
   evidence_refs: []
   independence: independent
   oracle: Independent serialization with Python hashlib over the legacy form and full witness form
   library_families:
   - Lean parser and SHA-256
   - Python serialization and hashlib
-  detects: Admitting a full parent, a missing or misframed witness UTXO, an unsealed input witness script or a
-    missing or wrong sighash type
-  limits: The validator reads the node's wire form of a request (SPN-8, after OPR-46 strips the parents), not the
-    PSBT a user signs. checkWitnessUtxos refuses any input that carries a non_witness_utxo and takes each input's
-    amount and script from the claimed witness_utxo alone. It never checks that a full parent is present, hashes to
-    the input's txid, has an in-bounds vout or agrees exactly with the witness_utxo, so it is not the signer's
-    full-parent check and cannot detect a witness_utxo that misstates its parent output. Chain grounding of the
-    claimed output is the node's (POL-2).
+  detects: Admitting an input without its full parent, a parent of another txid, a vout it does not hold, a witness
+    UTXO that differs from its output, a misframed witness UTXO, an unsealed input witness script or a missing or
+    wrong sighash type
+  limits: The validator reads the PSBT a user signs, not the node's wire form (SPN-8), which has no parents. The
+    operator program passes a signed pair to the same check with the parents optional (OPR-45), and one that is
+    present must still pass. Whether the parent is on the chain is for the program that composed it and the node
+    (POL-2).
   premises: []
   excluded_cases:
-  - The signer-side full-parent check (presence, txid hash, vout bound and exact witness_utxo agreement)
-  findings:
-  - CHN-22 and OPR-24 require every input of every PSBT a user signs to carry its full previous transaction, and
-    OPR-46 strips it only from the wire PSBTs after that verification. This validator follows the node's side of
-    the boundary instead (SPN-8). A request in the signer form CHN-22 requires is refused with non-witness-utxo, and
-    a request it accepts lacks the evidence the signer must check. Acceptance here does not show CHN-22 conformance
-    for a user signer.
+  - Chain grounding of the previous transaction
+  findings: []
 - id: CHN-23
   status: partial
   owning_clause: 02-onchain-contract.md#CHN-23
@@ -1158,7 +1160,7 @@ requirements:
 - id: OPR-24
   status: partial
   owning_clause: 17-operator-program.md#OPR-24
-  property: Strict PSBT v0, exact Bitcoin framing and the member checks that do not need the full previous transaction
+  property: Strict PSBT v0, exact Bitcoin framing and the member checks against the full previous transaction
   source_paths:
   - Verifier/Psbt.lean
   - Verifier/Transaction.lean
@@ -1436,7 +1438,8 @@ requirements:
 - id: OPR-35
   status: partial
   owning_clause: 17-operator-program.md#OPR-35
-  property: The 64 MiB request cap counts the encoded JSON and its base64 PSBTs
+  property: The 96 MiB request cap counts the encoded JSON and its base64 PSBTs, and holds a group at the 64 MiB
+    bound on full previous transactions
   source_paths:
   - Verifier/Request.lean
   proof_refs: []
@@ -1456,7 +1459,7 @@ requirements:
   library_families:
   - Lean
   - Python
-  detects: Rejecting a file at 64 MiB before parsing, admitting one extra byte, or mixing up the tested file-type
+  detects: Rejecting a file at 96 MiB before parsing, admitting one extra byte, or mixing up the tested file-type
     and access refusals
   limits: The cap fixtures do not bound the composer's own allocation.
   premises: []
@@ -1553,8 +1556,7 @@ requirements:
   oracle: No executable evidence
   library_families: []
   detects: None at runtime
-  limits: The validator outputs no wire PSBT. It accepts only requests already in the stripped wire form and refuses
-    a full parent (see CHN-22), so it neither verifies parents nor strips them.
+  limits: The validator outputs no wire PSBT. It verifies the parents (see CHN-22) and strips none.
   premises: []
   excluded_cases:
   - Stripping verified parents from wire PSBTs and the worst-case request preflight
@@ -1679,7 +1681,7 @@ requirements:
 - id: POL-2
   status: partial
   owning_clause: 03-policy-checks.md#POL-2
-  property: Policy uses the claimed witness UTXO data; an input carrying its full parent is refused (see CHN-22)
+  property: Policy uses the witness UTXO data, which equals the output of the input's full parent (see CHN-22)
   source_paths:
   - Verifier/Validate.lean
   proof_refs: []
@@ -1696,7 +1698,7 @@ requirements:
   library_families:
   - Lean
   - Python
-  detects: Accepting an absent witness UTXO or an input carrying its full parent
+  detects: Accepting an absent witness UTXO or one its full parent does not give
   limits: The validator does not check a claimed witness UTXO against chain data, so it cannot establish that the
     output exists or is unspent on the current chain.
   premises: []

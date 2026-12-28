@@ -18,7 +18,7 @@ EXE = ROOT / ".lake/build/bin/btc-policy-verify"
 VERIFY_HELP = b"Usage: btc-policy-verify verify <artifact-dir>\n"
 VALIDATE_HELP = b"Usage: btc-policy-verify validate <artifact-dir> <request-file>\n"
 USAGE = VERIFY_HELP + VALIDATE_HELP
-SIZE_CAP = 64 * 1024 * 1024
+SIZE_CAP = 96 * 1024 * 1024
 SEED = "refresh-one-input"
 
 

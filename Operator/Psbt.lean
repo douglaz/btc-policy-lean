@@ -24,12 +24,18 @@ structure Packet where
   inputs : Array Map
   outputs : Array Map
 
-/-- A vault coin: its outpoint in wire order, its value and the height that confirmed it. -/
+/-- A vault coin: its outpoint in wire order, its value, the height that confirmed it and its full
+    creating transaction. A backup challenge spends no coin, so it has no such transaction. -/
 structure Coin where
   txid : ByteArray
   vout : Nat
   amount : Nat
   height : Nat := 0
+  parent : ByteArray := .empty
+
+/-- The packet without one type of input entry: 0 is a full previous transaction, 2 a partial signature. -/
+def Packet.without (packet : Packet) (type : Nat) : Packet :=
+  { packet with inputs := packet.inputs.map (·.filter (·.type != type)) }
 
 def reversed (bytes : ByteArray) : ByteArray := ⟨bytes.data.reverse⟩
 
@@ -102,12 +108,13 @@ def spending (coins : List Coin) (sequence : Nat) (outputs : List (ByteArray × 
   { inputs := coins.map fun coin => ⟨⟨CoreTransaction.txidNumber coin.txid, coin.vout⟩, sequence⟩
     outputs := outputs.map fun (script, amount) => ⟨script.data.toList, amount⟩ }
 
-/-- Each input carries its witness UTXO, SIGHASH_ALL and the vault's witness script. -/
+/-- Each input carries its full previous transaction, its witness UTXO, SIGHASH_ALL and the vault's
+    witness script (`CHN-22`). -/
 def Packet.build (tx : S25.UnsignedTx) (coins : List Coin) (witness : ByteArray) : Option Packet := do
   let unsigned := CoreTransaction.unsignedBytes tx
   let parsed ← (Transaction.parseUnsigned unsigned).toOption
   let script := p2wsh witness
-  let input := fun (coin : Coin) => (#[
+  let input := fun (coin : Coin) => ((if coin.parent.isEmpty then #[] else #[⟨0, .empty, coin.parent⟩]) ++ #[
     ⟨1, .empty, Encoding.le 8 coin.amount ++ Encoding.compactSize script.size ++ script⟩,
     ⟨3, .empty, Encoding.le 4 1⟩, ⟨5, .empty, witness⟩] : Map)
   return ⟨unsigned, parsed, (coins.map input).toArray, (tx.outputs.map fun _ => (#[] : Map)).toArray⟩

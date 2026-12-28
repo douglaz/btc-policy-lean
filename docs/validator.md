@@ -7,9 +7,9 @@ See the [trust boundary](trust-boundary.md) and the [build and install recipe](c
 
 ## Request file
 
-Supply a regular UTF-8 file of at most 67,108,864 bytes (64 MiB). The check follows
+Supply a regular UTF-8 file of at most 100,663,296 bytes (96 MiB). The check follows
 symlinks and enforces the limit both on metadata and while reading. The limit includes
-JSON and base64.
+JSON and base64. It holds a group at `OPR-35`'s 64 MiB of full previous transactions.
 
 The root has exactly one member. Object member order is flexible, and duplicate
 decoded names, unknown fields, missing fields and trailing JSON values are refused.
@@ -39,7 +39,7 @@ output map per output, with no bytes after the final map.
 | --- | --- | --- |
 | Global | `0x00` unsigned transaction | Required, no key data. Legacy transaction bytes. |
 | Global | `0xfb` version | Optional, no key data. Four little-endian bytes equal to zero. |
-| Input | `0x00` non-witness UTXO | Refused with `non-witness-utxo`. See [Full parents](#full-parents). |
+| Input | `0x00` non-witness UTXO | Required. See [Full parents](#full-parents). |
 | Input | `0x01` witness UTXO | Required, no key data. Exactly one serialized transaction output. |
 | Input | `0x03` sighash type | Required, no key data. Four little-endian bytes equal to `1` (SIGHASH_ALL). |
 | Input | `0x05` witness script | Optional, no key data. The sealed vault witness script. |
@@ -81,16 +81,16 @@ every input (CHN-14, CHN-15, CHN-18).
 CHN-22 requires every input of every PSBT a user signs to carry its full previous
 transaction (`non_witness_utxo`), hashing to the input's txid with an in-bounds vout and
 agreeing exactly with the `witness_utxo`; OPR-24 runs the member checks against it, and
-OPR-46 strips it from the wire PSBTs only after that verification. A node refuses a
-`/sign` PSBT that still carries one (SPN-8). This validator reads the node's wire form:
-`checkWitnessUtxos` refuses any input that carries a `non_witness_utxo`, requires a
-`witness_utxo` that decodes as exactly one output, and takes each input's amount and
-script from that claim. It also requires SIGHASH_ALL, no scriptSig or witness, no
-repeated outpoint, the sealed input witness script when one is supplied, and a vault
-script on every claimed output. It never sees a parent, so it cannot check the txid hash,
-the vout bound or the agreement between parent and claim. It is therefore not the
-signer's full-parent check: a request in the form CHN-22 requires is refused here, and an
-accepted request does not show that a signer's CHN-22 checks would pass.
+OPR-46 strips it from the wire PSBTs only after that verification. This validator reads the
+files before the user signs, so it refuses an input without its full parent. `checkPrevouts`
+parses each parent, checks its txid and the vout, requires a `witness_utxo` that decodes as
+exactly one output, and requires the two outputs to be equal. The validator also requires
+SIGHASH_ALL, no scriptSig or witness, no repeated outpoint, the sealed input witness script
+when one is supplied, and a vault script on every output it spends.
+
+`btc-policy-operator spend submit`, `refresh submit` and `freeze` run the same check on the
+signed files, where a parent may be absent (OPR-45). One that is present must pass. A node
+refuses a `/sign` PSBT that still carries one (SPN-8), so the program strips them.
 
 ## Display
 
@@ -136,7 +136,7 @@ It occurs before the request is opened. Request codes use the `request:` prefix.
 | `missing` | Request path does not exist | Local file contract |
 | `inaccessible` | Metadata, open or read fails for another reason | Local file contract |
 | `not-regular` | Resolved path is not a regular file | Local file contract |
-| `oversized` | Request file exceeds 64 MiB | Local file contract, OPR-35 gap |
+| `oversized` | Request file exceeds 96 MiB | Local file contract, OPR-35 gap |
 | `invalid-utf8` | Bytes are invalid UTF-8 | Local file contract |
 | `duplicate-member` | Duplicate decoded JSON member name | OPR-20 |
 | `json-trailing-data` | Data follows the JSON root | OPR-20 |
@@ -170,7 +170,8 @@ input-check reasons unchanged.
 | `signed-input` | Member carries a scriptSig or witness | OPR-24, CHN-22 |
 | `duplicate-outpoint` | Same txid and vout recur in one member | OPR-24, CHN-22 |
 | `sighash-type` | SIGHASH_ALL missing or wrong | OPR-24, CHN-22 |
-| `non-witness-utxo` | An input carries its full parent | Node form, SPN-8. Differs from CHN-22 and OPR-24, see [Full parents](#full-parents) |
+| `missing-non-witness-utxo` | Full previous transaction absent | CHN-22, OPR-24 |
+| `non-witness-utxo` | The full previous transaction does not decode, has another txid, lacks the vout or gives another output than the witness UTXO | CHN-22, OPR-24 |
 | `missing-witness-utxo` | Witness UTXO absent | CHN-22, POL-7 |
 | `witness-utxo-framing` | Witness UTXO fails exact output decoding | CHN-22 |
 | `witness-script` | Supplied input witness script differs from the sealed script | CHN-22 |

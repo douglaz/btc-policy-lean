@@ -201,9 +201,9 @@ def psbt(tx, inputs, outputs, extra_globals=()):
 
 
 def parent(tx, vout, script):
-    """`CHN-22` and `SPN-8`: the input map carries its witness_utxo and never the full parent."""
+    """`CHN-22`: the input map carries its full parent and the witness_utxo that parent gives."""
     txin = Input(double_sha(tx.encode()), vout)
-    fields = [(b"\x01", tx.outputs[vout].encode()), (b"\x03", le(1))]
+    fields = [(b"\0", tx.encode()), (b"\x01", tx.outputs[vout].encode()), (b"\x03", le(1))]
     if script is not None:
         fields.append((b"\x05", script))
     return txin, fields
@@ -398,8 +398,10 @@ def spend_cases(pair, script_at, fixtures, coins, sibling, foreign, derivation):
         bad("overspend", "overspend", encode(tx(one, (170_001, allowed)), one))
         bad("missing-witness-utxo", "missing-witness-utxo",
             encode(good_member, one, inputs=[change(legacy[1], b"\x01")]))
+        bad("missing-non-witness-utxo", "missing-non-witness-utxo",
+            encode(good_member, one, inputs=[change(legacy[1], b"\0")]))
         bad("non-witness-utxo", "non-witness-utxo",
-            encode(good_member, one, inputs=[[(b"\0", legacy[3].encode()), *legacy[1]]]))
+            encode(good_member, one, inputs=[change(legacy[1], b"\0", replace(legacy[3], locktime=1).encode())]))
         bad("map-count", "map-counts", encode(good_member, one, maps=[[]] * (len(good_member.outputs) - 1)))
         bad("base64", "base64", "!!!!")
         bad("container", "psbt-magic", b64(b"tx"))
@@ -655,10 +657,18 @@ def generate(output):
            inputs=[fields, fields])
     member("sighash-missing", "sighash-type", inputs=[change(fields, b"\x03")])
     member("sighash-wrong", "sighash-type", inputs=[change(fields, b"\x03", le(0x81))])
-    member("non-witness-utxo", "non-witness-utxo", inputs=[[(b"\0", funding.encode()), *fields]],
+    # A parent that differs only in its lock time makes the same outputs under another txid.
+    stranger = replace(funding, locktime=1).encode()
+    member("non-witness-utxo", "non-witness-utxo", inputs=[change(fields, b"\0", stranger)], coverage=["full-parent"])
+    member("non-witness-utxo-missing", "missing-non-witness-utxo", inputs=[change(fields, b"\0")], coverage=["full-parent"])
+    member("non-witness-utxo-framing", "non-witness-utxo", inputs=[change(fields, b"\0", funding.encode() + b"\0")],
            coverage=["full-parent"])
+    member("non-witness-utxo-vout", "non-witness-utxo", txbytes=replace(tx, inputs=(replace(txin, vout=2),)).encode(),
+           coverage=["full-parent"])
+    member("non-witness-utxo-amount", "non-witness-utxo",
+           inputs=[change(fields, b"\x01", Output(170_001, vault_script).encode())], coverage=["full-parent"])
     member("non-witness-utxo-before-witness-utxo", "non-witness-utxo",
-           inputs=[[(b"\0", funding.encode()), *change(fields, b"\x01")]], coverage=["full-parent"])
+           inputs=[change(change(fields, b"\0", stranger), b"\x01")], coverage=["full-parent"])
     member("witness-utxo-missing", "missing-witness-utxo", inputs=[change(fields, b"\x01")])
     member("witness-utxo-trailing", "witness-utxo-framing",
            inputs=[change(fields, b"\x01", funding.outputs[0].encode() + b"\0")])

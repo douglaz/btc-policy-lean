@@ -114,8 +114,10 @@ private def Core.header (core : Core) (id height : Nat) : Run (Nat × Option Nat
         0 < (← field row "confirmations" >>= int) do throw .malformed
     return (← field row "mediantime" >>= nat, ← (Node.BackendJson.field? row "previousblockhash").mapM hash)
 
-/-- One coin proved from the block that made it, never from a mempool-inclusive read. -/
-private def Core.evidence (core : Core) (script : ByteArray) (coin : Node.Supervisor.Coin) : Run Row := do
+/-- One coin proved from the block that made it, never from a mempool-inclusive read. Its creating
+    transaction is kept when `keep` asks for it. -/
+private def Core.evidence (core : Core) (script : ByteArray) (keep : Node.Backend.Point → Bool)
+    (coin : Node.Supervisor.Coin) : Run Row := do
   let name := s!"{display coin.point.1}:{coin.point.2}"
   let some id ← core.at coin.height | throw s!"coin {name}: no active block at its height {coin.height}"
   let raw ← core.ask "getrawtransaction" s!"\"{display coin.point.1}\",false,\"{display id}\"" fun row => do
@@ -128,11 +130,13 @@ private def Core.evidence (core : Core) (script : ByteArray) (coin : Node.Superv
     unless parent == some before do throw s!"coin {name}: the block below its height is not its block's parent"
     let (time, _) ← core.header before (coin.height - 1)
     pure time
-  return ⟨⟨Node.BackendJson.le 32 coin.point.1, coin.point.2, coin.amount, coin.height⟩, since⟩
+  let parent := if keep coin.point then raw.bytes else .empty
+  return ⟨⟨Node.BackendJson.le 32 coin.point.1, coin.point.2, coin.amount, coin.height, parent⟩, since⟩
 
 /-- One bracket at the inventory's block. `none` is an observed move of the tip, which discards
     every read of the bracket. Any other failure refuses the whole inventory. -/
-private def Core.bracket (core : Core) (script : ByteArray) (inventory : Inventory) : Run (Option Accepted) := do
+private def Core.bracket (core : Core) (script : ByteArray) (keep : Node.Backend.Point → Bool) (inventory : Inventory) :
+    Run (Option Accepted) := do
   let anchor := inventory.anchor
   let (tip, downloading) ← core.ask "getblockchaininfo" "" fun info => do
     let tip : Backend.Anchor := ⟨← field info "blocks" >>= nat, ← field info "bestblockhash" >>= hash⟩
@@ -140,7 +144,7 @@ private def Core.bracket (core : Core) (script : ByteArray) (inventory : Invento
   if downloading then throw "Bitcoin Core is still in its initial block download"
   unless tip == anchor && (← core.best) == anchor.hash do return none
   let (time, _) ← core.header anchor.hash anchor.height
-  let rows ← inventory.coins.mapM (core.evidence script)
+  let rows ← inventory.coins.mapM (core.evidence script keep)
   unless (← core.best) == anchor.hash do return none
   return some ⟨anchor.height, time, rows⟩
 
@@ -157,7 +161,8 @@ private def progress (last : IO.Ref String) (phase : Phase) : IO Unit := do
     say line
 
 /-- Every confirmed vault coin at the tip, in outpoint order. -/
-def Core.inventory (core : Core) (script : ByteArray) : Run Accepted := do
+def Core.inventory (core : Core) (script : ByteArray) (keep : Node.Backend.Point → Bool := fun _ => false) :
+    Run Accepted := do
   -- A wrong address or credential is refused here, before the scan's own retries.
   let info ← core.call "getblockchaininfo"
   if ← read (field info "initialblockdownload" >>= bool) "initialblockdownload" then
@@ -185,14 +190,15 @@ def Core.inventory (core : Core) (script : ByteArray) : Run Accepted := do
         if bracketLimit ≤ opened.count tip then
           throw s!"chain evidence: Bitcoin Core reported a moved tip {bracketLimit} times at block {current.anchor.height}"
         opened := tip :: opened
-        if let some accepted ← core.bracket script inventory then return accepted
+        if let some accepted ← core.bracket script keep inventory then return accepted
         say s!"the tip moved during the check at height {current.anchor.height}; that check is discarded"
     throw "unreachable"
 
 /-- Chosen coins from `--coin TXID:VOUT`, or every vault coin when none is named. -/
 def Core.chosen (core : Core) (s : Sealed) (args : Args) : Run (Accepted × List Row) := do
   let named ← (args.all "coin").mapM parseOutpoint
-  let accepted ← core.inventory s.script
+  let accepted ← core.inventory s.script fun point =>
+    named.isEmpty || named.any fun (txid, vout) => (CoreTransaction.txidNumber txid, vout) == point
   let mut chosen := if named.isEmpty then accepted.rows else []
   for (txid, vout) in named do
     let row ← need (accepted.rows.find? fun row => row.coin.txid == txid && row.coin.vout == vout)

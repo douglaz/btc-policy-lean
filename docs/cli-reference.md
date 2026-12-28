@@ -452,7 +452,7 @@ btc-policy-verify validate --help
 ```
 
 Validation first verifies the sealed artifacts, then opens the request. Use a regular UTF-8
-file up to and including 64 MiB. The executable follows symlinks. The file contains one JSON
+file up to and including 96 MiB. The executable follows symlinks. The file contains one JSON
 object with one arm and exactly the fields shown for that arm. Replace the bracketed values
 with the 64-character lowercase wallet ID and canonical standard padded base64 PSBTs.
 

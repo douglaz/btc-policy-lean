@@ -288,7 +288,7 @@ def refused_early(desk):
     forged = base64.b64encode(raw[:at] + bytes([raw[at] ^ 1]) + raw[at + 1:]).decode()
     for name, primary, reason in (("change-elsewhere", whole, "refused: "), ("forged-signature", forged, "signature"),
                                   ("foreign-parent", with_parent(good["primary"], l.tx_bytes(bytes(36), b"\xff" * 4, [
-                                      l.txout(j.COIN, desk.script)])), "a previous transaction that is not its own")):
+                                      l.txout(j.COIN, desk.script)])), "stage-2:spend:non-witness-utxo")):
         run = Run(desk, name, primary, [NULL])
         (run.folder / "hot").write_text(primary)
         (run.folder / "escape").write_text(good["escape"])

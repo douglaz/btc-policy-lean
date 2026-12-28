@@ -235,6 +235,38 @@
     "refusal": "stage-2:refresh:non-witness-utxo",
     "explanation": "The refresh transaction failed validation against the sealed vault."
   },
+  "non-witness-utxo-missing": {
+    "vault": "good-bitcoin",
+    "coverage": [
+      "full-parent"
+    ],
+    "refusal": "stage-2:refresh:missing-non-witness-utxo",
+    "explanation": "The refresh transaction failed validation against the sealed vault."
+  },
+  "non-witness-utxo-framing": {
+    "vault": "good-bitcoin",
+    "coverage": [
+      "full-parent"
+    ],
+    "refusal": "stage-2:refresh:non-witness-utxo",
+    "explanation": "The refresh transaction failed validation against the sealed vault."
+  },
+  "non-witness-utxo-vout": {
+    "vault": "good-bitcoin",
+    "coverage": [
+      "full-parent"
+    ],
+    "refusal": "stage-2:refresh:non-witness-utxo",
+    "explanation": "The refresh transaction failed validation against the sealed vault."
+  },
+  "non-witness-utxo-amount": {
+    "vault": "good-bitcoin",
+    "coverage": [
+      "full-parent"
+    ],
+    "refusal": "stage-2:refresh:non-witness-utxo",
+    "explanation": "The refresh transaction failed validation against the sealed vault."
+  },
   "non-witness-utxo-before-witness-utxo": {
     "vault": "good-bitcoin",
     "coverage": [
@@ -567,6 +599,11 @@
     "refusal": "stage-2:spend:missing-witness-utxo",
     "explanation": "The spend transaction failed validation against the sealed vault."
   },
+  "spend-spend-missing-non-witness-utxo": {
+    "vault": "destination-wpkh",
+    "refusal": "stage-2:spend:missing-non-witness-utxo",
+    "explanation": "The spend transaction failed validation against the sealed vault."
+  },
   "spend-spend-non-witness-utxo": {
     "vault": "destination-wpkh",
     "refusal": "stage-2:spend:non-witness-utxo",
@@ -675,6 +712,11 @@
   "spend-escape-missing-witness-utxo": {
     "vault": "destination-wpkh",
     "refusal": "stage-2:escape:missing-witness-utxo",
+    "explanation": "The Escape transaction failed validation against the sealed vault."
+  },
+  "spend-escape-missing-non-witness-utxo": {
+    "vault": "destination-wpkh",
+    "refusal": "stage-2:escape:missing-non-witness-utxo",
     "explanation": "The Escape transaction failed validation against the sealed vault."
   },
   "spend-escape-non-witness-utxo": {

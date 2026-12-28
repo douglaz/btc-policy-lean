@@ -615,6 +615,8 @@ patterns = ["Verifier/Validate.lean"]
 controls = [
   "implicit-sighash",
   "non-witness-utxo-admitted",
+  "signer-parent-optional",
+  "witness-utxo-unproved",
   "unsealed-witness-script",
   "duplicate-outpoint-accepted",
   "overspend-wrap",

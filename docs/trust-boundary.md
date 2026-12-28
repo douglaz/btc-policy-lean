@@ -152,8 +152,8 @@ the request. These are its only input files. Validation opens no key or secret f
 and uses no network. Acceptance means that the Refresh or Spend group is consistent with
 that sealed vault and the display gives each member's exact fee, outflow and outputs. The
 result carries no signature or authorization and supplies no proof that the coordinator is
-honest. Each input's amount and script come from its witness UTXO; a full parent is
-refused. The validator checks neither chain state nor whether those outputs exist or are
+honest. Each input's amount and script come from its full previous transaction, which
+hashes to the input's txid; the witness UTXO must agree with it. The validator checks neither chain state nor whether those outputs exist or are
 unspent. Relay, node policy after ingress, node decoding and envelope bounds, and prevout
 grounding against Bitcoin Core are outside the validator.
 

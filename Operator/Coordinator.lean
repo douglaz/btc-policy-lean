@@ -264,34 +264,18 @@ private structure Approved where
   vout : Nat
   output : TxOutput
 
-/-- `OPR-46`: a full parent that a signer left in an input must be the one the input names. A guardian
-    takes none, so it goes no further. -/
-private def withoutParents (packet : Packet) (what : String) : Run Packet := do
-  for (map, index) in packet.inputs.zipIdx do
-    for entry in map do
-      if entry.type != 0 then continue
-      let proved : Option Unit := do
-        let input ← packet.tx.inputs[index]?
-        let parent ← (Node.Backend.parseRaw entry.value (keepStacks := false)).toOption
-        guard (Node.BackendJson.le 32 parent.id == input.txid)
-        guard (packet.utxo index == some (← parent.tx.outputs[input.vout]?))
-      unless proved.isSome do throw s!"{what}: input {index} carries a previous transaction that is not its own"
-  return { packet with inputs := packet.inputs.map (·.filter (·.type != 0)) }
-
 /-- `OPR-45`: the signed transactions checked as a signer checks them, with the user's signature on every
-    input. The offline validator reads no signature, so it is given the packets without them. -/
+    input. The validator reads no signature, so it is given the packets without them. It checks each full
+    previous transaction that is there, and a guardian takes none (`OPR-46`), so none goes further. -/
 private def approve (vault : Sealed) (primary : Packet × String) (escape : Option (Packet × String)) : Run Approved := do
-  let read := fun (given : Packet × String) => withoutParents given.1 given.2
-  let bare := fun (packet : Packet) =>
-    Packet.text { packet with inputs := packet.inputs.map (·.filter (·.type != 2)) }
-  let spend ← read primary
-  let sweep ← escape.mapM read
-  let arm := match sweep with
-    | some sweep => RequestArm.spend (bare spend) (bare sweep)
-    | none => .refresh (bare spend)
-  let group ← match validateRequest vault.vault arm with
+  let bare := fun (packet : Packet) => (packet.without 2).text
+  let arm := match escape with
+    | some escape => RequestArm.spend (bare primary.1) (bare escape.1)
+    | none => .refresh (bare primary.1)
+  let group ← match validateRequest vault.vault arm (parents := .optional) with
     | .ok group => pure group
     | .error reason => throw s!"{primary.2}: {reason.code}: {reason.explanation}"
+  let (spend, sweep) := (primary.1.without 0, escape.map (·.1.without 0))
   userSigned vault spend primary.2
   if let (some sweep, some (_, what)) := (sweep, escape) then userSigned vault sweep what
   let vout := if escape.isSome then 1 else 0

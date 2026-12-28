@@ -1,7 +1,6 @@
 import Std.Data.HashSet
 import S25Core.Transaction
 import Verifier.DestinationScan
-import Verifier.ParentPresence
 import Verifier.Payee
 import Verifier.Psbt
 import Verifier.Request
@@ -23,7 +22,7 @@ inductive PolicyCheck where
 inductive RefreshError where
   | base64
   | psbt (reason : Psbt.Error)
-  | signedInput | duplicateOutpoint | sighashType | nonWitnessUtxo
+  | signedInput | duplicateOutpoint | sighashType | missingNonWitnessUtxo | nonWitnessUtxo
   | missingWitnessUtxo | witnessUtxoFraming | witnessScript | overspend
   | vaultScript | destinationScript (reason : DestinationScript.Error) | transactionClass
   | policy (code : PolicyCode) (check : PolicyCheck)
@@ -43,6 +42,7 @@ def RefreshError.code (reason : RefreshError) (checkPrefix : String := "") : Str
   | .signedInput => "signed-input"
   | .duplicateOutpoint => "duplicate-outpoint"
   | .sighashType => "sighash-type"
+  | .missingNonWitnessUtxo => "missing-non-witness-utxo"
   | .nonWitnessUtxo => "non-witness-utxo"
   | .missingWitnessUtxo => "missing-witness-utxo"
   | .witnessUtxoFraming => "witness-utxo-framing"
@@ -130,17 +130,37 @@ def decodeTemplate (template : VaultTemplate) : Option ByteArray := do
   let recovery ← template.recoveryKeys.mapM key
   checkedBytes (witnessScript user template.threshold nodes template.recoveryTimelock recovery)
 
-/-- `SPN-8` node form: a `witness_utxo` on every input, no full parent. Not the signer's `CHN-22` check. -/
-def checkWitnessUtxos (psbt : Psbt.Decoded) : Except RefreshError (Array TxOutput) := do
-  unless psbt.inputs.all (fun input => ParentPresence.admitsParent input.parent.isSome) do
-    throw .nonWitnessUtxo
-  psbt.inputs.mapM fun input => do
-    let some bytes := input.witnessUtxo | throw RefreshError.missingWitnessUtxo
-    (Binary.exact Transaction.output bytes).mapError (fun _ => RefreshError.witnessUtxoFraming)
+/-- Whether an input may lack its full previous transaction. A signer never takes one without it
+    (`CHN-22`). `spend submit` and `freeze` do, since the signer checked it (`OPR-45`). -/
+inductive Parents where
+  | required
+  | optional
+  deriving BEq
+
+/-- The output a full previous transaction gives an input: it hashes to the input's txid, and the
+    input's vout is in bounds. -/
+def parentOutput (input : TxInput) (parent : ByteArray) : Option TxOutput := do
+  let (tx, id, _) ← (Transaction.parseWithWitness parent (keepStacks := false)).toOption
+  guard (id == input.txid)
+  tx.outputs[input.vout]?
+
+/-- `CHN-22` and `OPR-24`: each input's `witness_utxo` equals the output of its full previous
+    transaction. One that is present is checked under either rule. -/
+def checkPrevouts (parents : Parents) (psbt : Psbt.Decoded) : Except RefreshError (Array TxOutput) :=
+  (psbt.tx.inputs.zip psbt.inputs).mapM fun (input, fields) => do
+    if parents == .required && fields.parent.isNone then throw .missingNonWitnessUtxo
+    let proved ← fields.parent.mapM fun parent =>
+      match parentOutput input parent with
+      | some output => pure output
+      | none => throw RefreshError.nonWitnessUtxo
+    let some bytes := fields.witnessUtxo | throw RefreshError.missingWitnessUtxo
+    let claimed ← (Binary.exact Transaction.output bytes).mapError (fun _ => RefreshError.witnessUtxoFraming)
+    unless proved.all (· == claimed) do throw .nonWitnessUtxo
+    return claimed
 
 private abbrev Outpoints := Std.HashSet (ByteArray × Nat)
 
-private def checkMember (psbt : Psbt.Decoded) (scriptCode : ByteArray) :
+private def checkMember (parents : Parents) (psbt : Psbt.Decoded) (scriptCode : ByteArray) :
     Except RefreshError (Array TxOutput × Outpoints) := do
   let tx := psbt.tx
   if tx.inputs.any (fun input => !input.scriptSig.isEmpty) then throw .signedInput
@@ -150,7 +170,7 @@ private def checkMember (psbt : Psbt.Decoded) (scriptCode : ByteArray) :
     if outpoints.contains point then throw .duplicateOutpoint
     outpoints := outpoints.insert point
   unless psbt.inputs.all (·.sighash == some 1) do throw .sighashType
-  let claimed ← checkWitnessUtxos psbt
+  let claimed ← checkPrevouts parents psbt
   unless psbt.inputs.all (fun input => input.witnessScript.all (· == scriptCode)) do throw .witnessScript
   let totalIn : Nat := claimed.foldl (fun sum output => sum + output.amount) 0
   let totalOut : Nat := tx.outputs.foldl (fun sum output => sum + output.amount) 0
@@ -175,6 +195,21 @@ def classify (kinds : List DestinationScan.Kind) : Option S25.Role :=
 def hotOutflow (outputs : List (DestinationScan.Kind × Nat)) : Nat :=
   outputs.foldr (fun (kind, value) total =>
     if kind == .vault || kind == .escape then total else min (value + total) (2^64 - 1)) 0
+
+/-- `CHN-34`'s `W_N`: the heaviest witness of one Normal-path input. -/
+def maximumWitness (template : VaultTemplate) : Nat :=
+  73 * template.threshold + 34 * template.nodeKeys.length + 232
+
+/-- `CHN-34`: the virtual size of a vault transaction once every input has a witness of `witness` weight
+    units. An empty scriptSig takes one byte of the legacy serialization. -/
+def finalizedVsize (witness inputs : Nat) (outputs : List ByteArray) : Nat :=
+  let outputBytes := outputs.foldl (fun size script =>
+    size + 8 + S25.compactSizeLength script.size + script.size) 0
+  let base := 8 + S25.compactSizeLength inputs + 41 * inputs + S25.compactSizeLength outputs.length + outputBytes
+  (4 * base + 2 + inputs * witness + 3) / 4
+
+/-- The most virtual bytes a vault transaction may take (`CHN-34`). -/
+def maximumVsize : Nat := 100000
 
 /-- `POL-6`: run the checks in order and return the first failure, then the
     `CHN-30` vault-output count and class. -/
@@ -204,13 +239,7 @@ private def checkPolicy (vault : LiveVault) (vaultScript : ByteArray) (psbt : Ps
   -- `SPN-26`, after policy evaluation: `CHN-19`'s dust threshold for each output's own script type.
   if tx.outputs.any (fun output => !S25.aboveDust S25.dustRelayFee ⟨output.script.data.toList, output.amount⟩) then
     throw (.policy .PSBT_INCONSISTENT .psbtConsistency)
-  -- CHN-34: empty scriptSigs each occupy one CompactSize byte in the legacy serialization.
-  let outputBytes := tx.outputs.foldl (fun size output =>
-    size + 8 + S25.compactSizeLength output.script.size + output.script.size) 0
-  let base := 8 + S25.compactSizeLength tx.inputs.size + 41 * tx.inputs.size +
-    S25.compactSizeLength tx.outputs.size + outputBytes
-  let witness := 73 * vault.template.threshold + 34 * vault.template.nodeKeys.length + 232
-  if (4 * base + 2 + tx.inputs.size * witness + 3) / 4 > 100000 then
+  if finalizedVsize (maximumWitness vault.template) tx.inputs.size (tx.outputs.toList.map (·.script)) > maximumVsize then
     throw (.policy .PSBT_INCONSISTENT .psbtConsistency)
   unless (kinds.filter (· == .vault)).length ≤ tx.inputs.size do throw .transactionClass
   let some role := classify kinds | throw .transactionClass
@@ -239,11 +268,11 @@ private structure CheckedMember where
   vaultScript : ByteArray
   role : S25.Role
 
-private def readMember (vault : LiveVault) (text : String) : Except RefreshError CheckedMember := do
+private def readMember (vault : LiveVault) (parents : Parents) (text : String) : Except RefreshError CheckedMember := do
   let some bytes := decodePsbtBase64 text | throw .base64
   let psbt ← (Psbt.parse bytes).mapError RefreshError.psbt
   let some scriptCode := decodeTemplate vault.template | throw .vaultScript
-  let (claimed, outpoints) ← checkMember psbt scriptCode
+  let (claimed, outpoints) ← checkMember parents psbt scriptCode
   let vaultScript := p2wsh scriptCode
   let role ← checkPolicy vault vaultScript psbt claimed
   return ⟨psbt, claimed, outpoints, scriptCode, vaultScript, role⟩
@@ -266,8 +295,9 @@ private def CheckedMember.digests (checked : CheckedMember) : Array ByteArray :=
     nSequence 0xfffffffd on every input. -/
 def escapeSequence : Nat := 0xfffffffd
 
-private def validateRefresh (vault : LiveVault) (text : String) : Except ValidationRefusal ValidatedGroup := do
-  let checked ← (readMember vault text).mapError ValidationRefusal.refresh
+private def validateRefresh (vault : LiveVault) (parents : Parents) (text : String) :
+    Except ValidationRefusal ValidatedGroup := do
+  let checked ← (readMember vault parents text).mapError ValidationRefusal.refresh
   unless checked.role == .refresh do throw .refreshClass
   let tx := checked.psbt.tx
   unless tx.inputs.size > 0 && tx.inputs.size ≤ 24 && tx.version == 2 &&
@@ -286,10 +316,10 @@ private def checkSpendShape (spend escape : CheckedMember) : Except ValidationRe
     throw (.spendRule .inputSet)
   unless escape.psbt.tx.inputs.all (·.sequence == escapeSequence) do throw (.spendRule .sequence)
 
-private def validateSpend (vault : LiveVault) (primary recovery : String) :
+private def validateSpend (vault : LiveVault) (parents : Parents) (primary recovery : String) :
     Except ValidationRefusal ValidatedGroup := do
-  let spend ← (readMember vault primary).mapError ValidationRefusal.spend
-  let escape ← (readMember vault recovery).mapError ValidationRefusal.escape
+  let spend ← (readMember vault parents primary).mapError ValidationRefusal.spend
+  let escape ← (readMember vault parents recovery).mapError ValidationRefusal.escape
   checkSpendShape spend escape
   unless spend.psbt.tx.lockTime == 0 do throw .spendLockTime
   unless spend.psbt.tx.version == 2 do throw .spendVersion
@@ -303,9 +333,12 @@ private def validateSpend (vault : LiveVault) (primary recovery : String) :
     escape.display "escape-destination transaction" vault
   return ⟨display, spend.digests ++ escape.digests⟩
 
-def validateRequest (vault : LiveVault) : RequestArm → Except ValidationRefusal ValidatedGroup
-  | .refresh text => validateRefresh vault text
-  | .spend primary escape => validateSpend vault primary escape
+/-- `OPR-23` steps 1 to 4 over the sealed vault alone. A signer keeps `parents` as it is. -/
+def validateRequest (vault : LiveVault) (request : RequestArm) (parents : Parents := .required) :
+    Except ValidationRefusal ValidatedGroup :=
+  match request with
+  | .refresh text => validateRefresh vault parents text
+  | .spend primary escape => validateSpend vault parents primary escape
 
 def validate (directory requestPath : System.FilePath) : IO (Except ValidationRefusal ValidatedGroup) := do
   match ← readArtifacts directory with

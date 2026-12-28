@@ -34,6 +34,12 @@ private def coldLine (vault : Sealed) (label : String) (packet : Packet) : Run S
   return "\n".intercalate
     ([s!"{label}: {funds - sent} sat fee, {outflow} sat leaving the vault, {packet.tx.inputs.size} input(s)"] ++ rows)
 
+/-- `CHN-22`: every input's witness UTXO is the output its full previous transaction gives it. -/
+private def proven (packet : Packet) : Bool :=
+  (packet.tx.inputs.zip packet.inputs).zipIdx.all fun ((input, map), index) =>
+    (map.find? (·.type == 0)).any fun parent =>
+      (parentOutput input parent.value).any (packet.utxo index == some ·)
+
 /-- A Recovery of this vault (`OPR-73`), or a backup challenge whose one input spends a coin that
     does not exist (`OPR-92`). A holder still checks the destination and, for a challenge, the
     input against their own chain view: this signer opens no network connection. -/
@@ -44,7 +50,9 @@ private def coldMember (vault : Sealed) (path : String) (packet : Packet) : Run 
   unless tx.outputs.all (S25.aboveDust S25.dustRelayFee) do
     throw s!"{path} has an output below its dust threshold"
   if let .ok expected ← outcome (Recovery.composed vault (tx.inputs.map (·.point)) tx.outputs) then
-    if expected == tx then return ← coldLine vault s!"{path}: recovery transaction" packet
+    if expected == tx then
+      unless proven packet do throw s!"{path}: an input lacks its full previous transaction, or states another output than it gives"
+      return ← coldLine vault s!"{path}: recovery transaction" packet
   let some input := packet.tx.inputs[0]? | throw s!"{path} has no input"
   if let .ok expected ← outcome (Backup.challengeTx vault input.txid tx.locktime) then
     if expected == tx then return ← coldLine vault s!"{path}: backup challenge (its input is no coin)" packet

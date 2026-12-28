@@ -37,7 +37,8 @@ private def requestIO (action : IO α) : ExceptT RequestError IO α := do
   | .error _ => throw (.file .inaccessible)
 
 private def readRequestText (path : System.FilePath) : ExceptT RequestError IO String := do
-  let limit := 64 * 1024 * 1024
+  -- `OPR-35` lets a group carry 64 MiB of previous transactions, and base64 adds a third.
+  let limit := 96 * 1024 * 1024
   let metadata ← requestIO path.metadata
   unless metadata.type == .file do throw (.file .notRegular)
   if metadata.byteSize.toNat > limit then throw (.file .oversized)
