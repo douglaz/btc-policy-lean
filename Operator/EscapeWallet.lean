@@ -291,24 +291,28 @@ def serve (vault : Sealed) (core : Core) (name credentialPath : String) (seedPat
   let refused := fun (reason : String) => s!"\{\"event\":\"refused\",\"reason\":{Json.quote reason}}"
   -- The connections served, and those among the open ones that are owed an answer to a proved export.
   let tally ← Std.Mutex.new (α := Nat × Nat) (0, 0)
+  -- One record is written at a time. The tally is not held meanwhile, so a stalled output delays no export.
+  let records ← Std.Mutex.new ()
   -- The program ends here, because the listener waits for a next connection that may never come. After
   -- `count` connections it ends once no other one is owed an answer, so each of those is answered and
   -- recorded first. When a record cannot be written it ends at once with exit 1 and waits for nothing:
   -- an export in progress loses its answer, its package may have been submitted, and its guardian
   -- exports again.
-  let say := fun (line : String) (serves owed : Bool) => (tally.atomically do
-    try
-      let out ← IO.getStdout
-      out.putStrLn line
-      out.flush
-    catch error =>
-      IO.eprintln s!"refused: cannot write the record: {error}"
-      IO.Process.exit 1
-    modify fun (total, owing) => (total + serves.toNat, owing - owed.toNat)
-    let (total, owing) ← get
-    if owing == 0 && count.any (· ≤ total) then
-      IO.println s!"served {total} connection(s)"
-      IO.Process.exit 0 : IO Unit)
+  let say := fun (line : String) (serves owed : Bool) => (do
+    records.atomically do
+      try
+        let out ← IO.getStdout
+        out.putStrLn line
+        out.flush
+      catch error =>
+        IO.eprintln s!"refused: cannot write the record: {error}"
+        IO.Process.exit 1
+    tally.atomically do
+      modify fun (total, owing) => (total + serves.toNat, owing - owed.toNat)
+      let (total, owing) ← get
+      if owing == 0 && count.any (· ≤ total) then
+        IO.println s!"served {total} connection(s)"
+        IO.Process.exit 0 : IO Unit)
   say s!"\{\"event\":\"serving\",\"endpoint\":{Json.quote bindEndpoint},\"tls\":{tls.isSome},\"recipient\":{recipient}}" false false
   let accept := do (← listener.accept).getDM (throw (IO.userError "accept failed"))
   attempt (Node.Server.serveEach accept fun link => do
