@@ -192,7 +192,7 @@ def mixed_status():
     mixed = text(scan, wallet, wallet, scan, wallet)
     insist(drills.all_well(0, text(*[wallet] * 5, last="status: ok")), "a clean status was refused")
     insist(drills.all_well(3, mixed, (0, 3)), "the Rust guardians' scan fallback was refused")
-    for bad, rust in ((mixed, (0,)), (mixed, ()), (mixed.replace("5 s ago", "90 s ago STALE", 1), (0, 3)),
+    for bad, rust in ((mixed, (0,)), (mixed, ()), (mixed.replace("5 s ago", "older than 60 s STALE", 1), (0, 3)),
                       (mixed.replace("coins at the tip", "coins behind", 1), (0, 3)),
                       (mixed.replace("pending 0", "pending 0, ALERTS [x]", 1), (0, 3)),
                       (mixed.replace("status:", "PENDING NOT SUBMITTED HERE: [x]\nstatus:"), (0, 3)),

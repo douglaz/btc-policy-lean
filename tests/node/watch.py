@@ -7,9 +7,11 @@ guardians choose, text, id or number, reaches it, the log or the output."""
 
 import base64
 from contextlib import ExitStack
+import hashlib
 import http.server
 import json
 from pathlib import Path
+import re
 import shlex
 import shutil
 import stat
@@ -27,14 +29,17 @@ HOSTILE = "$(touch pwned)`touch pwned`;touch pwned"
 CLASSES = ("GUARDIAN_UNREACHABLE_OR_STALE", "QUORUM_LOSSES_REDUCED", "LOCKED_DOWN", "RECOVERY_PATH_SPEND",
            "CHANNEL_FRESHNESS_REJECT_BURST", "UNREQUESTED_PENDING_COMMITMENT")
 ESCAPE = "AUTOMATIC_ESCAPE_UNAVAILABLE"
+# A guardian can write a short PIN with the length of a list or the age of a heartbeat.
+PIN = 4821
+CROWD = [hashlib.sha256(str(index).encode()).hexdigest() for index in range(PIN)]
 
 
 def sync(state, percent=None):
     return {"vault_chain_sync": {"state": state, "percent": percent, "automatic_escape_chain_ready": state == "ready"}}
 
 
-def answer(health=True, locked=False, stale=False, pending=(), alerts=(), chain=sync("ready"), delay=0, submits=None):
-    return {"health": health, "locked": locked, "stale": stale, "pending": pending, "alerts": list(alerts),
+def answer(health=True, locked=False, age=1, pending=(), alerts=(), chain=sync("ready"), delay=0, submits=None):
+    return {"health": health, "locked": locked, "age": age, "pending": pending, "alerts": alerts,
             "chain": chain, "delay": delay, "submits": submits}
 
 
@@ -73,7 +78,7 @@ class Guardian(http.server.BaseHTTPRequestHandler):
         if self.path == "/healthz":
             if step["delay"]:
                 time.sleep(step["delay"])
-            tick = int(time.time()) - (600 if step["stale"] else 1)
+            tick = int(time.time()) - step["age"]
             return self.reply(200, {"serving": True, "locked_down": step["locked"], "last_deadline_tick": tick,
                                     "generation_claimed": True, "vault_wallet_serving": True, **step["chain"]})
         if self.path == "/pending":
@@ -84,7 +89,7 @@ class Guardian(http.server.BaseHTTPRequestHandler):
                 return self.reply(503, {"error": "pending down"})
             return self.reply(200, {"pending": step["pending"]})
         if self.path == "/events?since=0":
-            return self.reply(200, {"alerts": step["alerts"], "cursor": len(step["alerts"])})
+            return self.reply(200, {"cursor": 0} if step["alerts"] is None else {"alerts": step["alerts"], "cursor": 0})
         return self.reply(404, {"error": "unknown"})
 
 
@@ -152,7 +157,7 @@ def chain_readiness(ports, operator, sealed, desk, journal):
     malformed = [sync("ready", -1), chain(state="ready", percent=None, automatic_escape_chain_ready=False),
                  chain(state="ready", automatic_escape_chain_ready=True)]
     code, lines, _ = status([[catching, ready], [scanning, ready],
-                             *[[answer(stale=True, chain=value), ready] for value in malformed]])
+                             *[[answer(age=600, chain=value), ready] for value in malformed]])
     c.insist(code == 0 and all("vault coins at the tip" in line for line in lines[:5]) and lines[-1] == "status: ok",
              f"status missed the ready health recheck: {lines}")
     slow_scan = answer(chain=sync("scanning", 12), delay=5.5)
@@ -167,7 +172,7 @@ def chain_readiness(ports, operator, sealed, desk, journal):
              "STILL CATCHING UP: AUTOMATIC ESCAPE UNAVAILABLE" in lines[0] and
              "SCANNING 12%" in lines[2] and "LOCKED DOWN" in lines[3] and "UNREACHABLE" in lines[4] and
              any(line.startswith("guardians lost 1 of 5") for line in lines) and
-             "PENDING NOT SUBMITTED HERE: 1 at guardians [4]; `pending` lists them" in lines,
+             "PENDING NOT SUBMITTED HERE: 1 at guardians [4]; `pending` compares them" in lines,
              f"status accepted persistent catching_up or counted it as a signing loss: {lines}")
     c.insist(16 <= elapsed < 27, f"status did not use one shared recheck period: {elapsed:.1f} s")
     cases = [(sync("ready"), "vault coins at the tip"), (sync("stalled", 100), "SCAN STALLED 100%"),
@@ -196,6 +201,27 @@ def chain_readiness(ports, operator, sealed, desk, journal):
              "watch dropped the Automatic Escape alert while its guardian was unreachable")
 
 
+def crowded(ports, operator, sealed, desk, journal, healthy, spent):
+    """A guardian's list says nothing by its length, and one more foreign id in it raises the alert again."""
+    log, moved = desk / "crowded.jsonl", [*CROWD[1:], "dd" * 32]
+    with ExitStack() as stack:
+        guardians(stack, ports, [
+            [answer(alerts=[recovery(spent)] * 2)], [healthy, answer(alerts=[recovery(spent)])], [healthy],
+            [answer(pending=CROWD), answer(pending=moved), answer(pending=moved[1:]), healthy], [healthy]])
+        printed = watch(operator, sealed, desk, *journal, "--count", 4, "--interval", 0, "--log", log, "--on-alert",
+                        hook(desk), expect=3)
+    calls = desk / "hook.calls"
+    told = re.sub(r'"at":\d+', "", printed + log.read_text() + calls.read_text())
+    c.insist(str(PIN) not in told and str(PIN - 1) not in told, f"watch told how many ids a guardian lists: {told}")
+    foreign, spend = "UNREQUESTED_PENDING_COMMITMENT", "RECOVERY_PATH_SPEND"
+    moves = [(line["class"], line["state"], line["key"]) for line in records(log)]
+    c.insist(moves == [(foreign, "raised", "guardian 3"), (spend, "raised", "guardian 0"), (foreign, "raised", "guardian 3"),
+                       (spend, "raised", "guardian 1"), (foreign, "cleared", "guardian 3")]
+             and len(calls.read_text().splitlines()) == 4,
+             f"watch missed a second foreign commitment or a guardian that reports a Recovery spend: {moves}")
+    calls.unlink()
+
+
 def check(root, node, operator, inventory):
     ports = l.available_ports(5)
     auth = {"auth": base64.b64encode(b"fixture:" + c.secret(inventory, 16)).decode()}
@@ -215,10 +241,11 @@ def check(root, node, operator, inventory):
         [healthy, answer(alerts=[recovery(spent)]), answer(health=False), healthy],
         [healthy, answer(health=False), answer(health=False), healthy],
         [healthy, answer(locked=True), answer(health=False), healthy],
-        [healthy, answer(pending=[ours, theirs]), answer(stale=True, pending=None), healthy],
+        [healthy, answer(pending=[ours, theirs]), answer(age=600, pending=None), healthy],
         [healthy, answer(alerts=[stale(1, 2)]), answer(alerts=[stale(1, 5)]), answer(alerts=[stale(1, 5)])],
     ]
     log, journal = desk / "watch.jsonl", ("--journal", desk / "journal")
+    crowded(ports, operator, vault.sealed, desk, journal, healthy, spent)
     with ExitStack() as stack, (desk / "journal").open() as inherited:
         guardians(stack, ports, scripts)
         printed = watch(operator, vault.sealed, desk, *journal, "--count", 4, "--interval", 0, "--log", log,
@@ -233,7 +260,7 @@ def check(root, node, operator, inventory):
         (quorum, "raised", "federation", "1 lost"),
         ("LOCKED_DOWN", "raised", "guardian 2", "latched"),
         ("LOCKED_DOWN", "hook-failed", "guardian 2", "latched"),
-        ("UNREQUESTED_PENDING_COMMITMENT", "raised", "guardian 3", "1 pending"),
+        ("UNREQUESTED_PENDING_COMMITMENT", "raised", "guardian 3", "unrequested"),
         ("RECOVERY_PATH_SPEND", "raised", "guardian 0", "spent"),
         (down, "raised", "guardian 0", unreachable),
         (down, "raised", "guardian 2", unreachable),
@@ -246,14 +273,14 @@ def check(root, node, operator, inventory):
         (down, "cleared", "guardian 3", "stale heartbeat"),
         (quorum, "cleared", "federation", "quorum lost"),
         ("LOCKED_DOWN", "cleared", "guardian 2", "latched"),
-        ("UNREQUESTED_PENDING_COMMITMENT", "cleared", "guardian 3", "1 pending"),
+        ("UNREQUESTED_PENDING_COMMITMENT", "cleared", "guardian 3", "unrequested"),
     ], f"watch transitions differ: {moves}. Hook outcomes: {[row['hook'] for row in lines if 'hook' in row]}")
     c.insist({line["class"] for line in lines} == set(CLASSES), "a watch alert class was never raised")
     c.insist(all(line["at"] > 0 and line["summary"] for line in lines), "a watch line lacks its time or summary")
     c.insist(lines[9]["live"] == 1 and lines[9]["threshold"] == 3 and lines[9]["guardians"] == [0, 1, 2, 3],
              f"quorum line: {lines[9]}")
     c.insist(lines[3]["hook"] == "exit 7", "the failing hook was not recorded")
-    c.insist(lines[4]["commitments"] == 1 and lines[10]["guardian"] == 4, "unrequested or burst detail")
+    c.insist(lines[4]["guardian"] == 3 and lines[10]["guardian"] == 4, "unrequested or burst detail")
     calls = [row.split("\t") for row in (desk / "hook.calls").read_text().splitlines()]
     raised = [line for line in lines if line["state"] == "raised"]
     c.insist([call[0] for call in calls] == [line["class"] for line in raised]
@@ -282,7 +309,7 @@ def check(root, node, operator, inventory):
 
     fresh = desk / "fresh-journal"
     for command in (("status",), ("watch", "--once")):
-        fresh.unlink(missing_ok=True)
+        fresh.write_text("")
         with ExitStack() as stack:
             guardians(stack, ports, [[answer(pending=[theirs], submits=fresh)], *([[answer()]] * 4)])
             result = subprocess.run([str(a) for a in (operator, *command, "--sealed", vault.sealed, "--journal", fresh)],
@@ -290,30 +317,54 @@ def check(root, node, operator, inventory):
         c.insist(result.returncode == 0, f"an own spend taken for a foreign one by {command[0]}: "
                  f"{result.stdout.decode()[-600:]}")
 
+    # Each of these is a guardian's own text, number, order, repeat or length.
     with ExitStack() as stack:
-        peers = {**sync("ready"), "peers": [{"member": 739155, "ok": False}, {"member": 2, "ok": False}]}
-        guardians(stack, ports, [[answer(alerts=[{"kind": HOSTILE}], chain=peers)], [answer(health=False)],
-                                 *([[answer()]] * 3)])
+        peers = {**sync("ready"), "peers": [{"member": member, "ok": False} for member in (739155, 4, 2, 2, 1)]}
+        alerts = [{"kind": HOSTILE}, stale(1, PIN), {"kind": HOSTILE}, recovery(spent), stale(1, PIN)]
+        guardians(stack, ports, [[answer(alerts=alerts, chain=peers)], [answer(health=False)], [answer(alerts=None)],
+                                 [answer(pending=CROWD[::-1])], [answer(age=PIN, pending=[theirs] * 3)]])
         result = subprocess.run([operator, "status", "--sealed", vault.sealed], env={}, cwd=desk, capture_output=True,
                                 timeout=60)
     told = result.stdout.decode()
-    c.insist(result.returncode == 3 and "ALERTS [UNKNOWN], DELIVERY FAILING to members [2]\n" in told
-             and "UNREACHABLE (an unexpected HTTP status)\n" in told and HOSTILE not in told, f"status repeated what a guardian chose: {told}")
+    c.insist(result.returncode == 3 and all(text in told for text in (
+        "ALERTS [CHANNEL_FRESHNESS_REJECT, RECOVERY_PATH_SPEND, UNKNOWN], DELIVERY FAILING to members [1, 2, 4]\n",
+        "UNREACHABLE (an unexpected HTTP status)\n", "EVENTS UNREAD (unreadable reply)\n", "pending more than 512\n",
+        "heartbeat older than 60 s STALE", "pending 1\n",
+        "PENDING NOT SUBMITTED HERE: more than 512 at guardians [3, 4]; `pending` compares them\n"))
+        and HOSTILE not in told and str(PIN) not in re.sub(r"127\.0\.0\.1:\d+", "", told),
+        f"status repeated what a guardian chose: {told}")
+
+    for command in (("status",), ("pending",), ("watch", "--once")):
+        result = subprocess.run([str(a) for a in (operator, *command, "--sealed", vault.sealed, "--journal", desk / "jurnal")],
+                                env={}, cwd=desk, capture_output=True, timeout=60)
+        c.insist(result.returncode == 1 and b"jurnal does not exist" in result.stderr and not result.stdout,
+                 f"a missing record was read as an empty one: {result}")
 
     # `OPR-53`: what the guardians hold, against each other and the record.
-    fresh.unlink()
+    fresh.write_text("")
     for scripts, record, said in (
             ([[answer(pending=[theirs, spent], submits=fresh)], *([[answer(pending=[theirs])]] * 3),
               [answer(pending=[theirs, HOSTILE])]], fresh,
              ("node 4: PENDING UNREAD (unreadable reply)\n",
               f"{spent}: DIVERGENT: at nodes [0], not at nodes [1, 2, 3], unread at nodes [4]")),
             ([[answer(pending=[theirs])]] * 5, desk / "journal",
-             (f"{theirs}: agreed across all 5; UNRECOGNIZED: not in this record\n", "do not guess"))):
+             ("node 4: pending 1\n  unrecognized 1\n",
+              "unrecognized 1: agreed across all 5; UNRECOGNIZED: not in this record\n", "do not guess")),
+            # The list that is longer than a guardian can hold gives no name, and is compared all the same.
+            ([[answer(pending=[theirs, spent, ours])], *([[answer(pending=[ours, spent])]] * 3),
+              [answer(pending=[*CROWD, theirs, ours, ours])]], desk / "journal",
+             (f"node 0: pending 3\n  {ours}\n  unrecognized 1\n  unrecognized 2\nnode 1: pending 2\n  {ours}\n  unrecognized 2\n",
+              "node 4: pending more than 512; an unrecognized one is named only where another guardian lists it\n"
+              f"  {ours}\n  unrecognized 1\n{ours}: agreed across all 5\n"
+              "unrecognized 1: DIVERGENT: at nodes [0, 4], not at nodes [1, 2, 3]; UNRECOGNIZED: not in this record\n"
+              "unrecognized 2: DIVERGENT: at nodes [0, 1, 2, 3], not at nodes [4]; UNRECOGNIZED", "do not guess"))):
         with ExitStack() as stack:
             guardians(stack, ports, scripts)
             result = subprocess.run([str(a) for a in (operator, "pending", "--sealed", vault.sealed, "--journal", record)],
                                     env={}, cwd=desk, capture_output=True, timeout=60)
         printed = result.stdout.decode()
+        c.insist(record == fresh or not re.search("[0-9a-f]{64}", printed.replace(ours, "")) and str(PIN) not in printed,
+                 f"pending repeated an id that a guardian chose: {printed[-3000:]}")
         c.insist(result.returncode == 0 and all(text in printed for text in said) and HOSTILE not in printed
                  and ("UNRECOGNIZED" in printed) == (record != fresh), f"pending: {result}")
 

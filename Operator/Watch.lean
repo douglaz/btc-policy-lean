@@ -9,12 +9,14 @@ namespace Operator.Watch
 open Verifier
 
 /-- One thing the desk must hear about. `key` names its instance and `level` how bad it is: the
-    same key at another level is raised again. -/
+    same key at another level is raised again, and so is one with something new behind it. -/
 structure Alert where
   kind : String
   key : String
   level : String
   summary : String
+  /-- The last poll did not have all that this alert stands for. -/
+  renewed : Bool := false
   /-- Further members of its log line, already encoded as JSON. -/
   members : List (String × String) := []
 
@@ -32,8 +34,8 @@ structure Settings where
 /-- What the watch remembers between polls. -/
 structure Memory where
   active : List Alert := []
-  /-- Recovery-path spends already reported, by transaction id. -/
-  spends : List String := []
+  /-- The Recovery-path spends each guardian listed at its last read, by transaction id. -/
+  spends : List (Nat × List String) := []
   /-- The highest reject count each guardian reported for each peer. -/
   counts : List ((Nat × Nat) × Nat) := []
   /-- Rejects first seen at a second, per guardian: `(second, guardian, rejects)`. -/
@@ -69,7 +71,7 @@ private def quorum (rows : List Status.Row) (threshold : Nat) : Option Alert :=
 
 /-- The reject counts a guardian now lists, highest per peer. -/
 private def peerCounts (row : Status.Row) : List (Nat × Nat) :=
-  row.alerts.foldl (fun counts alert =>
+  (row.alerts.getD []).foldl (fun counts alert =>
     if kindOf alert != some "CHANNEL_FRESHNESS_REJECT" then counts else
     match (field alert "peer_node_id").bind Json.nat, (field alert "reject_count").bind Json.nat with
     | some peer, some count =>
@@ -100,22 +102,26 @@ private def freshness (settings : Settings) (memory : Memory) (rows : List Statu
       members := [("guardian", toString index), ("window_secs", toString settings.burstSecs)] }
   return ({ memory with counts, rejects }, alerts)
 
-/-- Recovery-path spends no earlier poll reported, one alert per transaction. -/
-private def recoverySpends (memory : Memory) (rows : List Status.Row) : Memory × List Alert := Id.run do
-  let mut spends := memory.spends
-  let mut alerts := []
-  for row in rows do
-    for alert in row.alerts do
-      if kindOf alert != some "RECOVERY_PATH_SPEND" then continue
-      let some txid := (field alert "spend_txid").bind Json.text | continue
-      if spends.contains txid then continue
-      spends := spends ++ [txid]
-      alerts := alerts ++ [{
-        kind := "RECOVERY_PATH_SPEND", key := guardianKey row.index, level := "spent",
-        summary := s!"guardian {row.index} reports that a vault coin left by the recovery branch: nobody " ++
-          "should have moved it unless Recovery was run. Look at the vault's coins with your own Bitcoin Core",
-        members := [("guardian", toString row.index)] }]
-  return ({ memory with spends }, alerts)
+/-- What each guardian listed at its last read, with whether that has something the read before it did
+    not. A read that failed keeps what the last one gave. -/
+private def lastRead (before : List (Nat × List String)) (rows : List Status.Row)
+    (read : Status.Row → Option (List String)) : List (Nat × List String × (String → Bool)) :=
+  rows.map fun row =>
+    let kept := ((before.find? (·.1 == row.index)).map (·.2)).getD []
+    (row.index, (read row).getD kept, (!kept.contains ·))
+
+/-- One alert for each guardian that lists a Recovery-path spend its last read did not. How many it lists
+    is its own choice and is not told. -/
+private def recoverySpends (memory : Memory) (rows : List Status.Row) : Memory × List Alert :=
+  let spends := lastRead memory.spends rows fun row => row.alerts.map fun alerts =>
+    (alerts.filter (kindOf · == some "RECOVERY_PATH_SPEND")).filterMap fun alert => (field alert "spend_txid").bind Json.text
+  let alerts := spends.filterMap fun (index, txids, fresh) =>
+    if !txids.any fresh then none else some {
+      kind := "RECOVERY_PATH_SPEND", key := guardianKey index, level := "spent",
+      summary := s!"guardian {index} reports that a vault coin left by the recovery branch: nobody " ++
+        "should have moved it unless Recovery was run. Look at the vault's coins with your own Bitcoin Core",
+      members := [("guardian", toString index)] }
+  ({ memory with spends := spends.map fun (index, txids, _) => (index, txids) }, alerts)
 
 /-- The conditions that hold now, and the events no earlier poll reported. -/
 def assess (vault : Sealed) (settings : Settings) (memory : Memory) (poll : Status.Poll)
@@ -142,25 +148,25 @@ def assess (vault : Sealed) (settings : Settings) (memory : Memory) (poll : Stat
       kind, key, level,
       summary := s!"guardian {row.index}: Automatic Escape chain readiness is {level}",
       members := [("guardian", toString row.index)] }
-  let pending := rows.map fun row =>
-    (row.index, if row.pendingRead then row.pending else
-      ((memory.pending.find? (·.1 == row.index)).map (·.2)).getD [])
-  let unrequested := pending.filterMap fun (index, ids) =>
-    let count := (ids.eraseDups.filter (!poll.journal.contains ·)).length
-    if count == 0 then none else some {
-      kind := "UNREQUESTED_PENDING_COMMITMENT", key := guardianKey index, level := s!"{count} pending",
-      summary := s!"guardian {index} holds {count} commitment(s) that this journal did not submit. " ++
-        "Freeze before the Hold ends; `pending` lists them",
-      members := [("guardian", toString index), ("commitments", toString count)] : Alert }
+  let pending := lastRead memory.pending rows fun row => if row.pendingRead then some row.pending else none
+  -- The guardian chooses how many it lists, so the number is told nowhere. One more raises the alert again.
+  let unrequested := pending.filterMap fun (index, ids, fresh) =>
+    let foreign := ids.filter (!poll.journal.contains ·)
+    if foreign.isEmpty then none else some {
+      kind := "UNREQUESTED_PENDING_COMMITMENT", key := guardianKey index, level := "unrequested",
+      renewed := foreign.any fresh
+      summary := s!"guardian {index} holds a commitment that this journal did not submit. " ++
+        "Freeze before the Hold ends; `pending` compares the guardians",
+      members := [("guardian", toString index)] : Alert }
   let (memory, bursts) := freshness settings memory rows now
   let (memory, spends) := recoverySpends memory rows
-  ({ memory with pending },
+  ({ memory with pending := pending.map fun (index, ids, _) => (index, ids) },
     down ++ (quorum rows vault.threshold).toList ++ locked ++ unavailable ++ bursts ++ unrequested, spends)
 
 /-- The alerts raised and cleared between two sets of conditions. -/
 def changes (before now : List Alert) : List (String × Alert) :=
   let same := fun (a b : Alert) => a.kind == b.kind && a.key == b.key
-  (now.filter (fun a => !before.any fun b => same a b && a.level == b.level)).map ("raised", ·) ++
+  (now.filter (fun a => a.renewed || !before.any fun b => same a b && a.level == b.level)).map ("raised", ·) ++
     (before.filter (fun b => !now.any (same b))).map ("cleared", ·)
 
 /-- One log line. -/

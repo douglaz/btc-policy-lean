@@ -435,10 +435,12 @@ and nothing composed or sent. Bitcoin Core may still finish that scan, and the n
    **The record.** `--journal` is the authorization record. Before the request is sent one JSON line goes in:
    the commitment id, the transaction ids, the display, the time and, for a spend, the coins it takes. That is
    how `status`, `pending` and `watch` know a commitment as yours, and where you look up a transaction id after
-   a crash. Keep the file private. If it cannot be written nothing is sent. The line of a request that was
-   refused or not delivered stays. Nothing protects the record from a coordinator that is already hostile: it
-   shows a user key and a PIN that were stolen and used elsewhere, and not a takeover of this machine, whose
-   remedy is the power switch.
+   a crash. The record of a new desk is an empty file, which you make once: `(umask 077; : >> desk/journal)`.
+   `status`, `pending` and `watch` refuse a path that does not exist, because a mistyped one would show every
+   spend of your own as someone else's. Keep the file private. If it cannot be written nothing is sent. The line
+   of a request that was refused or not delivered stays. Nothing protects the record from a coordinator that is
+   already hostile: it shows a user key and a PIN that were stolen and used elsewhere, and not a takeover of this
+   machine, whose remedy is the power switch.
 
    If the first guardian does not answer, the same signed request goes to the next one, and
    the reply says so: `node 1 accepted after no answer from [0]`. `no answer` is a guardian that
@@ -616,7 +618,7 @@ its line says.
 | Line | Meaning | What to do |
 | --- | --- | --- |
 | `UNREACHABLE`, `UNREACHABLE (HTTP 401)`, `UNREACHABLE (an unexpected HTTP status)` | No answer on the guardian's endpoint, or it refused the read | Check the host and the network. If the process is gone, the guardian is lost: it does not start again |
-| `heartbeat N s ago STALE`, `NO HEARTBEAT` | The guardian's deadline clock has not ticked for `--stale-secs` (60) | Treat it as lost until it ticks again |
+| `heartbeat older than N s STALE`, `NO HEARTBEAT` | The guardian's deadline clock has not ticked for `--stale-secs` (60) | Treat it as lost until it ticks again |
 | `LOCKED DOWN` | The guardian saw a freeze. It signs only an Escape | See `FROZEN` and `PARTIAL FREEZE` |
 | `VAULT SCAN FALLBACK` | The guardian's descriptor wallet is not serving: its Core has no wallet support, a wallet read failed and a rebuild is pending, Core does not answer, or a coin of the wallet is locked, so it follows new blocks one at a time | It still protects the vault. Check that the guardian's Core runs with wallet support and that `listlockunspent` on that wallet is empty; the guardian rebuilds its wallet by itself |
 | `vault coins at the tip` | The chain prerequisite for Automatic Escape holds | Nothing |
@@ -626,9 +628,10 @@ its line says.
 | `NEVER SYNCED: AUTOMATIC ESCAPE UNAVAILABLE` | The guardian has no view of the vault's coins and no scan runs | Normal for a moment after a start. If it stays, check the guardian's Core |
 | `VAULT CHAIN SYNC NOT REPORTED…` | The guardian's chain readiness report is absent or invalid | Compare the versions of the guardian and of this desk |
 | `VAULT SOURCE UNKNOWN` | The health reply lacks the wallet-source flag | Check that the guardian and operator use the same wire revision |
-| `PENDING UNREAD (…)`, `EVENTS UNREAD (…)` | The guardian answered its health check and refused or failed the next read, so its pending spends or its alerts are unknown | Check the credential this desk reads with (`--key` or `--bearers`), then run `status` again. An unread guardian is never counted as clean |
+| `PENDING UNREAD (…)`, `EVENTS UNREAD (…)` | The guardian answered its health check and refused or failed the next read, so its pending spends or its alerts are unknown. `unreadable reply` is an answer without the list that was asked for | Check the credential this desk reads with (`--key` or `--bearers`), then run `status` again. An unread guardian is never counted as clean |
+| `pending more than 512` | The guardian lists more commitments than one can hold at its default limits. The number is its own choice, so it is not printed | Do not trust this guardian. Compare it with the others by `pending` |
 | `pending unreadable: POISONED` | The guardian met a fault it does not recover from | Count it as lost |
-| `ALERTS […]` | What the guardian reported: `RECOVERY_PATH_SPEND` (a vault coin left by the recovery branch), `UNRECOGNIZED_SPEND` (a vault coin left by a transaction this guardian did not sign) or `CHANNEL_FRESHNESS_REJECT` (a peer sent a stale message). `UNKNOWN` is an alert of no kind this program knows: a guardian's own text is never printed | For the first two, find out who moved the coin: nobody should have. For the third, check that peer's clock. For `UNKNOWN`, inspect that guardian |
+| `ALERTS […]` | What the guardian reported: `RECOVERY_PATH_SPEND` (a vault coin left by the recovery branch), `UNRECOGNIZED_SPEND` (a vault coin left by a transaction this guardian did not sign) or `CHANNEL_FRESHNESS_REJECT` (a peer sent a stale message). `UNKNOWN` is an alert of no kind this program knows: a guardian's own text is never printed. Each kind is given once, however many there are | For the first two, find out who moved the coin: nobody should have. For the third, check that peer's clock. For `UNKNOWN`, inspect that guardian |
 | `DELIVERY FAILING to members […]` | It cannot reach those guardians | Check the links between them |
 | `guardians lost 1 of 5; 1 more can be lost before quorum is gone` | One loss of the two the vault survives is spent | Plan the retirement of the vault (section 10) |
 | `guardians lost 2 of 5: quorum holds with none to spare; one more loss leaves Recovery as the only exit` | The next loss stops every spend | Retire the vault now, while a spend still gets three signers |
@@ -636,7 +639,7 @@ its line says.
 | `FROZEN: …` | Three or more guardians are locked down | Expected after a freeze. The Escape leaves; see section 6 |
 | `PARTIAL FREEZE: …` | Some guardians locked down, and three others still sign Hot spends | A freeze did not reach everyone. Send the freeze again, starting at a guardian that is not locked down (`--node N`) |
 | `SPLIT FREEZE: …` | Fewer than three guardians are locked down and fewer than three are not: no Hot spend gets three signers, and the Escape gets three only when the freeze reaches more guardians | Send the freeze again, starting at a guardian that is not locked down (`--node N`). If it cannot reach three, Recovery (section 8) |
-| `PENDING NOT SUBMITTED HERE: N at guardians […]` | Commitments this journal does not hold, and the guardians that hold them. `pending` lists the ids | Someone else holds the coordinator key and a PIN. Freeze, then find out who |
+| `PENDING NOT SUBMITTED HERE: N at guardians […]` | Commitments this journal does not hold, and the guardians that hold them. `pending` compares the guardians | Someone else holds the coordinator key and a PIN. Freeze, then find out who |
 
 **The spending bound.** `hot_max_per_window` limits each guardian's own window. A spend
 counts against three guardians' windows, so five guardians together release up to
@@ -662,8 +665,22 @@ node 1: pending 0
 
 A commitment is `agreed across all 5` or `DIVERGENT`. Divergence that lasts longer than a relay takes, a few
 seconds, means the guardians do not see the same requests: check the links between them. `UNRECOGNIZED` is a commitment
-this record does not hold. **A pending id cannot say which coins it spends. Do not guess, and do not send a new
-spend to find out.** The remedy is a freeze with the Duress PIN, which needs no knowledge of the coins.
+this record does not hold. A guardian chooses what it lists and could write a PIN it received into an id, so such an id
+is not printed. It gets a name instead, `unrecognized 1`, `unrecognized 2` and so on, and one name is the same commitment
+at every guardian:
+
+```text
+node 0: pending 1
+  unrecognized 1
+node 1: pending 0
+…
+unrecognized 1: DIVERGENT: at nodes [0], not at nodes [1, 2, 3, 4]; UNRECOGNIZED: not in this record
+```
+
+The names hold for one run: another run can give another commitment the same name.
+
+**A pending id cannot say which coins it spends. Do not guess, and do not send a new spend to find out.** The remedy
+is a freeze with the Duress PIN, which needs no knowledge of the coins.
 
 ### Watch
 
@@ -690,9 +707,9 @@ watch: poll 7: 4 of 5 guardians can sign, 2 alert(s) active
 | `QUORUM_LOSSES_REDUCED` | Fewer than five guardians can sign. The level is `1 lost`, `2 lost` or `quorum lost`, and a change of level is raised again | `federation` |
 | `LOCKED_DOWN` | A guardian reports `locked_down`. The latch is permanent, so the alert stays raised while that guardian does not answer | `guardian N` |
 | `AUTOMATIC_ESCAPE_UNAVAILABLE` | An answering guardian lacks chain readiness after the same rechecks as `status`. The level is its chain state or `not reported`. A change in level raises it again. It keeps its last level while unreachable and clears when the guardian reports readiness | `guardian N` |
-| `RECOVERY_PATH_SPEND` | A guardian lists a vault coin spent by the recovery branch. Raised once per transaction, with no id: look at the vault's coins with your own Bitcoin Core | `guardian N` |
+| `RECOVERY_PATH_SPEND` | A guardian lists a vault coin spent by the recovery branch that its last answer did not have. Raised for each guardian that reports one, so that you see how many agree, with no id: look at the vault's coins with your own Bitcoin Core | `guardian N` |
 | `CHANNEL_FRESHNESS_REJECT_BURST` | A guardian's freshness rejects grew by `--burst` (3) or more within `--burst-secs` (300). The first poll counts every reject a guardian still lists | `guardian N` |
-| `UNREQUESTED_PENDING_COMMITMENT` | A guardian holds a commitment that is not in the journal. The level is how many, such as `1 pending`. Freeze before the Hold ends; `pending` lists the ids | `guardian N` |
+| `UNREQUESTED_PENDING_COMMITMENT` | A guardian holds a commitment that is not in the journal. Raised again whenever that guardian lists one more that its last answer did not have, since that can be a second theft. The line does not say how many. Freeze before the Hold ends; `pending` compares the guardians | `guardian N` |
 
 A failed pending read leaves that guardian's last pending observation in place. A successful
 read or a matching journal entry can clear an unrequested commitment.
@@ -704,12 +721,13 @@ only `BTC_POLICY_ALERT_CLASS`, `BTC_POLICY_ALERT_SUMMARY` and `BTC_POLICY_ALERT_
 the hook an absolute path and use absolute paths for any programs it starts. At the timeout,
 watch kills the hook's process group and reaps the hook. The hook's standard input is empty and
 its output is discarded, so nothing it prints reaches watch's own output. Nothing in a line is a credential. The lines name
-guardians, their sealed endpoints and counts, and never a text, an id or a number that a guardian chose: a
-hostile guardian that received a PIN could write it there.
+guardians, their sealed endpoints and how many guardians are lost, and never a text, an id, a number or the length
+of a list that a guardian chose: a hostile guardian that received a PIN could write it there.
 
 `--once` polls once and `--count N` polls `N` times; without either, `watch` runs until it is
 stopped. A run that ends exits 0 when it raised no alert and 3 when it raised one. A file
-`--log` cannot append to is refused before the first poll.
+`--log` cannot append to is refused before the first poll, and so is a `--journal` that does not exist. A journal
+that disappears later ends the run with exit 1 and no alert.
 
 ## 8. Recovery
 
@@ -1088,6 +1106,7 @@ runs the first three, over TLS between separate hosts.
    loop runs `status` until it exits 0, and the report shows all five guardians with
    `descriptor wallet serving` and ends with `status: ok`. These guardians are on loopback, so
    `status` needs no `--key`.
+   (umask 077; : >> desk/journal)
 
 8. Fund the vault with one bitcoin and spend 0.3 of it (section 5). The hold is 15 seconds.
 

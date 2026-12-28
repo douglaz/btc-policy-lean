@@ -17,7 +17,7 @@ structure Row where
   /-- Why the guardian cannot sign, when it cannot. -/
   down : Option String := none
   /-- The alert objects its `/events` returned, when that read answered. -/
-  alerts : List StrictJson.Value := []
+  alerts : Option (List StrictJson.Value) := none
   pendingRead : Bool := false
   /-- The chain readiness level from an answering health surface. -/
   chainLevel : Option String := none
@@ -78,17 +78,32 @@ private def recheck (net : Net) (reads : Reads) (deadline : Nat) : IO Reads := d
       IO.sleep ((min deadline (now + 1000) - (← IO.monoMsNow)).toUInt32)
   return { reads with asked, health }
 
-/-- The commitment ids of a `/pending` answer. Anything else in its place makes it unreadable, so nothing
-    but an id is printed. -/
+/-- The list `name` of an answer. An answer without it is unreadable, not empty. -/
+private def listed (answer : Answer) (name : String) : Except String (List StrictJson.Value) := do
+  let some items := (Json.field (← answer) name).bind Json.items | throw "unreadable reply"
+  return items.toList
+
+/-- Sorted and each once: the order and the repeats of a list are its sender's choice too (`OPR-8`). -/
+private def distinct (texts : List String) : List String := (texts.mergeSort (· ≤ ·)).eraseReps
+
+/-- The commitment ids of a `/pending` answer. Anything else in its place makes it unreadable. -/
 private def pendingIds (answer : Answer) : Except String (List String) := do
-  let some items := (Json.field (← answer) "pending").bind Json.items | throw "unreadable reply"
-  items.toList.mapM fun item =>
+  let ids ← (← listed answer "pending").mapM fun item =>
     match (Json.text item).filter fun id => (hexDecode id).any fun bytes => bytes.size == 32 && hexEncode bytes == id with
     | some id => .ok id
     | none => .error "unreadable reply"
+  return distinct ids
+
+/-- The most spends a guardian holds at its default limits: each takes two places among its candidates,
+    and leaves the pending list no later than they expire (`SPN-32`, `SPN-42`). -/
+private def mostHeld : Nat := ({} : S25.Limits).candidates / 2
+
+/-- How many commitments a guardian lists. It can list as many as it likes, and write a PIN with the
+    number, so none above what it can hold is repeated (`OPR-8`, `OPR-52`). -/
+private def held (count : Nat) : String := if count ≤ mostHeld then toString count else s!"more than {mostHeld}"
 
 /-- What an `/events` entry is (`API-18`). A kind outside the closed list is a guardian's own text, so it is
-    counted and not repeated (`OPR-8`). -/
+    called unknown and not repeated (`OPR-8`). -/
 private def alertKind (entry : StrictJson.Value) : String :=
   (((Json.field entry "kind").bind Json.text).filter
     ["RECOVERY_PATH_SPEND", "UNRECOGNIZED_SPEND", "CHANNEL_FRESHNESS_REJECT"].contains).getD "UNKNOWN"
@@ -98,13 +113,13 @@ private def guardian (net : Net) (reads : Reads) (stale : Nat) : Row := Id.run d
   let endpoint := ((item? net.vault.nodes index).bind (·.endpoints[0]?)).getD "?"
   let name := s!"guardian {index} {endpoint}"
   let (pendingText, ids, poisoned, unread) := match pendingIds reads.pending with
-    | .ok ids => (s!"pending {ids.length}", ids, false, false)
+    | .ok ids => (s!"pending {held ids.length}", ids, false, false)
     | .error "HTTP 500" => ("pending unreadable: POISONED", [], true, true)
     | .error why => (s!"PENDING UNREAD ({why})", [], false, true)
   -- A surface that was not read is never reported as clean.
-  let (entries, events) := match reads.events with
-    | .ok value => ((((Json.field value "alerts").bind Json.items).getD #[]).toList, [])
-    | .error why => ([], [s!"EVENTS UNREAD ({why})"])
+  let (entries, events) := match listed reads.events "alerts" with
+    | .ok entries => (some entries, [])
+    | .error why => (none, [s!"EVENTS UNREAD ({why})"])
   let health ← match reads.health with
     | .ok health => pure health
     | .error why =>
@@ -118,13 +133,14 @@ private def guardian (net : Net) (reads : Reads) (stale : Nat) : Row := Id.run d
   let tick := (Json.field health "last_deadline_tick").bind Json.nat
   let age := tick.map (reads.asked - ·)
   let old := age.all (stale < ·)
+  -- The guardian chooses its tick, so an age past the limit is not given as a number.
   let beat := match age with
-    | some age => s!"heartbeat {age} s ago" ++ (if old then " STALE" else "")
+    | some age => if old then s!"heartbeat older than {stale} s STALE" else s!"heartbeat {age} s ago"
     | none => "NO HEARTBEAT"
   let failing := (((Json.field health "peers").bind Json.items).getD #[]).toList.filter (flag · "ok" == some false)
-  let members := failing.filterMap fun peer =>
-    ((Json.field peer "member").bind Json.nat).filter (· < net.vault.nodes.length)
-  let alerts := entries.map alertKind
+  let members := (List.range net.vault.nodes.length).filter fun member =>
+    failing.any fun peer => (Json.field peer "member").bind Json.nat == some member
+  let alerts := distinct ((entries.getD []).map alertKind)
   let wallet := flag health "vault_wallet_serving"
   let vaultSource := match wallet with
     | some true => "descriptor wallet serving"
@@ -168,10 +184,12 @@ structure Poll where
   journal : List String
   foreign : List String
 
-/-- The commitment ids in the journal (`OPR-54`). One no submission has written yet is empty. -/
+/-- The commitment ids in the journal (`OPR-54`). A path that names no file is refused: read as an empty
+    record it would make every commitment a foreign one, and the remedy for that is final. -/
 def journalRows (path : Option String) : Run (List String) := do
   let some path := path | return []
-  unless ← System.FilePath.pathExists path do return []
+  unless ← System.FilePath.pathExists path do
+    throw s!"the record {path} does not exist: check --journal. The record of a new desk is an empty file"
   return Record.ids (← readText path)
 
 def poll (net : Net) (path : Option String) (stale : Nat) : Run Poll := do
@@ -186,11 +204,11 @@ def poll (net : Net) (path : Option String) (stale : Nat) : Run Poll := do
   -- A submission writes its id before it sends. Read after the answers, the journal holds each
   -- commitment of this coordinator that they name.
   let journal ← journalRows path
-  return ⟨rows, journal, (rows.flatMap (·.pending)).eraseDups.filter (!journal.contains ·)⟩
+  return ⟨rows, journal, distinct ((rows.flatMap (·.pending)).filter (!journal.contains ·))⟩
 
 def report (vault : Sealed) (key : Option Node.Secret.Key) (bearers : Nat → Option String)
     (journal : Option String) (stale : Nat) : Run (String × Bool) := do
-  let ⟨rows, _, foreign⟩ ← poll (← Net.open vault key bearers) journal stale
+  let ⟨rows, record, foreign⟩ ← poll (← Net.open vault key bearers) journal stale
   let n := rows.length
   let t := vault.threshold
   let live := (rows.filter (·.live)).length
@@ -209,34 +227,41 @@ def report (vault : Sealed) (key : Option Node.Secret.Key) (bearers : Nat → Op
       s!"Escape has {t} only once the freeze reaches {t - locked} more. Send the freeze again; failing that, " ++
       "Recovery after the timelock is the way out"]
   let pending := if foreign.isEmpty then [] else
-    let holders := (rows.filter (·.pending.any foreign.contains)).map (·.index)
-    [s!"PENDING NOT SUBMITTED HERE: {foreign.length} at guardians {holders}; `pending` lists them"]
+    let holders := (rows.filter (·.pending.any (!record.contains ·))).map (·.index)
+    [s!"PENDING NOT SUBMITTED HERE: {held foreign.length} at guardians {holders}; `pending` compares them"]
   let healthy := rows.all (·.healthy) && foreign.isEmpty
   return ("\n".intercalate (rows.map (·.line) ++ [quorum] ++ freeze ++ pending ++ boundLines vault ++
     [if healthy then "status: ok" else "status: ATTENTION"]), healthy)
 
 /-- `OPR-53`: what each guardian holds, and each commitment against the other guardians and the record.
     An unread guardian agrees with nothing. The record is read after the last answer: a submission writes
-    its commitment there before it sends. -/
+    its commitment there before it sends. A guardian can write a PIN into an id, so only an id of the
+    record is printed (`OPR-8`). Another gets a name of its own, the same at every guardian. The list of a
+    guardian that names more than it can hold names none: only the other lists do. -/
 def pending (vault : Sealed) (key : Option Node.Secret.Key) (bearers : Nat → Option String)
     (journal : String) : Run String := do
   let net ← Net.open vault key bearers
   let answers ← (List.range vault.nodes.length).mapM fun index =>
     return (index, pendingIds (← net.read index "/pending"))
   let record ← journalRows (some journal)
+  let lists := answers.filterMap (·.2.toOption)
+  let known := distinct (lists.flatten.filter record.contains)
+  let foreign := distinct ((lists.filter (·.length ≤ mostHeld)).flatten.filter (!record.contains ·))
+  let named := known.map (fun id => (id, id)) ++ (foreign.zipIdx 1).map fun (id, n) => (id, s!"unrecognized {n}")
   let nodes := answers.map fun (index, answer) => match answer with
-    | .ok ids => s!"node {index}: pending {ids.length}" ++ String.join (ids.map ("\n  " ++ ·))
+    | .ok ids => s!"node {index}: pending {held ids.length}" ++
+        (if ids.length ≤ mostHeld then "" else "; an unrecognized one is named only where another guardian lists it") ++
+        String.join ((named.filter (ids.contains ·.1)).map ("\n  " ++ ·.2))
     | .error why => s!"node {index}: PENDING UNREAD ({why})"
-  let named := (answers.flatMap fun (_, answer) => (answer.toOption).getD []).eraseDups
   let where_ := fun (test : Except String (List String) → Bool) => (answers.filter (test ·.2)).map (·.1)
-  let rows := named.map fun id =>
+  let rows := named.map fun (id, name) =>
     let holding := where_ fun answer => answer.toOption.any (·.contains id)
     let unread := where_ (!·.isOk)
     let spread := if holding.length == answers.length then s!"agreed across all {answers.length}"
       else s!"DIVERGENT: at nodes {holding}, not at nodes {where_ fun answer => answer.toOption.any (!·.contains id)}" ++
         if unread.isEmpty then "" else s!", unread at nodes {unread}"
-    s!"{id}: {spread}" ++ if record.contains id then "" else "; UNRECOGNIZED: not in this record"
-  let advice := if named.all record.contains then [] else
+    s!"{name}: {spread}" ++ if record.contains id then "" else "; UNRECOGNIZED: not in this record"
+  let advice := if lists.all (·.all record.contains) then [] else
     ["A pending id cannot say which coins it spends: do not guess and do not send a new spend. Freeze with " ++
       "the Duress PIN."]
   return "\n".intercalate (nodes ++ rows ++ advice)

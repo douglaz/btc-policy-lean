@@ -44,6 +44,7 @@ private def modes : String :=
   "\n       endpoint that answers slowly can use up the time of the ones after it. A pending id cannot say which" ++
   "\n       coins it spends: do not guess; the remedy is a freeze with the Duress PIN." ++
   "\n       status exits 3 when something needs attention," ++
+  "\n       status, pending and watch refuse a --journal that does not exist: a new desk's is an empty file." ++
   "\n       watch exits 3 when it raised an alert, and backup verify exits 3 when a check was not run."
 
 def usage : String := "Usage: btc-policy-operator --help" ++ modes
@@ -73,7 +74,7 @@ private def submitting (args : Args) (ttl : Bool := true) : Run (Sealed × Coord
 
 /-- `status`, `pending` and `watch` read with the coordinator key's certificate, or with the bearer
     credentials of a file that holds one `INDEX HEX` line per guardian. Loopback guardians need
-    neither. -/
+    neither. A record that is not there is refused before any guardian is read. -/
 private def reader (args : Args) : Run (Sealed × Option Node.Secret.Key × (Nat → Option String)) := do
   let vault ← Sealed.load (← args.one "sealed")
   let key ← (← args.opt "key").mapM (coordinatorKey vault)
@@ -81,6 +82,7 @@ private def reader (args : Args) : Run (Sealed × Option Node.Secret.Key × (Nat
   let bearers := (rows (← (← args.opt "bearers").mapM readText)).filterMap fun line =>
     match line.splitOn " " with
     | [index, credential] => index.toNat?.map (·, credential)
+  let _ ← Status.journalRows (← args.opt "journal")
     | _ => none
   return (vault, key, fun index => (bearers.find? (·.1 == index)).map (·.2))
 

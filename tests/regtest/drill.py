@@ -530,8 +530,12 @@ def vault_b(drill, b, wallet):
     held = b.op("pending", "--key", b.key, "--journal", b.desk / "other-journal")
     insist(entry["commitment_id"] == commitment and entry["txids"] == [hot, escape]
            and f"{commitment}: agreed across all 5\n" in held, f"what a stopped watch left: {entry} {held}")
+    foreign = b.op("pending", "--key", b.key, "--journal", b.desk / "journal")
+    insist("unrecognized 1: agreed across all 5; UNRECOGNIZED" in foreign and commitment not in foreign,
+           f"a commitment that the record lacks: {foreign}")
     drill.step("watch-stopped", "Ctrl-C ended spend submit during its watch after the warning; the record and the saved "
-               "request were complete, and pending found the commitment on all five guardians")
+               "request were complete, and pending found the commitment on all five guardians and gave no id of it "
+               "against a record that lacks it")
     frozen = b.submit("freeze", "--request", b.desk / "spend-1" / "signed.json", stdin=b"SPEND\n" + b.kit.pins[1] + b"\n")
     insist(sent.reply == frozen.reply and b.entries()[0]["commitment_id"] == commitment,
            f"the freeze answer differs: {frozen.reply!r} after {sent.reply!r}")

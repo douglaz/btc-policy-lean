@@ -69,6 +69,8 @@ NODE_CONTROLS = {
     "status-catching-up-accepted", "status-window-per-guardian", "status-recheck-ages-heartbeats", "status-journal-before-answers",
     "status-repeats-peer-text", "watch-repeats-peer-text", "watch-escape-unavailable-omitted",
     "receive-chunk-unwiped",
+    "status-count-unbounded", "watch-counts-foreign", "watch-second-foreign-silent", "pending-prints-foreign-id",
+    "record-missing-reads-empty",
     "read-member-certificate", "read-unauthenticated",
     "receive-head-unwiped", "relay-un-stretched-identity", "revision-five-relay-compared-after-wipe",
     "s25-canonical-relay-boxed", "s25-carrier-ignores-ruling-owner", "s25-channel-envelope-unwiped",
@@ -2061,8 +2063,19 @@ def node_controls(plant):
     for name, source, old, new, diagnostic in (
             ("status-repeats-peer-text", "Status", '.getD "UNKNOWN"',
              '.getD (((Json.field entry "kind").bind Json.text).getD "UNKNOWN")', "status repeated what a guardian chose: "),
-            ("watch-repeats-peer-text", "Watch", 's!"guardian {row.index} reports that', 's!"guardian {row.index} reports in {txid} that',
-             "watch repeated what a guardian chose: ")):
+            ("watch-repeats-peer-text", "Watch", 's!"guardian {index} reports that', 's!"guardian {index} reports in {txids} that',
+             "watch repeated what a guardian chose: "),
+            ("status-count-unbounded", "Status", "if count ≤ mostHeld then toString count", "if true then toString count",
+             "status repeated what a guardian chose: "),
+            ("watch-counts-foreign", "Watch", 'level := "unrequested"', 'level := s!"{foreign.length} pending"',
+             "watch told how many ids a guardian lists: "),
+            ("watch-second-foreign-silent", "Watch", "renewed := foreign.any fresh", "renewed := foreign.isEmpty && ids.any fresh",
+             "watch missed a second foreign commitment or a guardian that reports a Recovery spend: "),
+            ("pending-prints-foreign-id", "Status", 's!"unrecognized {n}"', 's!"unrecognized {n} {id}"',
+             "pending repeated an id that a guardian chose: "),
+            ("record-missing-reads-empty", "Status",
+             '    throw s!"the record {path} does not exist: check --journal. The record of a new desk is an empty file"\n',
+             "    return []\n", "a missing record was read as an empty one: ")):
         @plant(name)
         def run(scratch, source=source, old=old, new=new, diagnostic=diagnostic):
             replace_once(scratch / f"Operator/{source}.lean", old, new)

@@ -410,6 +410,7 @@ Usage: btc-policy-operator --help
        endpoint that answers slowly can use up the time of the ones after it. A pending id cannot say which
        coins it spends: do not guess; the remedy is a freeze with the Duress PIN.
        status exits 3 when something needs attention,
+       status, pending and watch refuse a --journal that does not exist: a new desk's is an empty file.
        watch exits 3 when it raised an alert, and backup verify exits 3 when a check was not run.
 ```
 
