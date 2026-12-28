@@ -30,6 +30,7 @@ private def modes : String :=
   "\n           [--tls-seed FILE] [--listen HOST:PORT] [--connections N]" ++
   "\n       btc-policy-operator status --sealed DIR [--key FILE] [--bearers FILE] [--journal FILE]" ++
   "\n           [--stale-secs N]" ++
+  "\n       btc-policy-operator pending --sealed DIR --journal FILE [--key FILE] [--bearers FILE]" ++
   "\n       btc-policy-operator watch --sealed DIR [--key FILE] [--bearers FILE] [--journal FILE]" ++
   "\n           [--interval SECS] [--once | --count N] [--log FILE] [--on-alert PROGRAM] [--stale-secs N]" ++
   "\n           [--burst N] [--burst-secs SECS] [--hook-secs SECS]" ++
@@ -70,7 +71,7 @@ private def submitting (args : Args) (ttl : Bool := true) : Run (Sealed × Coord
   let vault ← Sealed.load (← args.one "sealed")
   return (vault, { key := coordinatorKey vault key, core := Core.open args, journal, first, graceSecs }, validSecs)
 
-/-- `status` and `watch` read with the coordinator key's certificate, or with the bearer
+/-- `status`, `pending` and `watch` read with the coordinator key's certificate, or with the bearer
     credentials of a file that holds one `INDEX HEX` line per guardian. Loopback guardians need
     neither. -/
 private def reader (args : Args) : Run (Sealed × Option Node.Secret.Key × (Nat → Option String)) := do
@@ -192,6 +193,11 @@ private def dispatch (args : Args) : Run String := do
     args.only 2 ["sealed", "balance", "successor", "record"]
     Retire.plan (← Sealed.load (← args.one "sealed")) (← args.optNat "balance")
       (← (← args.opt "successor").mapM Sealed.load) (← args.opt "record")
+  | ["pending"] =>
+    args.only 1 ["sealed", "key", "bearers", "journal"]
+    let journal ← args.one "journal"
+    let (vault, key, bearers) ← reader args
+    Status.pending vault key bearers journal
   | _ => throw ""
 
 def run (arguments : List String) : IO UInt32 := do

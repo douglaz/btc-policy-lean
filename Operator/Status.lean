@@ -207,4 +207,30 @@ def report (vault : Sealed) (key : Option Node.Secret.Key) (bearers : Nat → Op
   return ("\n".intercalate (rows.map (·.line) ++ [quorum] ++ freeze ++ pending ++ boundLines vault ++
     [if healthy then "status: ok" else "status: ATTENTION"]), healthy)
 
+/-- `OPR-53`: what each guardian holds, and each commitment against the other guardians and the record.
+    An unread guardian agrees with nothing. The record is read after the last answer: a submission writes
+    its commitment there before it sends. -/
+def pending (vault : Sealed) (key : Option Node.Secret.Key) (bearers : Nat → Option String)
+    (journal : String) : Run String := do
+  let net ← Net.open vault key bearers
+  let answers ← (List.range vault.nodes.length).mapM fun index =>
+    return (index, pendingIds (← net.read index "/pending"))
+  let record ← journalRows (some journal)
+  let nodes := answers.map fun (index, answer) => match answer with
+    | .ok ids => s!"node {index}: pending {ids.length}" ++ String.join (ids.map ("\n  " ++ ·))
+    | .error why => s!"node {index}: PENDING UNREAD ({why})"
+  let named := (answers.flatMap fun (_, answer) => (answer.toOption).getD []).eraseDups
+  let where_ := fun (test : Except String (List String) → Bool) => (answers.filter (test ·.2)).map (·.1)
+  let rows := named.map fun id =>
+    let holding := where_ fun answer => answer.toOption.any (·.contains id)
+    let unread := where_ (!·.isOk)
+    let spread := if holding.length == answers.length then s!"agreed across all {answers.length}"
+      else s!"DIVERGENT: at nodes {holding}, not at nodes {where_ fun answer => answer.toOption.any (!·.contains id)}" ++
+        if unread.isEmpty then "" else s!", unread at nodes {unread}"
+    s!"{id}: {spread}" ++ if record.contains id then "" else "; UNRECOGNIZED: not in this record"
+  let advice := if named.all record.contains then [] else
+    ["A pending id cannot say which coins it spends: do not guess and do not send a new spend. Freeze with " ++
+      "the Duress PIN."]
+  return "\n".intercalate (nodes ++ rows ++ advice)
+
 end Operator.Status

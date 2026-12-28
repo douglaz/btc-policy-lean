@@ -289,6 +289,23 @@ def check(root, node, operator, inventory):
         c.insist(result.returncode == 0, f"an own spend taken for a foreign one by {command[0]}: "
                  f"{result.stdout.decode()[-600:]}")
 
+    # `OPR-53`: what the guardians hold, against each other and the record.
+    fresh.unlink()
+    for scripts, record, said in (
+            ([[answer(pending=[theirs, spent], submits=fresh)], *([[answer(pending=[theirs])]] * 3),
+              [answer(pending=[theirs, HOSTILE])]], fresh,
+             ("node 4: PENDING UNREAD (unreadable reply)\n",
+              f"{spent}: DIVERGENT: at nodes [0], not at nodes [1, 2, 3], unread at nodes [4]")),
+            ([[answer(pending=[theirs])]] * 5, desk / "journal",
+             (f"{theirs}: agreed across all 5; UNRECOGNIZED: not in this record\n", "do not guess"))):
+        with ExitStack() as stack:
+            guardians(stack, ports, scripts)
+            result = subprocess.run([str(a) for a in (operator, "pending", "--sealed", vault.sealed, "--journal", record)],
+                                    env={}, cwd=desk, capture_output=True, timeout=60)
+        printed = result.stdout.decode()
+        c.insist(result.returncode == 0 and all(text in printed for text in said) and HOSTILE not in printed
+                 and ("UNRECOGNIZED" in printed) == (record != fresh), f"pending: {result}")
+
     chain_readiness(ports, operator, vault.sealed, desk, journal)
 
     slow = desk / "slow-hook.sh"

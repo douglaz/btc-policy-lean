@@ -339,7 +339,7 @@ def node_smoke(root):
                             ("btc-policy-operator", (
                                 "ceremony assemble", "ceremony seal", "spend plan", "spend submit", "refresh plan",
                                 "refresh submit", "freeze", "test-sign", "recover plan", "recover finalize",
-                                "key new", "escape-wallet init", "escape-wallet serve", "status", "watch",
+                                "key new", "escape-wallet init", "escape-wallet serve", "status", "pending", "watch",
                                 "backup challenge", "backup verify", "retire plan"))):
             executable = directory / name
             command(("install", "-m", "0755", root / ".lake/build/bin" / name, executable), root)
