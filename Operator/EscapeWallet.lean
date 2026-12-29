@@ -31,17 +31,30 @@ def init (out : String) : Run String := do
   return s!"tls_pubkey_hex {hexEncode key}\ncredential.hex and tls-seed.hex written to {out}: " ++
     "the credential goes to each guardian over a private channel, the seed never leaves this machine"
 
+/-- A signed child of one parent. -/
+structure Child where
+  parent : String
+  id : String
+  hex : String
+  fee : Nat
+  weight : Nat
+
+/-- The heaviest package Bitcoin Core takes, in weight units (`MAX_PACKAGE_WEIGHT`). -/
+def maxPackageWeight : Nat := 404000
+
 structure Wallet where
   vault : Sealed
   core : Core
   name : String
   recipient : Nat
   credential : ByteArray
+  /-- The least feerate of parent and child together, in sat/vB. -/
   rate : Nat
   /-- `OPR-86` step 2: the most the child may pay, in satoshis, whatever the package feerate. -/
   maxChildFee : Nat
-  /-- The child made for each parent, so a repeated export submits the same package. -/
-  children : IO.Ref (List (String × String × String))
+  /-- The children made for each parent, the latest first, so a repeated export submits the same package
+      while its child still pays enough. -/
+  children : IO.Ref (List Child)
   /-- Held for a whole package, so two guardians that export one parent at once get one child. -/
   packaging : Std.Mutex Unit
 
@@ -67,9 +80,9 @@ private def btc (sats : Nat) : String :=
   s!"{sats / 100000000}.{"".pushn '0' (8 - part.length)}{part}"
 
 /-- A child that spends every exported output to a fresh address of the wallet, at a fee that
-    lifts parent and child together to the configured rate, and never above `maxChildFee`. -/
+    lifts parent and child together to the package feerate, and never above `maxChildFee`. -/
 private def child (wallet : Wallet) (txid hex : String) (vsize fee : Nat) (outputs : List (Nat × Nat)) :
-    Run (String × String) := do
+    Run Child := do
   -- The caller's text goes into Bitcoin Core's request, so it is hex and nothing else, on a
   -- repeated export of a packaged parent too.
   unless hex.length % 2 == 0 && hex.length ≤ 800000 && lowerHex hex hex.length do
@@ -77,10 +90,11 @@ private def child (wallet : Wallet) (txid hex : String) (vsize fee : Nat) (outpu
   let decoded ← wallet.core.call "decoderawtransaction" s!"\"{hex}\""
   unless (← read (field decoded "txid" >>= str) "txid") == txid do throw "the parent is not the session's transaction"
   -- The size the child pays for is Bitcoin Core's, never the caller's. The stated fee can only
-  -- lower the child's, so the child pays at most the configured rate on parent and child.
+  -- lower the child's, so the child pays at most the package feerate on parent and child.
   unless (← read (field decoded "vsize" >>= Node.BackendJson.nat) "vsize") == vsize do
     throw "the stated vsize is not the parent's"
   unless (outputs.map Prod.fst).Nodup do throw "the parent repeats an exported output"
+  let weight ← read (field decoded "weight" >>= Node.BackendJson.nat) "weight"
   let rows ← read (field decoded "vout" >>= array) "vout"
   let .ok descriptor := DestinationScan.Descriptor.parse wallet.vault.vault.escapeDescriptor
     | throw "the sealed escape descriptor cannot be read"
@@ -101,13 +115,20 @@ private def child (wallet : Wallet) (txid hex : String) (vsize fee : Nat) (outpu
     prevouts := prevouts ++
       [s!"\{\"txid\":\"{txid}\",\"vout\":{index},\"scriptPubKey\":\"{hexEncode script}\",\"amount\":{btc amount}}"]
     total := total + amount
-  let childFee := Compose.childFee wallet.rate vsize fee outputs.length
+  -- `OPR-86` step 2: fees may have risen since the flags were given, so each export reads the floor.
+  let floor ← wallet.core.get "getmempoolinfo" "" fun row => field row "mempoolminfee" >>= Node.BackendJson.amount
+  let childFee := Compose.childFee (max wallet.rate ((floor + 999) / 1000)) vsize fee outputs.length
   -- `OPR-86` step 2, before the wallet is asked for anything and before any submission.
   unless childFee ≤ wallet.maxChildFee do
     throw s!"the package feerate needs a {childFee} sat child fee, above --max-child-fee {wallet.maxChildFee}"
   -- 546 sat is the highest standard dust threshold (P2PKH), so the child's output is never dust.
   unless childFee + 546 ≤ total do throw s!"the exported outputs hold {total} sat: too little for a {childFee} sat child fee"
-  if let some (_, id, known) := (← wallet.children.get).find? (·.1 == txid) then return (id, known)
+  let light := fun (child : Child) => do
+    unless weight + child.weight ≤ maxPackageWeight do
+      throw s!"parent and child weigh {weight + child.weight}, above the {maxPackageWeight} weight units of a package"
+    return child
+  if let some known := (← wallet.children.get).find? fun known => known.parent == txid && childFee ≤ known.fee then
+    return ← light known
   let address ← read (str (← wallet.core.call "getnewaddress" "" wallet.name)) "address"
   let raw ← read (str (← wallet.core.call "createrawtransaction"
     s!"[{",".intercalate inputs}],[\{\"{address}\":{btc (total - childFee)}}]")) "raw child"
@@ -121,9 +142,10 @@ private def child (wallet : Wallet) (txid hex : String) (vsize fee : Nat) (outpu
   let parent ← read (Node.BackendJson.hash (.string txid)) "parent txid"
   unless child.tx.inputs.toList.map Node.Backend.point == outputs.map (fun (index, _) => (parent, index)) &&
       payment.amount == total - childFee do throw "the signed child changes the planned inputs or fee"
-  let childId := Node.BackendJson.display child.id
-  wallet.children.modify ((txid, childId, childHex) :: ·)
-  return (childId, childHex)
+  let made := { parent := txid, id := Node.BackendJson.display child.id, hex := childHex, fee := childFee,
+                weight := child.weight }
+  wallet.children.modify (made :: ·)
+  light made
 
 /-- Parent and child in one `submitpackage` call, with both per-transaction results checked. -/
 private def package (wallet : Wallet) (request : StrictJson.Value) : Run String := do
@@ -133,15 +155,17 @@ private def package (wallet : Wallet) (request : StrictJson.Value) : Run String 
     let (some #[index, amount]) := Json.items pair | throw "malformed outputs"
     return (← need (Json.nat index) "malformed outputs", ← need (Json.nat amount) "malformed outputs")
   if outputs.isEmpty then throw "the parent exports no spendable output"
-  let (childId, childHex) ← child wallet txid hex (← Json.num request "vsize") (← Json.num request "fee") outputs
-  let result ← wallet.core.call "submitpackage" s!"[\"{hex}\",\"{childHex}\"]"
+  let child ← child wallet txid hex (← Json.num request "vsize") (← Json.num request "fee") outputs
+  -- `OPR-86` step 3: `maxfeerate` bounds each transaction by itself, and the child pays for the parent too.
+  -- 0 takes that bound away; `maxChildFee` is the one that holds.
+  let result ← wallet.core.call "submitpackage" s!"[\"{hex}\",\"{child.hex}\"],0"
   let message ← read (field result "package_msg" >>= str) "package_msg"
   let (.object results) ← read (field result "tx-results") "tx-results" | throw "unexpected tx-results"
   let accepted := results.toList.filterMap fun (_, row) =>
     if (field row "error").toOption.isSome then none else (field row "txid" >>= str).toOption
-  unless message == "success" && results.size == 2 && accepted.contains txid && accepted.contains childId do
+  unless message == "success" && results.size == 2 && accepted.contains txid && accepted.contains child.id do
     throw s!"Bitcoin Core did not take the package: {message}"
-  return childId
+  return child.id
 
 private def head (status : Nat) (size : Nat) : ByteArray :=
   let reason := if status == 200 then "OK" else if status == 401 then "Unauthorized" else "Service Unavailable"

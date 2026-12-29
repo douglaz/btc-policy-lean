@@ -64,7 +64,9 @@ NODE_CONTROLS = {
     "lifecycle-non-loopback", "lifecycle-outer-poison", "lifecycle-replay-file", "lifecycle-shed-pin",
     "node-linked-hook", "node-panic-accessor", "node-reached-hook", "operator-panic-accessor",
     "node-mainnet-without-pilot", "operator-test-signer-signs-mainnet", "escape-wallet-admits-unbound",
-    "escape-child-fee-unbounded", "sign-pin-bound-widened", "ceremony-seal-fixed-staging",
+    "escape-child-fee-unbounded", "escape-package-floor-unread", "escape-package-feerate-bounded",
+    "escape-package-weight-unbounded", "escape-child-kept-too-cheap",
+    "sign-pin-bound-widened", "ceremony-seal-fixed-staging",
     "ceremony-shared-parent-admitted", "ceremony-read-auth-not-boolean", "ceremony-budget-ignored",
     "freeze-needs-cookie", "cookie-link-followed", "cookie-shared-admitted", "cookie-limit-widened", "cookie-head-unwiped",
     "test-sign-group-unchecked", "watch-hook-inherits-streams", "watch-hook-killed-unchecked", "backup-retired-member-admitted",
@@ -2285,6 +2287,21 @@ def node_controls(plant):
                      "  unless true do\n")
         command(("lake", "build", "btc-policy-node", "btc-policy-operator", "btc-policy-verify"), scratch)
         expect_failure((sys.executable, "-I", "tests/node/kit.py"), scratch, "kit: ceiling 5439: ")
+
+    for name, before, after, diagnostic in (
+        ("escape-package-floor-unread", "(max wallet.rate ((floor + 999) / 1000))", "wallet.rate", "kit: ceiling 5711: "),
+        ("escape-package-feerate-bounded", '\\"{child.hex}\\"],0"', '\\"{child.hex}\\"]"',
+         "kit: the package was submitted under Bitcoin Core's own feerate bound"),
+        ("escape-package-weight-unbounded", "unless weight + child.weight ≤ maxPackageWeight do", "unless true do",
+         "kit: a parent of 403564 weight units at a floor of 1000 sat/kvB was answered 200, its children paid [5440]"),
+        ("escape-child-kept-too-cheap", " && childFee ≤ known.fee then", " then",
+         "kit: a parent of 403563 weight units at a floor of 20001 sat/kvB was answered 200, its children paid [5440]"),
+    ):
+        @plant(name)
+        def run(scratch, before=before, after=after, diagnostic=diagnostic):
+            replace_once(scratch / "Operator/EscapeWallet.lean", before, after)
+            command(("lake", "build", "btc-policy-node", "btc-policy-operator", "btc-policy-verify"), scratch)
+            expect_failure((sys.executable, "-I", "tests/node/kit.py", "--only", "escape"), scratch, diagnostic)
 
     def link_test_hook(scratch):
         replace_once(scratch / "Node/Main.lean", 'def usage : String := "Usage: btc-policy-node --help"',

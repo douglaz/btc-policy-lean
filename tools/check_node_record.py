@@ -24,7 +24,7 @@ REQUIRED = ({f"L{i}" for i in range(1, 7)} | {"routes", "bounds"} |
                 "OPR": (12, 16, 17, 30, *range(32, 40), *range(42, 55), 60, 65, 66, *range(72, 76), *range(82, 93)),
                 "OPS": (2,),
                 "STO": (3, 4, 9, 10, 11, 13, 14, 15, 16),
-                "CNF": (18, 30, 42, 48, 84, 85, 89, 91, 92, 102, 109, 116, *range(119, 124), 126, 151, *range(169, 178), 179, 180, 181, 183, 185),
+                "CNF": (18, 30, 42, 48, 84, 85, 89, 91, 92, 102, 109, 116, *range(119, 124), 126, 151, 159, 166, *range(169, 178), 179, 180, 181, 183, 185),
             }.items() for number in numbers})
 UNSUPPORTED = {"F22", "live-recovery", "live-faults", "separate-backends", "public-networks"}
 # The files each run executes. journey is tests/node/journey.sh, chain-sync is

@@ -653,8 +653,10 @@ holds the keys of the sealed `escape_descriptor`.
    writes it as `credential_hex` (section 4).
 
 4. After the seal, serve. `--package-feerate` is what parent and child pay together, in
-   sat/vB. `--max-child-fee` is the most the child may pay, in satoshis: an export whose child
-   would need more at that feerate is refused before anything is submitted. On a routable
+   sat/vB. When the mempool minimum of your Bitcoin Core is higher at an export, that is what they
+   pay. `--max-child-fee` is the most the child may pay, in satoshis: an export whose child
+   would need more at that feerate is refused before anything is submitted. The child pays for the
+   Escape too, so leave room: a rise of 100 sat/vB on an Escape of 16 000 vB is 1 600 000 sat. On a routable
    endpoint only a guardian's node, whose certificate is bound to its sealed channel key, is
    served.
 
@@ -673,7 +675,8 @@ holds the keys of the sealed `escape_descriptor`.
    so a caller that connects and stalls holds up no guardian.
 
    The wallet builds one child for each Escape and keeps it in memory: a guardian that exports the
-   same Escape again gets the same child at the same fee, whatever the fee market did meanwhile. To
+   same Escape again gets the same child at the same fee, until the mempool minimum asks for more than
+   that child pays: then it gets a new child at the higher fee, within `--max-child-fee`. To
    raise the fee, stop `escape-wallet serve` and start it again with a higher `--package-feerate`,
    and a higher `--max-child-fee` if the child needs it. The next export then gets a new child, which
    Bitcoin Core takes in place of the old one only if it pays enough more. Exports end at

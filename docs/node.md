@@ -234,15 +234,20 @@ each session fresh. Use a random credential: each proof lets its receiver test g
 
 The escape wallet builds one child that spends a parent output and pays its own non-dust
 output at no more than its absolute child-fee ceiling, submits parent then child in one Bitcoin
-Core `submitpackage` call, and checks both per-transaction results.
+Core `submitpackage` call, and checks both per-transaction results. The call carries `maxfeerate`
+0: Bitcoin Core's own bound looks at each transaction alone, and a child that lifts a large parent
+passes it on an ordinary rise. Parent and child weigh at most 404 000 weight units together, which
+is what Bitcoin Core takes; a heavier package is refused before it is submitted.
 
 `btc-policy-operator escape-wallet serve` is that wallet. It reads the endpoint, the
 recipient and the pinned key from the sealed templates, serves plaintext on a loopback
 endpoint and TLS 1.3 under its seeded key on a routable one, where it serves only a caller
 whose certificate is bound to a member's sealed channel key, and signs the child with a
 Bitcoin Core wallet that holds the escape descriptor's keys. `--max-child-fee` caps the
-child's fee in satoshis: an export that would need more at `--package-feerate` is refused
-before the wallet is asked for anything. It prints one JSON line per
+child's fee in satoshis: an export that would need more at the package feerate is refused
+before the wallet is asked for anything. That feerate is `--package-feerate`, or the mempool
+minimum of the wallet's own Bitcoin Core, read for each export and rounded up to whole sat/vB,
+when that is higher. It prints one JSON line per
 event: `serving`, `session`, `package` or `refused`.
 [Operator guide](operator-guide.md#6-the-escape-wallet)
 
@@ -348,7 +353,7 @@ expose no poison trigger.
 ## Cumulative regtest journey
 
 `tests/node/journey.sh` builds and installs `btc-policy-node`, `btc-policy-verify` and
-`btc-policy-operator`, then drives three fresh 5-node vaults against one Bitcoin Core regtest. It enters the pinned
+`btc-policy-operator`, then drives four fresh 5-node vaults against one Bitcoin Core regtest. It enters the pinned
 development shell when needed and needs unprivileged user namespaces. Every vault,
 configuration and chain lives on a private tmpfs that disappears with the run, and the run
 takes about two minutes.
@@ -364,12 +369,15 @@ tests/node/journey.sh
 3. A mature Refresh consolidates the vault through the same quorum.
 4. A Duress pair matches the Normal prefix across all five nodes' read routes and `/sign`
    before `T`, accounting for request-specific IDs, per-node alert histories and the heartbeat.
-   Every node then locks down, refuses new requests, and the standalone Escape is mined.
-5. In a second vault a below-floor Escape reaches `btc-policy-operator escape-wallet serve` on
+   Every node then locks down and refuses new requests. The standalone Escape stays while Bitcoin
+   Core refuses it for its fee, by a `prioritisetransaction` delta, and is mined once that is gone.
+5. In a second vault a below-floor Escape of about 16 000 vB reaches `btc-policy-operator escape-wallet serve` on
    loopback, which proves its credential after `T + delivery_horizon_secs`, builds the child
    and submits both in one `submitpackage`. The test checks the wallet's events, the parent's
-   and the child's mempool entries and the package's confirmation.
-6. In a third vault a Hot-budget refusal under the Duress PIN still stages, arms and freezes
+   and the child's mempool entries and the package's confirmation. The child's own feerate is above
+   Bitcoin Core's default `maxfeerate`. Beside it a vault with no escape operator sends a
+   below-floor Escape that Bitcoin Core accepts by a delta.
+6. In another vault a Hot-budget refusal under the Duress PIN still stages, arms and freezes
    a due Hot spend. Nothing leaves the vault, the Lockdown latch is persisted, and a restart on
    the same inode exits 123.
 

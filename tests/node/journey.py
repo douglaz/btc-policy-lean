@@ -2,10 +2,12 @@
 
 Runs as PID 1 of the private namespace that tests/node/journey.sh creates. Every
 vault, configuration and chain lives on that namespace's tmpfs, so nothing
-survives the run. Three fresh 5-node vaults share one Bitcoin Core regtest:
-A (Hot spend, Refresh, Duress with standalone Escape), B (below-floor Escape
-exported to `btc-policy-operator escape-wallet serve` on loopback, which pays
-for it in a 1p1c package) and C (refused Duress freeze, then terminal generation).
+survives the run. Fresh 5-node vaults share one Bitcoin Core regtest:
+A (Hot spend, Refresh, Duress with standalone Escape), B (below-floor Escape of
+about 16 000 vB exported to `btc-policy-operator escape-wallet serve` on loopback,
+which pays for it in a 1p1c package) and C (refused Duress freeze, then terminal
+generation). A fourth, D, runs beside B: its Escape is below the floor too, and
+leaves on Bitcoin Core's own verdict.
 
 The installed node poisons only on an internal fault, which nothing outside the
 process can cause, so the frozen heartbeat beside a poisoned latch is checked by
@@ -182,8 +184,33 @@ class Core:
                     if o["scriptPubKey"]["hex"] == script)
         return (txid, vout, amount)
 
+    def fund_many(self, vault, amounts):
+        """One transaction that pays the vault address each amount: `sendmany` takes an address once."""
+        script = vault_script(vault)
+        raw = (l.le(2, 4) + b"\x00" + l.compact(len(amounts)) + b"".join(l.txout(a, script) for a in amounts) +
+               l.le(0, 4)).hex()
+        funded = self("fundrawtransaction", raw, {}, False, wallet="miner")["hex"]
+        txid = self("sendrawtransaction", self("signrawtransactionwithwallet", funded, wallet="miner")["hex"])
+        coins = [(txid, o["n"], int(o["value"] * COIN)) for o in self("getrawtransaction", txid, True)["vout"]
+                 if o["scriptPubKey"]["hex"] == script.hex()]
+        insist(sorted(coin[2] for coin in coins) == sorted(amounts), "the vault was not funded as asked")
+        return coins
+
+    def verdicts(self):
+        """How often `testmempoolaccept` was answered: its RPC log names each method it ran."""
+        return (self.path / "regtest" / "debug.log").read_text(errors="replace").count("method=testmempoolaccept ")
+
     def confirmed(self, txid):
         return self("getrawtransaction", txid, True).get("confirmations", 0) > 0
+
+    def known(self, txid):
+        """Whether the transaction is in the mempool or in a block."""
+        try:
+            return bool(self("getrawtransaction", txid))
+        except RpcFailure as error:
+            if error.code != -5:
+                raise
+            return False
 
     def pool(self):
         return set(self("getrawmempool"))
@@ -233,12 +260,14 @@ def psbt(vault, coins, outputs):
     return encoded, l.hash256(tx)[::-1].hex()
 
 
-def pair(vault, coin, hot_amount, escape_fee, hot_fee=5000):
-    """A Spend of one vault coin to the Hot allowlist with vault change, and its Escape."""
+def pair(vault, coin, hot_amount, escape_fee, hot_fee=5000, rest=()):
+    """A Spend of one vault coin to the Hot allowlist with vault change, and its Escape. The Escape
+    takes the coins of `rest` too."""
     txid, n, value = coin
     spend, hot = psbt(vault, [coin], [l.txout(hot_amount, wpkh(vault.destinations[1])),
                                       l.txout(value - hot_amount - hot_fee, vault_script(vault))])
-    escape, escape_txid = psbt(vault, [coin], [l.txout(value - escape_fee, wpkh(vault.destinations[0]))])
+    total = value + sum(coin[2] for coin in rest)
+    escape, escape_txid = psbt(vault, [coin, *rest], [l.txout(total - escape_fee, wpkh(vault.destinations[0]))])
     return {"primary": spend, "escape": escape}, hot, escape_txid
 
 
@@ -535,13 +564,22 @@ def wait_lockdown(ports, deadline):
     health(ports, True)
 
 
-def lockdown_escape(vault, core, coin, deadline, hot_txid, escape_txid):
-    """Lockdown and FRAUD_SUSPECTED on every node at T, then the standalone Escape inside the window."""
+def lockdown_escape(vault, core, coin, deadline, hot_txid, escape_txid, held=False):
+    """Lockdown and FRAUD_SUSPECTED on every node at T, then the standalone Escape inside the window.
+    With `held`, Bitcoin Core refuses it for its fee at first, by a `prioritisetransaction` delta,
+    though the signed fee meets the requirement: until the delta is gone nothing leaves (`DUR-37`)."""
     ports = vault.ports
+    if held:
+        core("prioritisetransaction", escape_txid, 0, -3900)
     wait_lockdown(ports, deadline)
     fresh, _, _ = pair(vault.v, coin, 1_000_000, 4000)
     for port in ports:
         refused(port, vault.request("spend", **fresh), "FRAUD_SUSPECTED", "lockdown")
+    if held:
+        asked = core.verdicts()
+        until(lambda: core.verdicts() >= asked + 3, 15, "the nodes to ask for the held Escape's verdict")
+        insist(escape_txid not in core.pool(), "an Escape left against Bitcoin Core's verdict")
+        core("prioritisetransaction", escape_txid, 0, 3900)
     until(lambda: escape_txid in core.pool(), vault.timing["combine_slack_secs"], "the standalone Escape")
     insist(deadline <= core.entered(escape_txid) <= deadline + vault.timing["combine_slack_secs"],
            "Escape outside its window")
@@ -552,11 +590,16 @@ def lockdown_escape(vault, core, coin, deadline, hot_txid, escape_txid):
     log(f"duress: Lockdown, FRAUD_SUSPECTED on 5 nodes, Escape {escape_txid[:16]} broadcast and mined")
 
 
-def below_floor(vault, coin):
+def low_fee(inputs):
+    """The fee of a below-standalone-floor Escape. One output bounds the size by 41 + 150 vB for each
+    input below and by 41 + 198 vB above: this fee meets the 1 sat/vB floor at the upper bound and falls
+    below 2 sat/vB standalone relay at the lower bound."""
+    return 50 + 250 * inputs
+
+
+def below_floor(vault, coin, *rest):
     """Return the accepted row, T and Escape txid for a below-standalone-floor Duress pair."""
-    # 1-in/1-out bounds: 191 vB lower, 239 vB upper. 300 sat meets the 1 sat/vB floor
-    # at the upper bound and falls below 2 sat/vB standalone relay at the lower bound.
-    spend, _, escape_txid = pair(vault.v, coin, 10_000_000, 300)
+    spend, _, escape_txid = pair(vault.v, coin, 10_000_000, low_fee(1 + len(rest)), rest=rest)
     row = accepted(vault.ports[1], vault.request("spend", "duress", **spend), vault.timing["hold_secs"])
     return row, row["first_seen"] + vault.timing["duress_delay_secs"], escape_txid
 
@@ -646,8 +689,8 @@ class EscapeWallet:
             self.credential.hex(), "REPLACE-ON-THE-GUARDIAN:64-hex-shared-with-the-escape-wallet"))
         child = l.Node([operator, "escape-wallet", "serve", "--sealed", sealed, "--credential",
                         self.folder / "credential.hex", "--core", f"{HOST}:{core.rpc}", "--core-auth",
-                        self.folder / "core.auth", "--wallet", "escape", "--package-feerate", "20",
-                        "--max-child-fee", "100000"], self.folder)
+                        self.folder / "core.auth", "--wallet", "escape", "--package-feerate", "110",
+                        "--max-child-fee", "2500000"], self.folder)
         try:
             insist(json.loads(child.line()) == {"event": "serving", "endpoint": f"{HOST}:{self.port}",
                                                 "tls": False, "recipient": 1}, "the escape wallet's first line")
@@ -660,9 +703,10 @@ class EscapeWallet:
             child.kill()
 
 
-def cpfp_package(vault, core, listener, coin):
-    """A below-floor Escape goes to `escape-wallet serve`, which pays for it in one package."""
-    _, deadline, escape_txid = below_floor(vault, coin)
+def cpfp_package(vault, core, listener, coins):
+    """A below-floor Escape of many coins goes to `escape-wallet serve`, which pays for it in one package.
+    The child lifts so large a parent that its own feerate passes Bitcoin Core's default `maxfeerate`."""
+    _, deadline, escape_txid = below_floor(vault, *coins)
     timing = vault.timing
     horizon = deadline + timing["delivery_horizon_secs"]
     end = time.time() + timing["duress_delay_secs"] + timing["combine_slack_secs"] + 10
@@ -676,18 +720,22 @@ def cpfp_package(vault, core, listener, coin):
     entry = core("getmempoolentry", escape_txid)
     insist(horizon < entry["time"] <= deadline + timing["combine_slack_secs"],
            "the escape wallet took the parent outside its delivery window")
-    insist(entry["fees"]["base"] * COIN == 300 and 300 < 2 * entry["vsize"],
+    insist(entry["fees"]["base"] * COIN == low_fee(len(coins)) < 2 * entry["vsize"],
            "the packaged parent was not below standalone relay")
     insist({escape_txid, event["child"]} <= core.pool() and entry["spentby"] == [event["child"]],
            "the escape wallet's package was not accepted per transaction")
+    child = core("getmempoolentry", event["child"])
+    child_fee = int(child["fees"]["base"] * COIN)
+    insist(entry["vsize"] >= 15_000 and child_fee > 10_000 * child["vsize"],
+           f"a child of {child_fee} sat for a parent of {entry['vsize']} vB shows nothing of maxfeerate")
     health(vault.ports, True)
     packaged = [(txid, core("getrawtransaction", txid)) for txid in (escape_txid, event["child"])]
     # Peers keep minrelaytxfee for a non-TRUC parent, so the package is mined where it was submitted.
     core.mine(relay=False)
     insist(core.confirmed(escape_txid) and core.confirmed(event["child"]), "package not confirmed")
     witness_quorum(core, escape_txid, vault)
-    log(f"cpfp: parent {escape_txid[:16]} exported past T + horizon to escape-wallet serve, "
-        f"package with child {event['child'][:16]} mined")
+    log(f"cpfp: parent {escape_txid[:16]} of {entry['vsize']} vB exported past T + horizon to escape-wallet serve, "
+        f"package with child {event['child'][:16]} at {child_fee // child['vsize']} sat/vB mined")
     return packaged
 
 
@@ -817,7 +865,7 @@ def journey(bindir):
             cold = scans(core)
             change, latest_fire, normal = hot_spend(a, core, deposit, spare)
             consolidated = refresh(a, core, [change, spare])
-            lockdown_escape(a, core, consolidated, *duress_escape(a, core, consolidated, latest_fire, normal))
+            lockdown_escape(a, core, consolidated, *duress_escape(a, core, consolidated, latest_fire, normal), held=True)
             health(a.ports, True, wallet=True)
             insist(scans(core) == cold, "a node ran a full UTXO-set scan while its descriptor wallet served")
             log("vault cache: five descriptor wallets served the Hot spend, the Refresh and the Escape "
@@ -825,10 +873,20 @@ def journey(bindir):
 
         wallet = EscapeWallet(inventory, root, core)
         b = Vault("b", root, [core.backend] * 5, inventory, wallet, binary=binary)
-        coin = core.fund(b.v, COIN)
+        d = Vault("d", root, [core.backend] * 5, inventory, binary=binary)
+        coins, coin = core.fund_many(b.v, [COIN] + [1_000_000] * 81), core.fund(d.v, COIN)
         core.mine()
-        with wallet.serving(bindir / "btc-policy-operator", b, core) as listener, b.nodes(binary, cwd):
-            crafted_refusals(b, core, wallet, listener, cpfp_package(b, core, listener, coin))
+        with wallet.serving(bindir / "btc-policy-operator", b, core) as listener, b.nodes(binary, cwd), \
+                d.nodes(binary, cwd):
+            # DUR-37: no node of d has an operator, and the signed fee is below the requirement. Bitcoin
+            # Core counts the delta, so it takes the Escape, and its verdict decides.
+            _, _, raised = below_floor(d, coin)
+            core("prioritisetransaction", raised, 0, 10_000)
+            packaged = cpfp_package(b, core, listener, coins)
+            until(lambda: core.known(raised), d.timing["combine_slack_secs"],
+                  "the Escape that only a delta lifts above the floor")
+            log(f"verdict: Escape {raised[:16]} below the requirement left on Bitcoin Core's acceptance")
+            crafted_refusals(b, core, wallet, listener, packaged)
 
         cv = Vault("c", root, [core.backend] * 5, inventory, binary=binary)
         coin = core.fund(cv.v, COIN)

@@ -1,8 +1,10 @@
 """`btc-policy-operator escape-wallet serve` against a scripted Bitcoin Core.
 
-Two refusals of `OPR-86` and `OPR-91` that need no chain. A child that would pay more than
+What `OPR-86` and `OPR-91` ask that needs no chain. A child that would pay more than
 `--max-child-fee` at the package feerate is refused before the wallet is asked for an address,
 before any signature and before any submission; at the ceiling itself the wallet goes on to ask.
+The package feerate is the backend's mempool minimum when that is higher. A package is submitted
+with `maxfeerate` 0 and with at most 404 000 weight units, and keeps its child until that pays too little.
 With `--connections`, the program ends only once every proved export has its answer and its record.
 On a routable endpoint only a caller whose certificate is bound to a member's sealed channel key
 is served: no certificate, an unbound one, one bound to a key the manifest does not seal and the
@@ -35,17 +37,29 @@ RATE = 20
 PARENT_VSIZE = 150
 # The child the wallet builds for one exported output: 54 + 68 vB, at RATE with the parent.
 CHILD_FEE = RATE * (PARENT_VSIZE + 54 + 68)
+# One sat/kvB above RATE is RATE + 1 in whole sat/vB.
+RISEN, RISEN_FEE = RATE * 1000 + 1, (RATE + 1) * (PARENT_VSIZE + 54 + 68)
 AMOUNT = 100_000
+COIN = 100_000_000
+WITNESS = b"\x02\x47" + bytes(71) + b"\x21" + bytes(33)
+# The child above: 82 bytes, its marker and flag, and its witness.
+CHILD_WEIGHT = 4 * 82 + 2 + len(WITNESS)
 
 
 class Core(http.server.ThreadingHTTPServer):
-    """Answers the wallet's startup check and decodes one parent. Every method asked is kept."""
+    """Answers the wallet's startup check, decodes one parent, and signs and takes its child when
+    `signs` is set. Every method asked is kept, and every package submitted."""
+
+    signs = False
 
     def __init__(self, txid, script=""):
         super().__init__((l.HOST, 0), CoreHandler)
         self.txid = txid
         self.script = script
+        self.floor = 1000
+        self.weight = 4 * PARENT_VSIZE
         self.methods = []
+        self.packages = []
         self.decodes = threading.Event()
         self.decodes.set()
 
@@ -66,8 +80,12 @@ class CoreHandler(http.server.BaseHTTPRequestHandler):
                 result = '{"walletname":"escape"}'
             elif method == "decoderawtransaction":
                 self.server.decodes.wait(30)
-                result = (f'{{"txid":"{self.server.txid}","vsize":{PARENT_VSIZE},"vout":[{{"value":0.00100000,'
-                          f'"n":0,"scriptPubKey":{{"hex":"{self.server.script}"}}}}]}}')
+                result = (f'{{"txid":"{self.server.txid}","vsize":{PARENT_VSIZE},"weight":{self.server.weight},'
+                          f'"vout":[{{"value":0.00100000,"n":0,"scriptPubKey":{{"hex":"{self.server.script}"}}}}]}}')
+            elif method == "getmempoolinfo":
+                result = f'{{"mempoolminfee":{self.server.floor / COIN:.8f}}}'
+            elif self.server.signs:
+                result = json.dumps(self.signer(method, row["params"]))
             else:
                 result = None
             fields = f'"result":{result}' if result else '"error":{"code":-32601}'
@@ -78,6 +96,24 @@ class CoreHandler(http.server.BaseHTTPRequestHandler):
         self.send_header("Connection", "close")
         self.end_headers()
         self.wfile.write(data)
+
+
+    def signer(self, method, params):
+        """The escape keys' side: the child `createrawtransaction` asks for, signed, then taken."""
+        if method == "getnewaddress":
+            return "address"
+        if method == "createrawtransaction":
+            [spent], [payment] = params
+            return (l.le(2, 4) + b"\x01" + bytes.fromhex(spent["txid"])[::-1] + bytes(5) + b"\xfd" + b"\xff" * 3 +
+                    b"\x01" + l.txout(round(payment["address"] * COIN), b"\x00\x14" + bytes(20)) + bytes(4)).hex()
+        if method == "signrawtransactionwithwallet":
+            raw = bytes.fromhex(params[0])
+            return {"complete": True, "hex": (raw[:4] + b"\x00\x01" + raw[4:-4] + WITNESS + raw[-4:]).hex()}
+        insist(method == "submitpackage", f"the wallet called {method}")
+        self.server.packages.append(params)
+        signed = bytes.fromhex(params[0][1])
+        txid = l.hash256(signed[:4] + signed[6:-4 - len(WITNESS)] + signed[-4:])[::-1].hex()
+        return {"package_msg": "success", "tx-results": {name: {"txid": name} for name in (self.server.txid, txid)}}
 
 
 def serve(operator, root, sealed, core, ceiling, *extra):
@@ -91,16 +127,23 @@ def serve(operator, root, sealed, core, ceiling, *extra):
     return child
 
 
+def scripted(txid, vault):
+    return Core(txid, "0014" + c.hash160(vault.destinations[0].points[1]).hex())
+
+
 def child_fee_ceiling(operator, root, vault, credential, port):
     """An export whose child needs one sat more than the ceiling is refused before any wallet
-    call. At the ceiling the wallet goes on to ask Core for an address. A caller that connected
-    first and says nothing holds up neither."""
+    call. At the ceiling the wallet goes on to ask Core for an address. The fee follows the backend's
+    mempool minimum once that is above the flag. A caller that connected first and says nothing holds
+    up neither."""
     txid = os.urandom(32).hex()
-    with Core(txid, "0014" + c.hash160(vault.destinations[0].points[1]).hex()) as core:
+    with scripted(txid, vault) as core:
         worker = threading.Thread(target=core.serve_forever)
         worker.start()
         try:
-            for ceiling, refused in ((CHILD_FEE - 1, True), (CHILD_FEE, False)):
+            for core.floor, needed, ceiling in ((1000, CHILD_FEE, CHILD_FEE - 1), (RATE * 1000, CHILD_FEE, CHILD_FEE),
+                                                (RISEN, RISEN_FEE, RISEN_FEE - 1), (RISEN, RISEN_FEE, RISEN_FEE)):
+                refused = ceiling < needed
                 del core.methods[:]
                 wallet = serve(operator, root, vault.sealed, core, ceiling)
                 try:
@@ -114,15 +157,46 @@ def child_fee_ceiling(operator, root, vault, credential, port):
                     event = next(row for row in events if row["reason"].startswith("export "))
                 finally:
                     wallet.kill()
-                above = f"needs a {CHILD_FEE} sat child fee, above --max-child-fee {ceiling}"
+                above = f"needs a {needed} sat child fee, above --max-child-fee {ceiling}"
                 insist(status == 503 and event["event"] == "refused", f"the export at ceiling {ceiling} was answered {status}")
                 insist((above in event["reason"]) == refused, f"ceiling {ceiling}: {event['reason']}")
-                asked = set(core.methods) - {"getwalletinfo", "decoderawtransaction"}
+                asked = set(core.methods) - {"getwalletinfo", "decoderawtransaction", "getmempoolinfo"}
                 if refused:
                     insist(not asked, f"the wallet called {sorted(asked)} for a child above its ceiling")
                 else:
                     insist("getnewaddress" in asked, "the wallet stopped before its address at the ceiling")
         finally:
+            core.shutdown()
+            worker.join(timeout=5)
+
+
+def packages(operator, root, vault, credential, port):
+    """One parent exported again and again, to one serving wallet."""
+    limit = 404_000 - CHILD_WEIGHT
+    with scripted(os.urandom(32).hex(), vault) as core:
+        core.signs = True
+        worker = threading.Thread(target=core.serve_forever)
+        worker.start()
+        wallet = serve(operator, root, vault.sealed, core, RISEN_FEE)
+        try:
+            # The floor, the parent's weight, and what the child then pays, or none when it is too heavy.
+            for core.floor, core.weight, paid in ((1000, limit + 1, None), (1000, limit, CHILD_FEE),
+                                                  (RISEN, limit, RISEN_FEE), (1000, limit, RISEN_FEE)):
+                del core.packages[:]
+                with socket.create_connection((l.HOST, port), timeout=30) as link:
+                    status = export(link, credential, *session(link, vault, core.txid))
+                event = json.loads(wallet.line())
+                # The child's one amount stands before its script, witness and lock time.
+                fees = [AMOUNT - int.from_bytes(bytes.fromhex(package[1])[49:57], "little")
+                        for package, *_ in core.packages]
+                insist((status, fees) == ((200, [paid]) if paid else (503, [])),
+                       f"a parent of {core.weight} weight units at a floor of {core.floor} sat/kvB was answered "
+                       f"{status}, its children paid {fees}: {event}")
+                insist(paid or "404000 weight units" in event["reason"], f"the heavy package was refused for: {event}")
+                insist(all(rest == [0] for _, *rest in core.packages),
+                       "the package was submitted under Bitcoin Core's own feerate bound")
+        finally:
+            wallet.kill()
             core.shutdown()
             worker.join(timeout=5)
 
@@ -251,6 +325,7 @@ def check(root, node, operator, inventory):
     with vault:
         pass
     child_fee_ceiling(operator, root, vault, credential, port)
+    packages(operator, root, vault, credential, port)
     owed_answer(operator, root, vault, credential, port)
     member_binding(operator, root, vault, credential, port, inventory)
-    print("escape wallet: child fee ceiling, answers owed at --connections and member-bound TLS callers: PASS")
+    print("escape wallet: child fee ceiling, packages, answers owed at --connections and member-bound TLS callers: PASS")
