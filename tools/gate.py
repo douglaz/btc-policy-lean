@@ -25,6 +25,7 @@ import tomllib
 
 ROOT = Path(__file__).resolve().parents[1]
 NIXPKGS_REV = "aff8a0b28396750446e5537a96461bc4facdb287"
+NIXPKGS_LEAN_REV = "08188e72276848880a783b2a36619fe3766f3173"
 BIPS_REV = "0eb2775bd8fffe05fabc61a6a263db0f9f503a1a"
 WYCHEPROOF_REV = "c0cfeee0654850a5f407628a00381e6e685227cd"
 WALK = ("lake", "env", "lean", "tools/Walk.lean")
@@ -187,10 +188,10 @@ def lockfiles(root):
         "name": "secp-shim", "dir": "c", "type": "path", "scope": "", "inherited": False,
         "configFile": "lakefile.lean", "manifestFile": "lake-manifest.json",
     }, "Lake shim configuration drift")
-    require((root / "lean-toolchain").read_text().strip() == "leanprover/lean4:v4.30.0",
+    require((root / "lean-toolchain").read_text().strip() == "leanprover/lean4:v4.37.1",
             "Lean toolchain drift")
-    require("version 4.30.0" in command(("lean", "--version"), root, capture=True),
-            "Lean 4.30.0 is required")
+    require("version 4.37.1" in command(("lean", "--version"), root, capture=True),
+            "Lean 4.37.1 is required")
     nix_locks(root)
 
 
@@ -200,9 +201,10 @@ def nix_locks(root):
     bips_ref = "refs/heads/master"
     repos = {
         "nixpkgs": ("NixOS", "nixpkgs", NIXPKGS_REV),
+        "nixpkgs-lean": ("NixOS", "nixpkgs", NIXPKGS_LEAN_REV),
         "wycheproof": ("C2SP", "wycheproof", WYCHEPROOF_REV),
     }
-    names = ("nixpkgs", "bips", "wycheproof")
+    names = ("nixpkgs", "nixpkgs-lean", "bips", "wycheproof")
     nodes = lock["nodes"]
     require(lock["root"] == "root" and lock["version"] == 7
             and set(nodes) == {"root", *names}
@@ -219,6 +221,8 @@ def nix_locks(root):
     metadata = {
         "nixpkgs": {"lastModified": 1789073787,
                     "narHash": "sha256-xfX/toC2QV707s06GbP4II/TxYF0fNQj7s5/LClNDKc="},
+        "nixpkgs-lean": {"lastModified": 1798271609,
+                         "narHash": "sha256-RyqXT19cGiIB62mtaHsO+FqelbvC+LbF0q211xQyCxY="},
         "bips": {"lastModified": 1796674953, "revCount": 5029,
                  "narHash": "sha256-0325ZyNWXljxhY2nx8S9HrwqdfO7Wrsk4M4La1WTvH8="},
         "wycheproof": {"lastModified": 1795979841,
