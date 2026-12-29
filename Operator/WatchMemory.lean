@@ -55,11 +55,16 @@ private def nextPath (path : String) : String := path ++ ".new"
 
 private def folder (path : String) : System.FilePath := (System.FilePath.mk path).parent.getD "."
 
+/-- The last name of a path. Lean's own `fileName` reaches a function that can panic. -/
+private def lastName (path : String) : String :=
+  let name := (path.splitOn "/").getLastD ""
+  if name.isEmpty || name == "." || name == ".." then path else name
+
 /-- Where a path leads, also when nothing is there yet. -/
 private def target (path : String) : BaseIO String := do
   if let .ok real ← (IO.FS.realPath path).toBaseIO then return real.toString
   let .ok parent ← (IO.FS.realPath (folder path)).toBaseIO | return path
-  return (parent / ((System.FilePath.mk path).fileName.getD path)).toString
+  return (parent / lastName path).toString
 
 /-- Refuses a log that would be written into the record or the watch's own files, before any of them is opened. -/
 def checkLog (vault : Sealed) (journal log : Option String) : Run Unit := do
