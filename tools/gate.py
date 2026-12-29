@@ -266,8 +266,13 @@ def linked_library(root):
         require(len(paths) == 1 and Path(paths[0]).resolve(strict=True) == pinned,
                 f"{executable} is not linked to the pinned libsecp256k1:\n{linked}")
         print(f"{executable} linked libsecp256k1 {version}: {pinned}", flush=True)
-    # Every link names the OpenSSL that Lean was built with.
-    require(not re.search(r"^\s*lib(?:ssl|crypto)\.", linked, re.M), f"{executable} loads OpenSSL:\n{linked}")
+    verifier_without_openssl(root)
+
+
+def verifier_without_openssl(root):
+    """Every link names the OpenSSL that Lean was built with."""
+    linked = command(("ldd", ".lake/build/bin/btc-policy-verify"), root, capture=True)
+    require(not re.search(r"^\s*lib(?:ssl|crypto)\.", linked, re.M), f"btc-policy-verify loads OpenSSL:\n{linked}")
 
 
 def walk_report(output):
@@ -2489,6 +2494,18 @@ def control_cases():
     def run(scratch):
         (scratch / "lakefile.lean").touch()
         expect_failure((sys.executable, "-I", "tools/gate.py"), scratch, "alternate Lake configuration is forbidden")
+
+    @plant("verifier-loads-openssl")
+    def run(scratch):
+        replace_once(scratch / "lakefile.toml", 'moreLinkArgs = ["-Wl,--as-needed"]\n', "")
+        command(("lake", "build", "btc-policy-verify"), scratch)
+        try:
+            verifier_without_openssl(scratch)
+        except GateError as error:
+            require("btc-policy-verify loads OpenSSL" in str(error), f"control failed for another reason: {error}")
+            print("btc-policy-verify loads OpenSSL", flush=True)
+        else:
+            raise GateError("planted control passed: verifier-loads-openssl")
 
     declarations = (
         ("extern", '@[extern "lean_uint32_add"] def controlExtern (a b : UInt32) : UInt32 := a + b',

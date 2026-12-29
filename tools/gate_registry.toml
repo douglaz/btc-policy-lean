@@ -699,7 +699,7 @@ controls = ["lock-drift"]
 
 [[entry]]
 patterns = ["lakefile.toml"]
-controls = ["package-directory-drift", "package-override", "alternate-lake-config"]
+controls = ["package-directory-drift", "package-override", "alternate-lake-config", "verifier-loads-openssl"]
 
 [[entry]]
 patterns = ["tests/validator_cases/cases.json"]
