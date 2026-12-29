@@ -155,6 +155,12 @@ theorem signFramingAndSighashPasses : signFramingAndSighash = true := by decide
 theorem rulingFanoutReservationPasses : rulingFanoutReservation = true := by decide +kernel
 theorem channelHeaderPrecedencePasses : channelHeaderPrecedence = true := by decide +kernel
 theorem channelReplayWindowPasses : channelReplayWindow = true := by decide +kernel
+theorem bindsAtCommitPasses : bindsAtCommit = true := by decide +kernel
+
+theorem bindsRefusedSpendPasses : bindsRefusedSpend = true := by decide +kernel
+
+theorem refreshReplacementPasses : refreshReplacement = true := by decide +kernel
+
 theorem refusalFaultPrecedencePasses : refusalFaultPrecedence = true := by decide +kernel
 theorem decodedPolicyRefusalReplayPasses : decodedPolicyRefusalReplay = true := by decide +kernel
 

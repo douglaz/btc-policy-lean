@@ -228,9 +228,9 @@ theorem alternate_owner_agrees (cfg : S25.Config) (state : NodeState) (env : Ste
     S25Ingress.alternateStep cfg claim unwind state env =
       S25.Node.step cfg state env (.completeAlternate claim unwind) := rfl
 
-theorem bind_ruling_requires_owner (state : NodeState) (token : SpendToken) (request : SpendRequest)
+theorem bind_ruling_requires_owner (cfg : S25.Config) (state : NodeState) (token : SpendToken) (request : SpendRequest)
     (tag carrier : Digest) (pin : PinVerdict) (unowned : S25Ingress.rulingOwned state token request = false) :
-    S25Ingress.bindRuling state token request tag carrier pin = state := by
+    S25Ingress.bindRuling cfg state token request tag carrier pin = state := by
   simp [S25Ingress.bindRuling, unowned]
 
 theorem decoded_refusal_http_status (cfg : S25.Config) (surface : Surface) (obs : PublicObs)

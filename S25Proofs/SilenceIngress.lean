@@ -248,10 +248,8 @@ theorem spendOwnerWithTwin {cfg : Config} {l r : NodeState} (twin : Twin cfg l r
       · exact refuseTwin admitted _ _
       · split
         · exact relayTwin admitted _ _
-        · have same : (al.spendIntent cfg env req n pl).erase = (ar.spendIntent cfg env req n pr).erase := by
-            rw [NodeState.eraseEq admitted.erase]
-            rfl
-          exact ruleSpendTwin admitted env req same pl pr invalid
+        · exact ruleSpendTwin admitted env req (il := NodeState.spendIntent cfg env req n pl)
+            (ir := NodeState.spendIntent cfg env req n pr) rfl pl pr invalid
             (by simpa only [*, Bool.false_eq_true, ite_false] using belowL)
             (by simpa only [*, Bool.false_eq_true, ite_false] using belowR)
 
@@ -789,9 +787,7 @@ theorem beginRulingTwin {cfg : Config} {l r : NodeState} (twin : Twin cfg l r) (
         · exact refuseTwin (releaseTokenTwin pair token) _ _
         · split
           · exact relayTwin (releaseTokenTwin pair token) _ _
-          · refine ⟨putIntentTwin (setNonceOwnerTwin pair n.key (some token) _) ?_, rfl, rfl⟩
-            rw [NodeState.eraseEq pair.erase]
-            rfl
+          · exact ⟨putIntentTwin (setNonceOwnerTwin pair n.key (some token) _) rfl, rfl, rfl⟩
 
 theorem endRulingWithTwin {cfg : Config} {l r : NodeState} (twin : Twin cfg l r) (env : StepEnv)
     (token : SpendToken) (req : SpendRequest) (unwind : Bool) (pl pr : PinVerdict)

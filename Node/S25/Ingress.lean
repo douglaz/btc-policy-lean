@@ -61,23 +61,28 @@ def beginSpend (cfg : S25.Config) (token : SpendToken) (request : SpendRequest)
 def rulingOwned (state : NodeState) (token : SpendToken) (req : SpendRequest) : Bool :=
   state.nonceLog.any (fun n => n.owner == some token && n.key == req.auth.nonce && n.expiry == req.auth.expiry)
 
+/-- The request with the members the node already holds for the same wire bytes and expiry. Gate 12 looks a
+    pair up before its members are decoded, and a request refused at gates 13 to 15 never decodes them. The
+    records the lookup reads are of evaluated pairs, so a pair not found here has no binding. -/
+def recorded (state : NodeState) (req : SpendRequest) : SpendRequest :=
+  let same := fun (key : ReplayKey) => key.expiry == req.auth.expiry && key.principal.bytes == req.hot.bytes &&
+    key.escape.any (·.bytes == req.escape.bytes)
+  match (state.replayKeys.map ReplayRecord.key ++ state.retainedHistory.evaluated).find? same with
+  | some { principal, escape := some escape, .. } => { req with hot := principal, escape }
+  | _ => req
+
 /-- Install the slow result only in the admitted nonce generation of this
     worker. An unverified body cannot select another worker's ruling. -/
-def bindRuling (state : NodeState) (token : SpendToken) (req : SpendRequest) (tag carrier : Digest)
+def bindRuling (cfg : S25.Config) (state : NodeState) (token : SpendToken) (req : SpendRequest) (tag carrier : Digest)
     (pin : PinVerdict) : NodeState :=
   if !rulingOwned state token req then state else
   match state.intents.find? (fun i => i.nonceKey == req.auth.nonce && i.expiryWall == req.auth.expiry &&
       i.ruling && !i.retired && i.signatureTag == tag) with
   | none => state
   | some intent =>
-    let bound := (state.replayKeys.find? (fun row => row.key.expiry == req.auth.expiry &&
-      row.key.principal.bytes == req.hot.bytes && row.key.escape.any (fun other => other.bytes == req.escape.bytes)))
-      |>.bind ReplayRecord.pair
-    state.putIntent { intent with
+    state.putIntent (state.bindIntent cfg (recorded state req) { intent with
       carrierHash := carrier
-      localDuress := pin == .duress
-      spendCommitId := bound.map Prod.fst
-      boundPair := bound }
+      localDuress := pin == .duress })
 
 def unwindSpend (cfg : S25.Config) (token : SpendToken) (request : SpendRequest) (auth : Authentication)
     (state : NodeState) : StepResult :=
@@ -442,7 +447,7 @@ private def Service.runRuling (service : Service) (owner : S25State.Owner) (body
     let escape := { shape.escape with bytes := ← psbtKey body.escape }
     let binding := { shape with hot, escape }
     let committed ← owner.chargePin service.localConfig.pinBudget pin body.expiry
-      (fun state => bindRuling state owner.token binding auth.signatureTag carrier pin)
+      (fun state => bindRuling checked state owner.token binding auth.signatureTag carrier pin)
     let charge := committed.bind Prod.snd
     let acquired ← if charge.any (·.decision == .pass) then owner.acquireSpend else pure false
     let preflight ← if acquired then service.preflight body else pure {}
@@ -457,7 +462,7 @@ private def Service.runRuling (service : Service) (owner : S25State.Owner) (body
           (spendClockGate checked (env.effective state) body.expiry).isNone &&
           (spendClockGate checked (env.registrationSample state) body.expiry).isNone then
           service.spendMembers body binding
-        else pure shape
+        else pure (recorded state binding)
       return rulingStep (if committed.isSome then checked else evidence cfg auth)
         owner.token request .finish state env
     if let some charge := charge then delay service.shared.clock charge.delay

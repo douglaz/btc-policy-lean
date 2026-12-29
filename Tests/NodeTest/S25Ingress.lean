@@ -265,6 +265,34 @@ private def refusalOrder (dir : System.FilePath) : IO Unit := do
       wrong := s!"{file} left {left.replayKeys.length} replay entries and {left.retainedHistory.evaluated.length} evaluated pairs: {reply.compress}" :: wrong
   check wrong.isEmpty s!"S25 refused against SPN-26's order: {wrong}"
 
+/-- `SPN-23`: a request refused at its PIN names the pair it carries when gate 20 would replay a refusal
+    of its Spend: one recorded with this Escape, or with another once the history holds this pair. A pair
+    that was accepted is named too, and one never seen is not. -/
+private def boundAtCommit (dir : System.FilePath) : IO Unit := do
+  let mismatch ← IO.mkRef false
+  let service ← fixture dir
+  let service := { service with localConfig := { service.localConfig with
+    pinBudget := { maxAttempts := 9 }
+    preflight := fun refresh groups => do
+      let view ← service.localConfig.preflight refresh groups
+      let amount := if ← mismatch.get then 9999 else 10000
+      return { view with prevouts := view.prevouts.map fun coin => { coin with fact := { coin.fact with amount } } } } }
+  let bound := fun (file nonce : String) => do
+    refusal (← send service dir (file ++ ".json")) "BAD_PIN" "pin"
+    let some intent := (← snapshot service).intents.find? (·.nonceKey == nonce.toUTF8.data.toList)
+      | throw (IO.userError s!"S25 {nonce} left no intent")
+    return intent.boundPair.isSome && intent.spendCommitId.isSome
+  let unseen ← bound "refuse-bad-pin" "refuse-pin"
+  mismatch.set true
+  refusal (← send service dir "refuse.json") "PSBT_INCONSISTENT" "prevout_ground_truth"
+  mismatch.set false
+  refusal (← send service dir "refuse-alt.json") "DEST_NOT_ALLOWED" "destination_allowlist"
+  let other ← bound "refuse-bad-pin-2" "refuse-pin-2"
+  sent service dir "normal.json"
+  let accepted ← bound "bad-pin" "bad-pin"
+  check ((unseen, other, accepted) == (false, true, true))
+    s!"S25 pair bound at gate 12: unseen {unseen}, refused with another Escape {other}, accepted {accepted}"
+
 private def ruling (dir : System.FilePath) : IO Unit := do
   let entered ← IO.Promise.new
   let unblock ← IO.Promise.new
@@ -786,6 +814,7 @@ def run (directory : String) (hold := false) : IO UInt32 := do
   ruling dir
   witnessFields dir
   refusalOrder dir
+  boundAtCommit dir
   resendWorkers dir
   alternateCapacity dir
   if hold then heldBody dir else IO.println "S25 ingress fixtures passed"

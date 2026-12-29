@@ -191,6 +191,8 @@ def fixtures(root):
         "refresh.json": request(psbt([(0x51, 9500)]), "refresh")[0],
         "refuse.json": request(wrong, "refuse", escape)[0],
         "refuse-alt.json": request(wrong, "refuse-alt", psbt([(0x53, 9500)], b"different field"))[0],
+        "refuse-bad-pin.json": request(wrong, "refuse-pin", escape, PIN_INVALID)[0],
+        "refuse-bad-pin-2.json": request(wrong, "refuse-pin-2", escape, PIN_INVALID)[0],
         "refuse-malformed.json": request(wrong, "refuse-bad", "cHNidP8=")[0],
         "no-value.json": request(psbt([(0x52, 8000), (0x51, 1500)], valued=False), "no-value", escape)[0],
         "fan-out.json": request(psbt([(0x52, 7000), (0x51, 1400), (0x51, 1400)]), "fan-out", escape)[0],
