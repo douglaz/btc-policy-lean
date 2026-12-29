@@ -403,7 +403,9 @@ def refusal_checks(port_number, vault, txid, n, value, *, refresh_signs):
         if kind == "refresh" and not refresh_signs:
             verdict(port_number, correct, "REFRESH_TOO_SOON", "refresh_min_interval")
         else:
+            sent = int(time())
             status, answer = request(port_number, "POST", "/sign", correct)
+            answered = int(time())
             response = json.loads(answer)
             if status != 200 or set(response) != {"accepted"}:
                 code = response.get("refusal", {}).get("code", "HTTP")
@@ -412,8 +414,11 @@ def refusal_checks(port_number, vault, txid, n, value, *, refresh_signs):
             row = response["accepted"]
             c.insist(set(row) == {"commitment_id", "first_seen", "remaining_secs"} and
                      re.fullmatch("[0-9a-f]{64}", row["commitment_id"]) is not None and
-                     row["remaining_secs"] == (c.FIXTURES["hold_secs"] if kind == "spend" else 0),
+                     sent <= row["first_seen"] <= answered,
                      "accepted reply contains unexpected fields or values")
+            # SPN-34: the Hold runs from the commit, which can fall in a later second than the ingress.
+            hold, latest = (c.FIXTURES["hold_secs"], answered - row["first_seen"]) if kind == "spend" else (0, 0)
+            c.insist(0 <= row["remaining_secs"] - hold <= latest, f"{kind} remaining_secs is {row['remaining_secs']}")
         verdict(port_number, correct, "NONCE_REPLAYED", "coord_nonce")
 
     refresh = bodies["refresh"]
