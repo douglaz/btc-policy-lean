@@ -25,6 +25,7 @@
 #include <sys/eventfd.h>
 #include <sys/file.h>
 #include <sys/mman.h>
+#include <sys/pidfd.h>
 #include <sys/prctl.h>
 #include <sys/resource.h>
 #include <sys/socket.h>
@@ -32,6 +33,7 @@
 #include <sys/syscall.h>
 #include <sys/un.h>
 #include <sys/vfs.h>
+#include <sys/wait.h>
 #include <sys/xattr.h>
 #include <termios.h>
 #include <time.h>
@@ -63,12 +65,20 @@ THREAD_START int pthread_create(pthread_t *thread, const pthread_attr_t *attr, v
     return error;
 }
 
-/* The operator starts alert hooks in their own session. The process-group leader
- * has not been reaped when this is called, so its PID cannot have been reused. */
+/* The operator starts alert hooks in their own session. The runtime can reap the process-group
+ * leader at any moment, and its PID can then be reused. Only an unreaped child answers waitid, and
+ * the descriptor names that process whatever happens to its PID. A kernel before Linux 6.9 cannot
+ * signal a group through it (EINVAL). */
 LEAN_EXPORT lean_obj_res btc_policy_operator_kill_hook(uint32_t pid)
 {
-    if (pid > 1 && pid <= INT_MAX)
-        kill(-(pid_t)pid, SIGKILL);
+    int leader = pid > 1 && pid <= INT_MAX ? pidfd_open((pid_t)pid, 0) : -1;
+    if (leader >= 0) {
+        siginfo_t state;
+        if (waitid(P_PIDFD, (id_t)leader, &state, WEXITED | WNOHANG | WNOWAIT) == 0 &&
+            pidfd_send_signal(leader, SIGKILL, NULL, PIDFD_SIGNAL_PROCESS_GROUP) != 0 && errno == EINVAL)
+            kill(-(pid_t)pid, SIGKILL);
+        close(leader);
+    }
     return lean_io_result_mk_ok(lean_box(0));
 }
 
