@@ -41,8 +41,10 @@
 
 #define WIPE(data, size) explicit_bzero((data), (size))
 
-/* The runtime refers to pthread_create, so its code must not keep the rest of this file in a link. */
+/* The runtime refers to pthread_create and uv_read_start, so the code of each must not keep the rest of
+   this file in a link. */
 #define THREAD_START __attribute__((section(".text.thread_start")))
+#define READ_START __attribute__((section(".text.read_start")))
 
 /* The C library's own call, for a caller that handles a refusal itself. */
 THREAD_START static int create_thread(pthread_t *thread, const pthread_attr_t *attr, void *(*run)(void *), void *arg)
@@ -77,7 +79,7 @@ static uv_read_cb deliver_chunk;
 
 /* The runtime moves a chunk that fills less than half of its buffer into a smaller one, and frees
    the first with the bytes still in it. A reference keeps that buffer until it is wiped. */
-static void deliver_and_wipe(uv_stream_t *stream, ssize_t count, const uv_buf_t *buffer)
+READ_START static void deliver_and_wipe(uv_stream_t *stream, ssize_t count, const uv_buf_t *buffer)
 {
     lean_object *moved = NULL;
     char *bytes = buffer->base;
@@ -93,7 +95,7 @@ static void deliver_and_wipe(uv_stream_t *stream, ssize_t count, const uv_buf_t 
 }
 
 /* The runtime calls this one for each receive. Its other caller waits for data without a buffer. */
-int uv_read_start(uv_stream_t *stream, uv_alloc_cb alloc, uv_read_cb read)
+READ_START int uv_read_start(uv_stream_t *stream, uv_alloc_cb alloc, uv_read_cb read)
 {
     int (*start)(uv_stream_t *, uv_alloc_cb, uv_read_cb);
     uv_buf_t buffer = {NULL, 0};
