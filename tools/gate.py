@@ -2111,7 +2111,7 @@ def node_controls(plant):
              "pending repeated an id that a guardian chose: "),
             ("record-missing-reads-empty", "Status",
              '    throw s!"the record {path} does not exist: check --journal. The record of a new desk is an empty file"\n',
-             "    return []\n", "a missing record was read as an empty one: ")):
+             "    return {}\n", "a missing record was read as an empty one: ")):
         @plant(name)
         def run(scratch, source=source, old=old, new=new, diagnostic=diagnostic):
             replace_once(scratch / f"Operator/{source}.lean", old, new)
