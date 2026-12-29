@@ -12,8 +12,8 @@ The commands come from three installed programs: `btc-policy-node` (a guardian),
 `btc-policy-operator` prints `refused: <reason>` and exits 1 when a command refuses an
 option or operation. An unrecognized command or an argument list the parser cannot read
 prints usage and exits 2. `status` exits 3 when
-something needs attention. `watch` exits 3 when it raised an alert. `backup verify` exits 3
-when a check was not run.
+something needs attention. `watch` exits 3 when it raised an alert, and 1 when nothing took a line of
+it (section 7). `backup verify` exits 3 when a check was not run.
 
 ## 1. Who holds what
 
@@ -732,7 +732,7 @@ its line says.
 | `NEVER SYNCED: AUTOMATIC ESCAPE UNAVAILABLE` | The guardian has no view of the vault's coins and no scan runs | Normal for a moment after a start. If it stays, check the guardian's Core |
 | `VAULT CHAIN SYNC NOT REPORTED…` | The guardian's chain readiness report is absent or invalid | Compare the versions of the guardian and of this desk |
 | `VAULT SOURCE UNKNOWN` | The health reply lacks the wallet-source flag | Check that the guardian and operator use the same wire revision |
-| `PENDING UNREAD (…)`, `EVENTS UNREAD (…)` | The guardian answered its health check and refused or failed the next read, so its pending spends or its alerts are unknown. `unreadable reply` is an answer without the list that was asked for | Check the credential this desk reads with (`--key` or `--bearers`), then run `status` again. An unread guardian is never counted as clean |
+| `PENDING UNREAD (…)`, `EVENTS UNREAD (…)` | The guardian answered its health check and refused or failed the next read, so its pending spends or its alerts are unknown. `unreadable reply` is an answer that is not whole or not well formed. `watch` judges the alerts by the same test, at its level `alerts not read` | Check the credential this desk reads with (`--key` or `--bearers`), then run `status` again. An unread guardian is never counted as clean |
 | `pending more than 512` | The guardian lists more commitments than a guardian holds in normal use. The number is its own choice, so it is not printed | Compare it with the others by `pending`, and find out why. Do not trust it until you know |
 | `heartbeat older than 512 s` | The guardian's deadline clock has not ticked for more than 512 seconds, and `--stale-secs` allows still more. The age is the guardian's own choice, so no larger one is printed | Check the guardian |
 | `pending unreadable: POISONED` | The guardian met a fault it does not recover from | Count it as lost |
@@ -815,7 +815,7 @@ watch: poll 7: 4 of 5 guardians can sign, 2 alert(s) active
 | `LOCKED_DOWN` | A guardian reports `locked_down`. The latch is permanent, so the alert stays raised while that guardian does not answer | `guardian N` |
 | `AUTOMATIC_ESCAPE_UNAVAILABLE` | An answering guardian lacks chain readiness after the same rechecks as `status`. The level is its chain state or `not reported`. A change in level raises it again. It keeps its last level while unreachable and clears when the guardian reports readiness | `guardian N` |
 | `PEER_DELIVERY_FAILING` | A guardian gave up a delivery to a peer and has had no reply from it since. Clears when the guardian reports a reply, and stays while it does not answer. Loopback guardians report no links | `guardian N peer M` |
-| `CHANNEL_FRESHNESS_REJECT_BURST` | A guardian refused `--burst` (3) or more stale channel messages within `--burst-secs` (300) of this run. The first count of each peer that a run reads is only its baseline, so older rejects raise nothing | `guardian N` |
+| `CHANNEL_FRESHNESS_REJECT_BURST` | A guardian refused `--burst` (3) or more stale channel messages within `--burst-secs` (300) of this run. What it had refused before the first read of the run is only a baseline and raises nothing | `guardian N` |
 | `RECOVERY_PATH_SPEND` | Event. A guardian reports a vault coin spent by the recovery branch that this watch had not told from it. Also when the journal holds the transaction | `guardian N` |
 | `UNRECOGNIZED_SPEND` | Event. A guardian reports a vault coin spent by a transaction it did not accept, and the journal does not hold that transaction id | `guardian N` |
 | `EVENT_GAP` | Event. A guardian's alert queue, which holds 1024, dropped alerts before this watch read them, or its count of alerts went back | `guardian N` |
@@ -858,8 +858,14 @@ of a list that a guardian chose: a hostile guardian that received a PIN could wr
 `desk/journal.<first 16 characters of the manifest hash>.watch`, the last alert count of each guardian and the SHA-256 of
 each spend it has told. A guardian chooses that count, so the file is readable by you alone and no output prints it. It is
 written after the lines and the hooks of each poll: a watch that is killed before that tells the same events again, and
-loses none. The same holds when a line cannot be written, for example on a full disk. If the file itself cannot be
-replaced, standard error says so and the watch goes on.
+loses none that the guardians still list. If the file itself cannot be replaced, standard error says so and the watch goes on.
+
+**When a line cannot be written.** One of the two outputs is enough. If the disk of the log is full or the reader of
+standard output is gone, standard error says so once, the other output has every line, and the watch goes on. If neither
+took a line, nobody can hear the watch: it finishes the lines and the hooks of that poll, leaves its file as it was, says so
+on standard error and exits 1. The next run tells the events of that poll again, an `EVENT_GAP` if a guardian dropped one
+meanwhile, and the conditions that still hold. A reject burst is not among them, because a run starts it from a new baseline.
+So let whatever starts the watch tell you of an exit 1, and restart the watch only with an output that works.
 
 The file with `.lock` after that name keeps a second watch out while one runs. Leave it where it is. The watch refuses to
 start on a file that is damaged, belongs to another vault or can be read by another user, and with a `--log` that names
@@ -873,8 +879,9 @@ kept between runs: one that still holds is raised by each run. A run of one poll
 running, and let the timer check that it does.
 
 `--once` polls once and `--count N` polls `N` times; without either, `watch` runs until it is
-stopped. A run that ends exits 0 when it raised no alert and 3 when it raised one. A file
-`--log` cannot append to is refused before the first poll, and so is a `--journal` that does not exist. A journal
+stopped. A run that ends exits 0 when it raised no alert and 3 when it raised one, unless a line that neither output
+took ended it with 1. A file `--log` cannot append to is refused before the first poll, and so is a `--journal` that does
+not exist. A last line that an earlier run left broken in the log is ended first. A journal
 that disappears later ends the run with exit 1 and no alert.
 
 ## 8. Recovery

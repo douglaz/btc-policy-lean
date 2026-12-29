@@ -364,9 +364,9 @@ Each refusal prints the listed message on standard error and exits with the list
 Spend's display does not show. An unrecognized command or an argument list the
 parser cannot read prints usage on standard error and exits 2. A recognized command exits 1 with
 `refused: <reason>` on standard error when it refuses an option or operation. `status` exits 3 when
-something needs attention, `watch` exits 3 when it raised an alert, and `backup verify` exits 3 when
-a check was not run. `spend submit`, `refresh submit` and `freeze` exit 0 only when the coordinator's
-own Bitcoin Core showed every transaction, and exit 1 otherwise. Their display and that success go to
+something needs attention, `watch` exits 3 when it raised an alert and 1 when neither standard output nor
+`--log` took a line of it, and `backup verify` exits 3 when a check was not run. `spend submit`,
+`refresh submit` and `freeze` exit 0 only when the coordinator's own Bitcoin Core showed every transaction, and exit 1 otherwise. Their display and that success go to
 standard output; prompts, warnings and every other report go to standard error.
 [What the end means](operator-guide.md#a-hot-spend)
 
@@ -415,7 +415,8 @@ Usage: btc-policy-operator --help
        watch with --journal FILE keeps the alerts it has told in FILE.<16 characters of the manifest hash>.watch, so
        that a later run tells only new ones. Without --journal every run tells again what the guardians still list.
        status exits 3 when something needs attention,
-       watch exits 3 when it raised an alert, and backup verify exits 3 when a check was not run.
+       watch exits 3 when it raised an alert and 1 when neither standard output nor --log took a line of it.
+       backup verify exits 3 when a check was not run.
 ```
 
 | Command | What it does |
