@@ -115,12 +115,69 @@ def isGeneratedCtorIdx (env : Environment) (n impl : Name) : Bool := Id.run do
     && proved.value.getNumHeadLambdas == major && compiled.value.getNumHeadLambdas == major
     && tag.isAppOfArity ``getObjTagNat 2 && tag.appArg! == .bvar 0
 
+/-- Whether two terms differ in the proofs inside them alone. Compiled code holds no proof. -/
+partial def sameButProofs (a b : Expr) : MetaM Bool := do
+  if a == b then return true
+  let same ← match a, b with
+    | .app f x, .app g y => sameButProofs f g <&&> sameButProofs x y
+    | .lam n t x i, .lam _ u y _ => sameButProofs t u <&&>
+      (Meta.withLocalDecl n i t fun v => sameButProofs (x.instantiate1 v) (y.instantiate1 v))
+    | .forallE n t x i, .forallE _ u y _ => sameButProofs t u <&&>
+      (Meta.withLocalDecl n i t fun v => sameButProofs (x.instantiate1 v) (y.instantiate1 v))
+    | .letE n t v x _, .letE _ u w y _ => sameButProofs t u <&&> sameButProofs v w <&&>
+      (Meta.withLetDecl n t v fun v => sameButProofs (x.instantiate1 v) (y.instantiate1 v))
+    | .mdata _ x, y => sameButProofs x y
+    | x, .mdata _ y => sameButProofs x y
+    | .proj s n x, .proj t m y => pure (s == t && n == m) <&&> sameButProofs x y
+    | _, _ => pure false
+  pure same <||> (Meta.isProof a <&&> Meta.isProof b)
+
+/-- Whether `n` is the body Lean compiles for a recursive function `f` that it proved to end: the equation
+of `f` as written, each recursive call renamed (`Lean/Elab/PreDefinition/Basic.lean`). The compiler
+takes `f._unsafe_rec` for any `f` whenever a declaration has that name, so the name proves nothing. -/
+def isGeneratedRec (n : Name) : MetaM Bool := do
+  let env ← getEnv
+  let some f := Compiler.isUnsafeRecName? n | return false
+  let some (.defnInfo proved) := env.find? f | return false
+  let some (.defnInfo compiled) := env.find? n | return false
+  let some (names, body) := ((Elab.Structural.eqnInfoExt.find? env f).map fun e => (e.declNames, e.value)) <|>
+    (Elab.WF.eqnInfoExt.find? env f).map fun e => (e.declNames, e.value) | return false
+  let called := body.replace fun
+    | .const g us => if names.contains g then some (.const (Compiler.mkUnsafeRecName g) us) else none
+    | _ => none
+  pure (proved.safety == DefinitionSafety.safe && compiled.type == proved.type) <&&>
+    sameButProofs compiled.value called
+
+/-- The two loops of the node that have no measure: the ceremony socket's answers and the retry of the
+snapshot swap. No theorem speaks of either. -/
+def endless (moduleName name : Name) : Bool :=
+  let name := privateToUserName name
+  let name := (Compiler.isUnsafeRecName? name).getD name
+  moduleName == `Node.Guardian && name == `Node.Guardian.answer ||
+    moduleName == `Node.Poison && name == `Node.Poison.State.publish
+
+/-- What the kernel does not unfold in `info`, so a program that runs it does what nothing proved. An
+opaque type, the handle of a native object, is erased and holds no value. -/
+def unfolds? (info : ConstantInfo) : Option String :=
+  match info with
+  | .opaqueInfo o => if o.type.isSort then none else some "opaque"
+  | .defnInfo d => match d.safety with
+    | .safe => none
+    | .unsafe => some "unsafe"
+    | .partial => some "partial"
+  | _ => if info.isUnsafe then some "unsafe" else none
+
 private def inspect (alreadyChecked : Array Name) : CommandElabM Nat := do
   let env ← getEnv
   let selected := env.header.moduleNames.map fun name =>
     checkedModule name && !alreadyChecked.contains name
   let allowed := [``propext, ``Classical.choice, ``Quot.sound]
   let mut count := 0
+  -- The overrides accepted below, which are themselves `unsafe`.
+  let generated : NameSet := env.constants.fold (init := {}) fun found name _ =>
+    match Compiler.implementedByAttr.getParam? env name with
+    | some impl => if isGeneratedCtorIdx env name impl then found.insert impl else found
+    | none => found
   for (name, info) in env.constants.toList do
     let some idx := env.getModuleIdxFor? name | continue
     unless selected[idx.toNat]! do continue
@@ -132,12 +189,20 @@ private def inspect (alreadyChecked : Array Name) : CommandElabM Nat := do
     for axiomName in dependencies do
       unless allowed.contains axiomName do
         logError m!"{name} depends on {axiomName}"
-    if let some data := getExternAttrData? env name then
-      unless allowedExtern moduleName name data do
-        logError m!"{name} has an extern attribute"
+    let native := (getExternAttrData? env name).map (allowedExtern moduleName name)
+    if native == some false then
+      logError m!"{name} has an extern attribute"
     if let some impl := Compiler.implementedByAttr.getParam? env name then
       unless isGeneratedCtorIdx env name impl do
         logError m!"{name} has an implemented_by attribute"
+    if (regularInitAttr.getParam? env name).isSome || (builtinInitAttr.getParam? env name).isSome then
+      logError m!"{name} has an init attribute"
+    if (Compiler.isUnsafeRecName? name).isSome then
+      unless ← (pure (endless moduleName name) <||> liftCoreM (isGeneratedRec name).run') do
+        logError m!"{name} has the name of a body the compiler takes for another"
+    else if let some why := unfolds? info then
+      unless generated.contains name || native.isSome || endless moduleName name do
+        logError m!"{name} is {why}"
   for index in [:env.header.moduleNames.size] do
     let moduleName := env.header.moduleNames[index]!
     if selected[index]! then

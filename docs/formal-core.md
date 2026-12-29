@@ -123,5 +123,14 @@ are fixtures.
 `tools/s25_controls.py` and `tools/S25Audit.lean` audit the three libraries,
 `Node/S25Agreement.lean`, the codec and the replay executable. A theorem may depend only on Lean's standard axioms `propext`,
 `Classical.choice` and `Quot.sound`. A declared axiom, `sorry` or `admit` in those sources
-fails the audit. The same script plants faults in the core that the exhibits must catch. The
+fails the audit.
+
+`tools/Walk.lean` reads the same axioms from every declaration that the programs hold, and refuses a
+value the kernel does not have: an `unsafe`, `partial` or `opaque` declaration, `implemented_by`, `extern`,
+an `init` attribute, a `csimp` lemma, and a body that takes the name under which Lean compiles another
+one. The exceptions are the native functions it lists, the bodies Lean itself writes, and two loops of
+the node that no theorem speaks of. The word `csimp` may not stand in a walked source at all, because a
+local lemma leaves no record.
+
+`tools/s25_controls.py` also plants faults in the core that the exhibits must catch. The
 [full gate](local-gate.md#full-gate) runs the replays, the audit and the planted faults.

@@ -304,26 +304,12 @@ def walk_inventory(root, modules, namespaces):
 
 
 def source_attributes(root, modules):
-    # Local compiler rewrites end with their source scope and leave no imported attribute entry.
-    # Inspect local sources first. A clean run still checks every imported module.
-    def check(module):
+    # A local compiler rewrite ends with its source scope and leaves no imported attribute entry, and a macro or
+    # `Lean.Compiler.CSimp.add` makes one under no attribute at all. So no walked source may hold the word.
+    for module in sorted(modules):
         base = root / "packages/btc-codec-lean" if module.startswith("BtcCodec") else root
         source = (base / Path(*module.split("."))).with_suffix(".lean")
-        # Header processing retains imports for their initializers. Release them between modules.
-        try:
-            output = command(
-                ("lake", "env", "lean", "--run", "tools/CheckAttributes.lean", module, source),
-                root, capture=True,
-            )
-        except subprocess.CalledProcessError as error:
-            raise GateError(f"attribute check failed in {module}:\n{error.stdout}") from error
-        if output:
-            print(output, end="")
-
-    # Each check loads its module's whole environment, up to about 3 GB for the formal modules. Three at a time keep
-    # the full gate's peak, with the kernel replays running beside the walk, clear of its 16 GiB memory limit.
-    with ThreadPoolExecutor(max_workers=3) as pool:
-        list(pool.map(check, sorted(modules, key=lambda name: (name.startswith("BtcPolicy."), name))))
+        require("csimp" not in source.read_text().lower(), f"csimp named in {module}")
 
 
 def walk(root):
@@ -420,10 +406,6 @@ def scratch_copy(root, name):
                             ignore=shutil.ignore_patterns(".lake"))
         if name.startswith("federation-"):
             shutil.copytree(root / "S25Proofs", scratch / "S25Proofs")
-        if name == "local-csimp":
-            git_dir = command(("git", "rev-parse", "--absolute-git-dir"), root, capture=True).strip()
-            # The provenance elaborator reads HEAD. The controls do not change the checkout's Git data.
-            (scratch / ".git").write_text(f"gitdir: {git_dir}\n")
         for cache in (Path(".lake/build"), Path("c/.lake"), Path("packages/btc-codec-lean/.lake")):
             if (root / cache).is_dir():
                 copy_build(root, scratch, cache)
@@ -2602,23 +2584,49 @@ def control_cases():
         else:
             raise GateError("planted control passed: implemented_by")
 
-    @plant("local-csimp")
+    # Each leaves a compiled value the kernel does not have. The code generator panics on a body it can
+    # compile under a name it takes for another, and exits 0, so that plant leaves it none.
+    unproved = {
+        "raw is unsafe": "unsafe def raw : Nat := 1",
+        "loops is opaque": "partial def loops (n : Nat) : Nat := if n = 0 then 0 else loops (n - 1)",
+        "loops._unsafe_rec has the name of a body the compiler takes for another": "",
+        "hidden is opaque": "opaque hidden : Nat := 7",
+        "started has an init attribute": "def startValue : IO Nat := pure 2\n@[init startValue] def started : Nat := 1",
+        "shown._unsafe_rec has the name of a body the compiler takes for another":
+            "noncomputable def shown._unsafe_rec : Nat := 99\ndef shown : Nat := 1",
+    }
+
+    @plant("unproved-value")
     def run(scratch):
         with (scratch / "Verifier.lean").open("a") as root_module:
-            root_module.write("""
-section
+            root_module.write("\nnamespace Verifier\n" + "\n".join(unproved.values()) + "\nend Verifier\n")
+        command(("lake", "build", "+Main"), scratch)
+        try:
+            command(WALK, scratch, capture=True)
+        except subprocess.CalledProcessError as error:
+            refused = re.findall(r"error: Verifier\.(.+)", error.stdout)
+            require(error.returncode == 1 and sorted(refused) == sorted(unproved),
+                    f"control failed for another reason: {error}\n{error.stdout}")
+            print("\n".join(f"refused value: {line}" for line in refused), flush=True)
+        else:
+            raise GateError("planted control passed: unproved-value")
+
+    controlled = """
 def controlFrom : Nat := 7
 def controlTo : Nat := 7
-def controlInterpolation := s!"{"/-"}"
-def «control]replacement» := controlTo
-theorem controlRewrite : controlFrom = controlTo := rfl
-attribute [deprecated «control]replacement» (since := "test"),
-           local /- with /- nested -/ comment -/ csimp] controlRewrite
--- -/
-end
-""")
-        command(("lake", "build", "+Main"), scratch)
-        expect_walk_rejection(scratch, "local csimp attribute in")
+theorem controlRewrite : @controlFrom = @controlTo := rfl
+"""
+    for name, entry in (
+        ("local-csimp", "attribute [local /- with /- nested -/ comment -/ csimp] controlRewrite\n"),
+        ("local-csimp-by-command",
+         "run_cmd Lean.Elab.Command.liftCoreM (Lean.Compiler.CSimp.add ``controlRewrite .local)\n"),
+    ):
+        @plant(name)
+        def run(scratch, entry=entry):
+            source = scratch / "Verifier.lean"
+            source.write_text("import Lean\n" + source.read_text() + controlled + entry)
+            command(("lake", "build", "+Main"), scratch)
+            expect_walk_rejection(scratch, "csimp named in Verifier")
 
     secp_mutants = (
         ("high-s-accepted",

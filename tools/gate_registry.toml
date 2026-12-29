@@ -20,7 +20,7 @@ patterns = ["flake.nix", "flake.lock", "lean-toolchain", "lakefile.toml", "lake-
 full = "Pinned inputs, build configuration and the native shim affect the whole build."
 
 [[entry]]
-patterns = ["tools/CheckAttributes.lean", "tools/Walk.lean", "tools/gate.sh", "tools/measure_quick.py"]
+patterns = ["tools/Walk.lean", "tools/gate.sh", "tools/measure_quick.py"]
 full = "These files drive repository-wide checks."
 
 [[entry]]
@@ -531,7 +531,7 @@ controls = ["record-unknown-case", "record-orphan-case", "record-refusal-word", 
 
 [[entry]]
 patterns = ["Verifier.lean"]
-controls = ["extern", "axiom", "proof-gap", "implemented-by", "local-csimp"]
+controls = ["extern", "axiom", "proof-gap", "implemented-by", "unproved-value", "local-csimp", "local-csimp-by-command"]
 
 [[entry]]
 patterns = ["Verifier/BIP32.lean"]
