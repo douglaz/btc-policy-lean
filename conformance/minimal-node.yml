@@ -9,7 +9,8 @@
 # gate stage. The operator's rows OPR-32 to OPR-54, OPR-65, OPR-72 to OPR-75 and
 # OPR-82 to OPR-86, with CNF-126, CNF-151 and CNF-185, were built against the later
 # commit 5e128de of the specification, and OPR-60, OPR-66, OPR-87 and CNF-179 against 9616de5.
-# CHN-30, DUR-37, WTC-15 and OPR-86, with CNF-159 and CNF-166, were read again against 68e97d8.
+# CHN-30, DUR-37, WTC-15, OPR-86 and OPR-87, with CNF-159, CNF-166 and CNF-179, were read again
+# against 68e97d8.
 schema_version: 2
 specification: "Protocol v2 clean architecture specification, numeric schema revision 5"
 specification_commit: 74e9401eb9e15f7e09813ee3c0c1e9b455536a4e
@@ -451,7 +452,7 @@ evidence:
   watch-last-words: {run: node-kit, source: tests/node/watch_queue.py, assertion: "a failed health read lost a spend: ", plants: [watch-last-words-lost]}
   watch-explained: {run: node-kit, source: tests/node/watch_queue.py, assertion: "watch explained a spend wrongly: ", plants: [watch-recovery-explained]}
   watch-agreement: {run: node-kit, source: tests/node/watch_queue.py, assertion: "watch agreement differs: ", plants: []}
-  watch-bursts: {run: node-kit, source: tests/node/watch_queue.py, assertion: "watch reject bursts differ: ", plants: []}
+  watch-bursts: {run: node-kit, source: tests/node/watch_queue.py, assertion: "watch reject bursts differ: ", plants: [watch-dropped-reject-read-as-none]}
   watch-remembers: {run: node-kit, source: tests/node/watch_queue.py, assertion: "a later run did not go on from the last: ", plants: []}
   watch-file-content: {run: node-kit, source: tests/node/watch_queue.py, assertion: "the watch file holds more or less than cursors and hashes: ", plants: [watch-file-holds-text]}
   watch-silent-guardian: {run: node-kit, source: tests/node/watch_queue.py, assertion: "a silent guardian's last answer: ", plants: []}

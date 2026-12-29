@@ -868,8 +868,8 @@ full = "These controls rebuild the operator and run the watch over scripted aler
 
 [[entry]]
 patterns = ["Operator/Status.lean", "tests/node/watch_queue.py"]
-controls = ["watch-last-words-lost"]
-full = "This control rebuilds the operator and runs the watch over scripted alert queues."
+controls = ["watch-last-words-lost", "watch-dropped-reject-read-as-none"]
+full = "These controls rebuild the operator and run the watch over scripted alert queues."
 
 [[entry]]
 patterns = ["Operator/WatchMemory.lean", "tests/node/watch_queue.py"]
