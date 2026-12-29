@@ -44,7 +44,8 @@ def audit():
         result = subprocess.run(("lake", "env", "lean", str(driver)), cwd=ROOT, check=True,
                                 capture_output=True, text=True)
     reports = set()
-    for line in result.stdout.splitlines():
+    # Lean breaks a long list of axioms after a comma.
+    for line in re.sub(r",\n +", ", ", result.stdout).splitlines():
         match = re.fullmatch(r"'([^']+)' (?:does not depend on any axioms|depends on axioms: \[(.*)\])", line)
         if not match:
             raise ValueError(f"unexpected S25 axiom audit output: {line}")
