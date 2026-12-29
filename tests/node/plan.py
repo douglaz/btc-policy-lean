@@ -304,6 +304,8 @@ def altered(desk):
     stranger = desk.core("getrawtransaction", coins[0][0] if first is coins[1] else coins[1][0]).encode()
     case("another creating transaction", lambda method, params, data, _: answer(b'"' + stranger + b'"')
          if method == "getrawtransaction" and params[0] == first[0] else None, inconsistent, False)
+    case("a header off the active chain", lambda method, params, data, _: re.sub(rb'"confirmations":\d+', b'"confirmations":-1', data)
+         if method == "getblockheader" else None, inconsistent, False)
     proxy = case("another network", lambda method, _params, data, _: data.replace(b'"chain":"regtest"', b'"chain":"main"')
                  if method == "getblockchaininfo" else None, "this Bitcoin Core does not serve the network of the sealed set", False)
     insist(len(proxy.calls) == 1, f"another network was read on: {proxy.calls}")
@@ -358,15 +360,18 @@ def parents(desk):
                  "unconfirmed vault view changed")
     insist(proxy.count("gettxspendingprevout") == 3, "the brackets at one tip are not three")
 
-    # The parent confirms while a bracket is open: the next one finds an ordinary coin.
+    # The parent confirms while a bracket is open: the next one finds an ordinary coin, and reads no null.
     def confirm(method, _params, _data, nth):
         if method == "gettxspendingprevout" and nth == 0:
             desk.core.mine()
 
     with Proxy(desk.core, confirm) as proxy:
-        run = desk.spend(vault, 1_000_000, core=proxy)
-        insist(run.returncode == 0 and ONCE not in run.out and "that check is discarded" in run.err, f"a parent that confirmed: {run.err}")
-        insist("The parent" not in run.out and "After the parent confirms" not in run.out, f"item 17 with no coin left out: {run.out}")
+        run = desk.spend(vault, 45_000_000, core=proxy)
+        desk.refused(run, "the payment cannot be funded", "a payment over the funds after a parent confirmed", told=False)
+        insist("that check is discarded" in run.err, f"a parent that confirmed: {run.err}")
+    run = desk.spend(vault, 1_000_000)
+    insist(run.returncode == 0 and ONCE not in run.out, f"a plan after a parent confirmed: {run.err}")
+    insist("The parent" not in run.out and "After the parent confirms" not in run.out, f"item 17 with no coin left out: {run.out}")
 
 
 def coverage(desk):

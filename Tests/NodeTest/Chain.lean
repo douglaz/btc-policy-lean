@@ -598,10 +598,50 @@ private def operatorBracket : IO Unit := do
       return none
     accepts m "a replaced walked block" 2 ["block 21 left the active chain; its inventory is discarded"]
 
+/-- A header that is another block's, at another height or off the active chain refuses as evidence. -/
+private def operatorHeaders : IO Unit := do
+  for (label, pick) in [("a header with another hash", 0), ("a header at another height", 1), ("a header off the active chain", 2)] do
+    let m ← start
+    let (tip, depth) := (← m.tip, fun (n : Int) => s!"\"confirmations\":{n},")
+    faulty m (fun method _ => method == "getblockheader") 1 fun _ => return some (.ok (s!"\{\"hash\":" ++
+      shown (if pick == 0 then tip.hash + 1 else tip.hash) ++ s!",\"height\":{if pick == 1 then 19 else 20}," ++
+      depth (if pick == 2 then -1 else 1) ++ s!"\"time\":1,\"mediantime\":{medianTime 20},\"previousblockhash\":{shown 1}}"))
+    refuses m label "chain evidence: a header is not the active block's"
+
+/-- `OPR-84`: a budget of what one bracket takes, and no more, is enough however many large blocks are walked
+    before it and after a bracket that a new block discarded. One less of anything refuses. -/
+private def operatorBudget : IO Unit := do
+  let large : Tx := { inputs := [purse], outputs := List.replicate 200 (1, ⟨Array.replicate 250 0x6a⟩), tag := 300 }
+  let read := fun (moved : Bool) (budget : Operator.Budget) => do
+    let m ← start
+    let opened ← IO.mkRef 0
+    if moved then
+      put m.fault fun method _ => do
+        if method == "getblockchaininfo" then opened.modify (· + 1)
+        if method == "getrawtransaction" && (← opened.get) == 2 && (← m.tip).height == 20 then m.mine [large]
+        return none
+    else
+      put m.fate fun _ _ => { lasts := hour }
+      for i in [:10] do m.at ((i + 1) * minute) (m.mine [large])
+    let (core, meter) ← ({ client := m.client } : Operator.Core).metered budget
+    let (_, result) ← IO.FS.withIsolatedStreams (core.accept vault { prove := fun _ _ _ => return some () }).run
+    return (result.map (·.1.height), ← meter.spent.get)
+  let (_, need) ← read false {}
+  check (0 < need.calls && need.decoded < 100000) "the read of a budget took nothing, or a block"
+  let exact : Operator.Budget := { calls := need.calls, raw := need.raw, decoded := need.decoded }
+  for (moved, height, what) in [(false, 30, "ten large blocks"), (true, 21, "a bracket after a discarded one")] do
+    let (result, _) ← read moved exact
+    check (result.toOption == some height) s!"the budget of one bracket did not hold {what}: {repr result}"
+    for (short, what) in [({ exact with calls := need.calls - 1 }, "backend calls"), ({ exact with raw := need.raw - 1 }, "bytes of raw replies"),
+        ({ exact with decoded := need.decoded - 1 }, "bytes of decoded data")] do
+      let (.error said, _) ← read moved short | throw (IO.userError s!"a bracket over its {what} was accepted")
+      check (said.startsWith "composition budget exhausted: " && said.endsWith what) s!"a bracket over its {what}: {said}"
+
 def run : IO UInt32 := do
   for (name, action) in [("long scan", longScan), ("lost replies", lostReplies), ("stalls", stalls),
       ("odd replies", oddReplies), ("undone", undone), ("reorgs", reorgs), ("stale cache", staleCache), ("wallet", walletImport), ("import tip", importTip),
-      ("states", states), ("operator walk", operatorWalk), ("operator bracket", operatorBracket)] do
+      ("states", states), ("operator walk", operatorWalk), ("operator bracket", operatorBracket),
+      ("operator headers", operatorHeaders), ("operator budget", operatorBudget)] do
     let begun ← IO.monoMsNow
     orExit action
     IO.println s!"{name}: {(← IO.monoMsNow) - begun} ms"

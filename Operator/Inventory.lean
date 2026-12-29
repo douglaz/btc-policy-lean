@@ -119,7 +119,8 @@ def applyBlock (script : ByteArray) (height : Nat) (coins : List Node.Supervisor
       if output.script == script then held := held.insert (id, index) ⟨(id, index), output.amount, height⟩
   return held.values
 
-/-- Brings the inventory to the tip. `none` is proof that its block left the active chain. -/
+/-- Brings the inventory to the tip, one block in memory at a time. `none` is proof that its block left the
+    active chain. No total is charged, since that would refuse a vault because blocks arrived (`OPR-84`). -/
 private def Core.walk (core : Core) (script : ByteArray) (start : Inventory) : Run (Option Inventory) := do
   let mut inventory := start
   let pace ← IO.mkRef ({} : Pace)
@@ -144,12 +145,15 @@ private def Core.walk (core : Core) (script : ByteArray) (start : Inventory) : R
     if (height - start.anchor.height) % 144 == 0 then say s!"walking the new blocks: height {height}"
   throw "unreachable"
 
-/-- A header on the active chain: its median time past and its parent. -/
-private def Core.header (core : Core) (id height : Nat) : Run (Nat × Option Nat) :=
-  core.get "getblockheader" s!"\"{display id}\"" fun row => do
-    unless (← field row "hash" >>= hash) == id && (← field row "height" >>= nat) == height &&
-        0 < (← field row "confirmations" >>= int) do throw .malformed
-    return (← field row "mediantime" >>= nat, ← (Node.BackendJson.field? row "previousblockhash").mapM hash)
+/-- A header on the active chain: its median time past and its parent. One of another block, at another
+    height or off the active chain is evidence that does not hold, not a reply outside its shape. -/
+private def Core.header (core : Core) (fault : String → String) (id height : Nat) : Run (Nat × Option Nat) := do
+  let (holds, header) ← core.get "getblockheader" s!"\"{display id}\"" fun row => do
+    let holds := (← field row "hash" >>= hash) == id && (← field row "height" >>= nat) == height &&
+      0 < (← field row "confirmations" >>= int)
+    return (holds, ← field row "mediantime" >>= nat, ← (Node.BackendJson.field? row "previousblockhash").mapM hash)
+  unless holds do throw (fault "a header is not the active block's at its height")
+  return header
 
 /-- One coin proved from the block that made it, never from a mempool-inclusive read. -/
 private def Core.evidence (core : Core) (script : ByteArray) (reading : Reading α) (tip : Accepted)
@@ -159,11 +163,11 @@ private def Core.evidence (core : Core) (script : ByteArray) (reading : Reading 
     Node.Backend.parseRaw (← hex row) (keepStacks := false)
   unless raw.id == coin.point.1 && raw.tx.outputs[coin.point.2]? == some ⟨coin.amount, script⟩ do
     throw (reading.fault "a coin's transaction does not make its output")
-  let (time, parent) ← core.header id coin.height
+  let (time, parent) ← core.header reading.fault id coin.height
   let since ← if coin.height == 0 then pure time else do
     let some before ← core.at (coin.height - 1) | throw (reading.fault "no active block below a coin's height")
     unless parent == some before do throw (reading.fault "the block below a coin's height is not its block's parent")
-    let (time, _) ← core.header before (coin.height - 1)
+    let (time, _) ← core.header reading.fault before (coin.height - 1)
     pure time
   let row := { coin := ⟨Node.BackendJson.le 32 coin.point.1, coin.point.2, coin.amount, coin.height, .empty⟩, since, time
                coinbase := raw.tx.inputs.toList.map Node.Backend.point == [(0, 0xffffffff)] : Row }
@@ -182,17 +186,19 @@ def Core.seen (core : Core) (tip : Backend.Anchor) (point : Node.Backend.Point) 
     return .live (← Node.Backend.output row) (← field row "confirmations" >>= nat)
 
 /-- One bracket at the inventory's block. `none` is an observed move of the tip, which discards
-    every read of the bracket. Any other failure refuses the whole inventory. -/
+    every read of the bracket. Any other failure refuses the whole inventory. Each bracket has the whole
+    budget of `OPR-84`, whatever one before it took. -/
 private def Core.bracket (core : Core) (script : ByteArray) (reading : Reading α) (inventory : Inventory) :
     Run (Option (Accepted × α)) := do
   let anchor := inventory.anchor
+  if let some meter := core.meter then meter.spent.set {}
   reading.start inventory.coins.length
   let (tip, downloading) ← core.get "getblockchaininfo" "" fun info => do
     let tip : Backend.Anchor := ⟨← field info "blocks" >>= nat, ← field info "bestblockhash" >>= hash⟩
     return (tip, ← field info "initialblockdownload" >>= bool)
   if downloading then throw "Bitcoin Core is still in its initial block download"
   unless tip == anchor && (← core.best) == anchor.hash do return none
-  let (time, _) ← core.header anchor.hash anchor.height
+  let (time, _) ← core.header reading.fault anchor.hash anchor.height
   let accepted : Accepted := ⟨anchor.height, time, []⟩
   -- A coin that is there has the scan's value and script, which its own transaction proves below.
   let there := fun (coin : Node.Supervisor.Coin) (output : TxOutput) (depth : Nat) => do
@@ -255,7 +261,7 @@ def Core.accept (core : Core) (script : ByteArray) (reading : Reading α)
       scanning.modify fun _ => false
       say s!"the scan is complete at height {inventory.anchor.height}"
       repeat
-        let some current ← core.walk script inventory
+        let some current ← { core with meter := none }.walk script inventory
           | say s!"block {inventory.anchor.height} left the active chain; its inventory is discarded"
             break
         let order := fun (a b : Node.Supervisor.Coin) => compareOfLessAndEq a.point.1 b.point.1 |>.then

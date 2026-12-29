@@ -144,6 +144,7 @@ def spend (vault : Sealed) (core : Core) (network : Node.Configuration.Network) 
     (amount : Nat) (budget : Budget := {}) : Run Pair := do
   let escape ← scriptAt vault.vault.escapeDescriptor 0
   let (metered, meter) ← core.metered budget
+  -- Whether a coin of the last bracket read null.
   let gone ← IO.mkRef false
   let kept ← IO.mkRef ({} : Std.HashMap Nat ByteArray)
   -- Coins of one transaction share its bytes, which are charged before they are kept.
@@ -157,7 +158,7 @@ def spend (vault : Sealed) (core : Core) (network : Node.Configuration.Network) 
   let reading : Reading (Option Coin) := {
     fault := fun _ => inconsistent, moved := fun _ => "unconfirmed vault view changed", absent := some unavailable
     start := fun rows => do
-      meter.spent.set {}
+      gone.set false
       kept.set {}
       unless rows ≤ budget.rows do throw (exhausted "inventory rows" budget.rows)
     keep := fun _ row bytes => keep (point row).1 bytes

@@ -310,7 +310,8 @@ full = "These controls rebuild the test binary in isolation."
 patterns = ["Operator/Inventory.lean", "Node/Backend.lean"]
 targets = ["node-test"]
 checks = ["node-backend"]
-controls = ["operator-walk-unlinked", "operator-walk-root-unchecked"]
+controls = ["operator-walk-unlinked", "operator-walk-root-unchecked", "operator-walk-charged",
+            "operator-bracket-keeps-charges"]
 full = "These controls rebuild the test binary in isolation."
 
 [[entry]]
@@ -815,7 +816,7 @@ checks = ["node-plan"]
 [[entry]]
 patterns = ["Operator/Plan.lean", "Operator/Compose.lean", "Operator/Inventory.lean", "tests/node/plan.py"]
 controls = ["plan-null-ignored", "plan-close-skipped", "plan-mempool-unread", "plan-network-unchecked",
-            "plan-rows-unbounded", "plan-parent-unsigned", "plan-recovery-as-parent", "plan-second-parent-ignored",
+            "plan-header-unchecked", "plan-rows-unbounded", "plan-parent-unsigned", "plan-recovery-as-parent", "plan-second-parent-ignored",
             "plan-change-confirmed", "plan-change-optional", "plan-floor-without-left-out",
             "plan-floor-without-immature", "plan-preview-unchecked", "refresh-age-without-margin"]
 full = "The composer controls rebuild the operator in isolation and run it against a real Bitcoin Core."
