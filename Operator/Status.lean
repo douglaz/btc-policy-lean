@@ -31,7 +31,7 @@ structure Row where
   pending : List String
   /-- Why the guardian cannot sign, when it cannot. -/
   down : Option String := none
-  /-- Its alert queue, when that answer was readable. -/
+  /-- Its alert queue, when that answer was readable, whatever a later health read gave. -/
   queue : Option Queue := none
   pendingRead : Bool := false
   /-- The chain readiness level from an answering health surface. -/
@@ -174,6 +174,7 @@ private def guardian (net : Net) (reads : Reads) (stale : Nat) : Row := Id.run d
   let (entries, events) := match listed reads.events "alerts" with
     | .ok entries => (some entries, [])
     | .error why => (none, [s!"EVENTS UNREAD ({why})"])
+  let queue := readQueue net.vault.nodes.length reads.events
   let health ← match reads.health with
     | .ok health => pure health
     | .error why =>
@@ -181,7 +182,7 @@ private def guardian (net : Net) (reads : Reads) (stale : Nat) : Row := Id.run d
       return {
         index, line := s!"{name}: UNREACHABLE{extra}", live := false, locked := false
         healthy := false, pending := ids, down := some s!"unreachable{extra}"
-        pendingRead := !unread }
+        pendingRead := !unread, queue }
   let serving := (flag health "serving").getD false
   let locked := (flag health "locked_down").getD false
   let tick := (Json.field health "last_deadline_tick").bind Json.nat
@@ -223,7 +224,7 @@ private def guardian (net : Net) (reads : Reads) (stale : Nat) : Row := Id.run d
     else if unread then some "pending unread"
     else none
   return ⟨index, s!"{name}: {", ".intercalate parts}", live, locked, healthy, ids, down,
-    readQueue net.vault.nodes.length reads.events, !unread, some level, links⟩
+    queue, !unread, some level, links⟩
 
 /-- The spending bound `S25.federationSpendBound` proves: with `honest` guardians each
     holding its own window and a spend needing `q` of them, one window releases at most

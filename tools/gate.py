@@ -76,7 +76,7 @@ NODE_CONTROLS = {
     "recovery-parents-unbounded", "recovery-address-unproved",
     "status-catching-up-accepted", "status-window-per-guardian", "status-recheck-ages-heartbeats", "status-journal-before-answers",
     "status-repeats-peer-text", "watch-repeats-peer-text", "watch-escape-unavailable-omitted",
-    "watch-recovery-explained", "watch-gap-untold", "watch-consumed-before-line", "watch-file-holds-text",
+    "watch-recovery-explained", "watch-last-words-lost", "watch-gap-untold", "watch-consumed-before-line", "watch-file-holds-text",
     "status-count-unbounded", "watch-counts-foreign", "watch-second-foreign-silent", "pending-prints-foreign-id",
     "record-missing-reads-empty", "status-age-unbounded", "pending-names-unbounded", "submit-node-wraps",
     "receive-chunk-unwiped",
@@ -2121,6 +2121,8 @@ def node_controls(plant):
     for name, source, old, new, diagnostic in (
             ("watch-recovery-explained", "Watch", 'let explained := kind == "UNRECOGNIZED_SPEND" && ', "let explained := ",
              "watch explained a spend wrongly: "),
+            ("watch-last-words-lost", "Status", "pendingRead := !unread, queue }", "pendingRead := !unread }",
+             "a failed health read lost a spend: "),
             ("watch-gap-untold", "WatchMemory", 'then some "alerts dropped" else none', "then none else none", "watch did not tell of lost events: "),
             ("watch-consumed-before-line", "Watch", "if untold.any (of index) then { (item?", "if false then { (item?",
              "an event was kept as consumed before its line: "),

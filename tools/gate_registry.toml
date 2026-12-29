@@ -853,6 +853,11 @@ controls = ["watch-recovery-explained", "watch-consumed-before-line"]
 full = "These controls rebuild the operator and run the watch over scripted alert queues."
 
 [[entry]]
+patterns = ["Operator/Status.lean", "tests/node/watch_queue.py"]
+controls = ["watch-last-words-lost"]
+full = "This control rebuilds the operator and runs the watch over scripted alert queues."
+
+[[entry]]
 patterns = ["Operator/WatchMemory.lean", "tests/node/watch_queue.py"]
 controls = ["watch-gap-untold", "watch-file-holds-text"]
 full = "These controls rebuild the operator and run the watch over scripted alert queues."

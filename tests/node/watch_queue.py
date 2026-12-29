@@ -13,7 +13,7 @@ import sys
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 import ceremony as c
-from watch import Guardian, answer, guardians, recovery, records, stage, stale, watch
+from watch import Guardian, answer, guardians, recovery, records, stage, stale, sync, watch
 
 EVENTS = DOWN, SPENT, MOVED, GAP, BURST = ("GUARDIAN_UNREACHABLE_OR_STALE", "RECOVERY_PATH_SPEND", "UNRECOGNIZED_SPEND",
                                            "EVENT_GAP", "CHANNEL_FRESHNESS_REJECT_BURST")
@@ -71,6 +71,13 @@ def consumed(vault):
              and told[12] == [(GAP, "raised", 0, "cursor went back")], f"watch did not tell of lost events: {told}")
     c.insist(told[9:12] == [unread[:1], [], unread[1:]], f"watch took an unreadable queue: {told}")
     c.insist("poll 10: 5 of 5 guardians can sign, 1 alert(s) active" in printed, "an unread queue cost a signer")
+
+
+def last_words(vault):
+    """What a guardian listed is told and consumed, also when its last health read of the same poll fails."""
+    told, _ = polls(vault, "last-words", [[answer(alerts=[recovery(txid("a"))], chain=sync("scanning")), answer(health=False)]])
+    c.insist(told == [[(DOWN, "raised", 0, "unreachable (an unexpected HTTP status)"),
+                       (SPENT, "raised", 0, "reported by 1 of 5")], []], f"a failed health read lost a spend: {told}")
 
 
 def explained(vault):
@@ -229,7 +236,7 @@ def credentials(vault):
 
 def check(root, node, operator, inventory):
     vault = (operator, *stage(root, node, operator, inventory))
-    for case in (consumed, explained, agreed, freshness, remembered, interrupted, refused, credentials):
+    for case in (consumed, last_words, explained, agreed, freshness, remembered, interrupted, refused, credentials):
         case(vault)
     c.scan_evidence(vault[3], inventory)
     print("watch queues: consumed spends, gaps, the record, agreement, reject bursts, the watch file and its refusals: PASS")
