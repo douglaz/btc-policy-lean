@@ -65,6 +65,47 @@ THREAD_START int pthread_create(pthread_t *thread, const pthread_attr_t *attr, v
     return error;
 }
 
+/* The three types of libuv that uv_read_start needs, as its documentation gives them for Unix. */
+typedef struct uv_stream_s uv_stream_t;
+typedef struct { char *base; size_t len; } uv_buf_t;
+typedef void (*uv_alloc_cb)(uv_stream_t *, size_t, uv_buf_t *);
+typedef void (*uv_read_cb)(uv_stream_t *, ssize_t, const uv_buf_t *);
+
+/* The runtime's own callback for a received chunk. The runtime holds its event loop lock over every
+   call into libuv and every callback, so this has one writer or reader at a time. */
+static uv_read_cb deliver_chunk;
+
+/* The runtime moves a chunk that fills less than half of its buffer into a smaller one, and frees
+   the first with the bytes still in it. A reference keeps that buffer until it is wiped. */
+static void deliver_and_wipe(uv_stream_t *stream, ssize_t count, const uv_buf_t *buffer)
+{
+    lean_object *moved = NULL;
+    char *bytes = buffer->base;
+    if (count > 0 && (size_t)count < buffer->len - (size_t)count) {
+        moved = (lean_object *)(bytes - offsetof(lean_sarray_object, m_data));
+        lean_inc(moved);
+    }
+    deliver_chunk(stream, count, buffer);
+    if (moved != NULL) {
+        WIPE(bytes, (size_t)count);
+        lean_dec(moved);
+    }
+}
+
+/* The runtime calls this one for each receive. Its other caller waits for data without a buffer. */
+int uv_read_start(uv_stream_t *stream, uv_alloc_cb alloc, uv_read_cb read)
+{
+    int (*start)(uv_stream_t *, uv_alloc_cb, uv_read_cb);
+    uv_buf_t buffer = {NULL, 0};
+    *(void **)&start = dlsym(RTLD_NEXT, "uv_read_start");
+    if (start == NULL) return -ENOSYS;
+    alloc(stream, 0, &buffer);
+    if (buffer.len == 0) return start(stream, alloc, read);
+    if (deliver_chunk != NULL && deliver_chunk != read) return -ENOSYS;
+    deliver_chunk = read;
+    return start(stream, alloc, deliver_and_wipe);
+}
+
 /* The operator starts alert hooks in their own session. The runtime can reap the process-group
  * leader at any moment, and its PID can then be reused. Only an unreaped child answers waitid, and
  * the descriptor names that process whatever happens to its PID. A kernel before Linux 6.9 cannot

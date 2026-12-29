@@ -82,7 +82,8 @@ NODE_CONTROLS = {
     "record-missing-reads-empty", "status-age-unbounded", "pending-names-unbounded", "submit-node-wraps",
     "receive-chunk-unwiped",
     "read-member-certificate", "read-unauthenticated",
-    "receive-head-unwiped", "relay-un-stretched-identity", "revision-five-relay-compared-after-wipe",
+    "receive-head-unwiped", "receive-moved-unwiped", "relay-un-stretched-identity",
+    "revision-five-relay-compared-after-wipe",
     "s25-canonical-relay-boxed", "s25-carrier-ignores-ruling-owner", "s25-channel-envelope-unwiped",
     "s25-channel-poison-precedence", "s25-detached-permit-leak", "s25-escape-pre-witness-ignores-generation",
     "s25-export-any-rejection", "s25-export-ignores-session", "s25-export-pre-horizon",
@@ -2375,6 +2376,15 @@ def node_controls(plant):
         expect_failure((sys.executable, "-IB", "tests/s25_ingress.py", "--live"), scratch,
                        "channel digest input")
 
+
+    @plant("receive-moved-unwiped")
+    def run(scratch):
+        # A short read, which the Lean runtime moves out of the buffer it was received in.
+        replace_once(scratch / "c/node.c", "        WIPE(bytes, (size_t)count);\n        lean_dec(moved);\n",
+                     "        lean_dec(moved);\n")
+        command(("lake", "build", "node-test"), scratch)
+        expect_failure((sys.executable, "-IB", "tests/s25_ingress.py", "--live"), scratch,
+                       "channel digest input")
 
     @plant("signature-hex-boxed")
     def run(scratch):

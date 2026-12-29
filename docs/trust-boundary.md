@@ -280,7 +280,9 @@ ingress and release gates. The node-only native object owns the locked signing k
 isolated signature stack. Signing and verification of PIN-bearing preimages take that path.
 Receive chunks, header and body arrays, parsed PIN bytes, hash state, channel envelope
 fields and relay payloads are scoped and wiped, and byte checks read
-them in place rather than through a boxed copy. The runtime tests use generated markers and
+them in place rather than through a boxed copy. The Lean runtime moves a short read out of
+the buffer it was received in, so the shim wipes that buffer before the runtime frees it.
+The runtime tests use generated markers and
 inspect backed writable mappings after selected ends of ownership. A header or body read keeps
 ownership of an incomplete local request for at most five seconds.
 
