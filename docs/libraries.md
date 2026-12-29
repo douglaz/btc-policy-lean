@@ -2,7 +2,7 @@
 
 | Library or input | Version | Family | Properties served |
 | --- | --- | --- | --- |
-| Lean and its standard library | 4.37.1 | Lean compiler, kernel and runtime | Library compilation, checked byte-array primitives and proof replay. Lean's runtime puts its allocator, mimalloc, and its SAT solver, CaDiCaL 3.0.1, into every program. Both carry the MIT licence, and no program calls the solver. |
+| Lean and its standard library | 4.37.1 | Lean compiler, kernel and runtime | Library compilation, checked byte-array primitives and proof replay. Lean's runtime puts its allocator, mimalloc, and its SAT solver, CaDiCaL 3.0.1, into every program. Both carry the MIT licence, and no program calls the solver. This repository publishes no built program; whoever passes one on passes on the notices of both. |
 | Verifier encodings and hashes | Repository source | Lean implementation | SHA-256, SHA-512, HMAC-SHA512, RIPEMD-160, HASH160, tagged hashes, descriptor checksum and BIP32 public key serialization and derivation |
 | Nixpkgs | `aff8a0b28396750446e5537a96461bc4facdb287` | Build and development environment | Pinned libraries, shim compiler and test tools |
 | Nixpkgs for Lean | `08188e72276848880a783b2a36619fe3766f3173` | Build environment | Lean 4.37.1 alone, with the compiler and the runtime libraries it brings |
