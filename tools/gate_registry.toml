@@ -517,7 +517,7 @@ controls = ["record-unknown-case", "record-orphan-case", "record-refusal-word", 
 
 [[entry]]
 patterns = ["Verifier.lean"]
-controls = ["extern", "axiom", "proof-gap", "local-csimp"]
+controls = ["extern", "axiom", "proof-gap", "implemented-by", "local-csimp"]
 
 [[entry]]
 patterns = ["Verifier/BIP32.lean"]

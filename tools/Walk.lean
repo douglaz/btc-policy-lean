@@ -83,6 +83,38 @@ private def allowedExtern (moduleName name : Name) (data : ExternAttrData) : Boo
         [.standard `all "btc_policy_node_directory_namespace"] => true
     | _, _, _ => false
 
+def underLambdas : Expr → Expr
+  | .lam _ _ body _ => underLambdas body
+  | e => e
+
+/-- Whether `impl` is the override Lean writes for `n`, the constructor number `T.ctorIdx` of an
+inductive type `T` (`Lean/Meta/Constructions/CtorIdx.lean`). Lean writes neither when the name is
+taken, so a source can declare the pair itself and the names prove nothing: the bodies are read.
+The kernel's body must be `T.casesOn` of the last argument, giving each constructor its own number,
+and the compiled one `getObjTagNat` of the last argument, which reads that number from the object.
+Both must have as many lambdas as `T` has parameters and indices, and one: with another count "the
+last argument" is not the same one in the two bodies.
+A type with one constructor gets no override from Lean: its value can be stored as the field
+alone, whose tag is another number. -/
+def isGeneratedCtorIdx (env : Environment) (n impl : Name) : Bool := Id.run do
+  let .str t "ctorIdx" := n | return false
+  let some (.inductInfo type) := env.find? t | return false
+  let some (.defnInfo proved) := env.find? n | return false
+  let some (.defnInfo compiled) := env.find? impl | return false
+  let cases := underLambdas proved.value
+  let args := cases.getAppArgs
+  let major := type.numParams + 1 + type.numIndices
+  let numbers := args.extract (major + 1) args.size |>.map underLambdas
+  let tag := underLambdas compiled.value
+  return impl == .str n "_impl" && env.getModuleIdxFor? t == env.getModuleIdxFor? n
+    && type.numCtors != 1
+    && cases.getAppFn.isConstOf (.str t "casesOn") && isCasesOnRecursor env (.str t "casesOn")
+    && args[major]? == some (.bvar 0)
+    && numbers == (Array.range type.numCtors).map mkRawNatLit
+    && compiled.type == proved.type
+    && proved.value.getNumHeadLambdas == major && compiled.value.getNumHeadLambdas == major
+    && tag.isAppOfArity ``getObjTagNat 2 && tag.appArg! == .bvar 0
+
 private def inspect (alreadyChecked : Array Name) : CommandElabM Nat := do
   let env ← getEnv
   let selected := env.header.moduleNames.map fun name =>
@@ -103,8 +135,9 @@ private def inspect (alreadyChecked : Array Name) : CommandElabM Nat := do
     if let some data := getExternAttrData? env name then
       unless allowedExtern moduleName name data do
         logError m!"{name} has an extern attribute"
-    if (Compiler.implementedByAttr.getParam? env name).isSome then
-      logError m!"{name} has an implemented_by attribute"
+    if let some impl := Compiler.implementedByAttr.getParam? env name then
+      unless isGeneratedCtorIdx env name impl do
+        logError m!"{name} has an implemented_by attribute"
   for index in [:env.header.moduleNames.size] do
     let moduleName := env.header.moduleNames[index]!
     if selected[index]! then

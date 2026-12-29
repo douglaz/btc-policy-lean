@@ -229,7 +229,7 @@ def nix_locks(root):
                        "narHash": "sha256-DW/OkqbHOC3OAcebhZHP0EFDvhO8C5adSnNLrb1f6tw="},
     }
     for name in names:
-        flag = {} if name == "nixpkgs" else {"flake": False}
+        flag = {} if name.startswith("nixpkgs") else {"flake": False}
         require(declared[name] == ({"url": urls[name]} | flag), f"{name} revision drift")
         require(nodes[name] == ({"original": originals[name],
                                  "locked": originals[name] | metadata[name]} | flag),
@@ -2485,6 +2485,55 @@ def control_cases():
                 root_module.write(f"\nnamespace Verifier\n{declaration}\nend Verifier\n")
             command(("lake", "build", "+Main"), scratch)
             expect_failure(WALK, scratch, diagnostic)
+
+    def own_ctor_idx(name, params, ctors, binders, compiled, proved):
+        """A constructor number and its override, declared by the source in the form Lean gives them."""
+        return (f"set_option genCtorIdx false in\ninductive {name} {params}| {ctors}\n"
+                f"unsafe def {name}.ctorIdx._impl {binders} : Nat := {compiled}\n"
+                f"@[implemented_by {name}.ctorIdx._impl] def {name}.ctorIdx {proved}\n")
+
+    def by_cases(name, cases):
+        return f"(x : {name}) : Nat :=\n  {name}.casesOn (motive := fun _ => Nat) x {cases}"
+
+    def by_first(name, applied=""):
+        kind = f"{name}{applied}"
+        return (f"(x : {kind}) : {kind} → Nat :=\n"
+                f"  {name}.casesOn (motive := fun _ => {kind} → Nat) x (fun _ => nat_lit 0) (fun _ => nat_lit 1)")
+
+    # The walk accepts one override, Lean's own for `T.ctorIdx`. Each pair after the first is one step from it.
+    overrides = {
+        "controlSlow": "def controlFast : Nat := 2\n@[implemented_by controlFast] def controlSlow : Nat := 1\n",
+        "Rerouted.ctorIdx": "inductive Rerouted | a | b\n"
+                            "unsafe def Rerouted.other (x : Rerouted) : Nat := getObjTagNat x\n"
+                            "attribute [implemented_by Rerouted.other] Rerouted.ctorIdx\n",
+        "WrongNumber.ctorIdx": own_ctor_idx("WrongNumber", "", "a | b", "(x : WrongNumber)", "getObjTagNat x",
+                                            by_cases("WrongNumber", "(nat_lit 1) (nat_lit 0)")),
+        "WrongBody.ctorIdx": own_ctor_idx("WrongBody", "", "a | b", "(_ : WrongBody)", "nat_lit 7",
+                                          by_cases("WrongBody", "(nat_lit 0) (nat_lit 1)")),
+        # Stored as `inner` alone, so the compiled body reads 1 where the kernel's is 0.
+        "Single.ctorIdx": own_ctor_idx("Single", "", "mk (inner : Rerouted) (h : True)", "(x : Single)",
+                                       "getObjTagNat x", by_cases("Single", "(fun _ _ => nat_lit 0)")),
+        # Proved about the first of two arguments and compiled from the second, without and with a parameter.
+        "Shifted.ctorIdx": own_ctor_idx("Shifted", "", "a | b", "(_ y : Shifted)", "getObjTagNat y",
+                                        by_first("Shifted")),
+        "Applied.ctorIdx": own_ctor_idx("Applied", "(α : Type) ", "a | b", "(_ y : Applied Nat)",
+                                        "getObjTagNat y", by_first("Applied", " Nat")),
+    }
+
+    @plant("implemented-by")
+    def run(scratch):
+        with (scratch / "Verifier.lean").open("a") as root_module:
+            root_module.write("\nnamespace Verifier\n" + "".join(overrides.values()) + "end Verifier\n")
+        command(("lake", "build", "+Main"), scratch)
+        try:
+            command(WALK, scratch, capture=True)
+        except subprocess.CalledProcessError as error:
+            refused = re.findall(r"error: Verifier\.(\S+) has an implemented_by attribute", error.stdout)
+            require(error.returncode == 1 and sorted(refused) == sorted(overrides),
+                    f"control failed for another reason: {error}\n{error.stdout}")
+            print("\n".join(f"refused override: {name}" for name in refused), flush=True)
+        else:
+            raise GateError("planted control passed: implemented_by")
 
     @plant("local-csimp")
     def run(scratch):
