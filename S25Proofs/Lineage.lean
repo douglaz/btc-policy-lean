@@ -51,7 +51,7 @@ theorem sweepIncomplete (s : NodeState) (bounds : LineageBounds) (c : CheckedTx)
     (selected : List CheckedTx) (incomplete : lc.complete = false) :
     s.sweep bounds c lc selected = selected.filter s.unmasked := by
   unfold NodeState.sweep
-  simp only [incomplete, Bool.false_and, Bool.false_eq_true, if_false]
+  simp only [incomplete, Bool.false_and, Bool.false_eq_true, ite_false]
   suffices fold : ∀ (kept : List CheckedTx) (budget : Nat),
       (selected.foldl (fun (acc : List CheckedTx × Nat) f =>
         if (!s.unmasked f) = true then acc
@@ -63,9 +63,9 @@ theorem sweepIncomplete (s : NodeState) (bounds : LineageBounds) (c : CheckedTx)
   | cons f rest ih =>
     intro kept budget
     cases mask : s.unmasked f
-    · simp only [List.foldl_cons, List.filter_cons, mask, Bool.not_false, if_true, Bool.false_eq_true, if_false]
+    · simp only [List.foldl_cons, List.filter_cons, mask, Bool.not_false, ite_true, Bool.false_eq_true, ite_false]
       exact ih kept budget
-    · simp only [List.foldl_cons, List.filter_cons, mask, Bool.not_true, Bool.false_eq_true, if_false, if_true]
+    · simp only [List.foldl_cons, List.filter_cons, mask, Bool.not_true, Bool.false_eq_true, ite_false, ite_true]
       rw [ih]
       simp
 

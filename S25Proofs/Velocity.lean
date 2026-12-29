@@ -119,7 +119,7 @@ theorem chain_active (cfg : Config) (s : NodeState) (env : StepEnv) (a : Action)
       unfold NodeState.storePartial
       simp only [Id.run]
       repeat' split
-      all_goals simp only [idPure, idBind, Transition.withoutEffects, NodeState.evict, refuseState]
+      all_goals simp only [idPure, Transition.withoutEffects, NodeState.evict, refuseState]
       all_goals try rw [refund_active _ _ _ _ time]
       all_goals simp only [NodeState.hotLedger, NodeState.updateCandidate, keep, Nat.le_refl]
     · simp only [Transition.withoutEffects, NodeState.hotLedger,
@@ -131,13 +131,13 @@ theorem chain_active (cfg : Config) (s : NodeState) (env : StepEnv) (a : Action)
   case authorizePartial =>
     simp only [Node.run, NodeState.authorize, NodeState.commitPartialAuthority, Id.run]
     repeat' split
-    all_goals simp only [idPure, idBind, Transition.mapEffects, refuseState, NodeState.hotLedger, retire,
+    all_goals simp only [idPure, Transition.mapEffects, refuseState, NodeState.hotLedger, retire,
       NodeState.markExposed, HotLedger.markExposed]
     all_goals first | exact Nat.le_refl _ | exact expose_active _ _ _ _
   case handoffEffect =>
     simp only [Node.run, NodeState.handoff, Id.run]
     repeat' split
-    all_goals simp only [idPure, idBind, Transition.mapEffects, refuseState, NodeState.hotLedger, retire,
+    all_goals simp only [idPure, Transition.mapEffects, refuseState, NodeState.hotLedger, retire,
       NodeState.updateCandidate, NodeState.markExposed, HotLedger.markExposed]
     all_goals first | exact Nat.le_refl _ | exact expose_active _ _ _ _
 

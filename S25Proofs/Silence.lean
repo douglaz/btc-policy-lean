@@ -259,7 +259,7 @@ theorem scheduleGuard (cfg : Config) (s : NodeState) (now : Nat) (hot : Option C
             simp only [Candidate.inHotDomain, hotRole, fresh, window, decide_true, Bool.not_false,
               Bool.and_true]
             rfl
-          simp only [armed, domain, Bool.and_self, if_true] at late ⊢
+          simp only [armed, domain, Bool.and_self, ite_true] at late ⊢
           omega
         · have bound := dominated c mem (fun h' isH eq => same (by
               subst eq
@@ -267,7 +267,7 @@ theorem scheduleGuard (cfg : Config) (s : NodeState) (now : Nat) (hot : Option C
               exact isH.symm)) hotRole fresh (Nat.le_trans (Nat.le_max_left _ _) window)
           split
           · rename_i taken
-            simp only [taken, if_true] at late
+            simp only [taken, ite_true] at late
             omega
           · exact bound
 
@@ -309,7 +309,7 @@ theorem holderDecisionSteady (cfg : Config) (s : NodeState) (now : Nat) (i : Hol
   refine ⟨fun h => by rw [armed, h, Bool.true_or], by rw [ratchet]; exact Nat.le_max_left _ _, ?_, ?_, .inl rfl⟩
   · intro wasArmed
     unfold Latched
-    rw [deadline, ratchet, if_pos wasArmed]
+    rw [deadline, ratchet, ite_eq_left wasArmed]
     omega
   · intro _ _
     unfold Latched
@@ -370,7 +370,7 @@ theorem evaluatedPin (s : NodeState) (key : ReplayKey) : PinSame s (s.evaluated 
 theorem admitNoncePin (cfg : Config) (s : NodeState) (env : StepEnv) (r : Request) (admitted : NodeState)
     (n : NonceRecord) (ok : s.admitNonce cfg env r = .ok (admitted, n)) : PinSame s admitted := by
   unfold NodeState.admitNonce at ok
-  simp only [bind, Except.bind, pure, Except.pure] at ok
+  simp only [bind, Except.bind, pure, Except.pure, throw, throwThe, MonadExceptOf.throw] at ok
   repeat' (split at ok <;> try contradiction)
   all_goals (cases ok; exact ⟨rfl, rfl, rfl, rfl, rfl⟩)
 
@@ -482,7 +482,7 @@ theorem registerSpendSteady (cfg : Config) (s : NodeState) (env : StepEnv) (req 
     | steady_chain
     | skip
   all_goals
-    simp only [idPure, idBind, NodeState.reserveSlot]
+    simp only [idPure, NodeState.reserveSlot]
     with_reducible apply steadyPublish
     split
     all_goals
@@ -511,7 +511,7 @@ theorem freshSpendSteady (cfg : Config) (s : NodeState) (env : StepEnv) (req : S
     | steady_chain
     | skip
   all_goals
-    simp only [idPure, idBind]
+    simp only [idPure]
     rename_i _ _ _ _ _ _ escapeOk
     refine Steady.trans ?_ (registerSpendSteady _ _ _ _ _ _ _ _ (by
       rw [(checkedMemberClass _ _ _ _ _ _ _ escapeOk).2]; decide))
@@ -526,7 +526,7 @@ theorem ruleSpendSteady (cfg : Config) (s : NodeState) (env : StepEnv) (req : Sp
   repeat' split
   all_goals first
     | steady_chain
-    | (simp only [idPure, idBind]; exact freshSpendSteady _ _ _ _ _)
+    | (simp only [idPure]; exact freshSpendSteady _ _ _ _ _)
 
 theorem spendOwnerWithSteady (cfg : Config) (s : NodeState) (env : StepEnv) (req : SpendRequest)
     (pin : PinVerdict) : Steady cfg s (s.spendOwnerWith cfg env req pin).state := by
@@ -539,7 +539,7 @@ theorem spendOwnerWithSteady (cfg : Config) (s : NodeState) (env : StepEnv) (req
     repeat' split
     all_goals first
       | exact Steady.refl cfg _
-      | (simp only [idPure, idBind]; exact ruleSpendSteady _ _ _ _ _ _)
+      | (simp only [idPure]; exact ruleSpendSteady _ _ _ _ _ _)
 
 theorem spendOwnerSteady (cfg : Config) (s : NodeState) (env : StepEnv) (req : SpendRequest) :
     Steady cfg s (s.spendOwner cfg env req).state :=
@@ -561,7 +561,7 @@ theorem registerRefreshSteady (cfg : Config) (s : NodeState) (reg : StepEnv) (re
     | steady_chain
     | skip
   all_goals
-    simp only [idPure, idBind]
+    simp only [idPure]
     rename_i ok _ _ _ _ _ _ _ _ _
     have role := (checkedMemberClass _ _ _ _ _ _ _ ok).2
     first
@@ -584,7 +584,7 @@ theorem ingressRefreshSteady (cfg : Config) (s : NodeState) (env : StepEnv) (req
     repeat' split
     all_goals first
       | steady_chain
-      | (simp only [idPure, idBind]
+      | (simp only [idPure]
          exact (steadyPrune (Steady.refl _ _) _).trans (registerRefreshSteady _ _ _ _))
 
 theorem countHolderSteady (cfg : Config) (s : NodeState) (env : StepEnv) (peer : NodeId)
@@ -650,7 +650,7 @@ theorem completeAlternateSteady (cfg : Config) (s : NodeState) (env : StepEnv)
     Steady cfg s (s.completeAlternate cfg env claim unwind).state := by
   unfold NodeState.completeAlternate
   simp only [Id.run]
-  repeat' (split <;> try simp only [idPure, idBind])
+  repeat' (split <;> try simp only [idPure])
   all_goals first
     | exact Steady.same rfl rfl rfl rfl
     | (refine Steady.trans ?_ (finishCarrierReceiptSteady cfg _ _ _ _ _); exact Steady.same rfl rfl rfl rfl)
@@ -663,7 +663,7 @@ theorem receiveRelaySteady (cfg : Config) (s : NodeState) (env : StepEnv) (peer 
     unfold NodeState.receiveRelay NodeState.relaySpend
     simp only [Id.run]
     repeat' split
-    all_goals simp only [idPure, idBind, Transition.withoutEffects]
+    all_goals simp only [idPure, Transition.withoutEffects]
     all_goals first
       | exact Steady.same rfl rfl rfl rfl
       | exact (Steady.same (s := s) (t := s.releaseToken token) rfl rfl rfl rfl).trans
@@ -691,7 +691,7 @@ theorem beginRulingSteady (cfg : Config) (s : NodeState) (env : StepEnv) (token 
     · exact Steady.same rfl rfl rfl rfl
     · rename_i admitted n ok
       refine (admitNoncePin cfg s env _ admitted n ok).steady.trans ?_
-      simp only [idPure, idBind]
+      simp only [idPure]
       split
       · exact Steady.same rfl rfl rfl rfl
       · split
@@ -702,7 +702,7 @@ theorem endRulingSteady (cfg : Config) (s : NodeState) (env : StepEnv) (token : 
     (req : SpendRequest) (unwind : Bool) : Steady cfg s (s.endRuling cfg env token req unwind).state := by
   unfold NodeState.endRuling NodeState.endRulingWith
   simp only [Id.run]
-  repeat' (split <;> try simp only [idPure, idBind])
+  repeat' (split <;> try simp only [idPure])
   all_goals first
     | exact Steady.same rfl rfl rfl rfl
     | (refine Steady.trans ?_ (ruleSpendSteady cfg _ _ _ _ _); exact Steady.same rfl rfl rfl rfl)
@@ -723,7 +723,7 @@ theorem storePartialSteady (cfg : Config) (s : NodeState) (env : StepEnv) (peer 
   unfold NodeState.storePartial
   simp only [Id.run]
   repeat' split
-  all_goals simp only [idPure, idBind, refuseState]
+  all_goals simp only [idPure, refuseState]
   all_goals first
     | exact Steady.refl cfg s
     | exact Steady.keep rfl rfl rfl (updateTracked _ _ _ (fun _ => by
@@ -737,7 +737,7 @@ theorem handoffSteady (cfg : Config) (s : NodeState) (env : StepEnv) (id : Nat) 
   unfold NodeState.handoff
   simp only [Id.run]
   repeat' split
-  all_goals simp only [idPure, idBind, refuseState]
+  all_goals simp only [idPure, refuseState]
   all_goals first
     | exact Steady.refl cfg s
     | exact (PinSame.refl s).steady.pin ⟨rfl, rfl, rfl, rfl, rfl⟩
@@ -998,11 +998,13 @@ theorem admitNonceTwin {cfg : Config} {l r : NodeState} (twin : Twin cfg l r) (e
   rw [eq] at hL
   clear eq
   unfold NodeState.admitNonce at hL hR
-  simp only [bind, Except.bind, pure, Except.pure, NodeState.refusesSigning] at hL hR
+  -- As a hypothesis, so that `simp` rewrites the condition and its `Decidable` instance together.
+  have refuses : ∀ s : NodeState, s.refusesSigning = (s.lockedDown || s.poisoned) := fun _ => rfl
+  simp only [bind, Except.bind, pure, Except.pure, throw, throwThe, MonadExceptOf.throw, refuses] at hL hR
   repeat' split at hL
   all_goals
     subst hL
-    simp only [*, if_true, if_false, Bool.false_eq_true] at hR
+    simp only [*, ite_true, ite_false, Bool.false_eq_true] at hR
   all_goals
     subst hR
     first

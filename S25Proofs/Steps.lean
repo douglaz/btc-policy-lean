@@ -8,7 +8,8 @@ theorem checkedMemberClass (cfg : Config) (expiry : Nat) (role : Role) (m : RawM
     (ok : checkedMember cfg expiry role m coins unconfirmed = .ok c) :
     cfg.policy.classify c.tx = some c.txClass ∧ c.txClass = role := by
   unfold checkedMember at ok
-  simp only [bind, Except.bind, pure, Except.pure, ifErrorOk, Bool.not_eq_true] at ok
+  simp only [bind, Except.bind, pure, Except.pure, throw, throwThe, MonadExceptOf.throw, ifErrorOk,
+    Bool.not_eq_true] at ok
   obtain ⟨_, _, _, _, _, _, _, _, _, _, _, classified, _, _, _, eq⟩ := ok
   cases eq
   exact ⟨by simpa using classified, rfl⟩
@@ -17,7 +18,8 @@ theorem checkedMemberUserSigOk (cfg : Config) (expiry : Nat) (role : Role) (m : 
     (coins : List Coin) (unconfirmed : List Outpoint) (c : CheckedTx)
     (ok : checkedMember cfg expiry role m coins unconfirmed = .ok c) : c.userSigOk cfg = true := by
   unfold checkedMember at ok
-  simp only [bind, Except.bind, pure, Except.pure, ifErrorOk, Bool.not_eq_true] at ok
+  simp only [bind, Except.bind, pure, Except.pure, throw, throwThe, MonadExceptOf.throw, ifErrorOk,
+    Bool.not_eq_true] at ok
   obtain ⟨_, _, sigs, _, _, _, _, _, _, _, _, _, _, _, _, eq⟩ := ok
   cases eq
   simpa [CheckedTx.userSigOk, RawMember.userSigOk] using sigs
@@ -26,7 +28,7 @@ theorem startAlternateCandidates (cfg : Config) (s : NodeState) (receipt : Carri
     (key : CarrierKey) (owner : SpendToken) (req : SpendRequest) (outer : Bool) :
     (s.startAlternate cfg receipt key owner req outer).state.candidates = s.candidates := by
   unfold NodeState.startAlternate
-  simp only [Id.run, idPure, idBind]
+  simp only [Id.run, idPure]
   split
   · rfl
   · split
@@ -51,7 +53,7 @@ theorem completeOuterReceiptCandidates (cfg : Config) (s : NodeState) (env : Ste
     (claim : AlternateClaim) (unwind : Bool) (outer : claim.outerStale = true) :
     (s.completeAlternate cfg env claim unwind).state.candidates = s.candidates := by
   unfold NodeState.completeAlternate
-  simp only [Id.run, idPure, idBind, outer]
+  simp only [Id.run, idPure, outer]
   repeat' split
   all_goals first | rfl | exact finishOuterReceiptCandidates cfg _ _ _ _
 
@@ -59,7 +61,7 @@ theorem wrongAlternateClaimKeepsState (cfg : Config) (s : NodeState) (env : Step
     (claim : AlternateClaim) (unwind : Bool) (work : AlternateWork)
     (active : s.alternateWork = some work) (different : (work.claim != claim) = true) :
     (s.completeAlternate cfg env claim unwind).state = s := by
-  simp only [NodeState.completeAlternate, Id.run, active, different, if_true]
+  simp only [NodeState.completeAlternate, Id.run, active, different, ite_true]
   rfl
 
 theorem pruneKeepsLiveCarrier (cfg : Config) (s : NodeState) (env : StepEnv) (i : HolderIntent)

@@ -234,7 +234,7 @@ theorem startAlternateStill (cfg : Config) (s : NodeState) (receipt : CarrierRec
     (key : CarrierKey) (owner : SpendToken) (req : SpendRequest) (outer : Bool) :
     Still s (s.startAlternate cfg receipt key owner req outer).state := by
   unfold NodeState.startAlternate
-  simp only [Id.run, idPure, idBind]
+  simp only [Id.run, idPure]
   repeat' split
   all_goals exact ⟨rfl, rfl, rfl, rfl, rfl⟩
 
@@ -305,7 +305,7 @@ theorem registerSpendGuard {cfg : Config} {s : NodeState} {env : StepEnv} {req :
   unfold NodeState.registerSpend
   simp only [Id.run]
   repeat' split
-  all_goals simp only [idPure, idBind]
+  all_goals simp only [idPure]
   all_goals first
     | exact publishSpendGuard guard
     | exact publishSpendGuard (reserveSlotGuard guard)
@@ -319,7 +319,7 @@ theorem registerRefreshGuard {cfg : Config} {s : NodeState} {reg : StepEnv} {req
   unfold NodeState.registerRefresh
   simp only [Id.run]
   repeat' split
-  all_goals simp only [idPure, idBind, refuseState, relayState]
+  all_goals simp only [idPure, refuseState, relayState]
   all_goals first
     | exact guard
     | exact evaluatedGuard guard
@@ -435,7 +435,7 @@ theorem storePartialGuard {cfg : Config} {s : NodeState} {env : StepEnv} {peer :
   unfold NodeState.storePartial
   simp only [Id.run]
   repeat' split
-  all_goals simp only [idPure, idBind, refuseState]
+  all_goals simp only [idPure, refuseState]
   all_goals first
     | exact shield.guard
     | exact evictGuard shield resident now (by assumption) (by assumption)
@@ -459,7 +459,7 @@ theorem admitNonceWindow (cfg : Config) (s : NodeState) (env : StepEnv) (r : Req
       admitted.selectedSlots = s.selectedSlots ∧ admitted.overlayDeadline = s.overlayDeadline ∧
       admitted.coordHighWater ≤ max s.coordHighWater env.nowEff := by
   unfold NodeState.admitNonce at ok
-  simp only [bind, Except.bind, pure, Except.pure] at ok
+  simp only [bind, Except.bind, pure, Except.pure, throw, throwThe, MonadExceptOf.throw] at ok
   repeat' (split at ok <;> try contradiction)
   all_goals
     cases ok
@@ -489,7 +489,7 @@ theorem freshSpendGuard {cfg : Config} {s : NodeState} {env : StepEnv} {req : Sp
   unfold NodeState.freshSpend
   simp only [Id.run]
   repeat' split
-  all_goals simp only [idPure, idBind]
+  all_goals simp only [idPure]
   all_goals first
     | exact publishSpendGuard guard
     | exact publishSpendGuard pruned
@@ -509,7 +509,7 @@ theorem ruleSpendGuard {cfg : Config} {s : NodeState} {env : StepEnv} {req : Spe
   unfold NodeState.ruleSpend
   simp only [Id.run]
   repeat' split
-  all_goals simp only [idPure, idBind]
+  all_goals simp only [idPure]
   all_goals first
     | exact publishSpendGuard guard
     | exact publishSpendGuard (acceptanceScheduleGuard guard)
@@ -525,7 +525,7 @@ theorem spendOwnerGuard {cfg : Config} {s : NodeState} {env : StepEnv} {req : Sp
     obtain ⟨inner, times⟩ := shield.admission timely ok
     simp only [Id.run]
     repeat' split
-    all_goals simp only [idPure, idBind, refuseState, relayState]
+    all_goals simp only [idPure, refuseState, relayState]
     all_goals first
       | exact inner.guard
       | exact ruleSpendGuard inner
@@ -549,7 +549,7 @@ theorem ingressRefreshGuard {cfg : Config} {s : NodeState} {env : StepEnv} {req 
     obtain ⟨inner, times⟩ := shield.admission timely ok
     simp only [Id.run]
     repeat' split
-    all_goals simp only [idPure, idBind, refuseState, relayState]
+    all_goals simp only [idPure, refuseState, relayState]
     all_goals first
       | exact inner.guard
       | exact registerRefreshGuard (pruneGuard inner
@@ -567,7 +567,7 @@ theorem receiveRelayGuard {cfg : Config} {s : NodeState} {env : StepEnv} {peer :
     unfold NodeState.receiveRelay NodeState.relaySpend
     simp only [Id.run]
     repeat' split
-    all_goals simp only [idPure, idBind, Transition.withoutEffects]
+    all_goals simp only [idPure, Transition.withoutEffects]
     all_goals first
       | exact guard
       | exact guard.still (releaseTokenStill _ _)
@@ -1052,7 +1052,7 @@ theorem admitNonceBook (cfg : Config) (s : NodeState) (env : StepEnv) (r : Reque
     (admitted : NodeState) (n : NonceRecord) (ok : s.admitNonce cfg env r = .ok (admitted, n)) :
     admitted.book = s.book := by
   unfold NodeState.admitNonce at ok
-  simp only [bind, Except.bind, pure, Except.pure] at ok
+  simp only [bind, Except.bind, pure, Except.pure, throw, throwThe, MonadExceptOf.throw] at ok
   repeat' (split at ok <;> try contradiction)
   all_goals (cases ok; rfl)
 
@@ -1063,7 +1063,7 @@ theorem registerSpendBook (cfg : Config) (s : NodeState) (env : StepEnv) (req : 
   simp only [Id.run]
   repeat' split
   all_goals
-    (try simp only [idPure, idBind, publishSpendBook, reserveSlotBook, addReplayBook, acceptanceScheduleBook,
+    (try simp only [idPure, publishSpendBook, reserveSlotBook, addReplayBook, acceptanceScheduleBook,
       retainMembersBook])
     (try rfl)
 
@@ -1073,7 +1073,7 @@ theorem freshSpendBook (cfg : Config) (s : NodeState) (env : StepEnv) (req : Spe
   simp only [Id.run]
   repeat' split
   all_goals
-    (try simp only [idPure, idBind, publishSpendBook, reserveSlotBook, addReplayBook, evaluatedBook, pruneBook,
+    (try simp only [idPure, publishSpendBook, reserveSlotBook, addReplayBook, evaluatedBook, pruneBook,
       registerSpendBook])
     (try rfl)
 
@@ -1083,7 +1083,7 @@ theorem ruleSpendBook (cfg : Config) (s : NodeState) (env : StepEnv) (req : Spen
   simp only [Id.run]
   repeat' split
   all_goals
-    (try simp only [idPure, idBind, publishSpendBook, acceptanceScheduleBook, freshSpendBook])
+    (try simp only [idPure, publishSpendBook, acceptanceScheduleBook, freshSpendBook])
     (try rfl)
 
 theorem spendOwnerBook (cfg : Config) (s : NodeState) (env : StepEnv) (req : SpendRequest) :
@@ -1096,7 +1096,7 @@ theorem spendOwnerBook (cfg : Config) (s : NodeState) (env : StepEnv) (req : Spe
     simp only [Id.run]
     repeat' split
     all_goals
-      (try simp only [idPure, idBind, refuseState, relayState, ruleSpendBook])
+      (try simp only [idPure, refuseState, relayState, ruleSpendBook])
       (try rfl)
 
 theorem ingressSpendBook (cfg : Config) (s : NodeState) (env : StepEnv) (token : SpendToken)
@@ -1112,7 +1112,7 @@ theorem registerRefreshBook (cfg : Config) (s : NodeState) (reg : StepEnv) (req 
   simp only [Id.run]
   repeat' split
   all_goals
-    (try simp only [idPure, idBind, refuseState, relayState, addReplayBook, retainMembersBook, evaluatedBook])
+    (try simp only [idPure, refuseState, relayState, addReplayBook, retainMembersBook, evaluatedBook])
     first
       | done
       | rfl
@@ -1128,7 +1128,7 @@ theorem ingressRefreshBook (cfg : Config) (s : NodeState) (env : StepEnv) (req :
     simp only [Id.run]
     repeat' split
     all_goals
-      (try simp only [idPure, idBind, refuseState, relayState, registerRefreshBook, pruneBook])
+      (try simp only [idPure, refuseState, relayState, registerRefreshBook, pruneBook])
       (try rfl)
 
 theorem countHolderBook (cfg : Config) (s : NodeState) (env : StepEnv) (peer : NodeId)
@@ -1169,7 +1169,7 @@ theorem startAlternateBook (cfg : Config) (s : NodeState) (receipt : CarrierRece
     (key : CarrierKey) (owner : SpendToken) (req : SpendRequest) (outer : Bool) :
     (s.startAlternate cfg receipt key owner req outer).state.book = s.book := by
   unfold NodeState.startAlternate
-  simp only [Id.run, idPure, idBind]
+  simp only [Id.run, idPure]
   repeat' split
   all_goals rfl
 
@@ -1187,7 +1187,7 @@ theorem completeAlternateBook (cfg : Config) (s : NodeState) (env : StepEnv)
     (s.completeAlternate cfg env claim unwind).state.book = s.book := by
   unfold NodeState.completeAlternate
   simp only [Id.run]
-  repeat' (split <;> try simp only [idPure, idBind])
+  repeat' (split <;> try simp only [idPure])
   all_goals
     (try simp only [finishCarrierReceiptBook])
     (try rfl)
@@ -1208,7 +1208,7 @@ theorem receiveRelayBook (cfg : Config) (s : NodeState) (env : StepEnv) (peer : 
     unfold NodeState.receiveRelay NodeState.relaySpend
     simp only [Id.run]
     repeat' split
-    all_goals simp only [idPure, idBind, Transition.withoutEffects]
+    all_goals simp only [idPure, Transition.withoutEffects]
     all_goals
       (try simp only [resolveCarrierBook, ingressSpendBook, acquireBook])
       (try rfl)
@@ -1232,7 +1232,7 @@ theorem beginRulingBook (cfg : Config) (s : NodeState) (env : StepEnv) (token : 
     · rfl
     · rename_i admitted n ok
       refine Eq.trans ?_ (admitNonceBook cfg s env _ admitted n ok)
-      simp only [idPure, idBind]
+      simp only [idPure]
       repeat' split
       all_goals rfl
 
@@ -1241,7 +1241,7 @@ theorem endRulingBook (cfg : Config) (s : NodeState) (env : StepEnv) (token : Sp
     (s.endRuling cfg env token req unwind).state.book = s.book := by
   unfold NodeState.endRuling NodeState.endRulingWith
   simp only [Id.run]
-  repeat' (split <;> try simp only [idPure, idBind])
+  repeat' (split <;> try simp only [idPure])
   all_goals
     (try simp only [ruleSpendBook])
     (try rfl)
@@ -1301,7 +1301,7 @@ theorem handoffBook (cfg : Config) (s : NodeState) (env : StepEnv) (id : Nat) :
   unfold NodeState.handoff
   simp only [Id.run]
   repeat' split
-  all_goals simp only [idPure, idBind, refuseState]
+  all_goals simp only [idPure, refuseState]
   all_goals rfl
 
 theorem storePartialBook (cfg : Config) (s : NodeState) (env : StepEnv) (peer : NodeId)
@@ -1309,7 +1309,7 @@ theorem storePartialBook (cfg : Config) (s : NodeState) (env : StepEnv) (peer : 
   unfold NodeState.storePartial
   simp only [Id.run]
   repeat' split
-  all_goals simp only [idPure, idBind, refuseState]
+  all_goals simp only [idPure, refuseState]
   all_goals rfl
 
 theorem settleBook (cfg : Config) (s : NodeState) (env : StepEnv) (v : VerifiedTx) :
@@ -1357,7 +1357,7 @@ theorem authorizeBook (cfg : Config) (s : NodeState) (env : StepEnv) (member : D
     unfold NodeState.authorize
     simp only [Id.run]
     repeat' split
-    all_goals simp only [idPure, idBind]
+    all_goals simp only [idPure]
     all_goals first
       | exact ⟨fun row mem => .inl mem, rfl⟩
       | (refine commitPartialAuthorityBook _ _ _ _ _ _ ?_ rfl
@@ -1367,7 +1367,7 @@ theorem authorizeBook (cfg : Config) (s : NodeState) (env : StepEnv) (member : D
     unfold NodeState.authorize
     simp only [Id.run]
     repeat' split
-    all_goals simp only [idPure, idBind]
+    all_goals simp only [idPure]
     all_goals first
       | exact ⟨fun row mem => .inl mem, rfl⟩
       | (obtain ⟨sameRows, sameProposals⟩ := queueForBook _ _ _ _ _ _ _ ‹_›
@@ -1382,7 +1382,7 @@ theorem proposeBook (cfg : Config) (s : NodeState) (env : StepEnv) (member : Dig
     (s.propose cfg env member).state.effectJournal.rows = s.effectJournal.rows ∧
       ∀ p ∈ (s.propose cfg env member).state.effectJournal.proposals,
         p ∈ s.effectJournal.proposals ∨ ∃ c ∈ s.candidates, s.finalize cfg c = some p.evidence.exact := by
-  simp only [NodeState.propose, Id.run, bind, pure, Transition.refuse]
+  simp only [NodeState.propose, Id.run, pure, Transition.refuse]
   split
   · rename_i c found
     split
@@ -1516,7 +1516,7 @@ theorem stepBook (cfg : Config) (s : NodeState) (env : StepEnv) (action : Action
 theorem handoffProposal (cfg : Config) (s : NodeState) (env : StepEnv) (id : Nat)
     (handoff : BackendHandoff) (emitted : handoff ∈ (s.handoff cfg env id).effects) :
     ∃ proposal ∈ s.effectJournal.proposals, proposal.evidence.exact = handoff.tx := by
-  simp only [NodeState.handoff, Id.run, bind, pure, Transition.refuse] at emitted
+  simp only [NodeState.handoff, Id.run, pure, Transition.refuse] at emitted
   split at emitted
   · contradiction
   · split at emitted

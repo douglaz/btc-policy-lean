@@ -155,7 +155,7 @@ theorem localCountedChargesBound (cohort : List (Digest × Nat)) (distinct : (co
       have bounded := sumExcludesOne rows row mem
       simp only [id, value] at bounded
       dsimp [deduct] at restBound
-      simp only [if_true]
+      simp only [ite_true]
       omega
 
 theorem law5 (cfg : FederationConfig) : Law5 cfg := by
@@ -208,7 +208,8 @@ theorem checkedHotCharge (cfg : Config) (expiry : Nat) (m : RawMember) (coins : 
     (ok : checkedMember cfg expiry .hot m coins unconfirmed = .ok c) :
     c.outflow + c.fee ≤ cfg.policy.hotMaxTx := by
   unfold checkedMember at ok
-  simp only [bind, Except.bind, pure, Except.pure, ifErrorOk, Bool.not_eq_true] at ok
+  simp only [bind, Except.bind, pure, Except.pure, throw, throwThe, MonadExceptOf.throw, ifErrorOk,
+    Bool.not_eq_true] at ok
   obtain ⟨_, _, _, _, _, _, _, _, _, budget, _, classified, _, _, _, eq⟩ := ok
   cases eq
   have hot : cfg.policy.classify m.tx = some .hot := by simpa using classified
@@ -249,7 +250,7 @@ theorem registerSpendCharge (cfg : Config) (s : NodeState) (env : StepEnv) (req 
   unfold NodeState.registerSpend at booked
   simp only [Id.run] at booked
   repeat' split at booked
-  all_goals simp only [idPure, idBind, NodeState.hotLedger, publishSpendLedger, reserveSlotLedger] at booked
+  all_goals simp only [idPure, NodeState.hotLedger, publishSpendLedger, reserveSlotLedger] at booked
   all_goals first
     | exact .inl booked
     | skip
@@ -349,7 +350,7 @@ theorem proposeKeepsSettlementBound (cfg : Config) (s : NodeState) (env : StepEn
     j.settlements.length ≤ j.proposals.length := by
   intro j
   unfold j NodeState.propose
-  simp only [Id.run, bind, pure, Transition.refuse]
+  simp only [Id.run, pure, Transition.refuse]
   repeat' split
   all_goals first
     | exact bounded

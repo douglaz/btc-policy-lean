@@ -72,10 +72,10 @@ private theorem freshAuthority (cfg : FederationConfig) (w : Federation) (node :
       a = row.authority := by
   unfold Federation.applyNode at mem
   cases chosen : cfg.nodes.find? (fun c => c.member.node == node) with
-  | none => exact False.elim (old (by simpa only [chosen] using mem))
+  | none => exact False.elim (old (by simpa only [chosen, Id.run, idPure] using mem))
   | some config =>
     cases found : w.lookup node with
-    | none => exact False.elim (old (by simpa only [chosen, found] using mem))
+    | none => exact False.elim (old (by simpa only [chosen, found, Id.run, idPure] using mem))
     | some st =>
       simp only [chosen, found, Id.run, idPure] at mem
       rcases collectExposed w node _ a mem with prior | ⟨row, emittedRow, eq⟩

@@ -257,14 +257,14 @@ theorem holderDecisionTightens (cfg : Config) (s : NodeState) (now : Nat) (i : H
   · intro armed
     simp only [NodeState.sched] at armed
     simp only [NodeState.sched, NodeState.holderDecision, NodeState.putIntent, NodeState.refreshWindows,
-      armed, if_true]
+      armed, ite_true]
     omega
 
 theorem admitNonceTightens (cfg : Config) (s : NodeState) (env : StepEnv) (r : Request)
     (admitted : NodeState) (n : NonceRecord) (ok : s.admitNonce cfg env r = .ok (admitted, n)) :
     Tightens cfg s.sched admitted.sched := by
   unfold NodeState.admitNonce at ok
-  simp only [bind, Except.bind, pure, Except.pure] at ok
+  simp only [bind, Except.bind, pure, Except.pure, throw, throwThe, MonadExceptOf.throw] at ok
   repeat' (split at ok <;> try contradiction)
   all_goals
     cases ok
@@ -326,13 +326,13 @@ theorem registerSpendTightens (cfg : Config) (s : NodeState) (env : StepEnv) (re
   repeat' split
   all_goals first
     | sched_same
-    | (simp only [idPure, idBind, publishSpendSched]
+    | (simp only [idPure, publishSpendSched]
        exact Tightens.rebase (addReplaySched _ _ _ _) (acceptanceScheduleTightens _ _ _ _))
     | skip
   all_goals
     have hotOwn := signedOwn cfg hot _ ‹NodeState.signed cfg hot = some _›
     have escapeOwn := signedOwn cfg escape _ ‹NodeState.signed cfg escape = some _›
-    simp only [idPure, idBind, publishSpendSched]
+    simp only [idPure, publishSpendSched]
     refine Tightens.trans ?_ (acceptanceScheduleTightens _ _ _ _)
     rw [addReplaySched, reserveSlotSched, retainMembersSched]
     refine Tightens.register [_, _] ⟨rfl, rfl, rfl, rfl, rfl⟩ rfl ?fresh ?distinct (Nat.le_add_right _ _)
@@ -358,11 +358,11 @@ theorem freshSpendTightens (cfg : Config) (s : NodeState) (env : StepEnv) (req :
   repeat' split
   all_goals first
     | sched_same
-    | (simp only [idPure, idBind, publishSpendSched, reserveSlotSched, addReplaySched, evaluatedSched]
+    | (simp only [idPure, publishSpendSched, reserveSlotSched, addReplaySched, evaluatedSched]
        exact pruneTightens _ _ _)
     | skip
   all_goals
-    simp only [idPure, idBind]
+    simp only [idPure]
     refine Tightens.trans ?_ (registerSpendTightens _ _ _ _ _ _ _ _)
     first
       | exact pruneTightens _ _ _
@@ -375,9 +375,9 @@ theorem ruleSpendTightens (cfg : Config) (s : NodeState) (env : StepEnv) (req : 
   repeat' split
   all_goals first
     | sched_same
-    | (simp only [idPure, idBind, publishSpendSched]
+    | (simp only [idPure, publishSpendSched]
        exact acceptanceScheduleTightens _ _ _ _)
-    | (simp only [idPure, idBind]
+    | (simp only [idPure]
        exact freshSpendTightens _ _ _ _ _)
 
 theorem spendOwnerTightens (cfg : Config) (s : NodeState) (env : StepEnv) (req : SpendRequest) :
@@ -391,7 +391,7 @@ theorem spendOwnerTightens (cfg : Config) (s : NodeState) (env : StepEnv) (req :
     repeat' split
     all_goals first
       | sched_same
-      | (simp only [idPure, idBind]
+      | (simp only [idPure]
          exact ruleSpendTightens _ _ _ _ _ _)
 
 theorem ingressSpendTightens (cfg : Config) (s : NodeState) (env : StepEnv) (token : SpendToken)
@@ -411,7 +411,7 @@ theorem registerRefreshTightens (cfg : Config) (s : NodeState) (reg : StepEnv) (
     | skip
   all_goals
     have own := signedOwn cfg _ _ ‹NodeState.signed cfg _ = some _›
-    simp only [idPure, idBind, relayState, addReplaySched, retainMembersSched]
+    simp only [idPure, relayState, addReplaySched, retainMembersSched]
     have fresh : ∀ (base : NodeState) (c : Candidate), c.gen = base.generation + 1 →
         (∀ share ∈ c.withheldShare, share.signer = cfg.member.signer) →
         ∀ d ∈ [c], base.generation < d.gen ∧ d.gen ≤ base.generation + 1 ∧
@@ -441,7 +441,7 @@ theorem ingressRefreshTightens (cfg : Config) (s : NodeState) (env : StepEnv) (r
     repeat' split
     all_goals first
       | sched_same
-      | (simp only [idPure, idBind]
+      | (simp only [idPure]
          exact (pruneTightens _ _ _).trans (registerRefreshTightens _ _ _ _))
 
 theorem countHolderTightens (cfg : Config) (s : NodeState) (env : StepEnv) (peer : NodeId)
@@ -484,7 +484,7 @@ theorem startAlternateSched (cfg : Config) (s : NodeState) (receipt : CarrierRec
     (key : CarrierKey) (owner : SpendToken) (req : SpendRequest) (outer : Bool) :
     (s.startAlternate cfg receipt key owner req outer).state.sched = s.sched := by
   unfold NodeState.startAlternate
-  simp only [Id.run, idPure, idBind]
+  simp only [Id.run, idPure]
   repeat' split
   all_goals rfl
 
@@ -502,7 +502,7 @@ theorem completeAlternateTightens (cfg : Config) (s : NodeState) (env : StepEnv)
     Tightens cfg s.sched (s.completeAlternate cfg env claim unwind).state.sched := by
   unfold NodeState.completeAlternate
   simp only [Id.run]
-  repeat' (split <;> try simp only [idPure, idBind])
+  repeat' (split <;> try simp only [idPure])
   all_goals first
     | (refine Tightens.rebase ?_ (finishCarrierReceiptTightens cfg _ _ _ _ _)
        rfl)
@@ -524,7 +524,7 @@ theorem receiveRelayTightens (cfg : Config) (s : NodeState) (env : StepEnv) (pee
     unfold NodeState.receiveRelay NodeState.relaySpend
     simp only [Id.run]
     repeat' split
-    all_goals simp only [idPure, idBind, Transition.withoutEffects]
+    all_goals simp only [idPure, Transition.withoutEffects]
     all_goals first
       | (refine Tightens.rebase ?_ (resolveCarrierTightens cfg (s.releaseToken token) env peer r token false)
          rfl)
@@ -553,7 +553,7 @@ theorem beginRulingTightens (cfg : Config) (s : NodeState) (env : StepEnv) (toke
     · exact (Tightens.refl cfg _).same rfl
     · rename_i admitted n ok
       refine (admitNonceTightens cfg s env _ admitted n ok).trans ?_
-      simp only [idPure, idBind]
+      simp only [idPure]
       repeat' split
       all_goals exact (Tightens.refl cfg _).same rfl
 
@@ -562,7 +562,7 @@ theorem endRulingTightens (cfg : Config) (s : NodeState) (env : StepEnv) (token 
     Tightens cfg s.sched (s.endRuling cfg env token req unwind).state.sched := by
   unfold NodeState.endRuling NodeState.endRulingWith
   simp only [Id.run]
-  repeat' (split <;> try simp only [idPure, idBind])
+  repeat' (split <;> try simp only [idPure])
   all_goals first
     | (refine Tightens.rebase ?_ (ruleSpendTightens cfg _ _ _ _ _)
        rfl)
@@ -622,7 +622,7 @@ theorem handoffTightens (cfg : Config) (s : NodeState) (env : StepEnv) (id : Nat
   unfold NodeState.handoff
   simp only [Id.run]
   repeat' split
-  all_goals simp only [idPure, idBind, refuseState]
+  all_goals simp only [idPure, refuseState]
   all_goals first
     | exact Tightens.refl cfg _
     | exact (Tightens.refl cfg _).same rfl
@@ -634,7 +634,7 @@ theorem storePartialTightens (cfg : Config) (s : NodeState) (env : StepEnv) (pee
   unfold NodeState.storePartial
   simp only [Id.run]
   repeat' split
-  all_goals simp only [idPure, idBind, refuseState]
+  all_goals simp only [idPure, refuseState]
   all_goals first
     | exact Tightens.refl cfg _
     | exact evictTightens cfg s _ _

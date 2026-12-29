@@ -42,7 +42,7 @@ theorem registerSpendVerified (cfg : Config) (s : NodeState) (env : StepEnv) (re
   simp only [Id.run]
   repeat' split
   all_goals
-    simp only [VerifiedHistory, idPure, idBind, publishSpendHistory, reserveSlotAccepted,
+    simp only [VerifiedHistory, idPure, publishSpendHistory, reserveSlotAccepted,
       NodeState.acceptanceSchedule, NodeState.refreshWindows, NodeState.addReplay] at prior ⊢
     try exact prior
   all_goals first
@@ -59,7 +59,7 @@ theorem freshSpendVerified (cfg : Config) (s : NodeState) (env : StepEnv) (req :
   simp only [Id.run]
   repeat' split
   all_goals
-    simp only [idPure, idBind]
+    simp only [idPure]
     first
       | (have h : VerifiedHistory cfg _ := prior
          simpa only [VerifiedHistory, publishSpendHistory, NodeState.addReplay, reserveSlotAccepted] using h)
@@ -81,7 +81,7 @@ theorem ruleSpendVerified (cfg : Config) (s : NodeState) (env : StepEnv) (req : 
   simp only [Id.run]
   repeat' split
   all_goals
-    simp only [idPure, idBind]
+    simp only [idPure]
     first
       | (unfold VerifiedHistory; simp only [publishSpendHistory, NodeState.acceptanceSchedule,
           NodeState.refreshWindows]; exact prior)
@@ -91,7 +91,7 @@ theorem admitNonceHistory (cfg : Config) (s : NodeState) (env : StepEnv) (r : Re
     (t : NodeState) (n : NonceRecord) (ok : s.admitNonce cfg env r = .ok (t, n)) :
     t.retainedHistory.accepted = s.retainedHistory.accepted := by
   unfold NodeState.admitNonce at ok
-  simp only [bind, Except.bind, pure, Except.pure] at ok
+  simp only [bind, Except.bind, pure, Except.pure, throw, throwThe, MonadExceptOf.throw] at ok
   repeat' (split at ok <;> try contradiction)
   all_goals (cases ok; rfl)
 
@@ -108,7 +108,7 @@ theorem ingressSpendVerified (cfg : Config) (s : NodeState) (env : StepEnv)
         unfold VerifiedHistory
         rw [admitNonceHistory cfg s env _ t n ok]
         exact prior
-      simp only [Id.run, idPure, idBind]
+      simp only [Id.run, idPure]
       split
       · exact prev
       · split
@@ -126,7 +126,7 @@ theorem registerRefreshVerified (cfg : Config) (s : NodeState) (env : StepEnv) (
     (prior : VerifiedHistory cfg s) : VerifiedHistory cfg (s.registerRefresh cfg env req).state := by
   unfold NodeState.registerRefresh
   simp only [Id.run]
-  repeat' (split <;> try simp only [idPure, idBind])
+  repeat' (split <;> try simp only [idPure])
   all_goals first
     | exact prior
     | (unfold VerifiedHistory NodeState.evaluated; split <;> exact prior)
@@ -183,7 +183,7 @@ theorem resolveCarrierHistory (cfg : Config) (s : NodeState) (env : StepEnv) (pe
   dsimp only
   split
   · unfold NodeState.startAlternate
-    simp only [Id.run, idPure, idBind]
+    simp only [Id.run, idPure]
     split
     · rfl
     · split
@@ -206,7 +206,7 @@ theorem receiveRelayVerified (cfg : Config) (s : NodeState) (env : StepEnv) (pee
     unfold NodeState.receiveRelay NodeState.relaySpend
     simp only [Id.run]
     repeat' split
-    all_goals simp only [VerifiedHistory, idPure, idBind, Transition.withoutEffects, resolveCarrierHistory]
+    all_goals simp only [VerifiedHistory, idPure, Transition.withoutEffects, resolveCarrierHistory]
     all_goals first
       | exact prior
       | exact acquired
@@ -228,7 +228,7 @@ theorem beginRulingVerified (cfg : Config) (s : NodeState) (env : StepEnv) (toke
         unfold VerifiedHistory
         rw [admitNonceHistory cfg s env _ t n ok]
         exact prior
-      simp only [idPure, idBind]
+      simp only [idPure]
       split
       · exact prev
       · split
@@ -240,7 +240,7 @@ theorem endRulingVerified (cfg : Config) (s : NodeState) (env : StepEnv) (token 
     VerifiedHistory cfg (s.endRuling cfg env token req unwind).state := by
   unfold NodeState.endRuling NodeState.endRulingWith
   simp only [Id.run]
-  repeat' (split <;> try simp only [idPure, idBind])
+  repeat' (split <;> try simp only [idPure])
   all_goals first | exact prior | exact ruleSpendVerified cfg _ _ _ _ _ prior
 
 theorem completeAlternateVerified (cfg : Config) (s : NodeState) (env : StepEnv) (claim : AlternateClaim)
@@ -248,7 +248,7 @@ theorem completeAlternateVerified (cfg : Config) (s : NodeState) (env : StepEnv)
     VerifiedHistory cfg (s.completeAlternate cfg env claim unwind).state := by
   unfold NodeState.completeAlternate
   simp only [Id.run]
-  repeat' (split <;> try simp only [idPure, idBind])
+  repeat' (split <;> try simp only [idPure])
   all_goals first
     | exact prior
     | (unfold VerifiedHistory; rw [finishCarrierReceiptHistory]; exact prior)

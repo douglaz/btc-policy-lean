@@ -61,10 +61,10 @@ theorem bigValue_agrees (b : ByteArray) :
     have len : b.data.toList.length = b.size := by simp
     induction i generalizing j acc with
     | zero =>
-      rw [ByteArray.foldlM.loop, dif_neg (by omega), List.drop_eq_nil_of_le (by omega)]
+      rw [ByteArray.foldlM.loop, dite_eq_right (by omega), List.drop_eq_nil_of_le (by omega)]
       rfl
     | succ i ih =>
-      rw [ByteArray.foldlM.loop, dif_pos (by omega), List.drop_eq_getElem_cons (by omega),
+      rw [ByteArray.foldlM.loop, dite_eq_left (by omega), List.drop_eq_getElem_cons (by omega),
         List.foldl_cons, Array.getElem_toList]
       exact ih (j+1) _ (by omega)
   have le (xs : Bytes) : decodeLE xs = xs.foldr (fun x n => f n x) 0 := by
@@ -73,7 +73,7 @@ theorem bigValue_agrees (b : ByteArray) :
     | cons x xs ih => rw [decodeLE, ih, List.foldr_cons]; simp [f, Nat.mul_comm, Nat.add_comm]
   rw [le, List.foldr_reverse]
   unfold Encoding.bigValue ByteArray.foldl ByteArray.foldlM
-  simp only [dif_pos (Nat.le_refl _), Nat.sub_zero]
+  simp only [dite_eq_left (Nat.le_refl _), Nat.sub_zero]
   exact loop _ 0 0 (Nat.zero_add _)
 
 theorem node_signingMessage_agrees (t : UnsignedTx) (f : InputFact) (i : Nat) :
@@ -81,9 +81,9 @@ theorem node_signingMessage_agrees (t : UnsignedTx) (f : InputFact) (i : Nat) :
       bip143SigningMessage t f i := by
   by_cases hi : i < t.inputs.length
   · rw [node_digest_agrees t f i hi, Option.map_some, Option.getD_some, bigValue_agrees,
-      bip143SigningMessage, if_pos hi]
+      bip143SigningMessage, ite_eq_left hi]
     simp only [toByteArray, List.toList_toArray]
-  · rw [bip143SigningMessage, if_neg hi, CoreTransaction.signingDigest,
+  · rw [bip143SigningMessage, ite_eq_right hi, CoreTransaction.signingDigest,
       List.drop_eq_nil_of_le (Nat.le_of_not_lt hi)]
     rfl
 
@@ -146,7 +146,7 @@ theorem bip143_preimage_binds_outflow_and_script {a b : SigningRequest}
     (equal : bip143SigningMessage a.tx a.fact a.idx = bip143SigningMessage b.tx b.fact b.idx) :
     a.tx = b.tx ∧ a.tx.outputs = b.tx.outputs ∧ a.fact.point = b.fact.point ∧
       a.fact.amount = b.fact.amount ∧ a.fact.witnessScript = b.fact.witnessScript := by
-  simp only [bip143SigningMessage, if_pos ha.index, if_pos hb.index] at equal
+  simp only [bip143SigningMessage, ite_eq_left ha.index, ite_eq_left hb.index] at equal
   have digest : dsha256 a.preimage = dsha256 b.preimage := by
     have h := congrArg (encodeLE 32) equal
     have width (x : Bytes) : encodeLE 32 (decodeLE (dsha256 x).reverse) = (dsha256 x).reverse := by

@@ -60,11 +60,11 @@ theorem linkRefusedInert (cfg : Config) (s : NodeState) (env : StepEnv) (action 
   have answered : Reachable cfg s →
       (Node.commitLedger cfg s (⟨s, .drop, []⟩ : Transition Effect)).reply = .drop := by
     intro reach
-    simp only [Node.commitLedger, reachableLimit cfg reach, if_true]
+    simp only [Node.commitLedger, reachableLimit cfg reach, ite_true]
   cases action <;> simp [Action.channel] at channel
   all_goals
     unfold Node.step Node.stepWith
-    simp only [link, refused, if_true]
+    simp only [link, refused, ite_true]
     rw [kept.1, kept.2, quiet]
     refine ⟨?_, rfl, trivial, rfl, ?_⟩
     · unfold Node.commitLatches
@@ -82,7 +82,7 @@ theorem unboundEnvelopeRefused (cfg : Config) (s : NodeState) (env : StepEnv) (h
   have refused : ∃ reason, h.envelopeRefusal cfg env.link = some reason ∧
       ((Transition.refuse s reason : Transition Empty).reply == .refused .channelStale) = false := by
     unfold ChannelHeader.envelopeRefusal
-    simp only [unbound, Bool.not_false, Bool.or_true, if_true]
+    simp only [unbound, Bool.not_false, Bool.or_true, ite_true]
     repeat' split
     all_goals exact ⟨_, rfl, rfl⟩
   obtain ⟨reason, found, other⟩ := refused
@@ -149,7 +149,7 @@ theorem unadmittedChannelInert (cfg : Config) (s : NodeState) (env : StepEnv) (a
       apply stepWithInert _ _ _ _ _ rfl
       have unbound : cfg.policy.bindsSender _ (env.effective s).link = false := unbound
       obtain ⟨reason, refused, other⟩ := unboundEnvelopeRefused cfg s (env.effective s) _ unbound
-      simp only [Node.run, Node.runRelay, refused, other, Bool.false_eq_true, if_false]
+      simp only [Node.run, Node.runRelay, refused, other, Bool.false_eq_true, ite_false]
       exact ⟨rfl, rfl⟩
 
 /-- A relay or a partial that emits an effect, or changes anything but the returned channel

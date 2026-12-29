@@ -133,11 +133,11 @@ theorem authorizeTwin {cfg : Config} {l r : NodeState} (twin : Twin cfg l r) (en
   rw [NodeState.eraseEq twin.erase] at hL
   rw [NodeState.etaPins r] at hR
   unfold NodeState.authorize at hL hR
-  simp only [Id.run, idPure, idBind, NodeState.reservedRelayBytes] at hL hR
+  simp only [Id.run, idPure, NodeState.reservedRelayBytes] at hL hR
   split at hL
-  · subst hL; simp only [*, if_true] at hR; subst hR; exact refuseTwin base _ _
+  · subst hL; simp only [*, ite_true] at hR; subst hR; exact refuseTwin base _ _
   · rename_i healthy
-    simp only [healthy, if_false, Bool.false_eq_true] at hL hR
+    simp only [healthy, ite_false, Bool.false_eq_true] at hL hR
     unfold Candidate.find at hL hR
     split at hL
     · rename_i c found
@@ -147,25 +147,25 @@ theorem authorizeTwin {cfg : Config} {l r : NodeState} (twin : Twin cfg l r) (en
       cases role : c.role
       · simp only [Candidate.releaseEvidence, Candidate.originalDeadline, Candidate.ordinaryGround, role,
           NodeState.hasProvenance, NodeState.commitPartialAuthority, Id.run, idPure, roleBeq, decide_true, decide_false, reduceCtorEq, Bool.false_and,
-          Bool.false_eq_true, if_false] at hL hR
+          Bool.false_eq_true, ite_false] at hL hR
         repeat' split at hL
         all_goals
           subst hL
-          simp only [*, if_true, if_false, Bool.false_eq_true] at hR
+          simp only [*, ite_true, ite_false, Bool.false_eq_true] at hR
           subst hR
         all_goals first
           | exact refuseTwin base _ _
           | exact ⟨base.keep, rfl, rfl⟩
-      · simp only [escapeIneligible env calmR.below c role, Bool.not_false, if_true] at hL hR
+      · simp only [escapeIneligible env calmR.below c role, Bool.not_false, ite_true] at hL hR
         subst hL hR
         exact refuseTwin base _ _
       · simp only [Candidate.releaseEvidence, Candidate.originalDeadline, Candidate.ordinaryGround, role,
           NodeState.hasProvenance, NodeState.commitPartialAuthority, Id.run, idPure, roleBeq, decide_true, decide_false, reduceCtorEq, Bool.false_and,
-          Bool.false_eq_true, if_false] at hL hR
+          Bool.false_eq_true, ite_false] at hL hR
         repeat' split at hL
         all_goals
           subst hL
-          simp only [*, if_true, if_false, Bool.false_eq_true] at hR
+          simp only [*, ite_true, ite_false, Bool.false_eq_true] at hR
           subst hR
         all_goals first
           | exact refuseTwin base _ _
@@ -183,7 +183,7 @@ theorem proposeTwin {cfg : Config} {l r : NodeState} (twin : Twin cfg l r) (env 
   rw [NodeState.eraseEq twin.erase] at hL
   rw [NodeState.etaPins r] at hR
   unfold NodeState.propose at hL hR
-  simp only [Id.run, idPure, idBind] at hL hR
+  simp only [Id.run, idPure] at hL hR
   unfold Candidate.find at hL hR
   split at hL
   · rename_i c found
@@ -195,19 +195,19 @@ theorem proposeTwin {cfg : Config} {l r : NodeState} (twin : Twin cfg l r) (env 
       repeat' split at hL
       all_goals
         subst hL
-        simp only [*, if_true, if_false, Bool.false_eq_true] at hR
+        simp only [*, ite_true, ite_false, Bool.false_eq_true] at hR
         subst hR
       all_goals first
         | exact refuseTwin base _ _
         | exact ⟨base.keep, rfl, rfl⟩
-    · simp only [escapeIneligible env calmR.below c role, Bool.not_false, if_true] at hL hR
+    · simp only [escapeIneligible env calmR.below c role, Bool.not_false, ite_true] at hL hR
       subst hL hR
       exact refuseTwin base _ _
     · simp only [Candidate.finalHandoff, Candidate.ordinaryGround, role, NodeState.finalize] at hL hR
       repeat' split at hL
       all_goals
         subst hL
-        simp only [*, if_true, if_false, Bool.false_eq_true] at hR
+        simp only [*, ite_true, ite_false, Bool.false_eq_true] at hR
         subst hR
       all_goals first
         | exact refuseTwin base _ _
@@ -229,11 +229,11 @@ theorem handoffTwin {cfg : Config} {l r : NodeState} (twin : Twin cfg l r) (env 
   rw [NodeState.eraseEq twin.erase] at hL
   rw [NodeState.etaPins r] at hR
   unfold NodeState.handoff at hL hR
-  simp only [Id.run, idPure, idBind] at hL hR
+  simp only [Id.run, idPure] at hL hR
   split at hL
-  · subst hL; simp only [*, if_true] at hR; subst hR; exact refuseTwin base _ _
+  · subst hL; simp only [*, ite_true] at hR; subst hR; exact refuseTwin base _ _
   · rename_i healthy
-    simp only [healthy, if_false, Bool.false_eq_true] at hL hR
+    simp only [healthy, ite_false, Bool.false_eq_true] at hL hR
     split at hL
     · rename_i proposal found
       simp only [found] at hL hR
@@ -246,26 +246,26 @@ theorem handoffTwin {cfg : Config} {l r : NodeState} (twin : Twin cfg l r) (env 
         cases role : c.role
         · simp only [Candidate.finalHandoff, Candidate.ordinaryGround, role, NodeState.hasProvenance, roleBeq,
             decide_true, decide_false, reduceCtorEq, Bool.false_and,
-            if_true] at hL hR
+            ite_true] at hL hR
           repeat' split at hL
           all_goals
             subst hL
-            simp only [*, if_true, if_false, Bool.false_eq_true] at hR
+            simp only [*, ite_true, ite_false, Bool.false_eq_true] at hR
             subst hR
           all_goals first
             | exact refuseTwin base _ _
             | exact ⟨base.keep, rfl, rfl⟩
             | exact ⟨updateCandidateTwin base.keep _ _, rfl, rfl⟩
-        · simp only [escapeIneligible env calmR.below c role, Bool.not_false, if_true, Bool.or_true] at hL hR
+        · simp only [escapeIneligible env calmR.below c role, Bool.not_false, ite_true, Bool.or_true] at hL hR
           subst hL hR
           exact refuseTwin base _ _
         · simp only [Candidate.finalHandoff, Candidate.ordinaryGround, role, NodeState.hasProvenance, roleBeq,
-            decide_true, decide_false, reduceCtorEq, Bool.false_eq_true, if_false,
+            decide_true, decide_false, reduceCtorEq, Bool.false_eq_true, ite_false,
             Bool.true_and] at hL hR
           repeat' split at hL
           all_goals
             subst hL
-            simp only [*, if_true, if_false, Bool.false_eq_true] at hR
+            simp only [*, ite_true, ite_false, Bool.false_eq_true] at hR
             subst hR
           all_goals first
             | exact refuseTwin base _ _
@@ -282,11 +282,11 @@ theorem dispatchTwin {cfg : Config} {l r : NodeState} (twin : Twin cfg l r) (env
   rw [NodeState.eraseEq twin.erase] at hL
   rw [NodeState.etaPins r] at hR
   unfold NodeState.dispatch at hL hR
-  simp only [Id.run, idPure, idBind] at hL hR
+  simp only [Id.run, idPure] at hL hR
   repeat' split at hL
   all_goals
     subst hL
-    simp only [*, if_true, if_false, Bool.false_eq_true] at hR
+    simp only [*, ite_true, ite_false, Bool.false_eq_true] at hR
     subst hR
   all_goals first | exact refuseTwin base _ _ | exact ⟨base.keep, rfl, rfl⟩
 
@@ -295,12 +295,12 @@ theorem markRelayedTwin {cfg : Config} {l r : NodeState} (twin : Twin cfg l r)
   have journal := twin.field NodeState.effectJournal (fun _ => rfl)
   by_cases reserved : l.effectJournal.relays.contains row = true
   · have right : r.effectJournal.relays.contains row = true := journal ▸ reserved
-    simp only [NodeState.markRelayed, reserved, right, if_true]
+    simp only [NodeState.markRelayed, reserved, right, ite_true]
     exact twin.intentsChange twin.erase
       (forall₂Map twin.intents _ _ (fun a b same => by rw [HolderIntent.eraseEq same]; split <;> rfl))
       rfl rfl rfl rfl rfl rfl
   · have right : ¬ r.effectJournal.relays.contains row = true := journal ▸ reserved
-    simpa only [NodeState.markRelayed, reserved, right, if_false] using twin
+    simpa only [NodeState.markRelayed, reserved, right, Bool.false_eq_true, ite_false] using twin
 
 theorem releaseRelayTwin {cfg : Config} {l r : NodeState} (twin : Twin cfg l r)
     (row : RelayReservation) (handedOff : Bool) : Twin cfg (l.releaseRelay row handedOff) (r.releaseRelay row handedOff) := by
@@ -325,7 +325,7 @@ theorem dispatchRelayTwin {cfg : Config} {l r : NodeState} (twin : Twin cfg l r)
   repeat' split at hL
   all_goals
     subst hL
-    simp only [*, if_true, if_false, Bool.false_eq_true] at hR
+    simp only [*, ite_true, ite_false, Bool.false_eq_true] at hR
     subst hR
   all_goals first
     | exact refuseTwin base _ _
@@ -344,7 +344,7 @@ theorem settleTwin {cfg : Config} {l r : NodeState} (twin : Twin cfg l r) (env :
   repeat' split at hL
   all_goals
     subst hL
-    simp only [*, if_true, if_false, Bool.false_eq_true] at hR
+    simp only [*, ite_true, ite_false, Bool.false_eq_true] at hR
     subst hR
   all_goals first | exact refuseTwin base _ _ | exact ⟨base.keep, rfl, rfl⟩
 
@@ -396,7 +396,7 @@ theorem checkChannelTwin {cfg : Config} {l r : NodeState} (twin : Twin cfg l r) 
   repeat' split at hL
   all_goals
     subst hL
-    simp only [*, if_true, if_false, Bool.false_eq_true] at hR
+    simp only [*, ite_true, ite_false, Bool.false_eq_true] at hR
     subst hR
   all_goals first
     | exact .inl ⟨_, _, rfl, rfl, refuseTwin base _ _⟩
@@ -415,12 +415,12 @@ theorem storePartialTwin {cfg : Config} {l r : NodeState} (twin : Twin cfg l r) 
   generalize hR : r.storePartial cfg env peer msg = B
   rw [NodeState.eraseEq twin.erase] at hL
   unfold NodeState.storePartial at hL hR
-  simp only [Id.run, idPure, idBind, Candidate.find] at hL hR
+  simp only [Id.run, idPure, Candidate.find] at hL hR
   simp only [keep] at hL
   repeat' split at hL
   all_goals
     subst hL
-    simp only [*, if_true, if_false, Bool.false_eq_true] at hR
+    simp only [*, ite_true, ite_false, Bool.false_eq_true] at hR
     subst hR
   all_goals first
     | exact refuseTwin base _ _

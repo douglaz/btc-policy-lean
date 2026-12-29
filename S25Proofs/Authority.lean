@@ -30,7 +30,7 @@ theorem authorizedRowOrigin (cfg : Config) (s : NodeState) (env : StepEnv)
       rw [authorizeMissingProvenance cfg s env c id mode found absent] at emitted
       contradiction
     refine ⟨c, rfl, allowed, (hasProvenanceIff s c).1 accepted, ?_⟩
-    simp [NodeState.authorize, NodeState.commitPartialAuthority, found, allowed, accepted, Transition.refuse, Id.run, bind, pure] at emitted
+    simp [NodeState.authorize, NodeState.commitPartialAuthority, found, allowed, accepted, Transition.refuse, Id.run, pure] at emitted
     repeat' split at emitted
     all_goals first
       | contradiction
@@ -46,7 +46,7 @@ theorem handoffOrigin (cfg : Config) (s : NodeState) (env : StepEnv)
     ∃ c : Candidate, c ∈ s.candidates ∧ c.eligible cfg s env = true ∧ c.checked ∈ s.retainedHistory.accepted ∧
       handoff.tx.member = c.checked ∧ handoff.tx.userWitnesses = c.checked.userSigs ∧
       ∃ ev : FinalEvidence, c.finalHandoff cfg s env ev = some handoff.kind ∧ ev.exact = handoff.tx := by
-  simp only [NodeState.handoff, Id.run, bind, pure, Transition.refuse] at emitted
+  simp only [NodeState.handoff, Id.run, pure, Transition.refuse] at emitted
   split at emitted
   · contradiction
   · split at emitted
@@ -184,7 +184,8 @@ theorem stepAuthorityHasOrigin (cfg : Config) (s : NodeState) (env : StepEnv)
 
 theorem admitNoncePoisoned (cfg : Config) (s : NodeState) (env : StepEnv) (r : Request) (poison : s.poisoned = true) :
     s.admitNonce cfg env r = .error .lockdown := by
-  simp [NodeState.admitNonce, NodeState.refusesSigning, poison, bind, Except.bind]
+  simp [NodeState.admitNonce, NodeState.refusesSigning, poison, bind, Except.bind, throw, throwThe,
+    MonadExceptOf.throw]
 
 /-- A poisoned node emits no relay, partial, authority or handoff effect. -/
 theorem poisonQuiet (cfg : Config) (s : NodeState) (env : StepEnv) (action : Action) (poison : s.poisoned = true) :
@@ -218,7 +219,7 @@ theorem poisonQuiet (cfg : Config) (s : NodeState) (env : StepEnv) (action : Act
         unfold NodeState.endRuling NodeState.endRulingWith
         have refuses : s.refusesSigning = true := by simp [NodeState.refusesSigning, poison]
         cases unwind <;> simp only [Id.run, refuses, Bool.not_true, Bool.and_false, Bool.false_and,
-          if_false, if_true] <;> (split <;> try rfl) <;> split <;> rfl
+          ite_true] <;> (split <;> try rfl) <;> split <;> rfl
       cases phase
       · exact begin
       · exact finish false
@@ -242,10 +243,10 @@ theorem poisonQuiet (cfg : Config) (s : NodeState) (env : StepEnv) (action : Act
   cases channel : action.channel
   · repeat' split
     all_goals first | rfl | exact run channel
-  · simp only [poison, Bool.and_self, if_true]
+  · simp only [poison, Bool.and_self, ite_true]
     cases refused : action.linkRefused cfg.policy cfg.member.node env.link <;>
       cases framing : env.framing <;>
-      simp only [StepEnv.effective, framing, refused, if_true, Bool.false_eq_true, if_false]
+      simp only [StepEnv.effective, framing, refused, ite_true, Bool.false_eq_true, ite_false]
     all_goals repeat' split
     all_goals rfl
 

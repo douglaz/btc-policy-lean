@@ -15,11 +15,15 @@ theorem registerSpendTwin {cfg : Config} {l r : NodeState} (twin : Twin cfg l r)
   rw [NodeState.eraseEq twin.erase, HolderIntent.eraseEq same] at hL
   have same : ({ ir with localDuress := il.localDuress } : HolderIntent).erase = ir.erase := rfl
   unfold NodeState.registerSpend at hL hR
-  simp only [Id.run, idPure, idBind, NodeState.pair, Candidate.find, NodeState.candidateRoom] at hL hR
+  -- As hypotheses, so that `simp` rewrites a condition and its `Decidable` instance together.
+  have pair := @NodeState.pair.eq_1
+  have find := @Candidate.find.eq_1
+  have room := @NodeState.candidateRoom.eq_1
+  simp only [Id.run, idPure, pair, find, room] at hL hR
   repeat' split at hL
   all_goals
     subst hL
-    simp only [*, if_true, if_false, Bool.false_eq_true] at hR
+    simp only [*, ite_true, ite_false, Bool.false_eq_true] at hR
     subst hR
   all_goals first
     | exact publishSpendTwin base req same _ _ _
@@ -70,12 +74,12 @@ theorem freshSpendTwin {cfg : Config} {l r : NodeState} (twin : Twin cfg l r) (e
   rw [NodeState.eraseEq twin.erase, HolderIntent.eraseEq same] at hL
   rw [NodeState.eraseEq pruned.erase] at hL
   have same : ({ ir with localDuress := il.localDuress } : HolderIntent).erase = ir.erase := rfl
-  simp only [Id.run, idPure, idBind, NodeState.cachedRefusal, NodeState.historyRoom, NodeState.evaluationFootprint, evaluatedPins,
+  simp only [Id.run, idPure, NodeState.cachedRefusal, NodeState.historyRoom, NodeState.evaluationFootprint, evaluatedPins,
     NodeState.remainingCharges, NodeState.hotLedger] at hL hR
   repeat' split at hL
   all_goals
     subst hL
-    simp only [*, if_true, if_false, Bool.false_eq_true] at hR
+    simp only [*, ite_true, ite_false, Bool.false_eq_true] at hR
     subst hR
   all_goals first
     | (refine registerSpendTwin ?_ env req ?_ _ _ _ belowL belowR
@@ -143,7 +147,7 @@ theorem registerSpendCoord (cfg : Config) (s : NodeState) (env : StepEnv) (req :
   simp only [Id.run]
   repeat' split
   all_goals
-    simp only [idPure, idBind, publishSpendCoord, reserveSlotCoord, NodeState.acceptanceSchedule,
+    simp only [idPure, publishSpendCoord, reserveSlotCoord, NodeState.acceptanceSchedule,
       NodeState.refreshWindows, NodeState.addReplay, NodeState.retainMembers]
     try rfl
 
@@ -153,7 +157,7 @@ theorem freshSpendCoord (cfg : Config) (s : NodeState) (env : StepEnv) (req : Sp
   simp only [Id.run]
   repeat' split
   all_goals
-    simp only [idPure, idBind, publishSpendCoord, reserveSlotCoord, registerSpendCoord, evaluatedCoord,
+    simp only [idPure, publishSpendCoord, reserveSlotCoord, registerSpendCoord, evaluatedCoord,
       NodeState.addReplay]
     try rfl
 
@@ -168,7 +172,7 @@ theorem ruleSpendCoord (cfg : Config) (s : NodeState) (env : StepEnv) (req : Spe
   unfold NodeState.ruleSpend
   simp only [Id.run]
   repeat' split
-  all_goals simp only [idPure, idBind, publishSpendCoord, freshSpendCoord, NodeState.acceptanceSchedule,
+  all_goals simp only [idPure, publishSpendCoord, freshSpendCoord, NodeState.acceptanceSchedule,
     NodeState.refreshWindows]
 
 theorem registrationPins (env : StepEnv) (y : NodeState) (a : Bool) (d : Nat) (sl : List SelectedSlot)
@@ -209,12 +213,12 @@ theorem ruleSpendTwin {cfg : Config} {l r : NodeState} (twin : Twin cfg l r) (en
   rw [NodeState.eraseEq twin.erase] at hL pruneL
   rw [HolderIntent.eraseEq iEq] at hL
   unfold NodeState.ruleSpend at hL hR
-  simp only [Id.run, idPure, idBind, NodeState.acceptedReplay, invalid,
+  simp only [Id.run, idPure, NodeState.acceptedReplay, invalid,
     registrationPins, effectivePins, pairPins] at hL hR
   repeat' split at hL
   all_goals
     subst hL
-    simp only [*, if_true, if_false, Bool.false_eq_true] at hR
+    simp only [*, ite_true, ite_false, Bool.false_eq_true] at hR
     subst hR
   all_goals first
     | (refine publishSpendTwin ?_ req ?_ _ _ _
@@ -235,7 +239,7 @@ theorem spendOwnerWithTwin {cfg : Config} {l r : NodeState} (twin : Twin cfg l r
   rcases admitNonceTwin twin env (.spend req) with ⟨reason, el, er⟩ | ⟨al, ar, n, ol, or, admitted⟩
   · simp only [NodeState.spendOwnerWith, el, er]
     exact refuseTwin twin reason false
-  · simp only [NodeState.spendOwnerWith, ol, or, Id.run, idPure, idBind] at belowL belowR ⊢
+  · simp only [NodeState.spendOwnerWith, ol, or, Id.run, idPure] at belowL belowR ⊢
     have canRelay := admitted.field (fun s => s.canRelay cfg (.spend req)) (fun _ => rfl)
     simp only [canRelay] at belowL ⊢
     split
@@ -248,7 +252,8 @@ theorem spendOwnerWithTwin {cfg : Config} {l r : NodeState} (twin : Twin cfg l r
             rw [NodeState.eraseEq admitted.erase]
             rfl
           exact ruleSpendTwin admitted env req same pl pr invalid
-            (by simpa only [*] using belowL) (by simpa only [*] using belowR)
+            (by simpa only [*, Bool.false_eq_true, ite_false] using belowL)
+            (by simpa only [*, Bool.false_eq_true, ite_false] using belowR)
 
 theorem spendOwnerCfg {cl cr : Config} (twinCfg : ordinaryPinTwin cl cr) (s : NodeState) (env : StepEnv)
     (req : SpendRequest) : s.spendOwner cl env req = s.spendOwnerWith cr env req (cl.crypto.pinVerdict req.pin) := by
@@ -272,12 +277,12 @@ theorem registerRefreshTwin {cfg : Config} {l r : NodeState} (twin : Twin cfg l 
   generalize hR : r.registerRefresh cfg reg req = B
   unfold NodeState.registerRefresh at hL hR
   rw [NodeState.eraseEq twin.erase] at hL
-  simp only [Id.run, idPure, idBind, evaluatedPins, Candidate.find, NodeState.candidateRoom,
+  simp only [Id.run, idPure, evaluatedPins, Candidate.find, NodeState.candidateRoom,
     NodeState.refreshReplacementOk] at hL hR
   repeat' split at hL
   all_goals
     subst hL
-    simp only [*, if_true, if_false, Bool.false_eq_true] at hR
+    simp only [*, ite_true, ite_false, Bool.false_eq_true] at hR
     subst hR
   all_goals first
     | exact refuseTwin base _ _
@@ -296,14 +301,14 @@ theorem ingressRefreshCoord (cfg : Config) (s : NodeState) (env : StepEnv) (req 
   simp only [Id.run]
   repeat' split
   all_goals
-    simp only [idPure, idBind, refuseState, relayState]
+    simp only [idPure, refuseState, relayState]
     try rfl
   all_goals
     unfold NodeState.registerRefresh
     simp only [Id.run]
     repeat' split
     all_goals
-      simp only [idPure, idBind, refuseState, relayState, evaluatedCoord, NodeState.addReplay,
+      simp only [idPure, refuseState, relayState, evaluatedCoord, NodeState.addReplay,
         NodeState.retainMembers]
       try rfl
 
@@ -349,14 +354,13 @@ theorem ingressRefreshTwin {cfg : Config} {l r : NodeState} (twin : Twin cfg l r
     have pruned := (pruneTwin base _ pruneL pruneR).withPins
     rw [NodeState.eraseEq admitted.erase] at hL
     have canRelay := base.field (fun s => s.canRelay cfg (.refresh req)) (fun _ => rfl)
-    dsimp only at canRelay
     rw [canRelay] at hL
-    simp only [Id.run, idPure, idBind, NodeState.acceptedReplay, NodeState.subordinated,
+    simp only [Id.run, idPure, NodeState.acceptedReplay, NodeState.subordinated,
       NodeState.historyRoom, NodeState.evaluationFootprint, registrationPins] at hL hR
     repeat' split at hL
     all_goals
       subst hL
-      simp only [*, if_true, if_false, Bool.false_eq_true] at hR
+      simp only [*, ite_true, ite_false, Bool.false_eq_true] at hR
       subst hR
     all_goals first
       | exact refuseTwin base _ _
@@ -380,7 +384,7 @@ theorem startNoDuress (xs : List HolderIntent) (t : Nat) (none : xs.any HolderIn
   | nil => rfl
   | cons x rest ih =>
     simp only [List.any_cons, Bool.or_eq_false_iff] at none
-    simp only [List.foldl_cons, none.1, Bool.false_eq_true, if_false]
+    simp only [List.foldl_cons, none.1, Bool.false_eq_true, ite_false]
     exact ih _ none.2
 
 theorem capMono (cfg : Config) (now : Nat) (cands : List Candidate) (a b : Nat) (le : a ≤ b) :
@@ -435,17 +439,17 @@ theorem holderDecisionTwin {cfg : Config} {l r : NodeState} (twin : Twin cfg l r
   · intro la ra
     rw [armedL, Bool.or_eq_false_iff] at la
     rw [armedR, Bool.or_eq_false_iff] at ra
-    rw [deadlineL, deadlineR, if_neg (show ¬l.armed = true by simp [la.1]), if_neg (show ¬r.armed = true by simp [ra.1])]
+    rw [deadlineL, deadlineR, ite_eq_right (show ¬l.armed = true by simp [la.1]), ite_eq_right (show ¬r.armed = true by simp [ra.1])]
     exact Nat.le_antisymm (order l r il ir cands ratchetEq ra.2) (order r l ir il cands.symm ratchetEq.symm la.2)
   · intro la ra
     rw [armedR, Bool.or_eq_false_iff] at ra
-    rw [deadlineL, deadlineR, if_neg (show ¬r.armed = true by simp [ra.1])]
+    rw [deadlineL, deadlineR, ite_eq_right (show ¬r.armed = true by simp [ra.1])]
     have := order l r il ir cands ratchetEq ra.2
     have := geNow l (l.matchingIntents il)
     split <;> omega
   · intro ra la
     rw [armedL, Bool.or_eq_false_iff] at la
-    rw [deadlineL, deadlineR, if_neg (show ¬l.armed = true by simp [la.1])]
+    rw [deadlineL, deadlineR, ite_eq_right (show ¬l.armed = true by simp [la.1])]
     have := order r l ir il cands.symm ratchetEq.symm la.2
     have := geNow r (r.matchingIntents ir)
     split <;> omega
@@ -506,7 +510,7 @@ theorem lookupCarrierTwin {cfg : Config} {l r : NodeState} (twin : Twin cfg l r)
   have refuses := twin.field NodeState.refusesSigning (fun _ => rfl)
   have water := twin.field NodeState.coordHighWater (fun _ => rfl)
   unfold NodeState.lookupCarrier
-  simp only [Id.run, idPure, idBind, refuses, water, owner]
+  simp only [Id.run, idPure, refuses, water, owner]
   split
   · rfl
   · cases foundNonce : r.carrierNonce receipt env with
@@ -554,7 +558,7 @@ theorem startAlternateTwin {cfg : Config} {l r : NodeState} (twin : Twin cfg l r
     (req : SpendRequest) (outer : Bool) :
     TwinT cfg (l.startAlternate cfg receipt key owner req outer) (r.startAlternate cfg receipt key owner req outer) := by
   unfold NodeState.startAlternate
-  simp only [Id.run, idPure, idBind, twin.field NodeState.alternateWork (fun _ => rfl),
+  simp only [Id.run, idPure, twin.field NodeState.alternateWork (fun _ => rfl),
     twin.field NodeState.alternateInvocation (fun _ => rfl)]
   split
   · exact ⟨twin, rfl, rfl⟩
@@ -607,7 +611,7 @@ theorem completeAlternateTwin {cfg : Config} {l r : NodeState} (twin : Twin cfg 
   let sr := { r with alternateWork := none }
   have released : Twin cfg sl sr := twin.keep (congrArg (fun s : NodeState => { s with alternateWork := none }) twin.erase)
   unfold NodeState.completeAlternate
-  simp only [Id.run, idPure, idBind, twin.field NodeState.alternateWork (fun _ => rfl)]
+  simp only [Id.run, idPure, twin.field NodeState.alternateWork (fun _ => rfl)]
   split
   · rename_i work _
     split
@@ -666,7 +670,7 @@ theorem resolveCarrierCoord (cfg : Config) (s : NodeState) (env : StepEnv) (peer
   dsimp only
   split
   · unfold NodeState.startAlternate
-    simp only [Id.run, idPure, idBind]
+    simp only [Id.run, idPure]
     split
     · rfl
     · split
@@ -715,7 +719,7 @@ theorem relaySpendTwin {cfg : Config} {l r : NodeState} (twin : Twin cfg l r) (e
   generalize hr : (if r.inFlightTokens.contains token then (⟨r, .ok, []⟩ : Transition Empty)
     else r.acquire cfg token) = ar at acq
   unfold NodeState.relaySpend at belowL belowR ⊢
-  simp only [Id.run, idPure, idBind, hl, hr, acq.2.1,
+  simp only [Id.run, idPure, hl, hr, acq.2.1,
     twin.field NodeState.nonceLog (fun _ => rfl)] at belowL belowR ⊢
   split
   · exact refuseTwin twin _ _
@@ -726,8 +730,8 @@ theorem relaySpendTwin {cfg : Config} {l r : NodeState} (twin : Twin cfg l r) (e
       · exact ⟨releaseTokenTwin twin token, rfl, rfl⟩
     · split
       · exact ⟨acq.1, acq.2.1, rfl⟩
-      · have owned := ingress al.state ar.state acq.1 (lift _ (by simpa only [*] using belowL))
-            (lift _ (by simpa only [*] using belowR))
+      · have owned := ingress al.state ar.state acq.1 (lift _ (by simpa only [*, Bool.false_eq_true, ite_false] using belowL))
+            (lift _ (by simpa only [*, Bool.false_eq_true, ite_false] using belowR))
         have eff : env.effective (fl al.state).state = env.effective (fr ar.state).state :=
           owned.1.field (fun s => env.effective s) (fun _ => rfl)
         have resolved := resolveCarrierTwin owned.1 (env.effective (fr ar.state).state) peer req token false
@@ -798,7 +802,7 @@ theorem endRulingWithTwin {cfg : Config} {l r : NodeState} (twin : Twin cfg l r)
       (env.registrationSample (r.endRulingWith cfg env token req unwind pr).state).nowEff) :
     TwinT cfg (l.endRulingWith cfg env token req unwind pl) (r.endRulingWith cfg env token req unwind pr) := by
   unfold NodeState.endRulingWith at belowL belowR ⊢
-  simp only [Id.run, idPure, idBind, twin.field NodeState.nonceLog (fun _ => rfl)] at belowL belowR ⊢
+  simp only [Id.run, idPure, twin.field NodeState.nonceLog (fun _ => rfl)] at belowL belowR ⊢
   split
   · rename_i n hn
     let owns := fun (i : HolderIntent) =>
@@ -838,7 +842,7 @@ theorem endRulingWithTwin {cfg : Config} {l r : NodeState} (twin : Twin cfg l r)
               split
               · exact refuseTwin retired _ _
               · rename_i fit
-                rw [if_neg hasToken, if_neg active, if_neg signing, if_neg timely, if_neg fit] at belowL belowR
+                rw [ite_eq_right hasToken, ite_eq_right active, ite_eq_right signing, ite_eq_right timely, ite_eq_right fit] at belowL belowR
                 exact ruleSpendTwin released env req (by rw [HolderIntent.eraseEq same]; rfl)
                   pl pr invalid belowL belowR
   · exact refuseTwin twin _ _

@@ -87,6 +87,7 @@ theorem deadline_agrees (cfg : S25.Config) (s : NodeState) (view : Poison.Snapsh
     S25.Node.commitLedger, NodeState.retainFailedRelay, StepEnv.effective, NodeState.deadlineTick, ledger]
   unfold S25.Node.commitLatches
   simp [Action.finishedChannelTokens, NodeState.cutoff]
+  rfl
 
 theorem poison_agrees (cfg : S25.Config) (s : NodeState) (view : Poison.Snapshot) (env : StepEnv)
     (ledger : s.ledger.limit = cfg.policy.hotMaxWindow) :
@@ -242,7 +243,7 @@ theorem auth_detail_preserves_earlier_refusal (auth : S25Ingress.Authentication)
     (different : (refusal.code == .COORD_AUTH_INVALID && refusal.check == "coord_sig") = false) :
     S25Ingress.authDetail auth obs = obs := by
   cases detail : auth.detail <;>
-    simp only [S25Ingress.authDetail, decoded, detail, different, Bool.false_eq_true, if_false]
+    simp only [S25Ingress.authDetail, decoded, detail, different, Bool.false_eq_true, ite_false]
 
 theorem channel_poison_agrees (cfg : S25.Config) (state : NodeState) (env : StepEnv)
     (header : ChannelHeader) (request : Request) (token : SpendToken) (poisoned : state.poisoned = true)
@@ -320,11 +321,11 @@ theorem dispatch_partial_expired_blocks_fence (cfg : S25.Config) (state : NodeSt
   have noEffects : (state.dispatch (({ env with transport := .retry } : StepEnv).effective state)
       entry.id).effects = [] := by
     unfold NodeState.dispatch
-    simp only [Id.run, idPure, idBind, queued, StepEnv.effective, gt_iff_lt, expired,
-      if_true, Transition.refuse]
+    simp only [Id.run, idPure, queued, StepEnv.effective, gt_iff_lt, expired,
+      ite_true, Transition.refuse]
     split <;> rfl
   unfold S25State.partialWriteCheck S25State.dispatchStep S25.Node.step S25.Node.stepWith
-  simp only [queued, if_true, Action.channel, Action.linkRefused, Action.publicIngress, Bool.false_and, Bool.false_eq_true, if_false,
+  simp only [queued, ite_true, Action.channel, Action.linkRefused, Action.publicIngress, Bool.false_and, Bool.false_eq_true, ite_false,
     S25.Node.run, Transition.mapEffects, noEffects, List.map_nil]
   unfold S25.Node.commitLedger
   split <;> simp [Transition.refuse]
@@ -451,7 +452,7 @@ theorem core_hot_handoff_exposes (cfg : S25.Config) (s : NodeState) (env : StepE
     r.exposed = true := by
   generalize hT : s.handoff cfg env id = T at emitted mem
   unfold NodeState.handoff at hT
-  simp only [Id.run, bind, pure, Transition.refuse] at hT
+  simp only [Id.run, pure, Transition.refuse] at hT
   repeat' split at hT
   all_goals subst hT
   all_goals simp at emitted
@@ -491,12 +492,12 @@ theorem step_handoff_ledger (cfg : S25.Config) (s : NodeState) (env : StepEnv) (
       (S25.Node.step cfg s env (.handoffEffect id)).state.ledger = T.state.ledger := by
   intro T
   simp only [S25.Node.step, S25.Node.stepWith, Action.channel, Action.linkRefused, Action.publicIngress, Bool.false_and,
-    Bool.false_eq_true, if_false, S25.Node.run] at emitted ⊢
+    Bool.false_eq_true, ite_false, S25.Node.run] at emitted ⊢
   unfold S25.Node.commitLedger at emitted ⊢
   split at emitted
   · rename_i ok
     simp only [Transition.mapEffects] at ok emitted ⊢
-    simp only [ok, if_true] at emitted ⊢
+    simp only [ok, ite_true] at emitted ⊢
     obtain ⟨h, mem, rfl⟩ := List.mem_map.mp emitted
     refine ⟨h, mem, rfl, ?_⟩
     unfold S25.Node.commitLatches
@@ -527,7 +528,7 @@ theorem refused_handoff_unchanged (cfg : S25.Config) (s : NodeState) (env : Step
     (refused : (s.handoff cfg env id).effects = []) : (s.handoff cfg env id).state = s := by
   generalize hT : s.handoff cfg env id = T at refused ⊢
   unfold NodeState.handoff at hT
-  simp only [Id.run, bind, pure, Transition.refuse] at hT
+  simp only [Id.run, pure, Transition.refuse] at hT
   repeat' split at hT
   all_goals subst hT
   all_goals first | rfl | simp at refused
@@ -551,7 +552,7 @@ theorem backend_result_scope (s : NodeState) (id : Nat) (result : BackendResult)
       (result ≠ .broadcast → t.candidates = s.candidates) := by
   intro t
   unfold t NodeState.recordBackendResult
-  simp only [Id.run, bind, pure]
+  simp only [Id.run, pure]
   have refused : (BackendResult.refused == BackendResult.broadcast) = false := rfl
   have unknown : (BackendResult.unknown == BackendResult.broadcast) = false := rfl
   cases result <;> (repeat' split) <;> simp_all [EffectJournal.setResult, NodeState.updateCandidate]

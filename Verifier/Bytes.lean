@@ -9,7 +9,7 @@ def checkedBytes (bytes : List Nat) : Option ByteArray :=
 theorem checkedBytes_preserves (bytes : List Nat) (h : ∀ b ∈ bytes, b < 256) :
     (checkedBytes bytes).map (fun ba => ba.data.toList.map UInt8.toNat) = some bytes := by
   have bounded : bytes.all (· < 256) = true := by simpa using h
-  simp only [checkedBytes, bounded, if_true, Option.map_some, List.map_map]
+  simp only [checkedBytes, bounded, ite_true, Option.map_some, List.map_map]
   congr 1
   calc
     bytes.map (UInt8.toNat ∘ UInt8.ofNat) = bytes.map id := by
