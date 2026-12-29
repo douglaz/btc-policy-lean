@@ -682,8 +682,8 @@ def spend_controls(plant):
         "    throw (.policy .PSBT_INCONSISTENT .psbtConsistency)\n"
     )
     totals = (
-        "  let totalIn := claimed.foldl (fun sum output => sum + output.amount) 0\n"
-        "  let totalOut := tx.outputs.foldl (fun sum output => sum + output.amount) 0\n"
+        "  let totalIn : Nat := claimed.foldl (fun sum output => sum + output.amount) 0\n"
+        "  let totalOut : Nat := tx.outputs.foldl (fun sum output => sum + output.amount) 0\n"
     )
     budget = (
         "  -- `POL-11`: a Hot member is charged its fee too. Refresh and the Escape are not charged.\n"
