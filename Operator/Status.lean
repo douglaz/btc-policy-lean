@@ -6,6 +6,21 @@ namespace Operator.Status
 
 open Verifier
 
+/-- A spend as a guardian reports it, known by these three members (`API-18`, `OPR-87`). -/
+structure Spend where
+  kind : String
+  txid : String
+  outpoint : String
+
+/-- One readable `/events` answer (`OPR-87`). -/
+structure Queue where
+  cursor : Nat
+  /-- How many events came with the cursor. -/
+  held : Nat
+  spends : List Spend := []
+  /-- The highest channel reject count listed for each peer. -/
+  counts : List (Nat × Nat) := []
+
 structure Row where
   index : Nat
   line : String
@@ -16,8 +31,8 @@ structure Row where
   pending : List String
   /-- Why the guardian cannot sign, when it cannot. -/
   down : Option String := none
-  /-- The alert objects its `/events` returned, when that read answered. -/
-  alerts : Option (List StrictJson.Value) := none
+  /-- Its alert queue, when that answer was readable. -/
+  queue : Option Queue := none
   pendingRead : Bool := false
   /-- The chain readiness level from an answering health surface. -/
   chainLevel : Option String := none
@@ -88,10 +103,47 @@ private def listed (answer : Answer) (name : String) : Except String (List Stric
 /-- Sorted and each once: the order and the repeats of a list are its sender's choice too (`OPR-8`). -/
 private def distinct (texts : List String) : List String := (texts.mergeSort (· ≤ ·)).eraseReps
 
+private def lowerHex (text : String) : Bool := (hexDecode text).any (hexEncode · == text)
+
+/-- 32 bytes of lowercase hex. -/
+def isHash (text : String) : Bool := text.length == 64 && lowerHex text
+
+private def isOutpoint (text : String) : Bool :=
+  match text.splitOn ":" with
+  | [txid, vout] => isHash txid && vout.toNat?.any fun n => n < 2 ^ 32 && toString n == vout
+  | _ => false
+
+/-- The most events an alert queue holds (`WTC-20`). -/
+def queueLimit : Nat := 1024
+
+/-- The alert queue of an `/events` answer in which each defined member is there with a value of its form,
+    every kind is one of `API-18`'s and only sealed guardians are named. Any other answer is unreadable as a
+    whole: a part of it would pass for the queue. -/
+private def readQueue (members : Nat) (answer : Answer) : Option Queue := do
+  let body ← answer.toOption
+  let cursor ← (Json.field body "cursor").bind Json.nat
+  let entries ← (Json.field body "alerts").bind Json.items
+  guard (entries.size ≤ queueLimit && entries.size ≤ cursor)
+  entries.toList.foldlM (init := { cursor, held := entries.size : Queue }) fun queue entry => do
+    let text := fun name => (Json.field entry name).bind Json.text
+    let kind ← text "kind"
+    if kind == "CHANNEL_FRESHNESS_REJECT" then
+      let peer ← (Json.field entry "peer_node_id").bind Json.nat
+      let count ← (Json.field entry "reject_count").bind Json.nat
+      let .number _ ← Json.field entry "skew_secs" | none
+      guard (peer < members)
+      let seen := ((queue.counts.find? (·.1 == peer)).map (·.2)).getD 0
+      return { queue with counts := (peer, max seen count) :: queue.counts.filter (·.1 != peer) }
+    guard (["RECOVERY_PATH_SPEND", "UNRECOGNIZED_SPEND"].contains kind)
+    let txid ← (text "spend_txid").filter isHash
+    let outpoint ← (text "outpoint").filter isOutpoint
+    let _ ← (text "script").filter lowerHex
+    return { queue with spends := { kind, txid, outpoint } :: queue.spends }
+
 /-- The commitment ids of a `/pending` answer. Anything else in its place makes it unreadable. -/
 private def pendingIds (answer : Answer) : Except String (List String) := do
   let ids ← (← listed answer "pending").mapM fun item =>
-    match (Json.text item).filter fun id => (hexDecode id).any fun bytes => bytes.size == 32 && hexEncode bytes == id with
+    match (Json.text item).filter isHash with
     | some id => .ok id
     | none => .error "unreadable reply"
   return distinct ids
@@ -129,7 +181,7 @@ private def guardian (net : Net) (reads : Reads) (stale : Nat) : Row := Id.run d
       return {
         index, line := s!"{name}: UNREACHABLE{extra}", live := false, locked := false
         healthy := false, pending := ids, down := some s!"unreachable{extra}"
-        alerts := entries, pendingRead := !unread }
+        pendingRead := !unread }
   let serving := (flag health "serving").getD false
   let locked := (flag health "locked_down").getD false
   let tick := (Json.field health "last_deadline_tick").bind Json.nat
@@ -170,7 +222,8 @@ private def guardian (net : Net) (reads : Reads) (stale : Nat) : Row := Id.run d
     else if old then some (if age.isSome then "stale heartbeat" else "no heartbeat")
     else if unread then some "pending unread"
     else none
-  return ⟨index, s!"{name}: {", ".intercalate parts}", live, locked, healthy, ids, down, entries, !unread, some level, links⟩
+  return ⟨index, s!"{name}: {", ".intercalate parts}", live, locked, healthy, ids, down, readQueue net.vault.nodes.length reads.events, !unread,
+    some level, links⟩
 
 /-- The spending bound `S25.federationSpendBound` proves: with `honest` guardians each
     holding its own window and a spend needing `q` of them, one window releases at most
@@ -187,20 +240,20 @@ private def boundLines (vault : Sealed) : List String :=
     s!"hot bound with {extracted} guardian key(s) extracted: at most " ++
     s!"{n - extracted} x {window} / {t - extracted} = {hotBound n t extracted window} sat per window"
 
-/-- One poll of every guardian, the journal as it stood after their answers, and the commitments
+/-- One poll of every guardian, the record as it stood after their answers, and the commitments
     pending on any of them that it does not hold. -/
 structure Poll where
   rows : List Row
-  journal : List String
+  record : Record.Held
   foreign : List String
 
-/-- The commitment ids in the journal (`OPR-54`). A path that names no file is refused: read as an empty
+/-- What the journal holds (`OPR-54`). A path that names no file is refused: read as an empty
     record it would make every commitment a foreign one, and the remedy for that is final. -/
-def journalRows (path : Option String) : Run (List String) := do
-  let some path := path | return []
+def journalRows (path : Option String) : Run Record.Held := do
+  let some path := path | return {}
   unless ← System.FilePath.pathExists path do
     throw s!"the record {path} does not exist: check --journal. The record of a new desk is an empty file"
-  return Record.ids (← readText path)
+  return Record.read (← readText path)
 
 def poll (net : Net) (path : Option String) (stale : Nat) : Run Poll := do
   let first ← (List.range net.vault.nodes.length).mapM fun index => readGuardian net index
@@ -212,9 +265,9 @@ def poll (net : Net) (path : Option String) (stale : Nat) : Run Poll := do
   let last ← jobs.mapM fun job => do (IO.ofExcept (← IO.wait job) : IO Reads)
   let rows := last.map fun reads => guardian net reads stale
   -- A submission writes its id before it sends. Read after the answers, the journal holds each
-  -- commitment of this coordinator that they name.
-  let journal ← journalRows path
-  return ⟨rows, journal, distinct ((rows.flatMap (·.pending)).filter (!journal.contains ·))⟩
+  -- commitment and each spend of this coordinator that they name.
+  let record ← journalRows path
+  return ⟨rows, record, distinct ((rows.flatMap (·.pending)).filter (!record.ids.contains ·))⟩
 
 def report (vault : Sealed) (key : Option Node.Secret.Key) (bearers : Nat → Option String)
     (journal : Option String) (stale : Nat) : Run (String × Bool) := do
@@ -237,7 +290,7 @@ def report (vault : Sealed) (key : Option Node.Secret.Key) (bearers : Nat → Op
       s!"Escape has {t} only once the freeze reaches {t - locked} more. Send the freeze again; failing that, " ++
       "Recovery after the timelock is the way out"]
   let pending := if foreign.isEmpty then [] else
-    let holders := (rows.filter (·.pending.any (!record.contains ·))).map (·.index)
+    let holders := (rows.filter (·.pending.any (!record.ids.contains ·))).map (·.index)
     [s!"PENDING NOT SUBMITTED HERE: {held foreign.length} at guardians {holders}; `pending` compares them"]
   let healthy := rows.all (·.healthy) && foreign.isEmpty
   return ("\n".intercalate (rows.map (·.line) ++ [quorum] ++ freeze ++ pending ++ boundLines vault ++
@@ -253,7 +306,7 @@ def pending (vault : Sealed) (key : Option Node.Secret.Key) (bearers : Nat → O
   let net ← Net.open vault key bearers
   let answers ← (List.range vault.nodes.length).mapM fun index =>
     return (index, pendingIds (← net.read index "/pending"))
-  let record ← journalRows (some journal)
+  let record := (← journalRows (some journal)).ids
   let lists := answers.filterMap (·.2.toOption)
   let known := distinct (lists.flatten.filter record.contains)
   let foreign := (distinct ((lists.filter (·.length ≤ mostShown)).flatten.filter (!record.contains ·))).take mostShown

@@ -39,17 +39,17 @@ def sync(state, percent=None):
     return {"vault_chain_sync": {"state": state, "percent": percent, "automatic_escape_chain_ready": state == "ready"}}
 
 
-def answer(health=True, locked=False, age=1, pending=(), alerts=(), chain=sync("ready"), delay=0, submits=None):
+def answer(health=True, locked=False, age=1, pending=(), alerts=(), chain=sync("ready"), delay=0, submits=None, cursor=None):
     return {"health": health, "locked": locked, "age": age, "pending": pending, "alerts": alerts,
-            "chain": chain, "delay": delay, "submits": submits}
+            "chain": chain, "delay": delay, "submits": submits, "cursor": cursor}
 
 
-def recovery(txid):
-    return {"kind": "RECOVERY_PATH_SPEND", "spend_txid": txid, "outpoint": f"{HOSTILE}:0", "script": "00"}
+def recovery(txid, kind="RECOVERY_PATH_SPEND"):
+    return {"kind": kind, "spend_txid": txid, "outpoint": f"{txid}:0", "script": "00"}
 
 
-def stale(peer, count):
-    return {"kind": "CHANNEL_FRESHNESS_REJECT", "peer_node_id": peer, "reject_count": count, "skew_secs": -400}
+def stale(peer, count, skew=-400):
+    return {"kind": "CHANNEL_FRESHNESS_REJECT", "peer_node_id": peer, "reject_count": count, "skew_secs": skew}
 
 
 
@@ -85,12 +85,16 @@ class Guardian(http.server.BaseHTTPRequestHandler):
         if self.path == "/pending":
             if step["submits"]:
                 # A spend of this coordinator is sent while the poll runs.
-                step["submits"].write_text("".join(f'{{"v": 1, "commitment_id": "{id}"}}\n' for id in step["pending"]))
+                step["submits"].write_text("".join(
+                    f'{{"v": 1, "commitment_id": "{id}", "txids": ["{id}"]}}\n' for id in step["pending"]))
             if step["pending"] is None:
                 return self.reply(503, {"error": "pending down"})
             return self.reply(200, {"pending": step["pending"]})
         if self.path == "/events?since=0":
-            return self.reply(200, {"cursor": 0} if step["alerts"] is None else {"alerts": step["alerts"], "cursor": 0})
+            if step["alerts"] is None:
+                return self.reply(200, {"cursor": 0})
+            cursor = len(step["alerts"]) if step["cursor"] is None else step["cursor"]
+            return self.reply(200, {"alerts": step["alerts"], "cursor": cursor})
         return self.reply(404, {"error": "unknown"})
 
 
@@ -246,7 +250,8 @@ def crowded(ports, operator, sealed, desk, journal, healthy, spent):
     calls.unlink()
 
 
-def check(root, node, operator, inventory):
+def stage(root, node, operator, inventory):
+    """A sealed vault, the ports where its guardians would serve, and a desk whose record holds one commitment."""
     ports = l.available_ports(5)
     auth = {"auth": base64.b64encode(b"fixture:" + c.secret(inventory, 16)).decode()}
     (root / "vault").mkdir()
@@ -259,21 +264,26 @@ def check(root, node, operator, inventory):
     desk = root / "desk"
     desk.mkdir()
     (desk / "journal").write_text("aa" * 32 + "\n")
+    return vault.sealed, ports, desk
+
+
+def check(root, node, operator, inventory):
+    sealed, ports, desk = stage(root, node, operator, inventory)
     ours, theirs, spent = "aa" * 32, "bb" * 32, "cc" * 32
     healthy = answer(pending=[ours])
     scripts = [
-        [healthy, answer(alerts=[recovery(spent)]), answer(health=False), healthy],
+        [healthy, answer(alerts=[recovery(spent)]), answer(health=False), answer(pending=[ours], alerts=[recovery(spent)])],
         [healthy, answer(health=False), answer(health=False), healthy],
         [healthy, answer(locked=True), answer(health=False), healthy],
         [healthy, answer(pending=[ours, theirs]), answer(age=600, pending=None), healthy],
         [healthy, answer(alerts=[stale(1, 2)]), answer(alerts=[stale(1, 5)]), answer(alerts=[stale(1, 5)])],
     ]
     log, journal = desk / "watch.jsonl", ("--journal", desk / "journal")
-    crowded(ports, operator, vault.sealed, desk, journal, healthy, spent)
-    links(ports, operator, vault.sealed, desk, journal, healthy)
+    crowded(ports, operator, sealed, desk, journal, healthy, spent)
+    links(ports, operator, sealed, desk, journal, healthy)
     with ExitStack() as stack, (desk / "journal").open() as inherited:
         guardians(stack, ports, scripts)
-        printed = watch(operator, vault.sealed, desk, *journal, "--count", 4, "--interval", 0, "--log", log,
+        printed = watch(operator, sealed, desk, *journal, "--count", 4, "--interval", 0, "--log", log,
                         "--on-alert", hook(desk, failing="LOCKED_DOWN", inherited=inherited.fileno()),
                         "--burst", 3, expect=3, pass_fds=(inherited.fileno(),))
     c.insist(not (desk / "hook.inherited").exists(), "the hook inherited an open descriptor")
@@ -286,7 +296,7 @@ def check(root, node, operator, inventory):
         ("LOCKED_DOWN", "raised", "guardian 2", "latched"),
         ("LOCKED_DOWN", "hook-failed", "guardian 2", "latched"),
         ("UNREQUESTED_PENDING_COMMITMENT", "raised", "guardian 3", "unrequested"),
-        ("RECOVERY_PATH_SPEND", "raised", "guardian 0", "spent"),
+        ("RECOVERY_PATH_SPEND", "raised", "guardian 0", "reported by 1 of 5"),
         (down, "raised", "guardian 0", unreachable),
         (down, "raised", "guardian 2", unreachable),
         (down, "raised", "guardian 3", "stale heartbeat"),
@@ -321,14 +331,14 @@ def check(root, node, operator, inventory):
     quiet = desk / "quiet.jsonl"
     with ExitStack() as stack:
         guardians(stack, ports[:4], [[healthy]] * 4)
-        watch(operator, vault.sealed, desk, *journal, "--once", "--log", quiet, expect=3)
+        watch(operator, sealed, desk, *journal, "--once", "--log", quiet, expect=3)
     c.insist([(line["class"], line["key"], line["level"]) for line in records(quiet)] == [
         ("GUARDIAN_UNREACHABLE_OR_STALE", "guardian 4", "unreachable"), ("QUORUM_LOSSES_REDUCED", "federation", "1 lost")],
         "a silent guardian is not unreachable")
     quiet.unlink()
     with ExitStack() as stack:
         guardians(stack, ports, [[healthy]] * 5)
-        printed = watch(operator, vault.sealed, desk, *journal, "--once", "--log", quiet, "--on-alert",
+        printed = watch(operator, sealed, desk, *journal, "--once", "--log", quiet, "--on-alert",
                         hook(desk), expect=0)
     c.insist(printed.endswith("watch: ok\n") and quiet.read_text() == "", "a healthy poll wrote an alert")
 
@@ -337,7 +347,7 @@ def check(root, node, operator, inventory):
         fresh.write_text("")
         with ExitStack() as stack:
             guardians(stack, ports, [[answer(pending=[theirs], submits=fresh)], *([[answer()]] * 4)])
-            result = subprocess.run([str(a) for a in (operator, *command, "--sealed", vault.sealed, "--journal", fresh)],
+            result = subprocess.run([str(a) for a in (operator, *command, "--sealed", sealed, "--journal", fresh)],
                                     env={}, cwd=desk, capture_output=True, timeout=60)
         c.insist(result.returncode == 0, f"an own spend taken for a foreign one by {command[0]}: "
                  f"{result.stdout.decode()[-600:]}")
@@ -348,7 +358,7 @@ def check(root, node, operator, inventory):
         alerts = [{"kind": HOSTILE}, stale(1, PIN), {"kind": HOSTILE}, recovery(spent), stale(1, PIN)]
         guardians(stack, ports, [[answer(alerts=alerts, chain=peers)], [answer(health=False)], [answer(alerts=None)],
                                  [answer(pending=CROWD[::-1])], [answer(age=PIN, pending=[theirs] * 3)]])
-        result = subprocess.run([operator, "status", "--sealed", vault.sealed], env={}, cwd=desk, capture_output=True,
+        result = subprocess.run([operator, "status", "--sealed", sealed], env={}, cwd=desk, capture_output=True,
                                 timeout=60)
     told = result.stdout.decode()
     c.insist(result.returncode == 3 and all(text in told for text in (
@@ -362,7 +372,7 @@ def check(root, node, operator, inventory):
     # A long `--stale-secs` leaves an old heartbeat healthy, and its age still untold.
     with ExitStack() as stack:
         guardians(stack, ports, [[answer(age=PIN)], [answer(age=-PIN)], *([[answer(age=400)]] * 3)])
-        result = subprocess.run([operator, "status", "--sealed", vault.sealed, "--stale-secs", "9000"], env={}, cwd=desk,
+        result = subprocess.run([operator, "status", "--sealed", sealed, "--stale-secs", "9000"], env={}, cwd=desk,
                                 capture_output=True, timeout=60)
     told = result.stdout.decode()
     c.insist("heartbeat older than 512 s, " in told and "heartbeat 0 s ago" in told and "heartbeat 40" in told
@@ -370,7 +380,7 @@ def check(root, node, operator, inventory):
              f"status told the age of an old heartbeat: {told}")
 
     for command in (("status",), ("pending",), ("watch", "--once")):
-        result = subprocess.run([str(a) for a in (operator, *command, "--sealed", vault.sealed, "--journal", desk / "jurnal")],
+        result = subprocess.run([str(a) for a in (operator, *command, "--sealed", sealed, "--journal", desk / "jurnal")],
                                 env={}, cwd=desk, capture_output=True, timeout=60)
         c.insist(result.returncode == 1 and b"jurnal does not exist" in result.stderr and not result.stdout,
                  f"a missing record was read as an empty one: {result}")
@@ -400,7 +410,7 @@ def check(root, node, operator, inventory):
               "do not guess"))):
         with ExitStack() as stack:
             guardians(stack, ports, scripts)
-            result = subprocess.run([str(a) for a in (operator, "pending", "--sealed", vault.sealed, "--journal", record)],
+            result = subprocess.run([str(a) for a in (operator, "pending", "--sealed", sealed, "--journal", record)],
                                     env={}, cwd=desk, capture_output=True, timeout=60)
         printed = result.stdout.decode()
         c.insist(record == fresh or not re.search("[0-9a-f]{64}", printed.replace(ours, "")) and str(PIN) not in printed,
@@ -409,7 +419,7 @@ def check(root, node, operator, inventory):
                  and "unrecognized 513" not in printed
                  and ("UNRECOGNIZED" in printed) == (record != fresh), f"pending: {result}")
 
-    chain_readiness(ports, operator, vault.sealed, desk, journal)
+    chain_readiness(ports, operator, sealed, desk, journal)
 
     slow = desk / "slow-hook.sh"
     sleep = shlex.quote(shutil.which("sleep"))
@@ -420,7 +430,7 @@ def check(root, node, operator, inventory):
     with ExitStack() as stack:
         guardians(stack, ports, [[answer(pending=[theirs])], *([[healthy]] * 4)])
         started = time.monotonic()
-        watch(operator, vault.sealed, desk, *journal, "--once", "--log", quiet, "--on-alert", slow,
+        watch(operator, sealed, desk, *journal, "--once", "--log", quiet, "--on-alert", slow,
               "--hook-secs", 1, expect=3, env={"BTC_POLICY_TEST_MARKER": "inherited-marker"})
         elapsed = time.monotonic() - started
     c.insist(elapsed < 4 and (desk / "hook.env").read_text() == "" and not (desk / "hook.finished").exists()
@@ -433,7 +443,7 @@ def check(root, node, operator, inventory):
                          (("--interval", "soon"), "--interval must be a whole number"),
                          (("--log", desk / "missing" / "log"), "cannot append to"),
                          (("--once", "--follow", 1), "unknown option --follow")):
-        refused = subprocess.run([str(a) for a in (operator, "watch", "--sealed", vault.sealed, *args)], env={},
+        refused = subprocess.run([str(a) for a in (operator, "watch", "--sealed", sealed, *args)], env={},
                                  cwd=desk, capture_output=True, timeout=60)
         c.insist(refused.returncode == 1 and reason in refused.stderr.decode() and not refused.stdout,
                  f"watch {args}: {refused}")

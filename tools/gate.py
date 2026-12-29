@@ -2026,9 +2026,9 @@ def node_controls(plant):
 
     @plant("status-journal-before-answers")
     def run(scratch):
-        replace_once(scratch / "Operator/Status.lean", "  let journal ← journalRows path\n", "")
+        replace_once(scratch / "Operator/Status.lean", "  let record ← journalRows path\n", "")
         replace_once(scratch / "Operator/Status.lean", "  let first ← (List.range net.vault.nodes.length)",
-                     "  let journal ← journalRows path\n  let first ← (List.range net.vault.nodes.length)")
+                     "  let record ← journalRows path\n  let first ← (List.range net.vault.nodes.length)")
         command(("lake", "build", "btc-policy-node", "btc-policy-operator", "btc-policy-verify"), scratch)
         expect_failure((sys.executable, "-I", "tests/node/kit.py", "--only", "watch"), scratch,
                        "kit: an own spend taken for a foreign one by status: ")
@@ -2094,7 +2094,8 @@ def node_controls(plant):
     for name, source, old, new, diagnostic in (
             ("status-repeats-peer-text", "Status", '.getD "UNKNOWN"',
              '.getD (((Json.field entry "kind").bind Json.text).getD "UNKNOWN")', "status repeated what a guardian chose: "),
-            ("watch-repeats-peer-text", "Watch", 's!"guardian {index} reports that', 's!"guardian {index} reports in {txids} that',
+            ("watch-repeats-peer-text", "Watch", 's!"guardian {index} reports that a vault coin left by the recovery',
+             's!"guardian {index} reports in {read.fresh.map (·.1.txid)} that a vault coin left by the recovery',
              "watch repeated what a guardian chose: "),
             ("status-count-unbounded", "Status", "if count ≤ mostShown then toString count", "if true then toString count",
              "status repeated what a guardian chose: "),

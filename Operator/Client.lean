@@ -69,7 +69,9 @@ def Net.read (net : Net) (index : Nat) (path : String) : BaseIO (Except String S
   let some (status, body) := answer | return .error "unreachable"
   unless status == 200 do return .error (httpFailure status)
   let some text := String.fromUTF8? body | return .error "unreadable reply"
-  match StrictJson.parse text with
+  -- The numbers of `API-17` to `API-19` have 64 bits. `skew_secs` repeats a time that a peer chose, which must
+  -- not make the whole answer unreadable.
+  match StrictJson.parseCold text with
   | .ok value => return .ok value
   | .error _ => return .error "unreadable reply"
 

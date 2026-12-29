@@ -1,4 +1,4 @@
-import Operator.Status
+import Operator.WatchMemory
 
 /-! `watch`: the status poll on a timer. Every alert that is raised or cleared becomes one JSON
     line in a log, and a raised alert runs the operator's hook. Nothing the watch writes or hands
@@ -34,10 +34,10 @@ structure Settings where
 /-- What the watch remembers between polls. -/
 structure Memory where
   active : List Alert := []
-  /-- The Recovery-path spends each guardian listed at its last read, by transaction id. -/
-  spends : List (Nat × List String) := []
-  /-- The highest reject count each guardian reported for each peer. -/
-  counts : List ((Nat × Nat) × Nat) := []
+  /-- What was consumed from each guardian, in node order. -/
+  kept : List Kept := []
+  /-- The highest reject count each guardian gave for each peer, with the second of the last read of it. -/
+  counts : List ((Nat × Nat) × Nat × Nat) := []
   /-- Rejects first seen at a second, per guardian: `(second, guardian, rejects)`. -/
   rejects : List (Nat × Nat × Nat) := []
   /-- The last pending list read from each guardian. -/
@@ -47,11 +47,6 @@ private def guardianKey (index : Nat) : String := s!"guardian {index}"
 
 private def endpoint (vault : Sealed) (index : Nat) : String :=
   ((item? vault.nodes index).bind (·.endpoints[0]?)).getD "?"
-
-private def field (alert : StrictJson.Value) (name : String) : Option StrictJson.Value :=
-  Json.field alert name
-
-private def kindOf (alert : StrictJson.Value) : Option String := (field alert "kind").bind Json.text
 
 private def quorum (rows : List Status.Row) (threshold : Nat) : Option Alert :=
   let n := rows.length
@@ -69,36 +64,25 @@ private def quorum (rows : List Status.Row) (threshold : Nat) : Option Alert :=
     members := [("lost", toString lost), ("live", toString live), ("threshold", toString threshold),
       ("guardians", Json.array (down.map toString))] }
 
-/-- The reject counts a guardian now lists, highest per peer. -/
-private def peerCounts (row : Status.Row) : List (Nat × Nat) :=
-  (row.alerts.getD []).foldl (fun counts alert =>
-    if kindOf alert != some "CHANNEL_FRESHNESS_REJECT" then counts else
-    match (field alert "peer_node_id").bind Json.nat, (field alert "reject_count").bind Json.nat with
-    | some peer, some count =>
-      match counts.find? (·.1 == peer) with
-      | some (_, seen) => if seen < count then counts.map fun (p, c) => (p, if p == peer then count else c) else counts
-      | none => counts ++ [(peer, count)]
-    | _, _ => counts) []
-
-/-- New rejects since the last poll, kept for the burst window, and the guardians whose rejects
-    within the window reach the burst size. -/
+/-- The rises of the reject counts, kept for the burst window, and the guardians whose rises within it reach
+    the burst size. The first count that a run reads for a peer is its baseline, and so is one after a longer
+    pause and one below the last: rejects older than the run are no burst. -/
 private def freshness (settings : Settings) (memory : Memory) (rows : List Status.Row) (now : Nat) :
     Memory × List Alert := Id.run do
   let mut counts := memory.counts
-  let mut rejects := memory.rejects.filter fun (at_, _, _) => now < at_ + settings.burstSecs
+  let mut rejects := memory.rejects.filter fun (at_, _, _) => now ≤ at_ + settings.burstSecs
   for row in rows do
-    for (peer, count) in peerCounts row do
-      let seen := ((counts.find? (·.1 == (row.index, peer))).map (·.2)).getD 0
-      if seen < count then
-        rejects := rejects ++ [(now, row.index, count - seen)]
-        counts := (counts.filter (·.1 != (row.index, peer))) ++ [((row.index, peer), count)]
+    for (peer, count) in (row.queue.map (·.counts)).getD [] do
+      if let some (_, seen, at_) := counts.find? (·.1 == (row.index, peer)) then
+        if seen < count && now ≤ at_ + settings.burstSecs then
+          rejects := rejects ++ [(now, row.index, count - seen)]
+      counts := ((row.index, peer), count, now) :: counts.filter (·.1 != (row.index, peer))
   let alerts := (List.range rows.length).filterMap fun index =>
     let total := (rejects.filter (·.2.1 == index)).foldl (· + ·.2.2) 0
     if total == 0 || total < settings.burst then none else some {
       kind := "CHANNEL_FRESHNESS_REJECT_BURST", key := guardianKey index, level := "burst",
-      summary := s!"guardian {index} listed at least {settings.burst} new stale channel rejects within " ++
-        s!"{settings.burstSecs} s of polling, including any pre-existing rejects at first read: " ++
-        "check its peers' clocks and links",
+      summary := s!"guardian {index} refused at least {settings.burst} stale channel messages within " ++
+        s!"{settings.burstSecs} s of this run: check its peers' clocks and links",
       members := [("guardian", toString index), ("window_secs", toString settings.burstSecs)] }
   return ({ memory with counts, rejects }, alerts)
 
@@ -110,29 +94,57 @@ private def lastRead (before : List (Nat × List String)) (rows : List Status.Ro
     let kept := ((before.find? (·.1 == row.index)).map (·.2)).getD []
     (row.index, (read row).getD kept, (!kept.contains ·))
 
-/-- One alert for each guardian that lists a Recovery-path spend its last read did not. How many it lists
-    is its own choice and is not told. -/
-private def recoverySpends (memory : Memory) (rows : List Status.Row) : Memory × List Alert :=
-  let spends := lastRead memory.spends rows fun row => row.alerts.map fun alerts =>
-    (alerts.filter (kindOf · == some "RECOVERY_PATH_SPEND")).filterMap fun alert => (field alert "spend_txid").bind Json.text
-  let alerts := spends.filterMap fun (index, txids, fresh) =>
-    if !txids.any fresh then none else some {
-      kind := "RECOVERY_PATH_SPEND", key := guardianKey index, level := "spent",
-      summary := s!"guardian {index} reports that a vault coin left by the recovery branch: nobody " ++
-        "should have moved it unless Recovery was run. Look at the vault's coins with your own Bitcoin Core",
-      members := [("guardian", toString index)] }
-  ({ memory with spends := spends.map fun (index, txids, _) => (index, txids) }, alerts)
+/-- What a line about a spend is worth (`OPR-82`). -/
+private def hearsay : String :=
+  "That is the word of the guardians, and one alone can invent it: look at the vault's coins with your own Bitcoin Core"
+
+/-- The events that this poll consumes: at most one alert for each guardian and class. How many spends a
+    guardian lists is its own choice and is not told, only how many guardians report the same ones. -/
+private def events (memory : Memory) (poll : Status.Poll) : List Kept × List Alert :=
+  let reads := poll.rows.map fun row =>
+    let kept := (item? memory.kept row.index).getD {}
+    (row.index, kept, row.queue.map kept.consume)
+  let kept := reads.map fun (_, old, read) => (read.map (·.kept)).getD old
+  let reporting := fun (id : String) => (kept.filter (·.listed.contains id)).length
+  let alerts := reads.flatMap fun (index, _, read) => ((do
+    let read ← read
+    let members := [("guardian", toString index)]
+    let spend := fun (kind summary : String) =>
+      match read.fresh.filterMap fun (spend, id) =>
+        -- `WTC-17`: the record explains no spend of the recovery branch.
+        let explained := kind == "UNRECOGNIZED_SPEND" && poll.record.txids.contains spend.txid
+        if spend.kind == kind && !explained then some (reporting id) else none with
+      | [] => none
+      | first :: rest =>
+        let (low, high) := (rest.foldl min first, rest.foldl max first)
+        let agreeing := if low == high then toString low else s!"{low} to {high}"
+        some { kind, key := guardianKey index, level := s!"reported by {agreeing} of {poll.rows.length}",
+               summary := s!"{summary}. {hearsay}", members : Alert }
+    return [
+      spend "RECOVERY_PATH_SPEND" (s!"guardian {index} reports that a vault coin left by the recovery branch, which " ++
+        "needs two recovery keys"),
+      spend "UNRECOGNIZED_SPEND" s!"guardian {index} reports that a vault coin left by a transaction it did not accept",
+      read.gap.map fun level => {
+        kind := "EVENT_GAP", key := guardianKey index, level, members
+        summary := s!"guardian {index} lost alerts that this watch had not read, and a spend can be among them: " ++
+          "look at the vault's coins with your own Bitcoin Core" }]) : Option (List (Option Alert))).getD []
+  (kept, alerts.filterMap id)
 
 /-- The conditions that hold now, and the events no earlier poll reported. -/
 def assess (vault : Sealed) (settings : Settings) (memory : Memory) (poll : Status.Poll)
     (now : Nat) :
     Memory × List Alert × List Alert :=
   let rows := poll.rows
-  let down := rows.filterMap fun row => row.down.map fun why => {
+  let down := rows.filterMap fun row => (row.down.map fun why => {
     kind := "GUARDIAN_UNREACHABLE_OR_STALE", key := guardianKey row.index, level := why,
     summary := s!"guardian {row.index} {endpoint vault row.index}: {why}; it cannot sign until it answers " ++
       "with a fresh heartbeat",
-    members := [("guardian", toString row.index), ("endpoint", Json.quote (endpoint vault row.index))] : Alert }
+    members := [("guardian", toString row.index), ("endpoint", Json.quote (endpoint vault row.index))] : Alert }) <|>
+    if row.queue.isSome then none else some {
+      kind := "GUARDIAN_UNREACHABLE_OR_STALE", key := guardianKey row.index, level := "alerts not read"
+      summary := s!"guardian {row.index} {endpoint vault row.index} answers and can sign, but gave no readable list " ++
+        "of its alerts: this watch hears of no spend from it"
+      members := [("guardian", toString row.index), ("endpoint", Json.quote (endpoint vault row.index))] }
   -- Lockdown is a latch: a locked guardian that stops answering is still locked down.
   let latched := fun (row : Status.Row) => row.locked || (row.down.isSome &&
     memory.active.any fun alert => alert.kind == "LOCKED_DOWN" && alert.key == guardianKey row.index)
@@ -163,7 +175,7 @@ def assess (vault : Sealed) (settings : Settings) (memory : Memory) (poll : Stat
   let pending := lastRead memory.pending rows fun row => if row.pendingRead then some row.pending else none
   -- The guardian chooses how many it lists, so the number is told nowhere. One more raises the alert again.
   let unrequested := pending.filterMap fun (index, ids, fresh) =>
-    let foreign := ids.filter (!poll.journal.contains ·)
+    let foreign := ids.filter (!poll.record.ids.contains ·)
     if foreign.isEmpty then none else some {
       kind := "UNREQUESTED_PENDING_COMMITMENT", key := guardianKey index, level := "unrequested",
       renewed := foreign.any fresh
@@ -171,8 +183,8 @@ def assess (vault : Sealed) (settings : Settings) (memory : Memory) (poll : Stat
         "Freeze before the Hold ends; `pending` compares the guardians",
       members := [("guardian", toString index)] : Alert }
   let (memory, bursts) := freshness settings memory rows now
-  let (memory, spends) := recoverySpends memory rows
-  ({ memory with pending := pending.map fun (index, ids, _) => (index, ids) },
+  let (kept, spends) := events memory poll
+  ({ memory with kept, pending := pending.map fun (index, ids, _) => (index, ids) },
     down ++ (quorum rows vault.threshold).toList ++ locked ++ unavailable ++ failing ++ bursts ++ unrequested, spends)
 
 /-- The alerts raised and cleared between two sets of conditions. -/

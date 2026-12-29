@@ -849,7 +849,8 @@ full = "The watch controls rebuild the operator and exercise alert transitions."
 
 [[entry]]
 patterns = ["Node/Enroll.lean", "Node/Guardian.lean", "Node/Main.lean", "Node/Config.lean", "tests/node/kit.py",
-            "tests/node/watch.py", "tests/node/submit.py", "tests/node/escape_wallet.py", "tests/node/ceremony_desk.py",
+            "tests/node/watch.py", "tests/node/watch_queue.py", "tests/node/submit.py", "tests/node/escape_wallet.py",
+            "tests/node/ceremony_desk.py",
             "tests/node/ceremony_files.py", "tests/vectors/ceremony/**", "Operator/EscapeWallet.lean", "Operator/Ceremony.lean", "Operator/TestSign.lean", "Operator/Watch.lean"]
 targets = ["btc-policy-operator", "btc-policy-node", "btc-policy-verify"]
 checks = ["node-kit"]

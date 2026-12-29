@@ -38,15 +38,22 @@ def add (path : String) (entry : Entry) : Run Unit := do
     file.putStr s!"{start}{entry.line}\n"
     file.flush) s!"nothing was sent: cannot write the journal {path}"
 
-/-- The commitment ids a record holds. A line of an earlier version is the id alone. A line that
-    does not read as this version's gives none, so its commitment is reported as unrecognized. -/
-def ids (text : String) : List String :=
-  (text.splitOn "\n").filterMap fun line =>
+/-- What a record explains: the commitment ids and the transaction ids it holds. -/
+structure Held where
+  ids : List String := []
+  txids : List String := []
+
+/-- Reads a record. A line of an earlier version is the commitment id alone. A line that does not read as
+    this version's gives nothing, so its commitment and its spends are reported as unrecognized. -/
+def read (text : String) : Held :=
+  let entries := (text.splitOn "\n").filterMap fun line =>
     if line == "" then none
-    else if line.toList.head? != some '{' then some line
+    else if line.toList.head? != some '{' then some (line, [])
     else do
       let value ← (StrictJson.parse line).toOption
       guard ((Json.field value "v").bind Json.nat == some 1)
-      (Json.field value "commitment_id").bind Json.text
+      let id ← (Json.field value "commitment_id").bind Json.text
+      return (id, (((Json.field value "txids").bind Json.items).getD #[]).toList.filterMap Json.text)
+  { ids := entries.map (·.1), txids := entries.flatMap (·.2) }
 
 end Operator.Record

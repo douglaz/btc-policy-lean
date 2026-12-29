@@ -30,6 +30,7 @@ import ceremony_desk
 import escape_wallet
 import lifecycle as l
 import watch
+import watch_queue
 
 BIN = Path(__file__).resolve().parents[2] / ".lake/build/bin"
 PLACEHOLDER = re.compile(r'"REPLACE-ON-THE-GUARDIAN:[^"]*"')
@@ -357,7 +358,7 @@ def submission(folder):
 def main():
     parser = argparse.ArgumentParser()
     parser.add_argument("--bin", type=Path, default=BIN)
-    parser.add_argument("--only", choices=("echo", "start", "refuse", "watch", "submit", "escape", "desk"))
+    parser.add_argument("--only", choices=("echo", "start", "refuse", "watch", "queue", "submit", "escape", "desk"))
     args = parser.parse_args()
     inventory = []
     with c.ram_folder("btc-policy-kit-") as root, l.stopping_guardians():
@@ -372,6 +373,7 @@ def main():
                             ("start", lambda folder: startup(folder, node, operator, verifier, inventory)),
                             ("refuse", lambda folder: refusals(folder, node, operator, inventory)),
                             ("watch", lambda folder: watch.check(folder, node, operator, inventory)),
+                            ("queue", lambda folder: watch_queue.check(folder, node, operator, inventory)),
                             ("submit", lambda folder: submission(args.bin.resolve())),
                             ("escape", lambda folder: escape_wallet.check(folder, node, operator, inventory)),
                             ("desk", lambda folder: ceremony_desk.check(folder, node, operator, inventory))):
