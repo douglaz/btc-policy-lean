@@ -232,8 +232,8 @@ private def checkPolicy (vault : LiveVault) (vaultScript : ByteArray) (psbt : Ps
     if (psbt.outputs[index]?.map (·.hasDerivation)).getD false then
       throw (.policy .CHANGE_NOT_DERIVABLE .destinations)
     throw (.policy .DEST_NOT_ALLOWED .destinations)
-  let totalIn := claimed.foldl (fun sum output => sum + output.amount) 0
-  let totalOut := tx.outputs.foldl (fun sum output => sum + output.amount) 0
+  let totalIn : Nat := claimed.foldl (fun sum output => sum + output.amount) 0
+  let totalOut : Nat := tx.outputs.foldl (fun sum output => sum + output.amount) 0
   if totalIn < totalOut then throw (.policy .PSBT_INCONSISTENT .psbtConsistency)
   if (totalIn - totalOut) * 100 > 10 * totalIn then throw (.policy .FEE_EXCEEDS_CAP .feeCap)
   -- `POL-11`: a Hot member is charged its fee too. Refresh and the Escape are not charged.

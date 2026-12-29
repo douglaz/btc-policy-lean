@@ -15,7 +15,7 @@ def Reply.classify (status : Nat) (body : ByteArray) : Reply := Id.run do
     | _ => []
   let .ok values := Wire.replyFields body (("status", .string body.size) :: own) | return .transport
   let some (some tag) := values[0]? | return .transport
-  let own := values[1]?.join
+  let own : Option Wire.Field := values[1]?.join
   match status with
   | 200 => return if tag.matches body "ACCEPTED" then .accepted else .transport
   | 400 =>
