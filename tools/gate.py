@@ -67,7 +67,7 @@ NODE_CONTROLS = {
     "escape-child-fee-unbounded", "sign-pin-bound-widened", "ceremony-seal-fixed-staging",
     "ceremony-shared-parent-admitted", "ceremony-read-auth-not-boolean", "ceremony-budget-ignored",
     "freeze-needs-cookie", "cookie-link-followed", "cookie-shared-admitted", "cookie-limit-widened", "cookie-head-unwiped",
-    "test-sign-group-unchecked", "watch-hook-inherits-streams", "backup-retired-member-admitted",
+    "test-sign-group-unchecked", "watch-hook-inherits-streams", "watch-hook-killed-unchecked", "backup-retired-member-admitted",
     "plan-null-ignored", "plan-close-skipped", "plan-mempool-unread", "plan-network-unchecked", "plan-rows-unbounded",
     "plan-parent-unsigned", "plan-recovery-as-parent", "plan-second-parent-ignored", "plan-change-confirmed",
     "plan-change-optional", "plan-floor-without-left-out", "plan-floor-without-immature", "plan-preview-unchecked",
@@ -2001,6 +2001,14 @@ def node_controls(plant):
         replace_once(scratch / "Operator/Watch.lean", "stdout := .null, stderr := .null", "stdout := .inherit, stderr := .inherit")
         command(("lake", "build", "btc-policy-node", "btc-policy-operator", "btc-policy-verify"), scratch)
         expect_failure((sys.executable, "-I", "tests/node/kit.py"), scratch, "kit: the hook's output reached the watch's streams")
+
+    @plant("watch-hook-killed-unchecked")
+    def run(scratch):
+        replace_once(scratch / "c/node.c", "                   WEXITED | WNOHANG | WNOWAIT) == 0 &&\n",
+                     "                   WEXITED | WNOHANG | WNOWAIT) <= 0 &&\n")
+        command(("lake", "build", "btc-policy-node", "btc-policy-operator", "btc-policy-verify"), scratch)
+        expect_failure((sys.executable, "-I", "tests/node/kit.py", "--only", "watch"), scratch,
+                       "kit: watch killed by the PID of a hook that was reaped")
 
     @plant("status-catching-up-accepted")
     def run(scratch):

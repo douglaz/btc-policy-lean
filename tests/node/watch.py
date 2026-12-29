@@ -134,8 +134,8 @@ def hook(folder, failing="", inherited=None):
     return script
 
 
-def watch(operator, sealed, folder, *args, expect, env=None, pass_fds=()):
-    result = subprocess.run([str(a) for a in (operator, "watch", "--sealed", sealed, *args)], env=env or {}, cwd=folder,
+def watch(operator, sealed, folder, *args, expect, env=None, pass_fds=(), under=()):
+    result = subprocess.run([str(a) for a in (*under, operator, "watch", "--sealed", sealed, *args)], env=env or {}, cwd=folder,
                             capture_output=True, timeout=120, pass_fds=pass_fds)
     c.insist(result.returncode == expect,
              f"watch exited {result.returncode}, not {expect}: {result.stdout.decode()[-600:]} {result.stderr.decode()[-300:]}")
@@ -434,19 +434,31 @@ def check(root, node, operator, inventory):
 
     slow = desk / "slow-hook.sh"
     sleep = shlex.quote(shutil.which("sleep"))
-    slow.write_text("#!/bin/sh\ntrap '' TERM\nprintf '%s' \"$BTC_POLICY_TEST_MARKER\" > hook.env\n"
-                    f"{sleep} 5\n: > hook.finished\n")
-    slow.chmod(0o700)
-    quiet.unlink()
-    with ExitStack() as stack:
-        guardians(stack, ports, [[answer(pending=[theirs])], *([[healthy]] * 4)])
-        started = time.monotonic()
-        watch(operator, sealed, desk, *journal, "--once", "--log", quiet, "--on-alert", slow,
-              "--hook-secs", 1, expect=3, env={"BTC_POLICY_TEST_MARKER": "inherited-marker"})
-        elapsed = time.monotonic() - started
-    c.insist(elapsed < 4 and (desk / "hook.env").read_text() == "" and not (desk / "hook.finished").exists()
-             and records(quiet)[1]["hook"] == "killed after 1 s",
-             "watch inherited the parent environment or let a timed-out hook finish")
+
+    def timed_out(seconds, fault=None):
+        """One poll with a hook of `seconds` that may take one: whether it came to its end, and the rest of the promise."""
+        slow.write_text("#!/bin/sh\ntrap '' TERM\nprintf '%s' \"$BTC_POLICY_TEST_MARKER\" > hook.env\n"
+                        f"{sleep} {seconds}\n: > hook.finished\n")
+        slow.chmod(0o700)
+        quiet.unlink()
+        under = () if fault is None else (shutil.which("strace"), "-f", "-qq", "-o", "/dev/null", "-e", f"inject={fault}")
+        with ExitStack() as stack:
+            guardians(stack, ports, [[answer(pending=[theirs])], *([[healthy]] * 4)])
+            started = time.monotonic()
+            watch(operator, sealed, desk, *journal, "--once", "--log", quiet, "--on-alert", slow,
+                  "--hook-secs", 1, expect=3, env={"BTC_POLICY_TEST_MARKER": "inherited-marker"}, under=under)
+            elapsed = time.monotonic() - started
+        finished = (desk / "hook.finished").exists()
+        (desk / "hook.finished").unlink(missing_ok=True)
+        return finished, ((desk / "hook.env").read_text() == "" and (finished or elapsed < seconds - 1)
+                          and records(quiet)[1]["hook"] == "killed after 1 s")
+
+    # Also where the kernel gives no descriptor of a process, or cannot signal a group through one.
+    for fault in (None, "pidfd_open:error=ENOSYS", "pidfd_send_signal:error=EINVAL"):
+        c.insist(timed_out(5, fault) == (False, True),
+                 "watch inherited the parent environment or let a timed-out hook finish")
+    # Once the runtime has reaped the hook, its PID can be that of another process.
+    c.insist(timed_out(2, "waitid:error=ECHILD") == (True, True), "watch killed by the PID of a hook that was reaped")
 
     for args, reason in ((("--once", "--count", 2), "--once and --count exclude each other"),
                          (("--count", 0), "--count must be at least 1"),
