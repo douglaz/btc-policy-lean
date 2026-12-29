@@ -54,14 +54,15 @@ every reachable state or schedule of the model. In short:
 | --- | --- |
 | `Law1` | Two federations that differ only in which PIN is Normal and which is Duress give the same observations under every schedule, until either one crosses the cutoff |
 | `Law2` | Lockdown, poison and the armed state are never undone. An armed node authorizes no Hot spend, and a poisoned node has no effects |
-| `Law3` | For a spend with a non-escape destination, if no Normal opening covers any input's signing message and the signing-message premises below hold, the federation cannot reach a threshold of distinct signers on every input or hand off that spend. The signer count includes extracted keys |
+| `Law3` | For a spend with a non-escape destination, if no Normal opening covers any input's signing message and the signing-message premises below hold, the federation cannot reach a threshold of distinct signers on any input or hand off that spend. The signer count includes extracted keys |
 | `Law4` | An Escape is handed off only for an eligible candidate the node holds, after the final checks, with the sealed coverage and a threshold of distinct signers on every input |
 | `Law5` | If at least `q` honest guardians have charged each Hot spend in their windows, `q` times the total charge is at most the number of honest guardians times the window cap |
 | `Law6` | A node authorizes only a member it had already accepted with a valid user signature, and hands it off with those user signatures unchanged |
 
 `Law3` assumes a positive threshold, a nonempty input list and a shared signing-message
 function that distinguishes transactions at each input index. A Normal opening is an accepted
-Normal decision bound to a pair containing the newly opened Hot candidate. The Lean statements
+Normal decision bound to a pair containing the newly opened Hot candidate, at a step that leaves the
+node unarmed. A step that arms on the pair's Duress bit opens nothing. The Lean statements
 give the full premises for all six laws.
 
 ## Federation and Bitcoin signing

@@ -63,9 +63,10 @@ def HolderIntent.opensNormally (c : Candidate) (i : HolderIntent) : Bool :=
     i.boundPair.any (fun pair => pair.1 == c.id || pair.2 == c.id)
 
 /-- At one step of `trace`, `node` holds the opened Hot candidate `c`, held no opened
-candidate with the same generation and checked member before that step, and records a
-Normal holder decision for its pair. Every federation member runs `Node.step`; key
-compromise is modeled separately by `extractedKeys`. -/
+candidate with the same generation and checked member before that step, records a
+Normal holder decision for its pair, and is not armed. A step that arms on the pair's
+duress bit is no Normal opening, whatever its own Carrier says. Every federation member
+runs `Node.step`; key compromise is modeled separately by `extractedKeys`. -/
 def NormalOpening (cfg : FederationConfig) (trace : List FederationAction) (node : NodeId)
     (c : Candidate) : Prop :=
   ∃ (earlier later : List FederationAction) (action : FederationAction),
@@ -74,7 +75,7 @@ def NormalOpening (cfg : FederationConfig) (trace : List FederationAction) (node
     ∃ before ∈ old.lookup node, ∃ after ∈ (old.step cfg action).lookup node,
       c ∈ after.candidates ∧ c.role = .hot ∧ c.opened = true ∧
       (¬∃ prior ∈ before.candidates, prior.gen = c.gen ∧ prior.checked = c.checked ∧ prior.opened = true) ∧
-      after.intents.any (HolderIntent.opensNormally c) = true
+      after.armed = false ∧ after.intents.any (HolderIntent.opensNormally c) = true
 
 def NormalOpeningCovers (cfg : FederationConfig) (trace : List FederationAction) (crypto : Crypto)
     (tx : UnsignedTx) (facts : List InputFact) : Prop :=
@@ -92,9 +93,9 @@ def Law3 (cfg : FederationConfig) : Prop :=
     (∀ target other targetFact otherFact idx,
       crypto.signingMessage target targetFact idx = crypto.signingMessage other otherFact idx → target = other) →
     ¬NormalOpeningCovers cfg trace crypto tx facts →
-    (¬ (∀ pair ∈ facts.zipIdx, ∃ signers : List Digest,
+    (∀ pair ∈ facts.zipIdx, ¬∃ signers : List Digest,
       signers.Nodup ∧ cfg.policy.threshold ≤ signers.length ∧
-        ∀ signer ∈ signers, countedSigner world (crypto.signingMessage tx pair.1 pair.2) pair.2 signer)) ∧
+        ∀ signer ∈ signers, countedSigner world (crypto.signingMessage tx pair.1 pair.2) pair.2 signer) ∧
     ∀ sent ∈ world.handoffs, ¬(sent.2.member.tx = tx ∧ sent.2.member.inputFacts = facts)
 
 def Law4 (cfg : Config) : Prop :=

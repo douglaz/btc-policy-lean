@@ -207,7 +207,7 @@ theorem collectInv (cfg : FederationConfig) (sm : SigningMessage) (trace : List 
         · exact False.elim (prior existing)
         · rw [armed] at armedNow
           contradiction
-        · refine ⟨c, ⟨trace, [], next, rfl, state, before, _, after, cMem, hot, opened, ?_, intent⟩, rfl, rfl⟩
+        · refine ⟨c, ⟨trace, [], next, rfl, state, before, _, after, cMem, hot, opened, ?_, armed, intent⟩, rfl, rfl⟩
           rintro ⟨old, oldMem, gen, checked, oldOpen⟩
           exact prior ⟨old, oldMem, ⟨gen, checked⟩, oldOpen⟩
   · intro a mem
@@ -321,31 +321,27 @@ theorem classifiedExternalIsHot (policy : Policy) (tx : UnsignedTx) (role : Role
 theorem law3 (cfg : FederationConfig) : Law3 cfg := by
   intro trace tx facts crypto world positive nonempty external sms injective uncovered
   have inv := thresholdInv cfg crypto.signingMessage sms trace
-  obtain ⟨first, rest, rfl⟩ : ∃ first rest, facts = first :: rest := by
-    cases facts with
-    | nil => contradiction
-    | cons first rest => exact ⟨first, rest, rfl⟩
-  have pair : (first, 0) ∈ (first :: rest).zipIdx := by simp [List.zipIdx_cons]
   refine ⟨?_, ?_⟩
-  · intro reached
-    obtain ⟨signers, nodup, enough, counted⟩ := reached (first, 0) pair
+  · rintro ⟨fact, idx⟩ pair ⟨signers, nodup, enough, counted⟩
     by_cases exposure : ∃ signer ∈ signers,
-        Authority.mk (crypto.signingMessage tx first 0) 0 signer ∈ world.exposedAuthority
+        Authority.mk (crypto.signingMessage tx fact idx) idx signer ∈ world.exposedAuthority
     · obtain ⟨signer, _, mem⟩ := exposure
       obtain ⟨node, m, ⟨origin, originMem, index, message⟩, source⟩ := inv.exposed _ mem
       simp only at index message
       rcases source with ⟨c, opening, checked⟩ | ⟨role, classified, notHot⟩
       · subst checked
-        exact uncovered ⟨node, c, opening, (first, 0), pair, origin, originMem, index, message⟩
+        exact uncovered ⟨node, c, opening, (fact, idx), pair, origin, originMem, index, message⟩
       · rw [index] at message
         rw [injective _ _ _ _ _ message] at classified
         exact notHot (classifiedExternalIsHot cfg.policy tx role external classified)
     · have absent : ∀ signer ∈ signers,
-          Authority.mk (crypto.signingMessage tx first 0) 0 signer ∉ world.exposedAuthority :=
+          Authority.mk (crypto.signingMessage tx fact idx) idx signer ∉ world.exposedAuthority :=
         fun signer member exposed => exposure ⟨signer, member, exposed⟩
-      have small := noThresholdWithoutMatchingHonestAuthority cfg trace _ 0 signers positive nodup absent counted
+      have small := noThresholdWithoutMatchingHonestAuthority cfg trace _ idx signers positive nodup absent counted
       exact Nat.lt_irrefl _ (Nat.lt_of_lt_of_le small enough)
   · rintro sent mem ⟨sameTx, sameFacts⟩
+    obtain ⟨first, rest, rfl⟩ := List.exists_cons_of_ne_nil nonempty
+    have pair : (first, 0) ∈ (first :: rest).zipIdx := by simp [List.zipIdx_cons]
     rcases inv.handed sent mem with ⟨c, opening, checked⟩ | ⟨role, classified, notHot⟩
     · refine uncovered ⟨sent.1, c, opening, (first, 0), pair, (first, 0), ?_, rfl, ?_⟩
       · rw [checked, sameFacts]
