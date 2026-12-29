@@ -4,15 +4,19 @@ The scripted guardians of `watch.py` answer `/events` with one queue per poll (`
 
 from contextlib import ExitStack
 import hashlib
+import json
 from pathlib import Path
+import re
+import shutil
+import subprocess
 import sys
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 import ceremony as c
-from watch import answer, guardians, raises, recovery, records, stage, stale, watch
+from watch import answer, guardians, recovery, records, stage, stale, watch
 
-DOWN, SPENT, MOVED, GAP, BURST = ("GUARDIAN_UNREACHABLE_OR_STALE", "RECOVERY_PATH_SPEND", "UNRECOGNIZED_SPEND", "EVENT_GAP",
-                                  "CHANNEL_FRESHNESS_REJECT_BURST")
+EVENTS = DOWN, SPENT, MOVED, GAP, BURST = ("GUARDIAN_UNREACHABLE_OR_STALE", "RECOVERY_PATH_SPEND", "UNRECOGNIZED_SPEND",
+                                           "EVENT_GAP", "CHANNEL_FRESHNESS_REJECT_BURST")
 QUIET = answer()
 
 
@@ -28,23 +32,24 @@ def polls(vault, name, scripts, *args, expect=3):
     """One run over these queues; what it told of the events, as (class, state, guardian, level) for each poll."""
     operator, sealed, ports, desk = vault
     log = desk / f"{name}.jsonl"
+    log.unlink(missing_ok=True)
     with ExitStack() as stack:
         guardians(stack, ports, [*scripts, *([[QUIET]] * (5 - len(scripts)))], synchronized=True)
         printed = watch(operator, sealed, desk, "--count", max(map(len, scripts)), "--interval", 0, "--log", log, *args,
                         expect=expect)
-    told = [[]]
-    rows = iter(raises(log, DOWN, SPENT, MOVED, GAP, BURST))
-    for line in printed.splitlines():
-        if line.startswith("watch: poll "):
+    told, lines = [[]], []
+    for text in printed.splitlines():
+        if text.startswith("watch: poll "):
             told.append([])
-        elif line.startswith("{"):
-            row = next(rows, None)
-            told[-1].append((row[0], row[1], int(row[2].split()[1]), row[3]))
-    c.insist(next(rows, None) is None, f"{name}: the log and the output differ")
+        elif text.startswith("{"):
+            lines.append(row := json.loads(text))
+            if row["class"] in EVENTS:
+                told[-1].append((row["class"], row["state"], row["guardian"], row["level"]))
+    c.insist(lines == records(log), f"{name}: the log and the output differ")
     chosen = [value for script in scripts for step in script for event in step["alerts"] or ()
               for value in (event.get("spend_txid"), event.get("skew_secs")) if value]
     c.insist(not any(str(value) in printed for value in chosen), f"watch repeated what a guardian chose: {printed[-900:]}")
-    return told[:-1], printed
+    return (told[:-1] if expect >= 0 else told), printed
 
 
 def expected(name, told, *polls):
@@ -103,9 +108,114 @@ def freshness(vault):
              [(BURST, "cleared", node, "burst") for node in (0, 1)])
 
 
+def record(vault, name):
+    """A new record and the watch file that belongs beside it."""
+    journal = vault[3] / name
+    journal.write_text("")
+    return journal, vault[3] / f"{name}.{vault[1].joinpath('manifest-hash.txt').read_text()[:16]}.watch"
+
+
+def hook(vault, name, body):
+    script = vault[3] / f"{name}.sh"
+    script.write_text(f"#!/bin/sh\n{body}\n")
+    script.chmod(0o700)
+    return "--on-alert", script
+
+
+def remembered(vault):
+    """With a record, a later run tells only what is new, and judges a silent guardian by its last answer."""
+    journal, file = record(vault, "remembered")
+    queue, one = [recovery(txid("a")), moved("b")], "reported by 1 of 5"
+    old = [(SPENT, "raised", 0, one), (MOVED, "raised", 0, one)]
+    kept = "--journal", journal
+    for alerts, args, wanted in ((queue, kept, old), (queue, kept, []), ([*queue, moved("c")], kept, old[1:]), (queue, (), old)):
+        told, _ = polls(vault, "remembered", [[answer(alerts=alerts)]], *args, expect=3 if wanted else 0)
+        expected("a later run", told, wanted)
+    digests = [hashlib.sha256(f"{kind}\n{txid(name)}\n{txid(name)}:0".encode()).hexdigest() + "+"
+               for kind, name in ((MOVED, "c"), (MOVED, "b"), (SPENT, "a"))]
+    held = json.loads(file.read_text())
+    c.insist(held == {"v": 1, "manifest_hash": vault[1].joinpath("manifest-hash.txt").read_text().strip(), "nodes": [
+        {"cursor": 3, "spends": digests}, *([{"cursor": 0, "spends": []}] * 4)]} and file.stat().st_mode & 0o777 == 0o600,
+        f"the watch file holds more or less than cursors and hashes: {held}")
+    told, _ = polls(vault, "remembered", [[answer(health=False)], [answer(alerts=queue[1:])]], *kept)
+    c.insist(told[0][1:] == [(MOVED, "raised", 1, "reported by 2 of 5")], f"a silent guardian's last answer: {told}")
+
+
+def interrupted(vault):
+    """Events are kept as consumed only after their lines, whatever ends the run or the write."""
+    operator, sealed, ports, desk = vault
+    journal, file = record(vault, "interrupted")
+    kept, spend = ("--journal", journal), (MOVED, "raised", 0, "reported by 1 of 5")
+    script = [[answer(alerts=[moved("a")])]]
+    # The hook runs after the lines and before the file is replaced.
+    told, _ = polls(vault, "killed", script, *kept, *hook(vault, "kill", "kill -9 $PPID"), expect=-9)
+    expected("a later run", polls(vault, "killed", script, *kept)[0], [spend])
+
+    journal, file = record(vault, "blocked")
+    kept = "--journal", journal
+    told, _ = polls(vault, "blocked", [script[0] * 2], *kept, *hook(vault, "block", f"{shutil.which('mkdir')} -p {file}.new/full"))
+    expected("a replacement that fails", told, [spend], [])
+    shutil.rmtree(f"{file}.new")
+    expected("after a replacement that failed", polls(vault, "blocked", script, *kept)[0], [spend])
+
+    # The line of the first event cannot be written, and the queue drops the event before the next poll.
+    journal, file = record(vault, "untold")
+    with ExitStack() as stack:
+        guardians(stack, ports, [[*script[0], answer(alerts=[moved(number) for number in range(1024)], cursor=1025)],
+                                 *([[QUIET]] * 4)])
+        printed = watch(operator, sealed, desk, "--journal", journal, "--count", 2, "--interval", 0, "--log", "/dev/full",
+                        expect=3)
+    told = [row["class"] for row in map(json.loads, re.findall(r"^\{.*", printed, re.M))]
+    c.insist(told == [MOVED, MOVED, GAP] and json.loads(file.read_text())["nodes"][0] == {"cursor": 0, "spends": []},
+             f"an event was kept as consumed before its line: {told}")
+
+
+def refused(vault):
+    """Each of these ends the command before its first poll, and before the log is touched."""
+    operator, sealed, ports, desk = vault
+    journal, file = record(vault, "refused")
+    kept = "--journal", journal
+    polls(vault, "refused", [[QUIET]], *kept, expect=0)
+    good, lock = file.read_text(), Path(f"{file}.lock")
+
+    def attempt(what, reason, *args):
+        result = subprocess.run([str(a) for a in (operator, "watch", "--sealed", sealed, "--once", *kept, *args)], env={},
+                                cwd=desk, capture_output=True, timeout=60)
+        c.insist(result.returncode == 1 and reason in result.stderr.decode() and not result.stdout, f"{what}: {result}")
+
+    for what, text, mode, reason in (("another vault", re.sub('"[0-9a-f]{64}"', f'"{txid(0)}"', good), 0o600, "another vault"),
+                                     ("a damaged file", good[:-9], 0o600, "is damaged"), ("an empty file", "", 0o600, "is damaged"),
+                                     ("a shared file", good, 0o644, "not owner-only")):
+        file.write_text(text)
+        file.chmod(mode)
+        attempt(what, reason)
+        c.insist(file.read_text() == text, f"{what} was replaced")
+    file.unlink()
+    file.mkdir()
+    attempt("a folder", "not a regular file")
+    file.rmdir()
+    for path in (journal, file, lock, desk / ".." / desk.name / journal.name):
+        before = journal.read_text(), file.exists(), lock.read_text()
+        attempt(f"a log at {path.name}", "name another file", "--log", path)
+        c.insist(before == (journal.read_text(), file.exists(), lock.read_text()), "a refused log was opened")
+
+    with ExitStack() as stack:
+        guardians(stack, ports, [[QUIET]] * 5)
+        with subprocess.Popen([str(a) for a in (operator, "watch", "--sealed", sealed, *kept, "--interval", 0, "--count", 2000)],
+                              env={}, cwd=desk, stdout=subprocess.PIPE, text=True) as first:
+            try:
+                for _ in range(5):
+                    c.insist("poll" in first.stdout.readline(), "the first watch ended")
+                    attempt("a second watch", "another watch holds")
+                c.insist(first.poll() is None, "the first watch ended")
+            finally:
+                first.kill()
+    polls(vault, "refused", [[QUIET]], *kept, expect=0)
+
+
 def check(root, node, operator, inventory):
     vault = (operator, *stage(root, node, operator, inventory))
-    for case in (consumed, explained, agreed, freshness):
+    for case in (consumed, explained, agreed, freshness, remembered, interrupted, refused):
         case(vault)
     c.scan_evidence(vault[3], inventory)
-    print("watch queues: consumed spends, gaps, the record, agreement and reject bursts: PASS")
+    print("watch queues: consumed spends, gaps, the record, agreement, reject bursts, the watch file and its refusals: PASS")

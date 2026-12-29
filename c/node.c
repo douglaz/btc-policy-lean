@@ -2191,6 +2191,20 @@ LEAN_EXPORT uint8_t btc_policy_operator_seal_publish(b_lean_obj_arg stage, b_lea
                      RENAME_NOREPLACE) == 0;
 }
 
+/* OPR-87: what is at a path, a file's bytes or a folder's names, is on the disk when this returns 1. */
+LEAN_EXPORT uint8_t btc_policy_operator_sync_path(b_lean_obj_arg path)
+{
+    int fd = open(lean_string_cstr(path), O_RDONLY | O_CLOEXEC);
+    if (fd < 0)
+        return 0;
+    int status;
+    do {
+        status = fsync(fd);
+    } while (status < 0 && errno == EINTR);
+    close(fd);
+    return status == 0;
+}
+
 /* A refused start's configuration descriptor: the guardian waits for another start, so it
    closes the one it opened rather than keep it until the process exits. */
 LEAN_EXPORT lean_obj_res btc_policy_node_close_config(b_lean_obj_arg file)

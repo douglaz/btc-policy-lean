@@ -11,6 +11,7 @@ HOOK_SYMBOL = "btc_policy_operator_kill_hook"
 NATIVE_SYMBOLS = {
     HOOK_SYMBOL,
     "btc_policy_operator_isolate_hook",
+    "btc_policy_operator_sync_path",
     "btc_policy_operator_seal_publish",
     "btc_policy_operator_create_ceremony_dir",
     "btc_policy_node_key_load",

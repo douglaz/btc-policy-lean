@@ -82,10 +82,13 @@ private def submitting (args : Args) (ttl : Bool := true) : Run (Sealed × Coord
 
 /-- `status`, `pending` and `watch` read with the coordinator key's certificate, or with the bearer
     credentials of a file that holds one `INDEX HEX` line per guardian. Loopback guardians need
-    neither. A record that is not there is refused before any guardian is read. -/
-private def reader (args : Args) : Run (Sealed × Option Node.Secret.Key × (Nat → Option String)) := do
-  let _ ← Status.journalRows (← args.opt "journal")
+    neither. A record that is not there is refused before any guardian is read. `first` runs before the
+    record is opened. -/
+private def reader (args : Args) (first : Sealed → Run Unit := fun _ => pure ()) :
+    Run (Sealed × Option Node.Secret.Key × (Nat → Option String)) := do
   let vault ← Sealed.load (← args.one "sealed")
+  first vault
+  let _ ← Status.journalRows (← args.opt "journal")
   let key ← (← args.opt "key").mapM (coordinatorKey vault)
   let rows := fun (text : Option String) => ((text.getD "").splitOn "\n").filter (· != "")
   let text ← (← args.opt "bearers").mapM fun path => do
@@ -109,13 +112,14 @@ private def watch (args : Args) : Run (String × Bool) := do
   if once > 1 then throw "--once given more than once"
   if once == 1 && count.isSome then throw "--once and --count exclude each other"
   if count == some 0 then throw "--count must be at least 1"
-  let (vault, key, bearers) ← reader args
+  let (journal, log) := (← args.opt "journal", ← args.opt "log")
+  let (vault, key, bearers) ← reader args (Watch.checkLog · journal log)
   let number := fun (name : String) (default : Nat) => return (← args.optNat name).getD default
   Watch.run vault key bearers {
     interval := ← number "interval" 30, count := if once == 1 then some 1 else count,
     stale := ← number "stale-secs" 60, burst := ← number "burst" 3, burstSecs := ← number "burst-secs" 300,
-    log := ← args.opt "log", hook := ← args.opt "on-alert", hookSecs := ← number "hook-secs" 10,
-    journal := ← args.opt "journal" }
+    log, hook := ← args.opt "on-alert", hookSecs := ← number "hook-secs" 10,
+    journal }
 
 private def backupVerify (args : Args) : Run (String × Bool) := do
   args.only 3 ["expect-generation", "cold-proof", "max-age-secs", "core", "core-auth", "escape-wallet"]

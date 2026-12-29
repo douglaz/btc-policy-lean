@@ -206,6 +206,12 @@ def chain_readiness(ports, operator, sealed, desk, journal):
              "watch dropped the Automatic Escape alert while its guardian was unreachable")
 
 
+def forget(desk):
+    """The next run meets other queues, so it starts without what this record's watch consumed."""
+    for path in desk.glob("journal.*.watch"):
+        path.unlink()
+
+
 def raises(log, *classes):
     """What a run told of these classes, in order."""
     return [(row["class"], row["state"], row["key"], row["level"]) for row in records(log) if row["class"] in classes]
@@ -280,6 +286,7 @@ def check(root, node, operator, inventory):
     ]
     log, journal = desk / "watch.jsonl", ("--journal", desk / "journal")
     crowded(ports, operator, sealed, desk, journal, healthy, spent)
+    forget(desk)
     links(ports, operator, sealed, desk, journal, healthy)
     with ExitStack() as stack, (desk / "journal").open() as inherited:
         guardians(stack, ports, scripts)
@@ -288,15 +295,16 @@ def check(root, node, operator, inventory):
                         "--burst", 3, expect=3, pass_fds=(inherited.fileno(),))
     c.insist(not (desk / "hook.inherited").exists(), "the hook inherited an open descriptor")
     lines = records(log)
+    forget(desk)
     moves = [(line["class"], line["state"], line["key"], line["level"]) for line in lines]
     down, quorum, unreachable = "GUARDIAN_UNREACHABLE_OR_STALE", "QUORUM_LOSSES_REDUCED", "unreachable (an unexpected HTTP status)"
     c.insist(moves == [
         (down, "raised", "guardian 1", unreachable),
         (quorum, "raised", "federation", "1 lost"),
         ("LOCKED_DOWN", "raised", "guardian 2", "latched"),
-        ("LOCKED_DOWN", "hook-failed", "guardian 2", "latched"),
         ("UNREQUESTED_PENDING_COMMITMENT", "raised", "guardian 3", "unrequested"),
         ("RECOVERY_PATH_SPEND", "raised", "guardian 0", "reported by 1 of 5"),
+        ("LOCKED_DOWN", "hook-failed", "guardian 2", "latched"),
         (down, "raised", "guardian 0", unreachable),
         (down, "raised", "guardian 2", unreachable),
         (down, "raised", "guardian 3", "stale heartbeat"),
@@ -314,8 +322,8 @@ def check(root, node, operator, inventory):
     c.insist(all(line["at"] > 0 and line["summary"] for line in lines), "a watch line lacks its time or summary")
     c.insist(lines[9]["live"] == 1 and lines[9]["threshold"] == 3 and lines[9]["guardians"] == [0, 1, 2, 3],
              f"quorum line: {lines[9]}")
-    c.insist(lines[3]["hook"] == "exit 7", "the failing hook was not recorded")
-    c.insist(lines[4]["guardian"] == 3 and lines[10]["guardian"] == 4, "unrequested or burst detail")
+    c.insist(lines[5]["hook"] == "exit 7", "the failing hook was not recorded")
+    c.insist(lines[3]["guardian"] == 3 and lines[10]["guardian"] == 4, "unrequested or burst detail")
     calls = [row.split("\t") for row in (desk / "hook.calls").read_text().splitlines()]
     raised = [line for line in lines if line["state"] == "raised"]
     c.insist([call[0] for call in calls] == [line["class"] for line in raised]

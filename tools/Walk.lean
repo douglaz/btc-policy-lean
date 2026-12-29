@@ -75,6 +75,7 @@ private def allowedExtern (moduleName name : Name) (data : ExternAttrData) : Boo
     | `Node.Secret, `Node.Secret.abortOnPanic, [.standard `all "btc_policy_node_abort_on_panic"]
     | `Operator.Watch, `Operator.Watch.killHook, [.standard `all "btc_policy_operator_kill_hook"]
     | `Operator.Watch, `Operator.Watch.isolateHook, [.standard `all "btc_policy_operator_isolate_hook"]
+    | `Operator.WatchMemory, `Operator.Watch.syncPath, [.standard `all "btc_policy_operator_sync_path"]
     | `Operator.Ceremony, `Operator.Ceremony.publishSeal, [.standard `all "btc_policy_operator_seal_publish"]
     | `Operator.Ceremony, `Operator.Ceremony.createCeremonyDir,
         [.standard `all "btc_policy_operator_create_ceremony_dir"]

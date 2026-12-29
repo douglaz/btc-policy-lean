@@ -200,11 +200,19 @@ def line (at_ : Nat) (state : String) (alert : Alert) : String :=
     alert.members
   "{" ++ ",".intercalate (members.map fun (name, value) => s!"{Json.quote name}:{value}") ++ "}"
 
-private def append (path : String) (text : String) : Run Unit :=
-  attempt (do
-    let handle ← IO.FS.Handle.mk path .append
-    handle.putStrLn text
-    handle.flush) s!"cannot append to {path}"
+/-- Tells standard error, which stops nothing when it is gone. -/
+private def note (text : String) : BaseIO Unit := discard (Coordinator.write? IO.getStderr s!"watch: {text}\n")
+
+/-- Writes one line to standard output and to the log, each whatever becomes of the other. False when one of
+    them did not take it. A line that failed can have left a part in the log, so the next begins on its own. -/
+private def tell (settings : Settings) (torn : IO.Ref Bool) (text : String) : BaseIO Bool := do
+  let shown ← Coordinator.write? IO.getStdout s!"{text}\n"
+  let some path := settings.log | return shown
+  let start := if ← torn.get then "\n" else ""
+  let logged ← (IO.FS.withFile path .append fun file => do file.putStr s!"{start}{text}\n"; file.flush).toBaseIO
+  if let .error error := logged then note s!"cannot append to {path}: {error}"
+  torn.set (!logged.isOk)
+  return shown && logged.isOk
 
 @[extern "btc_policy_operator_kill_hook"]
 private opaque killHook (pid : UInt32) : BaseIO Unit
@@ -234,27 +242,32 @@ private def runHook (command : String) (secs : Nat) (alert : Alert) (text : Stri
     IO.sleep 50
   return some "unreachable"
 
-private def report (settings : Settings) (at_ : Nat) (state : String) (alert : Alert) : Run Unit := do
-  let text := line at_ state alert
-  IO.println text
-  if let some path := settings.log then append path text
-  if state != "raised" then return
-  let some command := settings.hook | return
-  let failure ← match ← (runHook command settings.hookSecs alert text).toBaseIO with
-    | .ok outcome => pure outcome
-    | .error error => pure (some s!"did not start: {error}")
-  if let some why := failure then
-    let text := line at_ "hook-failed" { alert with members := alert.members ++ [("hook", Json.quote why)] }
-    IO.println text
-    if let some path := settings.log then append path text
+/-- What the next poll starts from. A line that could not be written told nobody: its condition stands as before
+    the poll, and so does what was consumed from its guardian, so the next poll raises both again. -/
+private def settle (before next : Memory) (conditions untold : List Alert) : Memory :=
+  let lost := fun (alert : Alert) => untold.any fun other => other.kind == alert.kind && other.key == alert.key
+  let of := fun (index : Nat) (alert : Alert) => alert.members.contains ("guardian", toString index)
+  { next with
+    active := conditions.filter (!lost ·) ++ before.active.filter lost
+    kept := next.kept.zipIdx.map fun (now, index) =>
+      if untold.any (of index) then { (item? before.kept index).getD {} with listed := now.listed } else now
+    pending := next.pending.map fun (index, ids) =>
+      if untold.any fun alert => alert.kind == "UNREQUESTED_PENDING_COMMITMENT" && of index alert then
+        (before.pending.find? (·.1 == index)).getD (index, [])
+      else (index, ids) }
 
 /-- Polls `count` times, or forever. Healthy when no alert was raised in the run. -/
 def run (vault : Sealed) (key : Option Node.Secret.Key) (bearers : Nat → Option String)
     (settings : Settings) : Run (String × Bool) := do
   if let some path := settings.log then
     attempt (discard (IO.FS.Handle.mk path .append)) s!"cannot append to {path}"
+  let file := settings.journal.map (filePath vault)
+  let lock ← file.mapM takeLock
+  let mut memory : Memory := { kept := ← (file.mapM (load vault) : Run (Option (List Kept))).map (·.getD []) }
+  -- A file that cannot be replaced is refused now, and not found out after the first alert.
+  if let some file := file then save vault file memory.kept
   let net ← Net.open vault key bearers
-  let mut memory : Memory := {}
+  let torn ← IO.mkRef false
   let mut raised := 0
   let mut polls := 0
   repeat
@@ -265,13 +278,28 @@ def run (vault : Sealed) (key : Option Node.Secret.Key) (bearers : Nat → Optio
     let now ← Coordinator.unixNow
     let (next, conditions, events) := assess vault settings memory poll now
     let moved := changes memory.active conditions ++ events.map ("raised", ·)
+    let mut untold := []
     for (state, alert) in moved do
-      report settings now state alert
-    raised := raised + (moved.filter (·.1 == "raised")).length
-    memory := { next with active := conditions }
+      unless ← tell settings torn (line now state alert) do untold := alert :: untold
+    let raises := (moved.filter (·.1 == "raised")).map (·.2)
+    if let some command := settings.hook then
+      for alert in raises do
+        let failure ← match ← (runHook command settings.hookSecs alert (line now "raised" alert)).toBaseIO with
+          | .ok outcome => pure outcome
+          | .error error => pure (some s!"did not start: {error}")
+        if let some why := failure then
+          let _ ← tell settings torn (line now "hook-failed" { alert with members := alert.members ++ [("hook", Json.quote why)] })
+    raised := raised + raises.length
+    memory := settle memory next conditions untold
+    -- Last, so that a run that is killed before this tells its events again.
+    if let some file := file then
+      try save vault file memory.kept
+      catch reason => note s!"{reason}: the next poll tries again"
     polls := polls + 1
-    IO.println (s!"watch: poll {polls}: {(poll.rows.filter (·.live)).length} of {poll.rows.length} guardians " ++
-      s!"can sign, {conditions.length} alert(s) active")
+    let _ ← Coordinator.write? IO.getStdout (s!"watch: poll {polls}: {(poll.rows.filter (·.live)).length} of " ++
+      s!"{poll.rows.length} guardians can sign, {conditions.length} alert(s) active\n")
+  -- The lock is held to here.
+  if let some lock := lock then attempt lock.unlock "cannot release the lock"
   return (if raised == 0 then "watch: ok" else s!"watch: ATTENTION, {raised} alert(s) raised", raised == 0)
 
 end Operator.Watch
