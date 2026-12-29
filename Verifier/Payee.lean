@@ -74,4 +74,38 @@ def renderPayee (network : String) (script : ByteArray) : String :=
     base58Address (if mainnet then 5 else 196) (script.extract 2 22)
   else hexEncode script
 
+/-- The witness program of a segwit address, before its checksum, padding and network are known to be right. -/
+private def readSegwit (address : String) : Option ByteArray := do
+  let digits ← (← (address.splitOn "1").getLast?).toList.mapM fun c => bech32Alphabet.toList.idxOf? c
+  let version ← digits.head?
+  let body := (digits.drop 1).take (digits.length - 7)
+  let width := 5 * body.length / 8
+  -- A later version, or another width of version 1, is a script that anyone can spend today.
+  guard ((version == 0 && (width == 20 || width == 32)) || (version == 1 && width == 32))
+  let value := body.foldl (fun n digit => 32 * n + digit) 0
+  let program := Encoding.be width (value >>> (5 * body.length - 8 * width))
+  return ByteArray.mk #[if version == 0 then 0 else 0x51, width.toUInt8] ++ program
+
+private def readBase58 (address : String) : Option ByteArray := do
+  let payload ← decodeBase58Check address
+  guard (payload.size == 21)
+  let version ← (payload[0]? : Option UInt8)
+  let hash := payload.extract 1 21
+  if version == 0 || version == 111 then
+    return ByteArray.mk #[0x76, 0xa9, 20] ++ hash ++ ByteArray.mk #[0x88, 0xac]
+  guard (version == 5 || version == 196)
+  return ByteArray.mk #[0xa9, 20] ++ hash ++ ByteArray.mk #[0x87]
+
+/-- The script of an address on the sealed network. `renderPayee` must give the same address back, which checks
+    the checksum, the padding and the network. A segwit address in capitals is the same address. -/
+def readPayee (network address : String) : Option ByteArray := do
+  -- The longest address has 90 characters.
+  guard (address.length ≤ 90)
+  let lowered := if address == address.toUpper then address.toLower else address
+  if let some script := readSegwit lowered then
+    if renderPayee network script == lowered then return script
+  let script ← readBase58 address
+  guard (renderPayee network script == address)
+  return script
+
 end Verifier

@@ -341,11 +341,14 @@ def writeRefresh (vault : Sealed) (core : Core) (network : Node.Configuration.Ne
   if vault.vault.refreshMaxFeerate < fees.floor then
     Coordinator.warn (s!"refresh_max_feerate {vault.vault.refreshMaxFeerate} sat/vB is below this Bitcoin Core's floor of {fees.floor} " ++
       "sat/vB: its mempool takes no batch of this plan until the floor falls")
+  -- Every read comes before the first file, so a lost backend or an interrupt there leaves nothing behind.
+  let parented ← written.mapM fun batch => return (batch, canonical (← core.parented batch.rows))
   undoing fun made => do
     made.folder out
     let mut lines := []
-    for { name, rows, funds, rate, fee } in written do
-      let packet ← pays vault (canonical (← core.parented rows)) [(vault.script, funds - fee)]
+    for (batch, coins) in parented do
+      let { name, rows, funds, rate, fee } := batch
+      let packet ← pays vault coins [(vault.script, funds - fee)]
       let text := packet.text
       if let .error reason := validateRequest vault.vault (.refresh text) then
         throw s!"{name} is refused: {reason.code}: {reason.explanation}"

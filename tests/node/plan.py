@@ -214,7 +214,7 @@ class Desk:
         backup = vault.folder / "backup.json"
         if not backup.exists():
             shutil.copyfile(vault.sealed / "descriptor-backup.json", backup)
-        if step == "plan":
+        if step == "plan" and "--to" not in words:
             words = ("--to", self.core.address, *words)
         return self.plan(vault, "recover", step, *words, core=core, source=("--backup", backup), **options)
 
@@ -676,6 +676,24 @@ def recovers(desk):
         insist(run.returncode == 1 and "too little for a 999900 sat fee" in run.err and "--fee SATS sets another fee" in run.err and
                not run.folder.exists(), f"a fee that leaves dust: {run.err}")
 
+        # The program itself reads the address, before any call. Core then reads the script as that address.
+        legacy, nested, taproot = (core("getnewaddress", "", kind, wallet="miner") for kind in ("legacy", "p2sh-segwit", "bech32m"))
+        with Proxy(core, lambda *_: None) as proxy:
+            for address in (legacy, nested, taproot, core.address, core.address.upper()):
+                run = desk.recover(vault, "plan", "--to", address, core=proxy)
+                insist(run.returncode == 0, f"a Recovery to {address}: {run.err}")
+                (output,) = core("decodepsbt", run.folder.read_text().strip())["tx"]["vout"]
+                shown = output["scriptPubKey"]["address"]
+                insist(shown == (address.lower() if address.isupper() else address), f"a Recovery pays another address than it was told: {address} {shown}")
+            insist("validateaddress" not in [name for name, _ in proxy.calls], "a Recovery that asks its backend for the script")
+        with Proxy(core, lambda *_: None) as proxy:
+            other = "q" if core.address[-1] != "q" else "p"
+            for address in (core.address[:-1] + other, legacy[:-1] + ("1" if legacy[-1] != "1" else "2"), core.address.capitalize(),
+                            "tb1qw508d6qejxtdg4y5r3zarvary0c5xw7kxpjzsx", "bcrt1pfeesnyr2tx", "bcrt1", "", "1" * 91):
+                run = desk.recover(vault, "plan", "--to", address, core=proxy)
+                insist(run.returncode == 1 and "--to is no address on regtest" in run.err and not proxy.calls and not run.folder.exists(),
+                       f"a Recovery to no address: {address!r} {proxy.calls} {run.out}{run.err}")
+
         # What finalize takes.
         plan = desk.recover(vault, "plan")
         packet = desk.cold(vault, plan, 0)
@@ -704,7 +722,7 @@ def recovers(desk):
         for network, reason, calls in (("signet", "this Bitcoin Core does not serve the network", 1),
                                        ("testnet4", "names no known network", 0), ("", "it names no network", 0)):
             backup.write_text(right.replace('"regtest"', json.dumps(network)))
-            for step, words in (("plan", ()), ("finalize", ("--psbt", packet, "--broadcast", "yes"))):
+            for step, words in (("plan", ("--to", legacy)), ("finalize", ("--psbt", packet, "--broadcast", "yes"))):
                 with Proxy(core, lambda *_: None) as proxy:
                     run = desk.recover(vault, step, *words, core=proxy)
                 insist(run.returncode == 1 and reason in run.err and [name for name, _ in proxy.calls] == ["getblockchaininfo"] * calls,

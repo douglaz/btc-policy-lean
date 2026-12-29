@@ -815,7 +815,7 @@ checks = ["node-plan"]
 
 [[entry]]
 patterns = ["Operator/Plan.lean", "Operator/Compose.lean", "Operator/Inventory.lean", "Operator/Common.lean",
-            "Operator/Recovery.lean", "tests/node/plan.py"]
+            "Operator/Recovery.lean", "Verifier/Payee.lean", "tests/node/plan.py"]
 controls = ["plan-null-ignored", "plan-close-skipped", "plan-mempool-unread", "plan-network-unchecked",
             "plan-header-unchecked", "plan-rows-unbounded", "plan-parent-unsigned", "plan-recovery-as-parent", "plan-second-parent-ignored",
             "plan-change-confirmed", "plan-change-optional", "plan-floor-without-left-out",
@@ -823,7 +823,7 @@ controls = ["plan-null-ignored", "plan-close-skipped", "plan-mempool-unread", "p
             "refresh-aside-over-cap", "refresh-aside-parents-counted", "refresh-old-coin-silent",
             "plan-write-unflushed", "plan-write-left",
             "recovery-immature-composed", "recovery-previous-unread", "recovery-own-transaction-unread",
-            "recovery-offer-unchecked", "recovery-parents-unbounded"]
+            "recovery-offer-unchecked", "recovery-parents-unbounded", "recovery-address-unproved"]
 full = "The composer controls rebuild the operator in isolation and run it against a real Bitcoin Core."
 
 [[entry]]

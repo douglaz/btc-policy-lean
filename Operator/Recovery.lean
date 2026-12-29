@@ -51,12 +51,13 @@ private def Cold.line (vault : Cold) (tip : Accepted) (row : Row) : String :=
     (if tip.time < due then s!"{due - tip.time} s after the tip's {tip.time}" else s!"reached at the tip's {tip.time}") ++
     (if row.immature tip.height then s!"; a coinbase output, not before height {row.coin.height + 99}" else "")
 
-/-- The address as the operator's own Core reads it, which also ties it to the network. -/
-private def destination (core : Core) (address : String) : Run ByteArray := do
-  let reply ← core.call "validateaddress" (Json.quote address)
-  unless (← read (field reply "isvalid" >>= bool) "isvalid") do
-    throw s!"{address} is not an address of this Bitcoin Core's network"
-  read (field reply "scriptPubKey" >>= Node.BackendJson.hex) "scriptPubKey"
+/-- `OPR-37`: the destination is parsed here and bound to the vault's network, so no backend can name another. -/
+private def Cold.destination (vault : Cold) (address : String) : Run ByteArray :=
+  let network := match vault.network with
+    | .bitcoin => "bitcoin"
+    | .signet => "signet"
+    | .regtest => "regtest"
+  need (readPayee network address) s!"--to is no address on {network} that this program can pay"
 
 /-- `CHN-34`'s `W_R`: the heaviest witness of one Recovery-path input. -/
 def recoveryWitness (template : VaultTemplate) : Nat := 34 * template.nodeKeys.length + 304
@@ -132,9 +133,9 @@ def plan (vault : Cold) (core : Core) (coins : List String) (address : String) (
     Run String := do
   let named ← coins.mapM parseOutpoint
   unless named.Nodup do throw "--coin names one coin twice"
+  let script ← vault.destination address
   newFile out
   discard <| core.chain vault.network
-  let script ← destination core address
   let tip ← core.inventory vault.script vault.network
   let first := tip.rows.foldl (fun first row => min first (vault.due row)) (tip.rows.head?.elim 0 vault.due)
   told ("\n".intercalate (s!"tip height {tip.height}, median time past {tip.time}" :: tip.rows.map (vault.line tip) ++
@@ -180,7 +181,7 @@ private def coldPair (vault : Cold) (packet : Packet) (index : Nat) : Run (List 
 /-- Bitcoin Core's reason in closed words (`OPR-8`). -/
 private def rejection (reason : String) : String :=
   (["non-BIP68-final", "min relay fee not met", "mempool min fee not met", "txn-mempool-conflict", "insufficient fee",
-    "missing-inputs", "bad-txns-inputs-missingorspent", "bad-txns-premature-spend-of-coinbase", "dust"].find? (· == reason)).getD
+    "missing-inputs", "bad-txns-inputs-missingorspent", "bad-txns-premature-spend-of-coinbase", "dust", "max-fee-exceeded"].find? (· == reason)).getD
     "for a reason that this program does not know"
 
 /-- Checks that the packet is this vault's Recovery and nothing else, and looks for its own transaction, which an

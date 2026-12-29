@@ -73,7 +73,7 @@ NODE_CONTROLS = {
     "refresh-age-without-margin", "refresh-aside-over-cap", "refresh-aside-parents-counted", "refresh-old-coin-silent",
     "plan-write-unflushed", "plan-write-left", "operator-reply-end-awaited", "sign-reply-at-length",
     "recovery-immature-composed", "recovery-previous-unread", "recovery-own-transaction-unread", "recovery-offer-unchecked",
-    "recovery-parents-unbounded",
+    "recovery-parents-unbounded", "recovery-address-unproved",
     "status-catching-up-accepted", "status-window-per-guardian", "status-recheck-ages-heartbeats", "status-journal-before-answers",
     "status-repeats-peer-text", "watch-repeats-peer-text", "watch-escape-unavailable-omitted",
     "status-count-unbounded", "watch-counts-foreign", "watch-second-foreign-silent", "pending-prints-foreign-id",
@@ -2204,6 +2204,8 @@ def node_controls(plant):
              "recovers_long", "plan: one coin too small: "),
             ("recovery-parents-unbounded", "Recovery", " && (rows.map (·.size)).sum ≤ Compose.parentLimit", "",
              "recovers_long", "plan: coins of one long transaction: "),
+            ("recovery-address-unproved", "../Verifier/Payee", "    if renderPayee network script == lowered then return script\n",
+             "    return script\n", "recovers", "plan: a Recovery to no address: "),
             ("operator-reply-end-awaited", "../Node/Http", "receive · limit cut (beyond := true)", "receive · limit cut (toEnd := true)",
              "replies", "plan: a reply of Bitcoin Core: a whole reply")):
         @plant(name)

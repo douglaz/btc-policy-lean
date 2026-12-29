@@ -208,7 +208,7 @@ def plans(vault, core, operator, auth, cwd):
     core.fund(vault.v, 3 * j.COIN)
     core.mine()
     with Proxy(core, lambda *_: None) as proxy, planning(operator, vault, proxy, auth, cwd, cwd / "typo", "nowhere") as child:
-        insist(child.wait(30) == 1 and proxy.calls and SCAN not in proxy.calls, "a mistyped address cost a scan")
+        insist(child.wait(30) == 1 and not proxy.calls, f"a mistyped address cost a call: {proxy.calls}")
     for call in ("getblockchaininfo", SCAN):
         with (Proxy(core, lambda name, _: b" " if name == call else None) as proxy,
               planning(operator, vault, proxy, auth, cwd, cwd / "tail") as child):

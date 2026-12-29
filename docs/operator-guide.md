@@ -864,8 +864,8 @@ members, and to the manifest where there is one, before they contact Bitcoin Cor
    unsigned: two of the three recovery keys sign it before recover finalize
    ```
 
-   The fee is your Bitcoin Core's estimate, or its floors where it has none. `--fee SATS` sets the whole fee
-   instead. A fee above a tenth of the coins, or below what that Bitcoin Core's mempool takes now, is a
+   The fee rate is the higher of your Bitcoin Core's estimate, if it has one, and its floors. `--fee SATS`
+   sets the whole fee instead. A fee above a tenth of the coins, or below what that Bitcoin Core's mempool takes now, is a
    warning and not a refusal: read that line before anyone signs.
 
    A plan spends every coin and never leaves one out by itself. If it cannot, it writes nothing, and the

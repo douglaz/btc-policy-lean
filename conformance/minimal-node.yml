@@ -6,7 +6,9 @@
 # six system laws (L1-L6). routes and bounds are this record's own groups for
 # the HTTP surface and the resource bounds. A partial row says what its evidence
 # leaves out. tools/check_node_record.py checks the record in the node-record
-# gate stage.
+# gate stage. The operator's rows OPR-32 to OPR-54, OPR-65, OPR-72 to OPR-75 and
+# OPR-82 to OPR-86, with CNF-126, CNF-151 and CNF-185, were built against the later
+# commit 5e128de of the specification.
 schema_version: 2
 specification: "Protocol v2 clean architecture specification, numeric schema revision 5"
 specification_commit: 74e9401eb9e15f7e09813ee3c0c1e9b455536a4e
@@ -487,6 +489,8 @@ evidence:
   recovery-immature: {run: node-plan, source: tests/node/plan.py, assertion: "an immature Recovery: ", plants: [recovery-immature-composed]}
   recovery-fee-shown: {run: node-plan, source: tests/node/plan.py, assertion: "the fee of a Recovery: ", plants: []}
   recovery-fee-dust: {run: node-plan, source: tests/node/plan.py, assertion: "a fee that leaves dust: ", plants: []}
+  recovery-address: {run: node-plan, source: tests/node/plan.py, assertion: "a Recovery to no address: ", plants: [recovery-address-unproved]}
+  recovery-address-kinds: {run: node-plan, source: tests/node/plan.py, assertion: "a Recovery pays another address than it was told: ", plants: []}
   recovery-one-key: {run: node-plan, source: tests/node/plan.py, assertion: "one cold key: ", plants: []}
   recovery-altered: {run: node-plan, source: tests/node/plan.py, assertion: "finalize took ", plants: [recovery-previous-unread]}
   recovery-other-word: {run: node-plan, source: tests/node/plan.py, assertion: "another word for --broadcast: ", plants: []}
@@ -706,7 +710,7 @@ requirements:
   OPR-54: {status: partial, evidence: [submit-record-first, submit-record-fields, batch-observed, status-own-spend, pending-sets], theorems: [], limit: "The record of a Spend holds the ordered outpoints of 36 bytes, and none of a Refresh. Spends with several inputs are not run in the kit. The reader takes the earlier form, a commitment id alone on a line."}
   OPR-65: {status: partial, evidence: [batch-order, batch-observed, refresh-age, refresh-batches, refresh-no-op, refresh-set-aside, refresh-aside-others, refresh-aside-late, refresh-aside-dust, refresh-fee-shown, refresh-cap-below-floor], theorems: [], limit: "Two batches run, both observed or the first not. refresh plan fills batches of 24 by age, counts the coins it holds back, and writes nothing when none is old enough. A batch above the tenth or below the dust threshold is set aside whole with its count, sum and earliest maturity, and the others go out unchanged. The refusals of refresh plan run for a coin that is gone and not for each fault of the evidence."}
   OPS-2: {status: partial, evidence: [status-chain-states, status-chain-recheck, status-chain-last-read], theorems: [], limit: "The constructed poll distinguishes chain readiness from signing liveness. Per-node event cursors and the retirement boundary are outside this evidence."}
-  OPR-72: {status: partial, evidence: [recovery-immature, recovery-fee-shown, recovery-fee-dust, recovery-one-key, recovery-altered, recovery-other-word, recovery-crowd, recovery-old-coin, recovery-parent-bytes, recovery-offer-holds, recovery-whole-fee, recovery-no-set], theorems: [], limit: "The report of every coin, the four limits after it, the offered coins with and without --fee, the fee with its origin and the two warnings run, and the plans of the offered coins compose. The destination is read by the Operator's own Bitcoin Core and not parsed locally. No test has an immature coinbase or a Recovery at the size bound."}
+  OPR-72: {status: partial, evidence: [recovery-address, recovery-address-kinds, recovery-immature, recovery-fee-shown, recovery-fee-dust, recovery-one-key, recovery-altered, recovery-other-word, recovery-crowd, recovery-old-coin, recovery-parent-bytes, recovery-offer-holds, recovery-whole-fee, recovery-no-set], theorems: [], limit: "The report of every coin, the four limits after it, the offered coins with and without --fee, the fee with its origin and the two warnings run, and the plans of the offered coins compose. The program parses the destination itself before any call: segwit version 0, taproot, and the two base58 forms. No test has an immature coinbase or a Recovery at the size bound."}
   OPR-73: {status: partial, evidence: [recovery-altered, recovery-checked], theorems: [], limit: "recover finalize reads the base64 and the binary form and refuses an input without its previous transaction. The checks of a key holder and the exchange between three machines are procedure."}
   OPR-74: {status: partial, evidence: [older-set-recovers, recovery-backup-network, recovery-old-coin], theorems: [], limit: "Recovery runs from descriptor-backup.json alone. A backup of another network stops at the first call, and one with no known network before any. The public signet challenge is checked by the node's own reader and not run here. There is no balance command."}
   OPR-75: {status: partial, evidence: [recovery-checked, recovery-new-file, recovery-answer-lost, recovery-repeated], theorems: [], limit: "A lost answer, the repeated run with the transaction in the mempool and in a block, and a taken --out run. A final transaction whose output is already spent is not run."}
