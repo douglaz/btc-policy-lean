@@ -1,5 +1,5 @@
 {
-  "provenance": "WIR-26 to WIR-31 published vector blocks from 08-wire-contract.md at btc-policy-spec 7035e279d5ce81ec6e4bab6d0a486712dfb011db",
+  "provenance": "WIR-26 to WIR-31 and WIR-42 published vector blocks from 08-wire-contract.md at btc-policy-spec 68e97d806b66107d5bd81ad0313a81645ca94fbc",
   "vectors": [
     {
       "source": "WIR-26 digest 1",
@@ -54,6 +54,12 @@
       "tag": "btc-policy/coord-request/v0",
       "preimage": "111111111111111111111111111111111111111111111111111111111111111105000000020f00000063484e69645038425245465245534803000000722d31200775680000000001000000",
       "digest": "371d32bbd3e5081ec0b13d8633482a879721fab25f97e17b9d8de24966dc43ac"
+    },
+    {
+      "source": "WIR-42 digest 1",
+      "tag": "btc-policy/tls-channel-binding/v0",
+      "preimage": "f1c3f7a7075f83131dc31d69cb6d75c819c4114d81446c751d3769d231fedd9c86c329d533c54843354039bb4806ed65d9ba29b4378b2601758e34ea61c634f9",
+      "digest": "c9c529c8fb10392d0dec279715ec4ec82316c6bf427a8f5eb627f1150ed7d3b7"
     }
   ]
 }
