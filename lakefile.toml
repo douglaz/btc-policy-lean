@@ -38,6 +38,8 @@ root = "Tests.Validator"
 [[lean_exe]]
 name = "btc-policy-verify"
 root = "Main"
+# Lean names its OpenSSL in every link. This program calls nothing in it, so it must not load it.
+moreLinkArgs = ["-Wl,--as-needed"]
 
 [[lean_lib]]
 name = "Node"

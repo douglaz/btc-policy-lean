@@ -265,6 +265,8 @@ def linked_library(root):
         require(len(paths) == 1 and Path(paths[0]).resolve(strict=True) == pinned,
                 f"{executable} is not linked to the pinned libsecp256k1:\n{linked}")
         print(f"{executable} linked libsecp256k1 {version}: {pinned}", flush=True)
+    # Every link names the OpenSSL that Lean was built with.
+    require(not re.search(r"^\s*lib(?:ssl|crypto)\.", linked, re.M), f"{executable} loads OpenSSL:\n{linked}")
 
 
 def walk_report(output):
@@ -358,6 +360,9 @@ def node_smoke(root):
                                 "backup challenge", "backup verify", "retire plan"))):
             executable = directory / name
             command(("install", "-m", "0755", root / ".lake/build/bin" / name, executable), root)
+            linked = command(("ldd", executable), root, capture=True)
+            loaded = re.findall(r"^\s*lib(?:ssl|crypto)\.so\S*\s+=>\s+(/\S+)/lib(?:ssl|crypto)\.", linked, re.M)
+            require(loaded == [os.environ["OPENSSL_LIB"]] * 2, f"{name} does not load the pinned OpenSSL:\n{linked}")
             usage = subprocess.run((executable, "--help"), cwd=cwd, env={}, text=True, capture_output=True)
             require(usage.returncode == 0 and not usage.stderr and usage.stdout.startswith(f"Usage: {name} --help\n")
                     and all(f"{name} {mode}" in usage.stdout for mode in modes),
