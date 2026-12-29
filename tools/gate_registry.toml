@@ -290,7 +290,8 @@ controls = ["events-wait-on-sign-lock", "reply-unknown-member-refused", "sign-pi
             "vault-escape-reads-behind-tip", "s25-watch-pass-unbounded", "watch-returned-fork-kept",
             "watch-range-checked-first", "watch-starts-at-genesis", "watch-without-lookback", "watch-anchors-forgotten",
             "watch-reset-above-short-chain", "view-compares-whole-mempool", "view-ancestor-unproved",
-            "view-ledger-generation-ignored", "deadline-stop-from-promise"]
+            "view-ledger-generation-ignored", "deadline-stop-from-promise",
+            "view-needs-fee-reading", "fee-requirement-in-whole-vbytes"]
 full = "These controls rebuild the node and its test binary in isolation."
 
 [[entry]]

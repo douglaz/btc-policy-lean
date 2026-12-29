@@ -54,13 +54,13 @@ def cpfpExport : Bool :=
   let cfg := federation true
   let atCutoff := latchAtCutoff cfg (openSpend cfg)
   let (ready, env) := cpfpFixture
-  let missing := authorizeAt cfg atCutoff 1 (timeEnv 117 22 { chain 2 with standaloneRate := none }) escapeId .localWitness
   let early := tryAction cfg ready 1 { env with rawWall := 121 } (.proposeAssemble escapeId)
   let proposal := tryAction cfg ready 1 env (.proposeAssemble escapeId)
   let id := (stateAt proposal).effectJournal.cursor
   let stale := tryAction cfg proposal 1 { env with preflight := { env.preflight with stamp := 2 } } (.handoffEffect id)
   let withSession := fun (change : OperatorSession → Option OperatorSession) => tryAction cfg proposal 1
     { env with preflight := { env.preflight with operator := env.preflight.operator.bind change } } (.handoffEffect id)
+  let missing := tryAction cfg proposal 1 { env with preflight := { env.preflight with standaloneRate := none } } (.handoffEffect id)
   let invalid := withSession fun _ => none
   let forged := withSession fun s => some { s with authenticated := false }
   let otherVault := withSession fun s => some { s with wallet := s.wallet + 1 }
@@ -69,7 +69,7 @@ def cpfpExport : Bool :=
   let exported := tryAction cfg proposal 1 env (.handoffEffect id)
   noHeldQuorum atCutoff escapeId && ready.exposedAuthority.length == 3 &&
     lastBody missing == some (.reply (.error .evidence)) &&
-    (stateAt missing).effectJournal.rows.isEmpty &&
+    (stateAt missing).effectJournal.handoffs.isEmpty &&
     lastBody early == some (.reply (.error .evidence)) &&
     lastBody stale == some (.reply (.error .evidence)) &&
     lastBody invalid == some (.reply (.error .evidence)) &&

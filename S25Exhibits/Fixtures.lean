@@ -129,9 +129,10 @@ def witnessRetry : SpendRequest :=
 def refresh (nonce : UInt8) (expiry := 150) : RefreshRequest :=
   ⟨auth nonce expiry, member [nextCoin] [out vaultScript 950] nonce⟩
 
+/-- The fixture's chain view, whose standalone requirement is `rate` sat/vB. -/
 def chain (rate := 1) (stamp := 1) : ChainView := {
   stamp, fresh := true, prevouts := [⟨firstCoin, some 80⟩, ⟨nextCoin, some 80⟩],
-  watched := [firstCoin], tipMtp := some 100, standaloneRate := some rate, packageChecked := true
+  watched := [firstCoin], tipMtp := some 100, standaloneRate := some (1000 * rate), packageChecked := true
 }
 
 def timeEnv (wall mono : Nat) (view : ChainView := chain) : StepEnv :=

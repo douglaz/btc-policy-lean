@@ -10,6 +10,7 @@ namespace S25.Figures
 /-! ## Federation shape -/
 
 abbrev minT : Nat := 2
+abbrev maxT : Nat := 8
 abbrev coefficient : Nat := 2
 abbrev offset : Nat := 1
 

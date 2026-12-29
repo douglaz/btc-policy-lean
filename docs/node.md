@@ -182,10 +182,17 @@ windows. `S25.federationSpendBound` proves it for destination outputs plus fees.
 
 ## Escape operator export
 
-A node configured with `[escape_operator]` may hand a finalized Escape to its escape wallet
-when Core refuses it only for its fee. The Escape's signed fee must meet
-`escape_feerate_floor` at its finalized size and fall below Core's standalone relay rate. The
-export happens inside `[T, T + combine_slack_secs]` and strictly after
+A guardian signs its share of the Escape once the signed fee meets `escape_feerate_floor` at the
+largest size the finished witness can have. It does not look at Core's fee requirement there, and it
+makes no difference whether it has an escape wallet: any peer that has one can use the share
+(`DUR-37`).
+
+Once an Escape has its quorum, Core's acceptance check on the exact bytes decides. If Core accepts it,
+the node broadcasts it. If Core refuses it only for its fee, and the fee is below Core's requirement at
+the exact size, a node configured with `[escape_operator]` hands it to its escape wallet. In every
+other case nothing leaves on that pass, and the next pass asks again. The requirement is the larger of
+Core's two relay floors, compared in whole sat/kvB (`WTC-15`); without a reading of it nothing is
+exported. The export happens inside `[T, T + combine_slack_secs]` and strictly after
 `T + delivery_horizon_secs`, so the horizon must sit below the slack. With the defaults the
 window is `(T + 60, T + 180]`. The federation never submits a below-floor parent itself.
 
@@ -490,8 +497,8 @@ be equal. One failure is tried again as a whole, and a second one ends that pass
 
 After slow work, such as Core's acceptance check or the escape operator's session, the node reads all
 of it again and compares it with what it started from. Any difference ends the attempt. Core's fee
-requirement is read each time and is not compared, so it may move while the Escape still meets it
-(`WTC-15`). At most 24 unconfirmed ancestors are accepted, each authorized and in the mempool
+requirement is read each time and is not compared, so it may move or fail to be read. It matters only
+to an export (`WTC-15`). At most 24 unconfirmed ancestors are accepted, each authorized and in the mempool
 (`WTC-24`).
 
 No such read asks for the whole mempool, so its size and its arrivals do not hold up an Escape. The

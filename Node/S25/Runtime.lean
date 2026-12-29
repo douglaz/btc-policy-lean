@@ -46,12 +46,12 @@ def relaySend (identity : Envelope.Identity) (key : Secret.Key) (clock : Clock.S
       | _ => .taken
   return .unreachable
 
-/-- Core's relay floors in BTC/kvB, as integer sat/vB rounded up. -/
+/-- `WTC-15`: the larger of Core's two relay floors, in whole sat/kvB as Core states them. -/
 def standaloneRate (client : Rpc.Client) : Call Nat := do
   let info ← Rpc.call client "getmempoolinfo"
   let pool ← liftExcept (field info "mempoolminfee" >>= amount)
   let relay ← liftExcept (field info "minrelaytxfee" >>= amount)
-  return (max pool relay + 999) / 1000
+  return max pool relay
 
 /-- Each queued partial's place in the channel retry schedule, by queue entry. -/
 abbrev PartialWaits := IO.Ref (List (Nat × S25Ingress.RelayPeer))
@@ -144,7 +144,9 @@ private def Runtime.escapeView (rt : Runtime) (state : NodeState) (c : Candidate
     tip, live := points.zip (← Backend.prevouts rt.client points)
     mined := spent.zip (← Backend.prevouts rt.client spent (mempool := false))
     named := ids.zip (← Backend.presence rt.client ids) : Observed }
-  let (seen, rate) ← S25Backend.bracket rt.client tip collect (standaloneRate rt.client)
+  -- `DUR-37`: only an export needs the fee requirement, so a failed reading costs nothing else.
+  let reading := try return some (← standaloneRate rt.client) catch _ => return none
+  let (seen, standaloneRate) ← S25Backend.bracket rt.client tip collect reading
   -- DUR-31: an Escape that the mempool or the chain already holds has nothing to release.
   unless seen.named.head?.any (·.2 == .absent) do return {}
   let live := Std.HashMap.ofList seen.live
@@ -166,7 +168,7 @@ private def Runtime.escapeView (rt : Runtime) (state : NodeState) (c : Candidate
   return {
     seen, authorizedCount := some accepted.length
     chain := {
-      stamp := tip.hash, fresh := true, watched, activeAuthorized := active, standaloneRate := some rate
+      stamp := tip.hash, fresh := true, watched, activeAuthorized := active, standaloneRate
       packageChecked := true
       preWitness := if grounded then some ⟨c.gen, c.checked, tip.hash⟩ else none } }
 

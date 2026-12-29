@@ -4,10 +4,14 @@ import S25Core.Escape
 
 namespace S25
 
+/-- The fee Bitcoin Core asks of `size` vbytes at a rate in sat/kvB: a fraction of a satoshi counts
+as a whole one. -/
+def relayFee (rate size : Nat) : Nat := (rate * size + 999) / 1000
+
+/-- The fee evidence before the witness is complete: the sealed floor at the upper size bound, on every
+node alike. The partial goes to the peers, so what this node can deliver by itself decides nothing here. -/
 def CheckedTx.preWitnessFee (cfg : Config) (c : CheckedTx) (v : ChainView) : Bool :=
-  v.packageChecked && (v.standaloneRate.any (fun rate =>
-    c.fee ≥ cfg.policy.escapeFloor * c.sizeUpper &&
-      (c.fee ≥ rate * c.sizeUpper || c.fee < rate * c.sizeLower)))
+  v.packageChecked && c.fee ≥ cfg.policy.escapeFloor * c.sizeUpper
 
 def Candidate.eligible (cfg : Config) (s : NodeState) (env : StepEnv) (c : Candidate) (checkHold := true) : Bool :=
   c.opened && !s.poisoned &&
@@ -179,6 +183,9 @@ def NodeState.pastHorizon (cfg : Config) (s : NodeState) (nowEff : Nat) : Bool :
 def OperatorSession.bound (session : OperatorSession) (operator : EscapeOperator) (parent : Digest) : Bool :=
   session.recipient == operator.recipient && session.parent == parent && decide (session.link = operator.link)
 
+/-- For an Escape the backend's own acceptance decides the broadcast, whatever the signed fee is. An
+export needs both its refusal for the fee and a signed fee below the requirement at the exact size;
+where the two disagree the pass delivers nothing. -/
 def Candidate.finalHandoff (cfg : Config) (s : NodeState) (env : StepEnv)
     (c : Candidate) (final : FinalEvidence) : Option Handoff :=
   let v := env.preflight
@@ -193,8 +200,8 @@ def Candidate.finalHandoff (cfg : Config) (s : NodeState) (env : StepEnv)
       let session ← v.operator
       let operator ← cfg.policy.escapeOperator
       if final.belowFloor && final.spendableEscapeOutput &&
-          v.preWitness == some ⟨c.gen, c.checked, v.stamp⟩ && c.checked.preWitnessFee cfg v &&
-          v.standaloneRate.any (fun rate => c.checked.fee < rate * final.size) &&
+          v.preWitness == some ⟨c.gen, c.checked, v.stamp⟩ && v.packageChecked &&
+          v.standaloneRate.any (fun rate => c.checked.fee < relayFee rate final.size) &&
           session.wallet == cfg.policy.wallet && session.authenticated && session.authorized &&
           session.bound operator c.checked.txid && s.pastHorizon cfg env.nowEff then
         some (.exportParent session.recipient)

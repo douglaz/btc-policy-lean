@@ -66,11 +66,12 @@ structure Port where
   /-- Opens a fresh session for one parent txid. It sends no transaction bytes. -/
   openOperator : Digest → IO (Option Operator)
 
-/-- Current checks on the exact finalized bytes. Unknown acceptance is no evidence. -/
+/-- Current checks on the exact finalized bytes. Unknown acceptance is no evidence. `DUR-37`: the fee is
+    below the requirement only when Core refuses it and it falls short at this exact size. -/
 def evidence (cfg : S25.Config) (view : ChainView) (exact : Finalized) (size : Nat)
     (verdict : Option Acceptance) : Option FinalEvidence := do
   let verdict ← verdict
-  let below := verdict == .belowFee && view.standaloneRate.any (fun rate => exact.member.fee < rate * size)
+  let below := verdict == .belowFee && view.standaloneRate.any (fun rate => exact.member.fee < S25.relayFee rate size)
   let spendable := exact.member.tx.outputs.any (fun o =>
     cfg.policy.escapeScripts.contains o.script && S25.dustThresholdAt cfg.policy.dustRelay o.script ≤ o.amount)
   return ⟨view.stamp, exact, size, exact.quorumOk cfg, verdict == .accepted, below, spendable⟩

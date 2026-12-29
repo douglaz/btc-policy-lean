@@ -3,6 +3,18 @@ import S25Proofs.Authority
 
 namespace S25
 
+/-- A fee meets the requirement exactly when it does in thousandths of a satoshi, with no rounding. -/
+theorem relayFeeMet (rate size fee : Nat) : relayFee rate size ≤ fee ↔ rate * size ≤ 1000 * fee := by
+  unfold relayFee
+  omega
+
+/-- The sealed floor that the check before the witness asks for holds at every size the finished witness
+can have. -/
+theorem preWitnessHolds {cfg : Config} {c : CheckedTx} {v : ChainView} (granted : c.preWitnessFee cfg v = true)
+    {size : Nat} (bounded : size ≤ c.sizeUpper) : cfg.policy.escapeFloor * size ≤ c.fee := by
+  simp only [CheckedTx.preWitnessFee, Bool.and_eq_true, decide_eq_true_eq] at granted
+  exact Nat.le_trans (Nat.mul_le_mul_left _ bounded) granted.2
+
 /-- Every check `Candidate.finalHandoff` makes before it offers an export, except the clock. -/
 structure ExportReady (cfg : Config) (s : NodeState) (env : StepEnv) (c : Candidate) (final : FinalEvidence)
     (session : OperatorSession) (operator : EscapeOperator) : Prop where
@@ -15,8 +27,8 @@ structure ExportReady (cfg : Config) (s : NodeState) (env : StepEnv) (c : Candid
   belowFloor : final.belowFloor = true
   spendable : final.spendableEscapeOutput = true
   preWitness : (env.preflight.preWitness == some ⟨c.gen, c.checked, env.preflight.stamp⟩) = true
-  preWitnessFee : c.checked.preWitnessFee cfg env.preflight = true
-  belowRate : env.preflight.standaloneRate.any (fun rate => c.checked.fee < rate * final.size) = true
+  packageChecked : env.preflight.packageChecked = true
+  belowRate : env.preflight.standaloneRate.any (fun rate => c.checked.fee < relayFee rate final.size) = true
   present : env.preflight.operator = some session
   provisioned : cfg.policy.escapeOperator = some operator
   vault : session.wallet = cfg.policy.wallet
@@ -77,7 +89,7 @@ theorem exportOffered {cfg : Config} {s : NodeState} {env : StepEnv} {c : Candid
     have named := (boundIff session operator c.checked.txid).1 ready.bound
     have floor : ¬ c.checked.fee < cfg.policy.escapeFloor * final.size := Nat.not_lt.2 ready.floor
     simp [Candidate.finalHandoff, NodeState.pastHorizon, ready.role, ready.classified, ready.quorum, ready.covered, floor,
-      ready.notStandalone, ready.belowFloor, ready.spendable, ready.preWitness, ready.preWitnessFee,
+      ready.notStandalone, ready.belowFloor, ready.spendable, ready.preWitness, ready.packageChecked,
       ready.belowRate, ready.present, ready.provisioned, ready.vault, ready.authenticated, ready.authorized,
       ready.bound, late, named.1]
 

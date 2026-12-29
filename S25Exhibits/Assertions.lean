@@ -5,6 +5,7 @@ import S25Exhibits.CarrierCases
 import S25Exhibits.LinkCases
 import S25Exhibits.FreezeCases
 import S25Exhibits.RecoveryCases
+import S25Exhibits.FeeCases
 
 namespace S25.Exhibits
 
@@ -170,5 +171,11 @@ theorem closedWindowSlidesPasses : closedWindowSlides = true := by decide +kerne
 theorem recoveryLockOnEveryInputPasses : recoveryLockOnEveryInput = true := by decide
 
 theorem recoveryLockFormRefusedPasses : recoveryLockFormRefused = true := by decide
+
+theorem floorFeeGrantedPasses : floorFeeGranted = true := by decide +kernel
+
+theorem peerExportsForAllPasses : peerExportsForAll = true := by decide +kernel
+
+theorem deliveryDecidedPasses : deliveryDecided = true := by decide +kernel
 
 end S25.Exhibits

@@ -96,7 +96,7 @@ private def hot (dir : System.FilePath) : IO Unit := do
   let clock ← IO.mkRef (1000, 10)
   let (service, c, view) ← openHot dir clock [(0, 15), (2, 14)]
   let probe ← Probe.new
-  let short := { view with standaloneRate := some 1000 }
+  let short := { view with standaloneRate := some 1000000 }
   check ((← propose service (probe.port (some .belowFee) .refused) c short).isNone && (← probe.opened.get).isEmpty)
     "S25 below-fee Hot contacted the escape operator"
   let some first ← propose service (probe.port (some .accepted) .refused) c view
@@ -157,9 +157,10 @@ private def stale (dir : System.FilePath) : IO Unit := do
       resident after c (!·.wasBroadcast)) "S25 cancelled Hot proposal changed exposure, journal or broadcast state"
     check (← probe.wiped) "S25 cancelled Hot proposal kept its payload copy"
 
+/-- `rate` is in sat/vB. -/
 private def escapeView (service : S25Ingress.Service) (c : S25.Candidate) (rate : Nat) : IO S25.ChainView := do
   let view ← directView service c
-  return { view with packageChecked := true, standaloneRate := some rate
+  return { view with packageChecked := true, standaloneRate := some (1000 * rate)
                      preWitness := some ⟨c.gen, c.checked, view.stamp⟩ }
 
 /-- A Duress pair with a quorum on its Escape, ticked at `T`. -/
@@ -599,6 +600,54 @@ private def release (dir : System.FilePath) : IO Unit := do
     check ((← probe.exports.get).length == (if falls then 0 else 1) && (← b.count "sendrawtransaction") == 0)
       (if falls then "S25 Escape was exported after the fee requirement fell" else "S25 below-floor Escape was not exported")
 
+/-- CNF-159: the release pass queues its partials at the sealed floor whatever the fee requirement is, also
+    with no reading of it. Then Core's verdict chooses: acceptance broadcasts, and a refusal for the fee
+    exports where the fee is below the requirement in sat/kvB at the exact size. -/
+private def delivery (dir : System.FilePath) : IO Unit := do
+  let clock ← IO.mkRef (1000, 10)
+  let refused := fun reason => s!"\"allowed\":false,\"reject-reason\":\"{reason}\""
+  let short := refused "min relay fee not met"
+  let due := fun rate verdict => do
+    clock.set (1000, 10)
+    let (service, c, deadline) ← dueEscape dir clock
+    clock.set (deadline + 6, 76)
+    let some target := c.checked.inputFacts.head? | throw (IO.userError "S25 target fixture input")
+    let b ← Backed.create { coins := [⟨target.point, target.amount, 1, "51"⟩], sent := c.checked.txid, rate, verdict }
+    let probe ← Probe.new
+    let session : S25.OperatorSession := ⟨service.shared.config.policy.wallet, 70, c.checked.txid, .loopback, true, true⟩
+    let rt ← b.boot service
+    let rt := { rt with port := { rt.port with openOperator := (probe.port none .broadcast (session := some session)).openOperator } }
+    job rt.releasePass
+    return (service, c, b, probe, rt)
+  -- 5 sat/vB asks for more than the fee at the upper size bound and for less at the lower one.
+  for rate in ["0.00005000", "0.00004000", "null", "0.00050000"] do
+    let (service, c, _, probe, _) ← due rate (refused "a fixture reason")
+    let rows := (← snapshot service).effectJournal.rows
+    check (4 * c.checked.sizeUpper ≤ c.checked.fee && 5 * c.checked.sizeLower ≤ c.checked.fee &&
+      c.checked.fee < 5 * c.checked.sizeUpper) s!"S25 fee fixture: {c.checked.fee} sat, {c.checked.sizeLower} to {c.checked.sizeUpper} vB"
+    check (rows.any (·.member.commitId == c.id)) s!"S25 Escape partial waited for a fee requirement of {rate}"
+    check ((← probe.opened.get).isEmpty) "S25 Escape refused for another reason opened an operator session"
+  let (service, c, b, probe, rt) ← due "null" short
+  let state ← snapshot service
+  let some exact := (S25.Candidate.find state c.id).bind (state.finalize service.shared.config)
+    | throw (IO.userError "S25 fee fixture quorum")
+  let size := S25Assembly.virtualSize exact (S25Assembly.witnessed exact)
+  let met := 1000 * c.checked.fee / size
+  let btc := fun rate => Core.coinText rate
+  for (name, rate, verdict, sent, exported) in ([
+      ("accepted with no reading", "null", "\"allowed\":true", 1, 0),
+      ("accepted below the requirement", btc (met + 1), "\"allowed\":true", 1, 0),
+      ("refused for its fee at the requirement", btc met, short, 0, 0),
+      ("refused for its fee below the requirement", btc (met + 1), short, 0, 1),
+      ("refused for its fee with no reading", "null", short, 0, 0),
+      ("refused for another reason", btc (met + 1), refused "a fixture reason", 0, 0)] : List (String × String × String × Nat × Nat)) do
+    b.facts.modify ({ · with rate, verdict })
+    b.log.set []
+    probe.exports.set []
+    job rt.releasePass
+    check ((← b.count "sendrawtransaction") == sent && (← probe.exports.get).length == exported)
+      s!"S25 Escape was delivered wrongly: {name}"
+
 /-- SPN-33: a checked mempool spender of a Hold's inputs settles it, with or
     without a local proposal. -/
 private def releaseSettlement (dir : System.FilePath) : IO Unit := do
@@ -769,7 +818,7 @@ def run (directory : String) (only : Option String := none) : IO UInt32 := do
   let fixtures : List (String × (System.FilePath → IO Unit)) := [
     ("hot", hot), ("stale", stale), ("escape", escape), ("settlement", settlement),
     ("watched-coverage", watchedCoverage), ("ancestry", ancestry), ("replacement", replacement), ("release", release),
-    ("release-settlement", releaseSettlement), ("watch-start", watchStart), ("watch-passes", watchPasses), ("watch-return", watchReturn)]
+    ("delivery", delivery), ("release-settlement", releaseSettlement), ("watch-start", watchStart), ("watch-passes", watchPasses), ("watch-return", watchReturn)]
   for (name, fixture) in fixtures do
     if only.all (· == name) then fixture dir
   IO.println "S25 assembly, handoff and settlement fixtures passed"

@@ -1599,6 +1599,7 @@ def node_controls(plant):
     started = lambda _: (sys.executable, "-IB", "tests/s25_ingress.py", "--handoff-unit=watch-start")
     ancestry = lambda _: (sys.executable, "-IB", "tests/s25_ingress.py", "--handoff-unit=ancestry")
     replacement = lambda _: (sys.executable, "-IB", "tests/s25_ingress.py", "--handoff-unit=replacement")
+    delivery = lambda _: (sys.executable, "-IB", "tests/s25_ingress.py", "--handoff-unit=delivery")
     release = lambda _: (sys.executable, "-IB", "tests/s25_ingress.py", "--handoff-unit=release")
     for name, path, before, after, test, diagnostic in (
         ("config-mode-unchecked", "c/node.c", "if ((info.st_mode & 077) != 0 || info.st_uid != geteuid())",
@@ -1685,12 +1686,17 @@ def node_controls(plant):
         ("watch-reset-above-short-chain", "Node/S25/Runtime.lean", "low := min held.low (tip.height - lookback)", "low := held.low",
          started, "node-test: S25 watch did not start again below a shorter tip"),
         ("view-compares-whole-mempool", "Node/S25/Runtime.lean",
-         "  let (seen, rate) ← S25Backend.bracket rt.client tip collect (standaloneRate rt.client)\n",
+         "  let (seen, standaloneRate) ← S25Backend.bracket rt.client tip collect reading\n",
          "  let pool := do liftExcept (field (← Rpc.call rt.client \"getrawmempool\" \"false,true\") \"mempool_sequence\" >>= nat)\n"
          "  let before ← pool\n"
-         "  let (seen, rate) ← S25Backend.bracket rt.client tip collect (standaloneRate rt.client)\n"
+         "  let (seen, standaloneRate) ← S25Backend.bracket rt.client tip collect reading\n"
          "  unless (← pool) == before do throw .stale\n",
          ancestry, "node-test: S25 Escape over authorized unconfirmed parents was refused"),
+        ("view-needs-fee-reading", "Node/S25/Runtime.lean", "catch _ => return none\n  let (seen,", "catch e => throw e\n  let (seen,",
+         delivery, "node-test: S25 Escape partial waited for a fee requirement of null"),
+        ("fee-requirement-in-whole-vbytes", "Node/S25/Runtime.lean", "  return max pool relay\n",
+         "  return (max pool relay + 999) / 1000 * 1000\n",
+         delivery, "node-test: S25 Escape was delivered wrongly: refused for its fee at the requirement"),
         ("view-collected-once", "Node/S25/Backend.lean", "unless (← collect) == first && (← Backend.tip client) == tip do",
          "unless (← Backend.tip client) == tip do",
          release, "node-test: S25 Escape was released while a cached coin changed between two collections"),
