@@ -164,16 +164,44 @@ def interrupted(vault):
     again, _ = polls(vault, "blocked", script, *kept)
     c.insist(first == [[spend], []] and again == [[spend]], f"a replacement that failed: {first}, {again}")
 
-    # The line of the first event cannot be written, and the queue drops the event before the next poll.
-    journal, file = record(vault, "untold")
-    with ExitStack() as stack:
-        guardians(stack, ports, [[*script[0], answer(alerts=[moved(number) for number in range(1024)], cursor=1025)],
+    # Nobody hears the line of the first event, and the queue drops the event before the next run.
+    journal, file = record(vault, "unheard")
+    called, log = desk / "unheard.called", desk / "heard.jsonl"
+    with open("/dev/full", "wb") as full, ExitStack() as stack:
+        guardians(stack, ports, [script[0], *([[QUIET]] * 4)])
+        by_log, unheard = (subprocess.run([str(a) for a in (operator, "watch", "--sealed", sealed, "--once", *args)], env={},
+                                          cwd=desk, stdout=full, stderr=subprocess.PIPE, timeout=60) for args in (
+            ("--log", log), ("--log", "/dev/full", "--journal", journal, *hook(vault, "unheard", f": > {called}"))))
+    c.insist(by_log.returncode == 3 and [row["class"] for row in records(log)] == [MOVED], f"a log alone was not enough: {by_log}")
+    c.insist(unheard.returncode == 1 and called.exists() and b"nothing took a line" in unheard.stderr,
+             f"a watch that nobody can hear did not end after its hooks: {unheard}")
+    told, _ = polls(vault, "unheard", [[answer(alerts=[moved(number) for number in range(1024)], cursor=1025)]],
+                    "--journal", journal)
+    c.insist(told == [[spend, (GAP, "raised", 0, "alerts dropped")]], f"an event was kept as consumed before its line: {told}")
+
+
+def halfheard(vault):
+    """One output that takes a line is enough. A line that it took in part is ended before the next one."""
+    operator, sealed, ports, desk = vault
+    journal, file = record(vault, "halfheard")
+    out, log, limit = desk / "halfheard.out", desk / "halfheard.jsonl", 64 * 512
+    # The first line meets the limit on a file's size. Then there is room again, and the log takes nothing more.
+    out.write_bytes(b"\n" * (limit - 20))
+    tail, cat, mv, ln = map(shutil.which, ("tail", "cat", "mv", "ln"))
+    swap = hook(vault, "swap", f"[ ! -e {log}.1 ] || exit 0\n{tail} -c 20 {out} > {out}.1\n{cat} {out}.1 > {out}\n"
+                               f"{mv} {log} {log}.1\n{ln} -s /dev/full {log}")
+    with out.open("ab") as stream, ExitStack() as stack:
+        guardians(stack, ports, [[answer(alerts=[moved(name) for name in "abc"[:count]]) for count in (1, 2, 3)],
                                  *([[QUIET]] * 4)])
-        printed = watch(operator, sealed, desk, "--journal", journal, "--count", 2, "--interval", 0, "--log", "/dev/full",
-                        expect=3)
-    told = [row["class"] for row in map(json.loads, re.findall(r"^\{.*", printed, re.M))]
-    c.insist(told == [MOVED, MOVED, GAP] and json.loads(file.read_text())["nodes"][0] == {"cursor": 0, "spends": []},
-             f"an event was kept as consumed before its line: {told}")
+        ended = subprocess.run(["/bin/sh", "-c", 'trap "" XFSZ; ulimit -f 64; exec "$@"', "sh", *map(str, (
+            operator, "watch", "--sealed", sealed, "--journal", journal, "--count", 3, "--interval", 0, "--log", log, *swap))],
+            env={}, cwd=desk, stdout=stream, stderr=subprocess.PIPE, text=True, timeout=60)
+    first, *rows = out.read_text().splitlines()
+    taken = Path(f"{log}.1").read_text()
+    c.insist(ended.returncode == 3 and [row[:6] for row in rows] == ["watch:", '{"at":'] * 2 + ["watch:"] * 2
+             and len(first) == 20 and taken.startswith(first) and [row["class"] for row in records(Path(f"{log}.1"))] == [MOVED]
+             and ended.stderr.count("did not take a line") == 2 and json.loads(file.read_text())["nodes"][0]["cursor"] == 3,
+             f"a line that one output took was raised again or lost: {rows} {ended}")
 
 
 def refused(vault):
@@ -236,7 +264,7 @@ def credentials(vault):
 
 def check(root, node, operator, inventory):
     vault = (operator, *stage(root, node, operator, inventory))
-    for case in (consumed, last_words, explained, agreed, freshness, remembered, interrupted, refused, credentials):
+    for case in (consumed, last_words, explained, agreed, freshness, remembered, interrupted, halfheard, refused, credentials):
         case(vault)
     c.scan_evidence(vault[3], inventory)
     print("watch queues: consumed spends, gaps, the record, agreement, reject bursts, the watch file and its refusals: PASS")

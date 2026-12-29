@@ -203,16 +203,23 @@ def line (at_ : Nat) (state : String) (alert : Alert) : String :=
 /-- Tells standard error, which stops nothing when it is gone. -/
 private def note (text : String) : BaseIO Unit := discard (Coordinator.write? IO.getStderr s!"watch: {text}\n")
 
-/-- Writes one line to standard output and to the log, each whatever becomes of the other. False when one of
-    them did not take it. A line that failed can have left a part in the log, so the next begins on its own. -/
-private def tell (settings : Settings) (torn : IO.Ref Bool) (text : String) : BaseIO Bool := do
-  let shown ← Coordinator.write? IO.getStdout s!"{text}\n"
-  let some path := settings.log | return shown
-  let start := if ← torn.get then "\n" else ""
-  let logged ← (IO.FS.withFile path .append fun file => do file.putStr s!"{start}{text}\n"; file.flush).toBaseIO
-  if let .error error := logged then note s!"cannot append to {path}: {error}"
-  torn.set (!logged.isOk)
-  return shown && logged.isOk
+/-- One place where the lines of the watch go: standard output or the log. -/
+private structure Output where
+  name : String
+  /-- Writes and flushes a text. -/
+  write : String → IO Unit
+  /-- The last write failed, and can have left a part of its line. -/
+  broken : IO.Ref Bool
+
+/-- Writes one line from the start of a line: a broken one is ended first. True when the output took and flushed
+    it whole. A failure is told once, until the output works again. -/
+private def Output.take (output : Output) (text : String) : BaseIO Bool := do
+  let broken ← output.broken.get
+  let written ← (output.write s!"{if broken then "\n" else ""}{text}\n").toBaseIO
+  output.broken.set !written.isOk
+  if let .error error := written then
+    unless broken do note s!"{output.name} did not take a line: {error}"
+  return written.isOk
 
 @[extern "btc_policy_operator_kill_hook"]
 private opaque killHook (pid : UInt32) : BaseIO Unit
@@ -242,23 +249,10 @@ private def runHook (command : String) (secs : Nat) (alert : Alert) (text : Stri
     IO.sleep 50
   return some "unreachable"
 
-/-- What the next poll starts from. A line that could not be written told nobody: its condition stands as before
-    the poll, and so does what was consumed from its guardian, so the next poll raises both again. -/
-private def settle (before next : Memory) (conditions untold : List Alert) : Memory :=
-  let lost := fun (alert : Alert) => untold.any fun other => other.kind == alert.kind && other.key == alert.key
-  let of := fun (index : Nat) (alert : Alert) => alert.members.contains ("guardian", toString index)
-  { next with
-    active := conditions.filter (!lost ·) ++ before.active.filter lost
-    kept := next.kept.zipIdx.map fun (now, index) =>
-      if untold.any (of index) then { (item? before.kept index).getD {} with listed := now.listed } else now
-    pending := next.pending.map fun (index, ids) =>
-      if untold.any fun alert => alert.kind == "UNREQUESTED_PENDING_COMMITMENT" && of index alert then
-        (before.pending.find? (·.1 == index)).getD (index, [])
-      else (index, ids) }
-
-/-- Polls `count` times, or forever. Healthy when no alert was raised in the run. -/
+/-- Polls `count` times, or forever. True when no alert was raised in the run. A run ends with the poll of a line
+    that no output took: nobody can hear it any more. -/
 def run (vault : Sealed) (key : Option Node.Secret.Key) (bearers : Nat → Option ByteArray)
-    (settings : Settings) : Run (String × Bool) := do
+    (settings : Settings) : Run Bool := do
   if let some path := settings.log then
     attempt (discard (IO.FS.Handle.mk path .append)) s!"cannot append to {path}"
   let file := settings.journal.map (filePath vault)
@@ -267,7 +261,14 @@ def run (vault : Sealed) (key : Option Node.Secret.Key) (bearers : Nat → Optio
   -- A file that cannot be replaced is refused now, and not found out after the first alert.
   if let some file := file then save vault file memory.kept
   let net ← Net.open vault key bearers
-  let torn ← IO.mkRef false
+  let screen : Output := {
+    name := "standard output", broken := ← IO.mkRef false
+    write := fun text => do let out ← IO.getStdout; out.putStr text; out.flush }
+  let log ← settings.log.mapM fun path => return {
+    name := path, broken := ← IO.mkRef false
+    write := fun text => IO.FS.withFile path .append fun file => do file.putStr text; file.flush : Output }
+  -- One output that took the line is enough, and each is asked.
+  let tell := fun (text : String) => (do return (← (screen :: log.toList).mapM (·.take text)).any id : BaseIO Bool)
   let mut raised := 0
   let mut polls := 0
   repeat
@@ -278,9 +279,9 @@ def run (vault : Sealed) (key : Option Node.Secret.Key) (bearers : Nat → Optio
     let now ← Coordinator.unixNow
     let (next, conditions, events) := assess vault settings memory poll now
     let moved := changes memory.active conditions ++ events.map ("raised", ·)
-    let mut untold := []
+    let mut heard := true
     for (state, alert) in moved do
-      unless ← tell settings torn (line now state alert) do untold := alert :: untold
+      unless ← tell (line now state alert) do heard := false
     let raises := (moved.filter (·.1 == "raised")).map (·.2)
     if let some command := settings.hook then
       for alert in raises do
@@ -288,18 +289,21 @@ def run (vault : Sealed) (key : Option Node.Secret.Key) (bearers : Nat → Optio
           | .ok outcome => pure outcome
           | .error error => pure (some s!"did not start: {error}")
         if let some why := failure then
-          let _ ← tell settings torn (line now "hook-failed" { alert with members := alert.members ++ [("hook", Json.quote why)] })
+          unless ← tell (line now "hook-failed" { alert with members := alert.members ++ [("hook", Json.quote why)] }) do
+            heard := false
     raised := raised + raises.length
-    memory := settle memory next conditions untold
-    -- Last, so that a run that is killed before this tells its events again.
-    if let some file := file then
+    memory := { next with active := conditions }
+    -- Last, so that a run that ends before this leaves its events to the next one.
+    if let (true, some file) := (heard, file) then
       try save vault file memory.kept
       catch reason => note s!"{reason}: the next poll tries again"
     polls := polls + 1
-    let _ ← Coordinator.write? IO.getStdout (s!"watch: poll {polls}: {(poll.rows.filter (·.live)).length} of " ++
-      s!"{poll.rows.length} guardians can sign, {conditions.length} alert(s) active\n")
+    let _ ← screen.take (s!"watch: poll {polls}: {(poll.rows.filter (·.live)).length} of " ++
+      s!"{poll.rows.length} guardians can sign, {conditions.length} alert(s) active")
+    unless heard do throw "the watch ends: nothing took a line of its last poll. The next run tells its events again"
   -- The lock is held to here.
   if let some lock := lock then attempt lock.unlock "cannot release the lock"
-  return (if raised == 0 then "watch: ok" else s!"watch: ATTENTION, {raised} alert(s) raised", raised == 0)
+  let _ ← screen.take (if raised == 0 then "watch: ok" else s!"watch: ATTENTION, {raised} alert(s) raised")
+  return raised == 0
 
 end Operator.Watch

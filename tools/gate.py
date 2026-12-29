@@ -2124,7 +2124,7 @@ def node_controls(plant):
             ("watch-last-words-lost", "Status", "pendingRead := !unread, queue }", "pendingRead := !unread }",
              "a failed health read lost a spend: "),
             ("watch-gap-untold", "WatchMemory", 'then some "alerts dropped" else none', "then none else none", "watch did not tell of lost events: "),
-            ("watch-consumed-before-line", "Watch", "if untold.any (of index) then { (item?", "if false then { (item?",
+            ("watch-consumed-before-line", "Watch", "if let (true, some file) := (heard, file) then", "if let some file := file then",
              "an event was kept as consumed before its line: "),
             ("watch-file-holds-text", "WatchMemory", "  hexEncode (sha256 s!",
              '  if spend.kind == "UNRECOGNIZED_SPEND" then spend.txid else hexEncode (sha256 s!',

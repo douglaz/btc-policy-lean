@@ -49,7 +49,8 @@ private def modes : String :=
   "\n       watch with --journal FILE keeps the alerts it has told in FILE.<16 characters of the manifest hash>.watch, so" ++
   "\n       that a later run tells only new ones. Without --journal every run tells again what the guardians still list." ++
   "\n       status exits 3 when something needs attention," ++
-  "\n       watch exits 3 when it raised an alert, and backup verify exits 3 when a check was not run."
+  "\n       watch exits 3 when it raised an alert and 1 when neither standard output nor --log took a line of it." ++
+  "\n       backup verify exits 3 when a check was not run."
 
 def usage : String := "Usage: btc-policy-operator --help" ++ modes
 
@@ -133,7 +134,8 @@ private def watch (args : Args) : Run (String × Bool) := do
     interval := ← number "interval" 30, count := if once == 1 then some 1 else count,
     stale := ← number "stale-secs" 60, burst := ← number "burst" 3, burstSecs := ← number "burst-secs" 300,
     log, hook := ← args.opt "on-alert", hookSecs := ← number "hook-secs" 10, journal }
-  reading args (Watch.run · · · settings) (first := (Watch.checkLog · journal log))
+  -- It writes its own last line: standard output can be gone while the log takes every line.
+  return ("", ← reading args (Watch.run · · · settings) (first := (Watch.checkLog · journal log)))
 
 private def backupVerify (args : Args) : Run (String × Bool) := do
   args.only 3 ["expect-generation", "cold-proof", "max-age-secs", "core", "core-auth", "escape-wallet"]
@@ -258,7 +260,7 @@ def run (arguments : List String) : IO UInt32 := do
   | some reporting =>
     match ← reporting.run with
     | .ok (report, healthy) =>
-      IO.println report
+      unless report.isEmpty do IO.println report
       return if healthy then 0 else 3
     | .error reason =>
       IO.eprintln s!"refused: {reason}"
