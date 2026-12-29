@@ -193,6 +193,15 @@ can resubmit a transaction it obtained earlier under another request. Revision 5
 Escape per Spend, so no fee ceiling applies offline. The node-side bounds are the 10% fee
 cap at ingress and the fire-time coverage check of the whole vault before an Escape leaves.
 
+Alerts are pulled by the coordinator, and no guardian sends one. A hostile coordinator can suppress them all. That is
+accepted for a coerced operator, who knows it already. It is a real limit for stolen recovery keys, which give no other sign.
+An alert is the word of a guardian: one hostile guardian can invent a spend or withhold it, and `btc-policy-operator watch`
+says how many report the same one. No alert proves a spend. The operator's own Bitcoin Core does.
+
+The watch file beside the authorization record holds hashes and one number for each guardian, its alert cursor. A guardian
+that received a PIN can write the PIN into that number. The file is readable by its owner alone, no output prints the
+number, and the operator deletes the file when the vault is retired.
+
 ## Descriptor coverage
 
 The MAN-39 subset admits compressed public keys and public extended keys. Origin

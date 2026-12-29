@@ -46,6 +46,8 @@ private def modes : String :=
   "\n       endpoint that answers slowly can use up the time of the ones after it. A pending id cannot say which" ++
   "\n       coins it spends: do not guess; the remedy is a freeze with the Duress PIN." ++
   "\n       status, pending and watch refuse a --journal that does not exist: a new desk's is an empty file." ++
+  "\n       watch with --journal FILE keeps the alerts it has told in FILE.<16 characters of the manifest hash>.watch, so" ++
+  "\n       that a later run tells only new ones. Without --journal every run tells again what the guardians still list." ++
   "\n       status exits 3 when something needs attention," ++
   "\n       watch exits 3 when it raised an alert, and backup verify exits 3 when a check was not run."
 

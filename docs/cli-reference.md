@@ -412,6 +412,8 @@ Usage: btc-policy-operator --help
        endpoint that answers slowly can use up the time of the ones after it. A pending id cannot say which
        coins it spends: do not guess; the remedy is a freeze with the Duress PIN.
        status, pending and watch refuse a --journal that does not exist: a new desk's is an empty file.
+       watch with --journal FILE keeps the alerts it has told in FILE.<16 characters of the manifest hash>.watch, so
+       that a later run tells only new ones. Without --journal every run tells again what the guardians still list.
        status exits 3 when something needs attention,
        watch exits 3 when it raised an alert, and backup verify exits 3 when a check was not run.
 ```
@@ -425,7 +427,7 @@ Usage: btc-policy-operator --help
 | `freeze` | Send a saved request again, with its own expiry, under the second PIN, which locks the federation down |
 | `status` | Poll every guardian and say what the answers mean for the vault |
 | `pending` | Show what each guardian holds, where they disagree, and what the record does not hold. [Pending](operator-guide.md#pending) |
-| `watch` | Poll on a timer and emit JSON alerts for an unreachable or stale guardian, quorum losses, Lockdown, unavailable Automatic Escape, a recovery-path spend, a burst of freshness rejects, and a pending commitment the journal does not hold. [Watch](operator-guide.md#watch) |
+| `watch` | Poll on a timer and emit JSON alerts for an unreachable or stale guardian, quorum losses, Lockdown, unavailable Automatic Escape, a failing link between two guardians, a recovery-path or unrecognized spend, lost alerts, a burst of freshness rejects, and a pending commitment the journal does not hold. [Watch](operator-guide.md#watch) |
 | `escape-wallet init`, `escape-wallet serve` | Run the escape wallet that pays for a below-floor Escape |
 | `recover plan`, `recover finalize` | Move the coins with two cold keys and no guardian, after the timelock, from the sealed set or the descriptor backup alone. Once the command line is good, the plan reports every coin before it refuses anything, and without `--fee` takes the backend's rate. [Recovery](operator-guide.md#8-recovery) |
 | `backup challenge`, `backup verify` | Check a backup before the vault is funded |

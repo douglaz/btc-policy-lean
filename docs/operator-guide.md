@@ -736,7 +736,7 @@ its line says.
 | `pending more than 512` | The guardian lists more commitments than a guardian holds in normal use. The number is its own choice, so it is not printed | Compare it with the others by `pending`, and find out why. Do not trust it until you know |
 | `heartbeat older than 512 s` | The guardian's deadline clock has not ticked for more than 512 seconds, and `--stale-secs` allows still more. The age is the guardian's own choice, so no larger one is printed | Check the guardian |
 | `pending unreadable: POISONED` | The guardian met a fault it does not recover from | Count it as lost |
-| `ALERTS […]` | What the guardian reported: `RECOVERY_PATH_SPEND` (a vault coin left by the recovery branch), `UNRECOGNIZED_SPEND` (a vault coin left by a transaction this guardian did not sign) or `CHANNEL_FRESHNESS_REJECT` (a peer sent a stale message). `UNKNOWN` is an alert of no kind this program knows: a guardian's own text is never printed. Each kind is given once, however many there are | For the first two, find out who moved the coin: nobody should have. For the third, check that peer's clock. For `UNKNOWN`, inspect that guardian |
+| `ALERTS […]` | What the guardian reported: `RECOVERY_PATH_SPEND` (a vault coin left by the recovery branch), `UNRECOGNIZED_SPEND` (a vault coin left by a transaction this guardian did not accept) or `CHANNEL_FRESHNESS_REJECT` (a peer sent a stale message). `UNKNOWN` is an alert of no kind this program knows: a guardian's own text is never printed. Each kind is given once, however many there are | For the first two, find out who moved the coin: nobody should have. For the third, check that peer's clock. For `UNKNOWN`, inspect that guardian |
 | `DELIVERY FAILING to members […]` | It cannot reach those guardians | Check the links between them |
 | `guardians lost 1 of 5; 1 more can be lost before quorum is gone` | One loss of the two the vault survives is spent | Plan the retirement of the vault (section 10) |
 | `guardians lost 2 of 5: quorum holds with none to spare; one more loss leaves Recovery as the only exit` | The next loss stops every spend | Retire the vault now, while a spend still gets three signers |
@@ -810,16 +810,39 @@ watch: poll 7: 4 of 5 guardians can sign, 2 alert(s) active
 
 | Class | Raised when | Key |
 | --- | --- | --- |
-| `GUARDIAN_UNREACHABLE_OR_STALE` | A guardian does not answer, refuses the read, is not serving or poisoned, or its heartbeat is older than `--stale-secs` (60). The level says which | `guardian N` |
+| `GUARDIAN_UNREACHABLE_OR_STALE` | A guardian does not answer, refuses the read, is not serving or poisoned, or its heartbeat is older than `--stale-secs` (60). The level says which. At the level `alerts not read` it answers and still counts as able to sign, but its `/events` answer could not be read whole, so you hear of no spend from it | `guardian N` |
 | `QUORUM_LOSSES_REDUCED` | Fewer than five guardians can sign. The level is `1 lost`, `2 lost` or `quorum lost`, and a change of level is raised again | `federation` |
 | `LOCKED_DOWN` | A guardian reports `locked_down`. The latch is permanent, so the alert stays raised while that guardian does not answer | `guardian N` |
 | `AUTOMATIC_ESCAPE_UNAVAILABLE` | An answering guardian lacks chain readiness after the same rechecks as `status`. The level is its chain state or `not reported`. A change in level raises it again. It keeps its last level while unreachable and clears when the guardian reports readiness | `guardian N` |
-| `RECOVERY_PATH_SPEND` | A guardian lists a vault coin spent by the recovery branch that its last answer did not have. Raised for each guardian that reports one, so that you see how many agree, with no id: look at the vault's coins with your own Bitcoin Core | `guardian N` |
-| `CHANNEL_FRESHNESS_REJECT_BURST` | A guardian's freshness rejects grew by `--burst` (3) or more within `--burst-secs` (300). The first poll counts every reject a guardian still lists | `guardian N` |
+| `PEER_DELIVERY_FAILING` | A guardian gave up a delivery to a peer and has had no reply from it since. Clears when the guardian reports a reply, and stays while it does not answer. Loopback guardians report no links | `guardian N peer M` |
+| `CHANNEL_FRESHNESS_REJECT_BURST` | A guardian refused `--burst` (3) or more stale channel messages within `--burst-secs` (300) of this run. The first count of each peer that a run reads is only its baseline, so older rejects raise nothing | `guardian N` |
+| `RECOVERY_PATH_SPEND` | Event. A guardian reports a vault coin spent by the recovery branch that this watch had not told from it. Also when the journal holds the transaction | `guardian N` |
+| `UNRECOGNIZED_SPEND` | Event. A guardian reports a vault coin spent by a transaction it did not accept, and the journal does not hold that transaction id | `guardian N` |
+| `EVENT_GAP` | Event. A guardian's alert queue, which holds 1024, dropped alerts before this watch read them, or its count of alerts went back | `guardian N` |
 | `UNREQUESTED_PENDING_COMMITMENT` | A guardian holds a commitment that is not in the journal. Raised again whenever that guardian lists one more that its last answer did not have, since that can be a second theft. The line does not say how many. Freeze before the Hold ends; `pending` compares the guardians | `guardian N` |
 
-A failed pending read leaves that guardian's last pending observation in place. A successful
-read or a matching journal entry can clear an unrequested commitment.
+An event is raised once and never cleared. A failed pending read leaves that guardian's last pending
+observation in place. A successful read or a matching journal entry can clear an unrequested commitment.
+
+The level of a spend says how many guardians report the same one now: `reported by 4 of 5`, or `reported by 1 to 4 of 5`
+when a line stands for several spends that differ in it. A line is the word of the guardians. One of them alone can
+invent a spend, and can keep one to itself. No line names a transaction: your own Bitcoin Core decides.
+
+**What to do.**
+
+| Class | Response |
+| --- | --- |
+| `RECOVERY_PATH_SPEND` | Look at once at the vault's coins with your own Bitcoin Core. If one left and you did not run Recovery, two recovery keys are stolen: refresh every remaining coin now (section 5), which starts its timelock again, then retire the vault (section 10). If none left, find out why the guardian says so |
+| `UNRECOGNIZED_SPEND` | The same look. If a coin left by a transaction that is not yours, treat it as a theft: someone holds enough keys to spend. Freeze (section 5), then find out which keys. If the transaction is yours and was sent from another desk or journal, compare the two journals. If none left, inspect the guardian that says so |
+| `EVENT_GAP` | A spend can be among the lost alerts and no later line will tell it: compare the vault's coins with what you spent, with your own Bitcoin Core. Then find out why. Either no watch ran for a long time, or the guardian lists far more than an honest one |
+| `PEER_DELIVERY_FAILING` | Check both hosts and the network between them. Two guardians that cannot reach each other may not see the same requests, and a freeze may not reach both. From inside the federation this is the only sign of a partition, so do not leave it |
+| `GUARDIAN_UNREACHABLE_OR_STALE` at `alerts not read` | Run `status`. Check the credential of this desk, and the versions of the guardian and of this desk. Until it clears, look at the vault's coins yourself |
+
+**What this cannot show.** The watch asks and the guardians answer: nothing is sent to you while no watch runs, and
+whoever controls this machine can silence it. A theft with stolen recovery keys comes with no other sign, so run a second
+watch on another machine, with its own read credentials, if that matters to you. Without this journal it raises your own
+pending spends too. When the `--on-alert` program is down
+the lines are still written, with a `hook-failed` line for each: read the log, and test the program regularly.
 
 A line's `state` is `raised`, `cleared` when the condition is gone, or `hook-failed` when the
 program exited non-zero, did not start or ran past `--hook-secs` (10) and was killed. The
@@ -830,6 +853,24 @@ watch kills the hook's process group and reaps the hook. The hook's standard inp
 its output is discarded, so nothing it prints reaches watch's own output. Nothing in a line is a credential. The lines name
 guardians, their sealed endpoints and how many guardians are lost, and never a text, an id, a number or the length
 of a list that a guardian chose: a hostile guardian that received a PIN could write it there.
+
+**The files beside the journal.** With `--journal desk/journal` the watch keeps, in
+`desk/journal.<first 16 characters of the manifest hash>.watch`, the last alert count of each guardian and the SHA-256 of
+each spend it has told. A guardian chooses that count, so the file is readable by you alone and no output prints it. It is
+written after the lines and the hooks of each poll: a watch that is killed before that tells the same events again, and
+loses none. The same holds when a line cannot be written, for example on a full disk. If the file itself cannot be
+replaced, standard error says so and the watch goes on.
+
+The file with `.lock` after that name keeps a second watch out while one runs. Leave it where it is. The watch refuses to
+start on a file that is damaged, belongs to another vault or can be read by another user, and with a `--log` that names
+the journal or one of these files. If the file is lost or you move a damaged one away, the next run tells again every
+spend that the guardians still list. Without `--journal` there is no file, every run does that, and no spend is recognized
+as yours.
+
+**A watch that a timer starts.** Give it `--once --journal`, so that each run tells only what is new. Conditions are not
+kept between runs: one that still holds is raised by each run. A run of one poll never raises
+`CHANNEL_FRESHNESS_REJECT_BURST`, and neither does an `--interval` longer than `--burst-secs`. Prefer one watch that keeps
+running, and let the timer check that it does.
 
 `--once` polls once and `--count N` polls `N` times; without either, `watch` runs until it is
 stopped. A run that ends exits 0 when it raised no alert and 3 when it raised one. A file
@@ -1046,6 +1087,11 @@ refused. Keep it with the vault's papers.
 
 The coins themselves move by one of the routes: to a Hot destination the successor's owner
 controls, to the escape wallet, or by Recovery to the successor's address.
+
+When the coins of the old vault have moved and confirmed on your own Bitcoin Core, stop every `watch` of it, on every
+machine, and every timer that starts one. Then delete its watch files, `<journal>.<first 16 characters of the manifest
+hash>.watch`, beside each journal it was given. They hold a number that the old guardians chose. No command does this for
+you. Keep the journal. Look at the old address from time to time with your own Bitcoin Core: a late deposit raises no alert.
 
 ## 11. Mainnet
 
