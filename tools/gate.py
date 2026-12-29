@@ -2191,7 +2191,7 @@ def node_controls(plant):
              "set_aside", "plan: a crowd of deposits: "),
             ("refresh-old-coin-silent", "Plan", "if 5 * span ≤ 6 *", "if 5 * span ≤ 5 *",
              "set_aside", "plan: an old coin left behind: "),
-            ("plan-write-unflushed", "Common", "; file.flush", "", "early", "plan: a failed write left its files: 0"),
+            ("plan-write-unflushed", "Common", "parts.forM file.putStr; file.flush", "parts.forM file.putStr", "early", "plan: a failed write left its files: 0"),
             ("plan-write-left", "Plan", "unless (← (IO.FS.removeFile path).toBaseIO) matches .ok _ do discard", "if false then discard",
              "early", "plan: a failed write left its files: 1"),
             ("recovery-immature-composed", "Recovery", "  if 0 < young then some", "  if false then some",
