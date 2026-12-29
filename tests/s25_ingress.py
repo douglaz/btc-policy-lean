@@ -263,6 +263,11 @@ def heap(executable, root, markers, command="s25-ingress-heap", label="S25 ingre
 
 
 def live(executable, root, markers):
+    def cleared():
+        found, count = scan(node.pid, markers)
+        assert not found, "S25 live ingress heap retained " + ", ".join(sorted(found))
+        return count
+
     with socket.socket() as probe:
         probe.bind(("127.0.0.1", 0))
         port = probe.getsockname()[1]
@@ -294,9 +299,19 @@ def live(executable, root, markers):
             with socket.create_connection(("127.0.0.1", port), timeout=2) as peer:
                 peer.sendall(b"POST /channel HTTP/1.1\r\nContent-Length: 5\r\nContent-Length: 6\r\n\r\n")
                 assert peer.recv(256).startswith(b"HTTP/1.1 400 "), "S25 channel header refusal precedence"
-            found, count = scan(node.pid, markers)
-            assert not found, "S25 live ingress heap retained " + ", ".join(sorted(found))
-            print(f"S25 loopback routes cleared {count} writable mappings")
+            cleared()
+            # The same request in short pieces, whole and then without its last byte.
+            body = (root / "normal.json").read_bytes()
+            for sent, expected in ((len(body), b"200"), (len(body) - 1, b"400")):
+                with socket.create_connection(("127.0.0.1", port), timeout=10) as peer:
+                    peer.setsockopt(socket.IPPROTO_TCP, socket.TCP_NODELAY, 1)
+                    message = b"POST /sign HTTP/1.1\r\nContent-Length: %d\r\n\r\n" % len(body) + body[:sent]
+                    for start in range(0, len(message), 300):
+                        peer.sendall(message[start:start + 300])
+                        time.sleep(0.005)
+                    peer.shutdown(socket.SHUT_WR)
+                    assert peer.recv(256).startswith(b"HTTP/1.1 " + expected), f"S25 /sign in pieces, {sent} bytes"
+            print(f"S25 loopback routes cleared {cleared()} writable mappings")
         finally:
             node.terminate()
             node.wait(timeout=5)
