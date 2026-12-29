@@ -1164,7 +1164,7 @@ def node_controls(plant):
     @plant("s25-canonical-relay-boxed")
     def run(scratch):
         replace_once(scratch / "Node/Framing.lean", "if Secret.equalBytes canonical raw then",
-                     "if canonical == raw then")
+                     "if canonical.data == raw.data then")
         command(("lake", "build", "node-test"), scratch)
         expect_failure((sys.executable, "-IB", "tests/s25_ingress.py", "--boxed-heap"), scratch,
                        "S25 ingress heap retained boxed PIN", exact=True)
