@@ -814,11 +814,13 @@ targets = ["btc-policy-operator", "btc-policy-verify"]
 checks = ["node-plan"]
 
 [[entry]]
-patterns = ["Operator/Plan.lean", "Operator/Compose.lean", "Operator/Inventory.lean", "tests/node/plan.py"]
+patterns = ["Operator/Plan.lean", "Operator/Compose.lean", "Operator/Inventory.lean", "Operator/Common.lean", "tests/node/plan.py"]
 controls = ["plan-null-ignored", "plan-close-skipped", "plan-mempool-unread", "plan-network-unchecked",
             "plan-header-unchecked", "plan-rows-unbounded", "plan-parent-unsigned", "plan-recovery-as-parent", "plan-second-parent-ignored",
             "plan-change-confirmed", "plan-change-optional", "plan-floor-without-left-out",
-            "plan-floor-without-immature", "plan-preview-unchecked", "refresh-age-without-margin"]
+            "plan-floor-without-immature", "plan-preview-unchecked", "refresh-age-without-margin",
+            "refresh-aside-over-cap", "refresh-aside-parents-counted", "refresh-old-coin-silent",
+            "plan-write-unflushed", "plan-write-left"]
 full = "The composer controls rebuild the operator in isolation and run it against a real Bitcoin Core."
 
 [[entry]]

@@ -13,7 +13,9 @@ import json
 import os
 from pathlib import Path
 import re
+import resource
 import shutil
+import signal
 import subprocess
 import sys
 import threading
@@ -151,12 +153,12 @@ class Desk:
         self.auth = root / "core.auth"
         c.write_private(self.auth, f"fixture:{core.password}\n")
 
-    def vault(self, *amounts):
+    def vault(self, *amounts, **options):
         """A new vault with one confirmed coin of each amount."""
         self.named += 1
         folder = self.root / f"vault-{self.named}"
         folder.mkdir()
-        vault = c.create(folder, self.inventory, refresh_interval=60)
+        vault = c.create(folder, self.inventory, refresh_interval=60, **options)
         vault.folder, vault.script = folder, j.vault_script(vault)
         vault.payee = self.core("deriveaddresses", vault.manifest["hot_allowlist"][0], [3, 3])[0]
         c.write_private(folder / "user.key", vault.user.hex() + "\n")
@@ -166,13 +168,31 @@ class Desk:
             self.core.mine()
         return vault, coins
 
-    def plan(self, vault, *words, core=None, stdout=subprocess.PIPE, out=None):
+    def pay(self, vault, *amounts):
+        """The coins of one transaction with an output of each amount, in the next block even below dust."""
+        core = self.core
+        whole = l.txout(sum(amounts) + 1000, vault.script)
+        funded = core("fundrawtransaction", (l.le(2, 4) + b"\0\1" + whole + bytes(4)).hex(), {"changePosition": 1}, False, wallet="miner")["hex"]
+        split = l.compact(len(amounts) + 1) + b"".join(l.txout(amount, vault.script) for amount in amounts)
+        final = core("signrawtransactionwithwallet", funded.replace((b"\2" + whole).hex(), split.hex()), wallet="miner")["hex"]
+        core("generateblock", core("getnewaddress", wallet="miner"), [final])
+        txid = core("decoderawtransaction", final)["txid"]
+        return [(txid, index, amount) for index, amount in enumerate(amounts)]
+
+    def later(self, seconds):
+        """Moves the tip's median time past."""
+        self.core("setmocktime", self.core("getblockheader", self.core("getbestblockhash"))["mediantime"] + seconds)
+        self.core.mine(11)
+
+    def plan(self, vault, *words, core=None, stdout=subprocess.PIPE, out=None, largest=None):
+        """`largest` is the size of a file at which a write fails."""
         self.named += 1
         out = out or vault.folder / f"out-{self.named}"
         done = subprocess.run([str(part) for part in (
             self.operator, *words, "--sealed", vault.sealed, "--core", f"{j.HOST}:{core.server_port if core else self.core.rpc}",
             "--core-auth", self.auth, "--out", out)], env={}, cwd=vault.folder, stdin=subprocess.DEVNULL, stdout=stdout,
-            stderr=subprocess.PIPE, timeout=90)
+            stderr=subprocess.PIPE, timeout=90, restore_signals=False,
+            preexec_fn=largest and (lambda: (signal.signal(signal.SIGXFSZ, signal.SIG_IGN), resource.setrlimit(resource.RLIMIT_FSIZE, (largest, largest)))))
         done.folder, done.out, done.err = out, (done.stdout or b"").decode(), done.stderr.decode()
         return done
 
@@ -432,6 +452,8 @@ def early(desk):
             insist(run.returncode == 1 and "exists already" in run.err and not any(taken.iterdir()), f"an old folder: {run.err}")
             run = desk.plan(vault, *words, "--fee", 1000, core=proxy)
             insist(run.returncode == 1 and "unknown option --fee" in run.err, f"an old flag: {run.err}")
+        for folder in (vault.folder / "absent" / "out", Path("/proc/out")):
+            desk.refused(desk.spend(vault, 1_000_000, core=proxy, out=folder), f"cannot make the new folder {folder}", "a folder in no place")
         insist(not proxy.calls, f"a refusal that needs no chain read it: {proxy.calls}")
     with open("/dev/full", "wb") as full:
         run = desk.spend(vault, 1_000_000, stdout=full)
@@ -439,6 +461,8 @@ def early(desk):
            f"a lost preview left its files: {run.err}")
     run = desk.spend(vault, 1_000_000, to=vault.payee.upper())
     insist(run.returncode == 0, f"an address in capitals: {run.err}")
+    run = desk.spend(vault, 1_000_000, largest=(run.folder / "request.json").stat().st_size - 1)
+    insist(run.returncode == 1 and "cannot write" in run.err and not run.folder.exists(), f"a failed write left its files: {run.returncode} {run.err}")
     shown = subprocess.run([desk.operator, "spend", "plan", "--help"], env={}, capture_output=True, text=True, timeout=30)
     listed = re.findall(r"^  (\d+\. .*)$", shown.stdout, re.M)
     guide = " ".join((Path(__file__).resolve().parents[2] / "docs/operator-guide.md").read_text(encoding="utf-8").split())
@@ -483,17 +507,71 @@ def refreshes(desk):
         run = desk.refresh(vault)
         insist(run.returncode == 0 and run.out == "nothing is eligible for a refresh: 2 coin(s) held back\n" and
                not run.folder.exists(), f"a refresh with nothing to do: {run.out}{run.err}")
-        # A lone coin that the fee cap of a batch never admits stops at its batch, and the full one is there.
-        vault, _ = desk.vault(*[100_000] * 24)
-        core("setmocktime", start + 40 * 60)
-        core.mine(11)
-        core.fund(vault, 1000)
-        core.mine()
-        core("setmocktime", start + 40 * 90)
-        core.mine(11)
+    finally:
+        core("setmocktime", 0)
+
+
+def set_aside(desk):
+    """A batch that no guardian could release stays behind whole, and every other batch goes out as it was."""
+    core = desk.core
+    lock = 4194304 + 4  # 2048 s
+    try:
+        vault, _ = desk.vault(recovery_lock=lock)
+        desk.pay(vault, *[546] * 23, 20_000)
+        born = core("getblockheader", core("getblockhash", core("getblockcount") - 1))["mediantime"]
+        desk.later(200)
+        fee = RATE * size(24, vault.script)
+        report = (f"batch-1 set aside: 24 coin(s), {23 * 546 + 20_000} sat, earliest maturity at median time past {born + 2048}: "
+                  f"its fee of {fee} sat is above a tenth of it\n")
         run = desk.refresh(vault)
-        insist(run.returncode == 1 and "batch-2 of 2 cannot be made" in run.err and [path.name for path in run.folder.iterdir()] ==
-               ["batch-1"], f"a batch below its fee: {run.out}{run.err}")
+        insist(run.returncode == 1 and "refused: every batch was set aside: nothing was written" in run.err and
+               run.out == report + "0 coin(s) held back\n" and not run.folder.exists() and "WARNING" not in run.err,
+               f"a refresh with nothing to release: {run.out}{run.err}")
+        coins = desk.pay(vault, *[100_000 + 1000 * step for step in range(30)])
+        desk.later(1600)
+        run = desk.refresh(vault)
+        insist(run.returncode == 0 and report in run.out and {path.name for path in run.folder.iterdir()} == {"batch-2", "batch-3"},
+               f"the batches after one set aside: {run.out}{run.err}")
+        insist("WARNING: batch-1 holds a coin past 5/6 of its Recovery timelock" in run.err, f"an old coin left behind: {run.err}")
+        batches = []
+        for number, count in ((2, 24), (3, 6)):
+            folder = run.folder / f"batch-{number}"
+            _, (packet,) = desk.signed(vault, folder / "request.json", folder / "refresh.psbt")
+            insist(f"batch-{number}/refresh.psbt {packet.txid} {count} input(s), fee {packet.fee} sat at {RATE} sat/vB\n" in run.out,
+                   f"the fee of a batch: {run.out}")
+            batches.append(packet)
+        insist({coin[:2] for batch in batches for coin in batch.coins} == {coin[:2] for coin in coins}, "a batch changed beside one set aside")
+        desk.takes(*batches)
+
+        # One creating transaction of 1272 deposits takes over 64 MiB, counted once for each of them.
+        vault, _ = desk.vault()
+        desk.pay(vault, *[546] * 1272)
+        desk.later(100)
+        desk.pay(vault, 1_000_000)
+        desk.later(200)
+        run = desk.refresh(vault)
+        insist(run.returncode == 0 and run.out.count("set aside: 24 coin(s), 13104 sat") == 53 and
+               [path.name for path in run.folder.iterdir()] == ["batch-54"], f"a crowd of deposits: {run.out[-900:]}{run.err}")
+
+        # Without a fee one coin can be below the dust threshold, and a floor can be above the sealed cap.
+        def floors(rate):
+            pool = b'{"mempoolminfee":%s,"minrelaytxfee":0.00000000,"incrementalrelayfee":0.00000000}' % rate
+            return lambda method, *_: {"getmempoolinfo": answer(pool), "estimatesmartfee": answer(b'{"blocks":6}')}.get(method)
+
+        vault, _ = desk.vault()
+        desk.pay(vault, 300)
+        desk.later(200)
+        with Proxy(core, floors(b"0.00000000")) as proxy:
+            run = desk.refresh(vault, core=proxy)
+        insist(run.returncode == 1 and "its one output is below the dust threshold" in run.out, f"an output below dust: {run.out}{run.err}")
+        vault, _ = desk.vault()
+        desk.pay(vault, 1_000_000)
+        desk.later(200)
+        with Proxy(core, floors(b"0.00101000")) as proxy:
+            run = desk.refresh(vault, core=proxy)
+        insist(run.returncode == 0 and f"fee {100 * size(1, vault.script)} sat at 100 sat/vB" in run.out and
+               "WARNING: refresh_max_feerate 100 sat/vB is below this Bitcoin Core's floor of 101 sat/vB" in run.err,
+               f"a cap below the floor: {run.out}{run.err}")
     finally:
         core("setmocktime", 0)
 
@@ -513,7 +591,7 @@ def recovered(desk):
 
 
 # The last one moves the chain's clock by half a year.
-CASES = (confirms, unsupported, altered, parents, coverage, early, refreshes, recovered)
+CASES = (confirms, unsupported, altered, parents, coverage, early, refreshes, set_aside, recovered)
 
 
 def main():

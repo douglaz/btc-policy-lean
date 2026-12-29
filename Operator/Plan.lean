@@ -21,8 +21,10 @@ def fees (core : Core) : Run Fees := do
   let estimate ← core.get "estimatesmartfee" "6,\"CONSERVATIVE\"" fun row => (field? row "feerate").mapM amount
   core.get "getmempoolinfo" "" fun row => do
     let pool ← field row "mempoolminfee" >>= amount
-    let highest := max (estimate.getD 0) (max pool (← field row "incrementalrelayfee" >>= amount))
-    return ⟨(highest + 999) / 1000, (max pool (← field row "minrelaytxfee" >>= amount) + 999) / 1000⟩
+    let floor := max pool (← field row "incrementalrelayfee" >>= amount)
+    let whole := fun (rate : Nat) => (rate + 999) / 1000
+    return { rate := whole (max (estimate.getD 0) floor), alone := whole (max pool (← field row "minrelaytxfee" >>= amount))
+             floor := whole floor, estimated := estimate.any (floor ≤ ·) }
 
 /-- `OPR-32`: the one mempool transaction that spends an outpoint, with its claimed txid. -/
 private def spender (core : Core) (point : Node.Backend.Point) : Run (Option (Nat × Node.Backend.Raw)) :=
@@ -176,9 +178,8 @@ def spend (vault : Sealed) (core : Core) (network : Node.Configuration.Network) 
     let terms : Terms := {
       vault := vault.vault, script := vault.script, destination, amount, escape, fees := ← fees core, pending
       width := width vault destination escape, coins := live.map (·.coin), young := sum young }
-    let form := terms.form
-    let pick ← match terms.choose form with
-      | .ok pick => pure pick
+    let (form, pick) ← match terms.choose with
+      | .ok chosen => pure chosen
       | .error reason =>
         let ripe := young.foldl (fun height row => max height (row.coin.height + 99)) 0
         throw (s!"{reason}. Immature coinbase value: {sum young} sat" ++
@@ -220,11 +221,32 @@ def destination (vault : Sealed) (address : String) : Run ByteArray := do
           if shown != hexEncode script && (shown == address || shown == lowered) then return script
   throw s!"--destination is no address of a sealed Hot destination on {vault.vault.network}, at the indexes 0 to {limit}"
 
-/-- A folder that is not there yet. It is made only when there is something to write. -/
+/-- A folder that is not there yet and that this program can make. It is made for good only when there is
+    something to write, so a scan of hours does not end at a folder that nobody can make. -/
 def newFolder (path : String) : Run Unit := do
   if (← (System.FilePath.symlinkMetadata path).toBaseIO) matches .ok _ then throw s!"{path} exists already: --out names a new folder"
+  attempt (IO.FS.createDir path) s!"cannot make the new folder {path}"
+  attempt (IO.FS.removeDir path) s!"cannot make the new folder {path}"
 
-private def makeFolder (path : String) : Run Unit := attempt (IO.FS.createDir path) s!"cannot make the new folder {path}"
+/-- What a command made so far, the newest first. -/
+private abbrev Made := IO.Ref (List String)
+
+/-- Runs a writer of new files. One that fails takes away what it made, and nothing else. -/
+private def undoing (use : Made → Run α) : Run α := do
+  let made ← IO.mkRef []
+  tryCatch (use made) fun reason => do
+    for path in ← made.get do
+      unless (← (IO.FS.removeFile path).toBaseIO) matches .ok _ do discard (IO.FS.removeDir path).toBaseIO
+    throw reason
+
+private def Made.folder (made : Made) (path : String) : Run Unit := do
+  attempt (IO.FS.createDir path) s!"cannot make the new folder {path}"
+  made.modify (path :: ·)
+
+/-- A file in a folder of this run. Half of it can be there when the write fails. -/
+private def Made.file (made : Made) (path : String) (write : System.FilePath → Run Unit) : Run Unit := do
+  made.modify (path :: ·)
+  write path
 
 private def review (file : String) : String :=
   s!"{file}: btc-policy-verify validate SEALED {file} displays it; read that before signing"
@@ -234,9 +256,11 @@ def writeSpend (vault : Sealed) (core : Core) (network : Node.Configuration.Netw
     (amount : Nat) (out : String) : Run String := do
   let pair ← spend vault core network destination amount
   unless ← Coordinator.write? IO.getStdout pair.preview do throw "the preview could not be written: nothing was planned"
-  makeFolder out
-  for (name, text) in [("hot.psbt", pair.texts.1), ("escape.psbt", pair.texts.2)] do writeParts s!"{out}/{name}" [text, "\n"]
-  Coordinator.writeRequest s!"{out}/request.json" vault "spend" [("spend", pair.texts.1), ("escape", pair.texts.2)]
+  undoing fun made => do
+    made.folder out
+    for (name, text) in [("hot.psbt", pair.texts.1), ("escape.psbt", pair.texts.2)] do
+      made.file s!"{out}/{name}" (writeParts · [text, "\n"])
+    made.file s!"{out}/request.json" (Coordinator.writeRequest · vault "spend" [("spend", pair.texts.1), ("escape", pair.texts.2)])
   return "\n".intercalate [s!"hot.psbt {pair.primary.txid}", s!"escape.psbt {pair.escape.txid}", review "request.json",
     s!"hot_charge {pair.charge} of hot_max_per_tx {vault.vault.hotMaxPerTx}",
     s!"window {vault.vault.hotMaxPerWindow} sat per {vault.vault.hotWindowSecs} s on each guardian",
@@ -256,60 +280,82 @@ private def batches : Nat → List Row → List (List Row)
   | fuel + 1, rows => rows.take batchLimit :: batches fuel (rows.drop batchLimit)
 
 /-- The eligible coins, oldest first, in batches filled to the limit, and how many coins are held back. -/
-def refresh (vault : Sealed) (core : Core) (network : Node.Configuration.Network) : Run (List (List Row) × Nat) := do
-  let kept ← IO.mkRef 0
+def refresh (vault : Sealed) (core : Core) (network : Node.Configuration.Network) :
+    Run (Accepted × List (List Row) × Nat) := do
   let absent := "a confirmed coin of the vault is not unspent on this Bitcoin Core: nothing was planned" ++ reconcile
   let (accepted, _) ← core.accept vault.script {
-    absent := some absent, start := fun _ => kept.set 0
-    keep := fun tip row bytes => do
-      unless eligible vault.vault tip row do return .empty
-      let size := (← kept.get) + bytes.size
-      unless size ≤ Compose.parentLimit do
-        throw s!"the previous transactions of the eligible coins take more than {Compose.parentLimit} bytes"
-      kept.set size
-      return bytes
+    absent := some absent
     prove := fun _ _ gone => if gone.isEmpty then return some () else throw absent : Reading Unit } network
   if accepted.rows.isEmpty then throw "the vault holds no confirmed coin"
   let (ready, held) := accepted.rows.partition (eligible vault.vault accepted)
   let aged := (ready.map fun row => ((row.time, point row), row)).mergeSort fun (a, _) (b, _) =>
     ((compare a.1 b.1).then ((compare a.2.1 b.2.1).then (compare a.2.2 b.2.2))).isLE
-  return (batches aged.length (aged.map (·.2)), held.length)
+  return (accepted, batches aged.length (aged.map (·.2)), held.length)
 
-/-- One batch: its coins into one vault output, at a fee that a guardian still takes (`SPN-47`). -/
-def batch (vault : Sealed) (rate : Nat) (rows : List Row) : Run (Packet × String) := do
-  let coins := canonical (rows.map (·.coin))
-  let funds := Compose.total coins
-  let size := finalizedVsize (maximumWitness vault.vault.template) coins.length [vault.script]
-  let fee := min rate vault.vault.refreshMaxFeerate * size
-  unless fee < funds do throw s!"a fee of {fee} sat takes the whole value"
-  let packet ← pays vault coins [(vault.script, funds - fee)]
-  let text := packet.text
-  match validateRequest vault.vault (.refresh text) with
-  | .ok _ => return (packet, text)
-  | .error reason => throw s!"{reason.code}: {reason.explanation}"
+/-- One batch before its transactions are read. -/
+structure Batch where
+  name : String
+  rows : List Row
+  funds : Nat
+  rate : Nat
+  fee : Nat
 
-/-- Writes one folder for each batch in sending order. A batch that no policy admits ends the plan: the ones
-    before it stay, and no coin is left out of it. -/
+/-- A batch at a fee that a guardian still takes (`SPN-47`). -/
+def Batch.priced (vault : Sealed) (rate : Nat) (rows : List Row) (index : Nat) : Batch :=
+  let rate := min rate vault.vault.refreshMaxFeerate
+  { name := s!"batch-{index + 1}", rows, funds := Compose.total (rows.map (·.coin)), rate
+    fee := rate * finalizedVsize (maximumWitness vault.vault.template) rows.length [vault.script] }
+
+/-- `OPR-65`: why no guardian could release a batch, which is then set aside whole. -/
+def Batch.aside (vault : Sealed) (batch : Batch) : Option String :=
+  if 10 * batch.fee > batch.funds then some s!"its fee of {batch.fee} sat is above a tenth of it"
+  else if Compose.paysDust vault.script (batch.funds - batch.fee) then some "its one output is below the dust threshold"
+  else none
+
+/-- Writes one folder for each batch in sending order: its coins into one vault output. A batch that no guardian
+    could release is reported and set aside, and changes no other. -/
 def writeRefresh (vault : Sealed) (core : Core) (network : Node.Configuration.Network) (out : String) : Run String := do
-  let (batches, held) ← refresh vault core network
-  let count := batches.length
-  if count == 0 then return s!"nothing is eligible for a refresh: {held} coin(s) held back"
-  let rate := (← fees core).rate
-  let mut lines := []
-  for (rows, index) in batches.zipIdx do
-    let name := s!"batch-{index + 1}"
-    let made ← (batch vault rate rows).run.toBaseIO
-    match made.toOption.getD (.error "the program could not make it") with
-    | .error reason =>
-      for line in lines do attempt (IO.println line) "the report could not be written"
-      throw s!"{name} of {count} cannot be made, and none from it on was written: {reason}"
-    | .ok (packet, text) =>
-      if index == 0 then makeFolder out
-      makeFolder s!"{out}/{name}"
-      writeParts s!"{out}/{name}/refresh.psbt" [text, "\n"]
-      Coordinator.writeRequest s!"{out}/{name}/request.json" vault "refresh" [("refresh", text)]
-      lines := lines ++ [s!"{name}/refresh.psbt {packet.txid} {rows.length} input(s)"]
-  return "\n".intercalate (lines ++ [s!"{held} coin(s) held back", review "request.json",
-    "unsigned: the user key signs each before refresh submit, which takes them in this order"])
+  let (accepted, batches, held) ← refresh vault core network
+  if batches.isEmpty then return s!"nothing is eligible for a refresh: {held} coin(s) held back"
+  let fees ← fees core
+  let batches := batches.zipIdx.map fun (rows, index) => Batch.priced vault fees.rate rows index
+  let warn := fun (text : String) => do
+    unless ← Coordinator.write? IO.getStderr s!"WARNING: {text}\n" do throw "a warning could not be written: nothing was planned"
+  let mut aside := []
+  for batch in batches do
+    if let some reason := batch.aside vault then
+      let span := lockSecs vault.lock
+      let first := batch.rows.foldl (fun first row => min first row.since) accepted.time
+      aside := aside ++ [s!"{batch.name} set aside: {batch.rows.length} coin(s), {batch.funds} sat, earliest maturity at " ++
+        s!"median time past {first + span}: {reason}"]
+      -- `OPR-63`'s second threshold.
+      if 5 * span ≤ 6 * (accepted.time - first) then
+        warn (s!"{batch.name} holds a coin past 5/6 of its Recovery timelock, and this plan does not move it. " ++
+          "Refresh again when the fee rate is lower, or spend the coin")
+  let written := batches.filter fun batch => (batch.aside vault).isNone
+  let rest := aside ++ [s!"{held} coin(s) held back"]
+  if written.isEmpty then
+    unless ← Coordinator.write? IO.getStdout ("\n".intercalate rest ++ "\n") do throw "the report could not be written"
+    throw "every batch was set aside: nothing was written"
+  let size := (written.map fun batch => (batch.rows.map (·.size)).sum).sum
+  unless size ≤ Compose.parentLimit do
+    throw s!"the previous transactions of the coins to refresh take {size} bytes, more than {Compose.parentLimit}"
+  if vault.vault.refreshMaxFeerate < fees.floor then
+    warn (s!"refresh_max_feerate {vault.vault.refreshMaxFeerate} sat/vB is below this Bitcoin Core's floor of {fees.floor} " ++
+      "sat/vB: its mempool takes no batch of this plan until the floor falls")
+  undoing fun made => do
+    made.folder out
+    let mut lines := []
+    for { name, rows, funds, rate, fee } in written do
+      let packet ← pays vault (canonical (← core.parented rows)) [(vault.script, funds - fee)]
+      let text := packet.text
+      if let .error reason := validateRequest vault.vault (.refresh text) then
+        throw s!"{name} is refused: {reason.code}: {reason.explanation}"
+      made.folder s!"{out}/{name}"
+      made.file s!"{out}/{name}/refresh.psbt" (writeParts · [text, "\n"])
+      made.file s!"{out}/{name}/request.json" (Coordinator.writeRequest · vault "refresh" [("refresh", text)])
+      lines := lines ++ [s!"{name}/refresh.psbt {packet.txid} {rows.length} input(s), fee {fee} sat at {rate} sat/vB"]
+    return "\n".intercalate (lines ++ rest ++ [review "request.json",
+      "unsigned: the user key signs each before refresh submit, which takes them in this order"])
 
 end Operator.Plan

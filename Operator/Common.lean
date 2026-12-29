@@ -114,9 +114,10 @@ def readRegular (path : System.FilePath) (name missing irregular : String) : Run
 def readLine (path : String) : Run String :=
   return (← readText path).trimAscii.toString
 
-/-- One file from its parts in order. Large parts are never joined in memory. -/
+/-- One file from its parts in order. Large parts are never joined in memory. The flush reports a full disk,
+    which closing the file does not. -/
 def writeParts (path : System.FilePath) (parts : List String) : Run Unit :=
-  attempt (IO.FS.withFile path .write fun file => parts.forM file.putStr) s!"cannot write {path}"
+  attempt (IO.FS.withFile path .write fun file => do parts.forM file.putStr; file.flush) s!"cannot write {path}"
 
 def writeText (path : System.FilePath) (text : String) : Run Unit := writeParts path [text]
 

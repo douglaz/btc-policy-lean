@@ -421,7 +421,7 @@ Usage: btc-policy-operator --help
 | `ceremony assemble`, `ceremony seal` | Build the five public artifacts and one secret-free template per guardian from public values only |
 | `key new` | Make the coordinator's request key, or a throwaway key for the test signer |
 | `spend plan`, `spend submit` | Choose the coins, the change, the Escape and the fees of a Hot spend, and write the pair as PSBTs and as a request `btc-policy-verify validate` displays; then display, confirm, record and send the signed pair under a PIN, and watch for the transaction |
-| `refresh plan`, `refresh submit` | Move every coin that is old enough back into the vault, in batches of up to 24 in order |
+| `refresh plan`, `refresh submit` | Move every coin that is old enough back into the vault, in batches of up to 24 in order. A batch that no guardian could release is reported and set aside |
 | `freeze` | Send a saved request again, with its own expiry, under the second PIN, which locks the federation down |
 | `status` | Poll every guardian and say what the answers mean for the vault |
 | `pending` | Show what each guardian holds, where they disagree, and what the record does not hold. [Pending](operator-guide.md#pending) |

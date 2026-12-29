@@ -367,8 +367,9 @@ and nothing composed or sent. Bitcoin Core may still finish that scan, and the n
    accounts for every coin of the vault`, do that first: a payment that you did not make may be under way.
    A plan writes its files after the whole report is out, so an attempt that was refused leaves no folder.
 
-   While a payment of the vault is unconfirmed, the next plan spends its change, and that one alone. While
-   a payment over such change is unconfirmed, no other can be planned.
+   While a payment of the vault is unconfirmed, the next plan always spends its change, and adds confirmed
+   coins where the amount or the Escape needs them. While a payment over such change is unconfirmed, no other
+   can be planned.
 
 2. Read what will be signed, on the offline verifier.
 
@@ -564,16 +565,23 @@ out only after the one before it was observed. The first that was not leaves the
 is 0 only when all were observed. `refresh plan` prints:
 
 ```text
-batch-1/refresh.psbt <txid> 24 input(s)
-batch-2/refresh.psbt <txid> 3 input(s)
+batch-2/refresh.psbt <txid> 24 input(s), fee 19056 sat at 4 sat/vB
+batch-3/refresh.psbt <txid> 3 input(s), fee 2572 sat at 4 sat/vB
+batch-1 set aside: 24 coin(s), 13104 sat, earliest maturity at median time past 1798012345: its fee of 19056 sat is above a tenth of it
 2 coin(s) held back
 request.json: btc-policy-verify validate SEALED request.json displays it; read that before signing
 unsigned: the user key signs each before refresh submit, which takes them in this order
 ```
 
 With no coin old enough it prints `nothing is eligible for a refresh: N coin(s) held back`, writes nothing and
-exits 0. A batch that no guardian would take, such as one whose fee is above a tenth of its coins, stops the
-command with exit 1: the batches before it are written and usable, and none after it.
+exits 0. A batch that no guardian would release, because its fee is above a tenth of its coins or its output is
+dust, is set aside whole: its line gives the count and the sum of its coins and the time from which the recovery
+keys alone can spend the first of them. The other batches keep their numbers and are written and usable. With
+none left to write the exit is 1. Two warnings go to standard error: a batch set aside holds a coin past five
+sixths of its recovery timelock, or `refresh_max_feerate` is below what your Bitcoin Core's mempool takes now.
+
+`--out` names a folder that is not there yet, in one that is. Both commands check that before the scan, and a
+write that fails takes away what its run made.
 
 ### The freeze
 

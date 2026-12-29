@@ -24,6 +24,9 @@ structure Row where
   /-- The median time past of its own block, which its age counts from (`OPR-65`). -/
   time : Nat
   coinbase : Bool
+  /-- The block that made it, and the bytes of its creating transaction. -/
+  block : Nat
+  size : Nat
 
 /-- `OPR-33`: a coinbase output with fewer than 100 confirmations at the tip. -/
 def Row.immature (row : Row) (tip : Nat) : Bool := row.coinbase && tip < row.coin.height + 99
@@ -170,7 +173,8 @@ private def Core.evidence (core : Core) (script : ByteArray) (reading : Reading 
     let (time, _) ← core.header reading.fault before (coin.height - 1)
     pure time
   let row := { coin := ⟨Node.BackendJson.le 32 coin.point.1, coin.point.2, coin.amount, coin.height, .empty⟩, since, time
-               coinbase := raw.tx.inputs.toList.map Node.Backend.point == [(0, 0xffffffff)] : Row }
+               coinbase := raw.tx.inputs.toList.map Node.Backend.point == [(0, 0xffffffff)]
+               block := id, size := raw.bytes.size : Row }
   return { row with coin.parent := ← reading.keep tip row raw.bytes }
 
 /-- An output as `gettxout` sees it with the mempool included. A reply from another tip is a moved tip. -/
@@ -274,6 +278,24 @@ def Core.accept (core : Core) (script : ByteArray) (reading : Reading α)
         if let some accepted ← core.bracket script reading inventory then return accepted
         say s!"the tip moved during the check at height {current.anchor.height}; that check is discarded"
     throw "unreachable"
+
+/-- The coins with their full creating transactions, each read once from the block that proved it. An
+    inventory of any size keeps none of them, so only the coins that a file will spend take memory. -/
+def Core.parented (core : Core) (rows : List Row) : Run (List Psbt.Coin) := do
+  let mut held : Std.HashMap Nat ByteArray := {}
+  let mut coins := []
+  for { coin, block, size, .. } in rows do
+    let id := CoreTransaction.txidNumber coin.txid
+    let parent ← match held.get? id with
+      | some parent => pure parent
+      | none => do
+        let raw ← core.get "getrawtransaction" s!"\"{display id}\",false,\"{display block}\"" (hex := true) fun row => do
+          Node.Backend.parseRaw (← hex row) (keepStacks := false)
+        unless raw.id == id && raw.bytes.size == size do throw "chain evidence: a coin's transaction changed between two reads"
+        pure raw.bytes
+    held := held.insert id parent
+    coins := { coin with parent } :: coins
+  return coins.reverse
 
 /-- The inventory of a command that composes over no mempool. -/
 def Core.inventory (core : Core) (script : ByteArray)

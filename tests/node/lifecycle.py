@@ -33,10 +33,12 @@ def le(value, width):
     return value.to_bytes(width, "little")
 
 
+def compact(size):
+    return bytes([size]) if size < 0xfd else b"\xfd" + le(size, 2)
+
+
 def blob(value):
-    size = len(value)
-    prefix = bytes([size]) if size < 0xfd else b"\xfd" + le(size, 2)
-    return prefix + value
+    return compact(len(value)) + value
 
 
 def hash256(value):

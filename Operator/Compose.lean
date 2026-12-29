@@ -30,6 +30,10 @@ structure Fees where
   rate : Nat
   /-- What a transaction pays to enter the mempool alone (`DUR-37`). -/
   alone : Nat
+  /-- The two floors without the estimate. -/
+  floor : Nat
+  /-- Whether the rate is the estimate. -/
+  estimated : Bool
 
 /-- `DUR-37`'s two delivery forms of the Escape. -/
 inductive Form where
@@ -82,7 +86,7 @@ def Terms.admits (t : Terms) (form : Form) (inputs : Nat) : Bool :=
 /-- Whether an Escape that delivers `sweep` covers the floor (`OPR-38`). -/
 def Terms.covers (t : Terms) (sweep : Nat) : Bool := sweep * 100 ≥ t.known * t.vault.escapeCoveragePct
 
-private def paysDust (script : ByteArray) (amount : Nat) : Bool :=
+def paysDust (script : ByteArray) (amount : Nat) : Bool :=
   !S25.aboveDust S25.dustRelayFee ⟨script.data.toList, amount⟩
 
 /-- One candidate input set. -/
@@ -157,23 +161,19 @@ private def Terms.heaviest (t : Terms) : List Nat :=
     (fun (sum, sums) coin => (sum + coin.amount, (sum + coin.amount) :: sums)) (0, [])
   sums.reverse
 
-/-- `OPR-38` leaves the choice open. An Escape goes out alone, unless no set of coins can cover the floor
-    at that rate while one can at a CPFP Escape's. -/
-def Terms.form (t : Terms) : Form :=
-  let reaches := fun form => (t.heaviest.take t.width).zipIdx.any fun (value, index) =>
-    t.admits form (index + 1) && t.covers (value - t.escapeFee form (index + 1))
-  if !reaches .standalone && reaches .package then .package else .standalone
-
 /-- `CHN-34`'s size count: the most inputs of an Escape with one output. -/
 def Terms.most (t : Terms) : Nat :=
   largest (maximumVsize / 41) fun inputs => t.size inputs [t.escape] ≤ maximumVsize
 
-/-- The coins of the Spend in canonical order, or why there are none. -/
-def Terms.choose (t : Terms) (form : Form) : Except String Pick := do
+/-- The form of the Escape and the coins of the Spend in canonical order, or why there are none. `OPR-38`
+    leaves the form open: an Escape goes out alone, unless no set passes every check in that form and one
+    does in the other. -/
+def Terms.choose (t : Terms) : Except String (Form × Pick) := do
   let candidates := t.candidates
+  let form : Form := if !candidates.any (t.passes .standalone) && candidates.any (t.passes .package) then .package else .standalone
   let best := (candidates.filter (t.passes form)).foldl (init := none) fun best pick =>
     if best.all (t.better form pick) then some pick else best
-  if let some pick := best then return { pick with coins := canonical pick.coins }
+  if let some pick := best then return (form, { pick with coins := canonical pick.coins })
   if !candidates.any t.pays then throw "the payment cannot be funded"
   if !t.covers ((item? (t.heaviest.take t.most).reverse 0).getD 0) then throw "no covering set exists"
   throw "this search found no covering set"

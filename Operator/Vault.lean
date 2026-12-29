@@ -62,6 +62,9 @@ def Sealed.threshold (s : Sealed) : Nat := s.vault.template.threshold
 
 def Sealed.lock (s : Sealed) : Nat := s.vault.template.recoveryTimelock
 
+/-- The seconds that the Recovery lock of a coin lasts (`OPR-62`). -/
+def lockSecs (lock : Nat) : Nat := (lock - 0x00400000) * 512
+
 def Sealed.nodes (s : Sealed) : List ArtifactSchema.Node := s.manifest.nodes.toList
 
 def Sealed.routable (s : Sealed) : Bool :=

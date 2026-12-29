@@ -70,7 +70,8 @@ NODE_CONTROLS = {
     "plan-null-ignored", "plan-close-skipped", "plan-mempool-unread", "plan-network-unchecked", "plan-rows-unbounded",
     "plan-parent-unsigned", "plan-recovery-as-parent", "plan-second-parent-ignored", "plan-change-confirmed",
     "plan-change-optional", "plan-floor-without-left-out", "plan-floor-without-immature", "plan-preview-unchecked",
-    "refresh-age-without-margin",
+    "refresh-age-without-margin", "refresh-aside-over-cap", "refresh-aside-parents-counted", "refresh-old-coin-silent",
+    "plan-write-unflushed", "plan-write-left",
     "status-catching-up-accepted", "status-window-per-guardian", "status-recheck-ages-heartbeats", "status-journal-before-answers",
     "status-repeats-peer-text", "watch-repeats-peer-text", "watch-escape-unavailable-omitted",
     "status-count-unbounded", "watch-counts-foreign", "watch-second-foreign-silent", "pending-prints-foreign-id",
@@ -2179,7 +2180,16 @@ def node_controls(plant):
              '  unless ← Coordinator.write? IO.getStdout pair.preview do throw "the preview could not be written: nothing was planned"\n',
              "  let _ ← Coordinator.write? IO.getStdout pair.preview\n", "early", "plan: a lost preview left its files: "),
             ("refresh-age-without-margin", "Plan", "row.time + interval + min 86400 interval ≤", "row.time + interval ≤",
-             "refreshes", "plan: a refresh: ")):
+             "refreshes", "plan: a refresh: "),
+            ("refresh-aside-over-cap", "Plan", "if 10 * batch.fee > batch.funds then", "if batch.fee > batch.funds then",
+             "set_aside", "plan: a refresh with nothing to release: "),
+            ("refresh-aside-parents-counted", "Plan", "let size := (written.map", "let size := (batches.map",
+             "set_aside", "plan: a crowd of deposits: "),
+            ("refresh-old-coin-silent", "Plan", "if 5 * span ≤ 6 *", "if 5 * span ≤ 5 *",
+             "set_aside", "plan: an old coin left behind: "),
+            ("plan-write-unflushed", "Common", "; file.flush", "", "early", "plan: a failed write left its files: 0"),
+            ("plan-write-left", "Plan", "unless (← (IO.FS.removeFile path).toBaseIO) matches .ok _ do discard", "if false then discard",
+             "early", "plan: a failed write left its files: 1")):
         @plant(name)
         def run(scratch, source=source, old=old, new=new, case=case, diagnostic=diagnostic):
             replace_once(scratch / f"Operator/{source}.lean", old, new)
