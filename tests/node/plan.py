@@ -1,4 +1,4 @@
-"""`spend plan` and `refresh plan` against a real Bitcoin Core.
+"""`spend plan`, `refresh plan` and `recover` against a real Bitcoin Core.
 
 The test holds every key of its vaults and starts no guardian. It signs each planned file with the
 program's own signer, adds the nodes' signatures, and lets Core judge and mine the transaction. A proxy
@@ -6,6 +6,7 @@ in front of Core changes single replies for the cases that must refuse. No refus
 
 import argparse
 import base64
+from concurrent.futures import ThreadPoolExecutor
 from contextlib import ExitStack
 import http.client
 import http.server
@@ -170,12 +171,16 @@ class Desk:
             self.core.mine()
         return vault, coins
 
-    def pay(self, vault, *amounts):
+    def pay(self, vault, *amounts, padding=0):
         """The coins of one transaction with an output of each amount, in the next block even below dust."""
         core = self.core
         whole = l.txout(sum(amounts) + 1000, vault.script)
         funded = core("fundrawtransaction", (l.le(2, 4) + b"\0\1" + whole + bytes(4)).hex(), {"changePosition": 1}, False, wallet="miner")["hex"]
-        split = l.compact(len(amounts) + 1) + b"".join(l.txout(amount, vault.script) for amount in amounts)
+        # The change stays last. Padding is one unspendable output that makes the transaction longer.
+        scripts = [l.txout(amount, vault.script) for amount in amounts]
+        if padding:
+            scripts.append(bytes(8) + b"\xfe" + l.le(padding, 4) + b"\x6a" * padding)
+        split = l.compact(len(scripts) + 1) + b"".join(scripts)
         final = core("signrawtransactionwithwallet", funded.replace((b"\2" + whole).hex(), split.hex()), wallet="miner")["hex"]
         core("generateblock", core("getnewaddress", wallet="miner"), [final])
         txid = core("decoderawtransaction", final)["txid"]
@@ -186,12 +191,12 @@ class Desk:
         self.core("setmocktime", self.core("getblockheader", self.core("getbestblockhash"))["mediantime"] + seconds)
         self.core.mine(11)
 
-    def plan(self, vault, *words, core=None, stdout=subprocess.PIPE, out=None, largest=None):
+    def plan(self, vault, *words, core=None, stdout=subprocess.PIPE, out=None, largest=None, source=None):
         """`largest` is the size of a file at which a write fails."""
         self.named += 1
         out = out or vault.folder / f"out-{self.named}"
         done = subprocess.run([str(part) for part in (
-            self.operator, *words, "--sealed", vault.sealed, "--core", f"{j.HOST}:{core.server_port if core else self.core.rpc}",
+            self.operator, *words, *(source or ("--sealed", vault.sealed)), "--core", f"{j.HOST}:{core.server_port if core else self.core.rpc}",
             "--core-auth", self.auth, "--out", out)], env={}, cwd=vault.folder, stdin=subprocess.DEVNULL, stdout=stdout,
             stderr=subprocess.PIPE, timeout=90, restore_signals=False,
             preexec_fn=largest and (lambda: (signal.signal(signal.SIGXFSZ, signal.SIG_IGN), resource.setrlimit(resource.RLIMIT_FSIZE, (largest, largest)))))
@@ -203,6 +208,28 @@ class Desk:
 
     def refresh(self, vault, **options):
         return self.plan(vault, "refresh", "plan", **options)
+
+    def recover(self, vault, step, *words, core=None, **options):
+        """`recover` from the descriptor backup alone."""
+        backup = vault.folder / "backup.json"
+        if not backup.exists():
+            shutil.copyfile(vault.sealed / "descriptor-backup.json", backup)
+        if step == "plan":
+            words = ("--to", self.core.address, *words)
+        return self.plan(vault, "recover", step, *words, core=core, source=("--backup", backup), **options)
+
+    def cold(self, vault, run, *keys):
+        """The planned Recovery with the signatures of these recovery keys, in a file beside it."""
+        packet = run.folder.with_suffix(".signed")
+        shutil.copyfile(run.folder, packet)
+        for index in keys:
+            key = vault.folder / f"cold-{index}.key"
+            if not key.exists():
+                c.write_private(key, vault.recovery[index].hex() + "\n")
+            done = subprocess.run([self.operator, "test-sign", "--sealed", vault.sealed, "--key", key, "--psbt", packet],
+                                  env={}, capture_output=True, timeout=60)
+            insist(done.returncode == 0, f"the signer refused a Recovery: {done.stderr}")
+        return packet
 
     def refused(self, run, reason, what, told=None):
         """Exit 1 with this reason, nothing written, and no transaction or block named."""
@@ -616,6 +643,162 @@ def set_aside(desk):
         core("setmocktime", 0)
 
 
+def recovery_size(inputs):
+    """CHN-34 at 3-of-5, to one output of 22 bytes."""
+    return (4 * (8 + 1 + 41 * inputs + 1 + 31) + 2 + 474 * inputs + 3) // 4
+
+
+def recovers(desk):
+    """The descriptor backup, two cold keys and a chain view move a coin, and a repeated finalize finds its own transaction."""
+    core, lock = desk.core, 4194304 + 1  # 512 s
+    try:
+        vault, _ = desk.vault(recovery_lock=lock)
+        ((txid, vout, amount),) = desk.pay(vault, 1_000_000)
+        run = desk.recover(vault, "plan")
+        insist(run.returncode == 1 and run.out.startswith("tip height ") and f"coin {txid}:{vout} {amount} sat: spendable at " in run.out and
+               "s after the tip's" in run.out and "1 of 1 coin(s) cannot move yet" in run.err and "No set of these coins" in run.err and
+               not run.folder.exists(), f"an immature Recovery: {run.out}{run.err}")
+        desk.later(700)
+
+        # The fee, with where it came from and the two warnings.
+        fee, low, high = RATE * recovery_size(1), "is below this Bitcoin Core's floor", "is above a tenth of the coins spent"
+        estimate = lambda method, *_: answer(b'{"feerate":0.00005000,"blocks":6}') if method == "estimatesmartfee" else None
+        with Proxy(core, estimate) as proxy:
+            for words, backend, paid, origin, said in (
+                    ((), None, fee, "the backend's floors alone", ()), ((), proxy, 5 * recovery_size(1), "the backend's estimate", ()),
+                    (("--fee", 200_000), None, 200_000, "--fee", (high,)), (("--fee", 10), None, 10, "--fee", (low,))):
+                run = desk.recover(vault, "plan", *words, core=backend)
+                rate, share = (f"{part // 100}.{part % 100:02}" for part in (100 * paid // recovery_size(1), paid // 100))
+                shown = f"fee {paid} sat, {rate} sat/vB over {recovery_size(1)} vB, {share}% of the coins spent, from {origin}\n"
+                insist(run.returncode == 0 and shown in run.out and [text for text in (high, low) if text in run.err] == list(said),
+                       f"the fee of a Recovery: {shown}{run.out}{run.err}")
+        run = desk.recover(vault, "plan", "--fee", 999_900)
+        insist(run.returncode == 1 and "too little for a 999900 sat fee" in run.err and "--fee SATS sets another fee" in run.err and
+               not run.folder.exists(), f"a fee that leaves dust: {run.err}")
+
+        # What finalize takes.
+        plan = desk.recover(vault, "plan")
+        packet = desk.cold(vault, plan, 0)
+        run = desk.recover(vault, "finalize", "--psbt", packet)
+        insist("input 0 carries 1 valid recovery signature(s); Recovery needs 2" in run.err, f"one cold key: {run.err}")
+        packet = desk.cold(vault, plan, 0, 2)
+        raw = base64.b64decode(packet.read_text())
+        (row,) = Packet(vault, packet).maps
+        signature = row[b"\x02" + c.public(vault.recovery[2])]
+        r, s = c.utils.decode_dss_signature(signature[:-1])
+        high_s = c.utils.encode_dss_signature(r, c.ORDER - s) + b"\x01"
+        altered = {"a high S": raw.replace(l.blob(signature), l.blob(high_s)),
+                   "no previous transaction": raw.replace(b"\1\0" + l.blob(row[b"\0"]), b"")}
+        for (what, data), reason in zip(altered.items(), ("carries 1 valid recovery", "an input lacks its full previous transaction")):
+            insist(data != raw, f"nothing was altered: {what}")
+            file = vault.folder / "altered.psbt"
+            file.write_bytes(data)
+            run = desk.recover(vault, "finalize", "--psbt", file)
+            insist(run.returncode == 1 and reason in run.err and not run.folder.exists(), f"finalize took {what}: {run.out}{run.err}")
+        run = desk.recover(vault, "finalize", "--psbt", packet, "--broadcast", "no")
+        insist(run.returncode == 2 and run.err.startswith("Usage: "), f"another word for --broadcast: {run.err}")
+
+        # Another network's backend, and a backup that names none it could be.
+        backup = vault.folder / "backup.json"
+        right = backup.read_text()
+        for network, reason, calls in (("signet", "this Bitcoin Core does not serve the network", 1),
+                                       ("testnet4", "names no known network", 0), ("", "it names no network", 0)):
+            backup.write_text(right.replace('"regtest"', json.dumps(network)))
+            for step, words in (("plan", ()), ("finalize", ("--psbt", packet, "--broadcast", "yes"))):
+                with Proxy(core, lambda *_: None) as proxy:
+                    run = desk.recover(vault, step, *words, core=proxy)
+                insist(run.returncode == 1 and reason in run.err and [name for name, _ in proxy.calls] == ["getblockchaininfo"] * calls,
+                       f"a backup of the network {network!r}: {proxy.calls} {run.err}")
+        backup.write_text(right)
+
+        # The binary form, then a broadcast whose answer is lost.
+        packet.write_bytes(raw)
+        checked = desk.recover(vault, "finalize", "--psbt", packet)
+        insist(checked.returncode == 0 and "not sent without --broadcast yes" in checked.out and f"fee {fee} sat, " in checked.out and
+               not core("getrawmempool"), f"a Recovery that is only checked: {checked.out}{checked.err}")
+        final = checked.folder.read_text()
+        run = desk.recover(vault, "finalize", "--psbt", packet, out=checked.folder)
+        insist(run.returncode == 1 and "cannot make the new file" in run.err, f"an --out that is there: {run.err}")
+        txid = core("decoderawtransaction", final.strip())["txid"]
+        with Proxy(core, lambda method, *_: b"[]" if method == "sendrawtransaction" else None) as proxy:
+            run = desk.recover(vault, "finalize", "--psbt", packet, "--broadcast", "yes", core=proxy)
+        insist(run.returncode == 1 and "It may have been sent" in run.err and run.folder.read_text() == final and
+               core("getrawmempool") == [txid], f"a broadcast without its answer: {run.out}{run.err}")
+        for found in ("Bitcoin Core's mempool holds it already", "in Bitcoin Core's chain already, with 1 confirmation(s)"):
+            with Proxy(core, lambda *_: None) as proxy:
+                run = desk.recover(vault, "finalize", "--psbt", packet, "--broadcast", "yes", core=proxy)
+            insist(run.returncode == 0 and f"{found}: this run sent nothing" in run.out and run.folder.read_text() == final and
+                   not proxy.count("sendrawtransaction"), f"a repeated finalize: {run.out}{run.err}")
+            core.mine()
+    finally:
+        core("setmocktime", 0)
+
+
+def offered(run):
+    return run.err.rpartition("These can be recovered now: ")[2].split()[1::2]
+
+
+def names(coins):
+    return [f"{txid}:{vout}" for txid, vout, _ in coins]
+
+
+def named(coins):
+    return [word for coin in coins for word in ("--coin", coin)]
+
+
+def recovers_some(desk):
+    """Every coin is reported before any limit, and a refusal names coins that can be recovered now."""
+    core, lock = desk.core, 4194304 + 1
+    try:
+        vault, _ = desk.vault(recovery_lock=lock)
+        old = desk.pay(vault, 1_000_000)
+        desk.later(700)
+        crowd = desk.pay(vault, *[1000] * 1250)
+        run = desk.recover(vault, "plan")
+        insist(run.returncode == 1 and all(f"coin {name} " in run.out for name in names(old + crowd)) and
+               "1250 of 1251 coin(s) cannot move yet" in run.err and offered(run) == names(old), f"young coins beside an old one: {run.err}")
+        plan = desk.recover(vault, "plan", *named(offered(run)))
+        insist(plan.returncode == 0, f"the coins that were offered: {plan.err}")
+        sent = desk.recover(vault, "finalize", "--psbt", desk.cold(vault, plan, 1, 2), "--broadcast", "yes")
+        core.mine()
+        insist(sent.returncode == 0 and core.confirmed(sent.out.split()[-1]), f"the Recovery of an old coin: {sent.out}{sent.err}")
+
+    finally:
+        core("setmocktime", 0)
+
+
+def recovers_long(desk):
+    """The previous transactions bound a Recovery too, and a fee can leave no set of coins at all."""
+    core, lock = desk.core, 4194304 + 1
+    try:
+        # 600 coins of one long transaction are few virtual bytes and too many bytes of previous transactions.
+        vault, _ = desk.vault(recovery_lock=lock)
+        coins = desk.pay(vault, *[2000] * 600, padding=94_000)
+        desk.later(700)
+        run = desk.recover(vault, "plan")
+        length = len(core("getrawtransaction", coins[0][0])) // 2
+        insist(run.returncode == 1 and run.out.count("\ncoin ") == 600 and recovery_size(600) < 100_000 and length * 600 > 1 << 26 and
+               f"with {length * 600} bytes of previous transactions" in run.err and len(offered(run)) == (1 << 26) // length,
+               f"coins of one long transaction: {run.err[:900]}")
+        plan = desk.recover(vault, "plan", *named(offered(run)))
+        insist(plan.returncode == 0, f"the many coins that were offered: {plan.err}")
+
+        # With --fee no coin is measured alone. Without it a coin can be worth its input and still no Recovery.
+        vault, _ = desk.vault(recovery_lock=lock)
+        coins = desk.pay(vault, 400, 2000)
+        desk.later(700)
+        desk.pay(vault, 5000)
+        run = desk.recover(vault, "plan", "--fee", 2000)
+        insist(run.returncode == 1 and offered(run) == names(coins[::-1]), f"two coins that pay one fee: {run.err}")
+        vault, _ = desk.vault(recovery_lock=lock)
+        desk.pay(vault, 600)
+        desk.later(700)
+        run = desk.recover(vault, "plan")
+        insist(run.returncode == 1 and "No set of these coins can be recovered now at this fee" in run.err, f"one coin too small: {run.err}")
+    finally:
+        core("setmocktime", 0)
+
+
 def recovered(desk):
     """A Recovery in the mempool has the vault's witness script and no authority to spend its change."""
     vault, coins = desk.vault(40_000_000, 30_000_000)
@@ -630,8 +813,8 @@ def recovered(desk):
         desk.core("setmocktime", 0)
 
 
-# The last one moves the chain's clock by half a year.
-CASES = (confirms, unsupported, altered, parents, replies, coverage, early, refreshes, set_aside, recovered)
+CASES = (recovers_some, set_aside, recovers_long, recovers, confirms, unsupported, altered, parents, replies, coverage, early,
+         refreshes, recovered)
 
 
 def main():
@@ -640,21 +823,24 @@ def main():
     parser.add_argument("--only", choices=[case.__name__ for case in CASES])
     args = parser.parse_args()
     script = Path(__file__).resolve()
+    alone = ["sh", script.with_name("live-ram.sh"), "--net", sys.executable, "-I", script, args.bindir.resolve(), "--only"]
+    if not args.only:
+        # Every case has its own Bitcoin Core and its own network, the longest first.
+        with ThreadPoolExecutor(4) as pool:
+            runs = list(pool.map(lambda case: subprocess.run([*alone, case.__name__]).returncode, CASES))
+        sys.exit(any(runs))
     if os.getpid() != 1:
-        os.execvp("sh", ["sh", script.with_name("live-ram.sh"), "--net", sys.executable, "-I", script, args.bindir.resolve(),
-                         *(("--only", args.only) if args.only else ())])
+        os.execvp("sh", [*alone, args.only])
     subprocess.run([shutil.which("ip"), "link", "set", "lo", "up"], check=True)
     os.umask(0o077)
     inventory = []
     try:
         with c.ram_folder("policy-plan-") as root, ExitStack() as stack:
             core = stack.enter_context(j.Core(root, inventory).running())
-            for case in CASES:
-                if args.only in (None, case.__name__):
-                    began = time.monotonic()
-                    (root / case.__name__).mkdir()
-                    case(Desk(root / case.__name__, args.bindir, core, inventory))
-                    j.log(f"{case.__name__}: {case.__doc__.splitlines()[0]} ({time.monotonic() - began:.1f} s)")
+            (case,) = (case for case in CASES if case.__name__ == args.only)
+            began = time.monotonic()
+            case(Desk(root, args.bindir, core, inventory))
+            j.log(f"{args.only}: {case.__doc__.splitlines()[0]} ({time.monotonic() - began:.1f} s)")
         print("plan: PASS")
     except (ValueError, OSError, subprocess.SubprocessError) as error:
         print(f"plan: {error}", file=sys.stderr)

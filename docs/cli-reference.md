@@ -387,10 +387,10 @@ Usage: btc-policy-operator --help
        btc-policy-operator refresh submit --sealed DIR --key FILE --psbt FILE... SUBMITTING --valid-secs N
        btc-policy-operator freeze --sealed DIR --key FILE --request FILE SUBMITTING
        btc-policy-operator test-sign --sealed DIR --key FILE --psbt FILE...
-       btc-policy-operator recover plan --sealed DIR --core HOST:PORT --core-auth FILE --to ADDRESS
-           --fee SATS --out FILE [--coin TXID:VOUT]...
-       btc-policy-operator recover finalize --sealed DIR --core HOST:PORT --core-auth FILE --psbt FILE
-           [--out FILE] [--broadcast yes]
+       btc-policy-operator recover plan (--sealed DIR | --backup FILE) --core HOST:PORT --core-auth FILE
+           --to ADDRESS --out NEW_FILE [--coin TXID:VOUT]... [--fee SATS]
+       btc-policy-operator recover finalize (--sealed DIR | --backup FILE) --core HOST:PORT
+           --core-auth FILE --psbt FILE --out NEW_FILE [--broadcast yes]
        btc-policy-operator escape-wallet init --out DIR
        btc-policy-operator escape-wallet serve --sealed DIR --credential FILE --core HOST:PORT
            --core-auth FILE --wallet NAME --package-feerate SAT_PER_VB --max-child-fee SATS
@@ -427,7 +427,7 @@ Usage: btc-policy-operator --help
 | `pending` | Show what each guardian holds, where they disagree, and what the record does not hold. [Pending](operator-guide.md#pending) |
 | `watch` | Poll on a timer and emit JSON alerts for an unreachable or stale guardian, quorum losses, Lockdown, unavailable Automatic Escape, a recovery-path spend, a burst of freshness rejects, and a pending commitment the journal does not hold. [Watch](operator-guide.md#watch) |
 | `escape-wallet init`, `escape-wallet serve` | Run the escape wallet that pays for a below-floor Escape |
-| `recover plan`, `recover finalize` | Move the coins with two cold keys and no guardian, after the timelock |
+| `recover plan`, `recover finalize` | Move the coins with two cold keys and no guardian, after the timelock, from the sealed set or the descriptor backup alone. The plan reports every coin before any refusal, and without `--fee` takes the backend's rate. [Recovery](operator-guide.md#8-recovery) |
 | `backup challenge`, `backup verify` | Check a backup before the vault is funded |
 | `retire plan` | State the routes out of a vault and check a successor |
 | `test-sign` | Sign with a key file on a test network, after validating and displaying the whole group and before rewriting any file. It never signs for `bitcoin` |

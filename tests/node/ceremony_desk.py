@@ -183,7 +183,7 @@ def descriptor_backup(root, operator, vault):
             needle, root)
     refused(operator, ["recover", "plan", *sealed, "--to", "bcrt1qabsent", "--fee", "1000", "--out", packet],
             "recover plan took a descriptor backup without vault_descriptor", needle, root)
-    refused(operator, ["recover", "finalize", *sealed, "--psbt", packet],
+    refused(operator, ["recover", "finalize", *sealed, "--psbt", packet, "--out", packet],
             "recover finalize took a descriptor backup without vault_descriptor", needle, root)
     insist(not packet.exists(), "recover plan wrote a packet from a refused descriptor backup")
 

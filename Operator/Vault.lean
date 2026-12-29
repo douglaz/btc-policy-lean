@@ -30,21 +30,21 @@ def Sealed.load (directory : String) (cold := false) : Run Sealed := do
   let witness ← need (decodeTemplate vault.template) "the vault template has no witness script"
   return { directory, vault, manifest, witness, script := p2wsh witness }
 
+private def restoreBackup : String :=
+  "Fix: restore it from a copy of this generation, or write the sealed set again with ceremony seal"
+
 /-- `OPS-23` and `WIR-43`: `descriptor-backup.json` is one JSON object of exactly two members,
-    `vault_descriptor` and `network`, and both are this vault's. Any other member is refused, the
-    earlier spelling `descriptor` included. Returns the network it names. `cold` reads it without
-    `MAN-33`'s size limit, as `OPR-74` keeps Recovery's reader. -/
-def Sealed.descriptorBackup (vault : Sealed) (cold := false) : Run String := do
-  let name := "descriptor-backup.json"
-  let again := "Fix: restore it from a copy of this generation, or write the sealed set again with ceremony seal"
-  let path := s!"{vault.directory}/{name}"
+    `vault_descriptor` and `network`. Any other member is refused, the earlier spelling `descriptor`
+    included. `cold` reads it without `MAN-33`'s size limit, as `OPR-74` keeps Recovery's reader. -/
+def readDescriptorBackup (path : String) (cold := false) : Run (String × String) := do
+  let (name, again) := ("descriptor-backup.json", restoreBackup)
   let backup ← Json.parse (← if cold then readText path else readArtifactText path name) name
   let .object members := backup | throw s!"{name}: it is not a JSON object. {again}"
   for (member, _) in members do
     if member == "descriptor" then
       throw (s!"{name}: it names the descriptor under the retired member descriptor, and OPS-23 requires " ++
-        s!"vault_descriptor. Fix: write the file again with the members vault_descriptor (the text of " ++
-        s!"descriptor.txt) and network ({vault.vault.network}), then record its new SHA-256 in backup-index.json")
+        "vault_descriptor. Fix: write the file again with the members vault_descriptor (the text of " ++
+        "descriptor.txt) and network, then record its new SHA-256 in backup-index.json")
     unless member == "vault_descriptor" || member == "network" do
       throw s!"{name}: it has the member {member}; OPS-23 allows only vault_descriptor and network. {again}"
   let some descriptor := (Json.field backup "vault_descriptor").bind Json.text
@@ -52,6 +52,12 @@ def Sealed.descriptorBackup (vault : Sealed) (cold := false) : Run String := do
   let network := ((Json.field backup "network").bind Json.text).getD ""
   if network == "" then
     throw s!"{name}: it names no network. {again}; a descriptor without its network is not a usable backup"
+  return (descriptor, network)
+
+/-- The set's own `descriptor-backup.json`, both of whose members are this vault's. Returns its network. -/
+def Sealed.descriptorBackup (vault : Sealed) (cold := false) : Run String := do
+  let (name, again) := ("descriptor-backup.json", restoreBackup)
+  let (descriptor, network) ← readDescriptorBackup s!"{vault.directory}/{name}" cold
   unless network == vault.vault.network do
     throw s!"{name}: it names network {network}, the manifest {vault.vault.network}. {again}"
   unless descriptor == vault.manifest.vaultDescriptor do

@@ -3,6 +3,7 @@ import Node.BackendJson
 import Node.Request
 import Verifier.CoreTransaction
 import Verifier.Psbt
+import Verifier.Validate
 
 /-! PSBT packets as the kit plans, reads and completes them. A packet goes out unsigned and
     comes back with signatures an external signer added, so the user and cold keys stay there. -/
@@ -98,8 +99,11 @@ def Packet.ofText (text what : String) : Run Packet := do
   let bytes ← need (Node.Request.decodeBase64 text.toUTF8) s!"{what} is not base64"
   need (Packet.decode bytes) s!"{what} is not a PSBT with one unsigned transaction"
 
+/-- A PSBT file, as one line of base64 or binary (`OPR-73`). -/
 def Packet.read (path : String) : Run Packet := do
-  Packet.ofText (← readLine path) path
+  let bytes ← attempt (IO.FS.readBinFile path) s!"cannot read {path}"
+  if bytes.extract 0 5 == magic then return ← need (Packet.decode bytes) s!"{path} is not a PSBT with one unsigned transaction"
+  Packet.ofText (← need (String.fromUTF8? bytes) s!"{path} is not a PSBT").trimAscii.toString path
 
 def Packet.txid (packet : Packet) : String := hexEncode (reversed (doubleSha256 packet.unsigned))
 
@@ -124,6 +128,12 @@ def Packet.utxo (packet : Packet) (index : Nat) : Option TxOutput := do
   let #[utxo] := (← packet.inputs[index]?).filter (·.type == 1) | none
   guard utxo.keyData.isEmpty
   (Binary.exact Transaction.output utxo.value).toOption
+
+/-- `CHN-22`: every input's witness UTXO is the output its full previous transaction gives it. -/
+def Packet.proven (packet : Packet) : Bool :=
+  (packet.tx.inputs.zip packet.inputs).zipIdx.all fun ((input, map), index) =>
+    (map.find? (·.type == 0)).any fun parent =>
+      (parentOutput input parent.value).any (packet.utxo index == some ·)
 
 /-- An input's amount, witness script and BIP143 SIGHASH_ALL digest. -/
 def Packet.signing (packet : Packet) (index : Nat) : Option (Nat × ByteArray × ByteArray) := do

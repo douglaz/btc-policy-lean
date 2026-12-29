@@ -121,6 +121,18 @@ def writeParts (path : System.FilePath) (parts : List String) : Run Unit :=
 
 def writeText (path : System.FilePath) (text : String) : Run Unit := writeParts path [text]
 
+/-- A path that holds nothing yet and where this program can make a file, tried before a long scan. -/
+def newFile (path : String) : Run Unit := do
+  discard <| attempt (IO.FS.Handle.mk path .writeNew) s!"cannot make the new file {path}: --out names one that is not there yet"
+  attempt (IO.FS.removeFile path) s!"cannot make the new file {path}"
+
+/-- A new file whole, or none. -/
+def writeNew (path text : String) : Run Unit := do
+  let file ← attempt (IO.FS.Handle.mk path .writeNew) s!"cannot make the new file {path}"
+  tryCatch (attempt (do file.putStr text; file.flush) s!"cannot write {path}") fun reason => do
+    let _ ← (IO.FS.removeFile path).toBaseIO
+    throw reason
+
 def hexBytes (text : String) (size : Nat) (what : String) : Run ByteArray := do
   let some bytes := hexDecode text | throw s!"{what} is not hex"
   unless bytes.size == size && hexEncode bytes == text do throw s!"{what} must be {size} bytes of lowercase hex"

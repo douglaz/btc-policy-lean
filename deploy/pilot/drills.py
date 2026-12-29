@@ -1141,14 +1141,14 @@ def drill_1_and_7(pilot, chain, record_deaths):
     pilot.step("quorum-lost", "watch raised QUORUM_LOSSES_REDUCED (quorum lost); every guardian process is then dead",
                "attention-reported")
     packet, final = a.folder / "recovery.psbt", a.folder / "recovery.hex"
-    planned = a.op("recover plan", *chain.desk.flags, "--to", chain.address, "--fee", pilot.recovery_fee, "--out", packet)
-    txid = planned.split()[1]
+    plan = ("recover plan", *chain.desk.flags, "--to", chain.address, "--fee", pilot.recovery_fee, "--out", packet)
+    refused = a.op(*plan, expect=1)
+    insist("cannot move yet" in refused, f"early Recovery: {refused}")
+    chain.advance((LOCK & 0xFFFF) * 512 + 60)
+    txid = re.search(r"^recovery ([0-9a-f]{64}) ", a.op(*plan), re.M)[1]
     finalize = ("recover finalize", *chain.desk.flags, "--psbt", packet, "--out", final)
     a.sign(a.cold[0], packet)
     a.sign(a.cold[2], packet)
-    refused = a.op(*finalize, "--broadcast", "yes", expect=1)
-    insist("the lock has not matured" in refused, f"early Recovery: {refused}")
-    chain.advance((LOCK & 0xFFFF) * 512 + 60)
     sent = a.op(*finalize, "--broadcast", "yes")
     insist(f"broadcast {txid}" in sent, f"Recovery: {sent}")
     chain.mine()

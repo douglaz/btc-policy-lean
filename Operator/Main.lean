@@ -21,10 +21,10 @@ private def modes : String :=
   "\n       btc-policy-operator refresh submit --sealed DIR --key FILE --psbt FILE... SUBMITTING --valid-secs N" ++
   "\n       btc-policy-operator freeze --sealed DIR --key FILE --request FILE SUBMITTING" ++
   "\n       btc-policy-operator test-sign --sealed DIR --key FILE --psbt FILE..." ++
-  "\n       btc-policy-operator recover plan --sealed DIR --core HOST:PORT --core-auth FILE --to ADDRESS" ++
-  "\n           --fee SATS --out FILE [--coin TXID:VOUT]..." ++
-  "\n       btc-policy-operator recover finalize --sealed DIR --core HOST:PORT --core-auth FILE --psbt FILE" ++
-  "\n           [--out FILE] [--broadcast yes]" ++
+  "\n       btc-policy-operator recover plan (--sealed DIR | --backup FILE) --core HOST:PORT --core-auth FILE" ++
+  "\n           --to ADDRESS --out NEW_FILE [--coin TXID:VOUT]... [--fee SATS]" ++
+  "\n       btc-policy-operator recover finalize (--sealed DIR | --backup FILE) --core HOST:PORT" ++
+  "\n           --core-auth FILE --psbt FILE --out NEW_FILE [--broadcast yes]" ++
   "\n       btc-policy-operator escape-wallet init --out DIR" ++
   "\n       btc-policy-operator escape-wallet serve --sealed DIR --credential FILE --core HOST:PORT" ++
   "\n           --core-auth FILE --wallet NAME --package-feerate SAT_PER_VB --max-child-fee SATS" ++
@@ -117,15 +117,6 @@ private def watch (args : Args) : Run (String × Bool) := do
     log := ← args.opt "log", hook := ← args.opt "on-alert", hookSecs := ← number "hook-secs" 10,
     journal := ← args.opt "journal" }
 
-/-- `OPS-26`: Recovery needs the descriptor backup. Its `vault_descriptor` and `network` must be
-    the sealed set's before Bitcoin Core is contacted (`OPS-23`). A set sealed before the current
-    integer, nesting and size limits, or with a channel key that two guardians share, still recovers
-    (`OPR-12`, `OPR-74`). -/
-private def recoverySet (args : Args) : Run Sealed := do
-  let vault ← Sealed.load (← args.one "sealed") (cold := true)
-  let _ ← vault.descriptorBackup (cold := true)
-  return vault
-
 private def backupVerify (args : Args) : Run (String × Bool) := do
   args.only 3 ["expect-generation", "cold-proof", "max-age-secs", "core", "core-auth", "escape-wallet"]
   let directory ← need (item? args.words 2) "backup verify needs the backup folder"
@@ -189,14 +180,15 @@ private def dispatch (args : Args) : Run String := do
     args.only 1 ["sealed", "key", "psbt"]
     TestSign.run (← Sealed.load (← args.one "sealed")) (← args.one "key") (args.all "psbt")
   | ["recover", "plan"] =>
-    args.only 2 ["sealed", "core", "core-auth", "coin", "to", "fee", "out"]
-    let vault ← recoverySet args
-    Recovery.plan vault (← Core.open args) args (← args.one "to") (← args.nat "fee") (← args.one "out")
+    args.only 2 ["sealed", "backup", "core", "core-auth", "coin", "to", "fee", "out"]
+    let vault ← Recovery.Cold.load args
+    Recovery.plan vault (← Core.open args) (args.all "coin") (← args.one "to") (← args.optNat "fee") (← args.one "out")
   | ["recover", "finalize"] =>
-    args.only 2 ["sealed", "core", "core-auth", "psbt", "out", "broadcast"]
-    let vault ← recoverySet args
-    Recovery.finalize vault (← Core.open args) (← args.one "psbt") (← args.opt "out")
-      ((← args.opt "broadcast") == some "yes")
+    args.only 2 ["sealed", "backup", "core", "core-auth", "psbt", "out", "broadcast"]
+    let broadcast := args.all "broadcast"
+    unless broadcast == [] || broadcast == ["yes"] do throw ""
+    let vault ← Recovery.Cold.load args
+    Recovery.finalize vault (← Core.open args) (← args.one "psbt") (← args.one "out") (broadcast == ["yes"])
   | ["escape-wallet", "init"] =>
     args.only 2 ["out"]
     EscapeWallet.init (← args.one "out")

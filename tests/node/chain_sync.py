@@ -223,11 +223,11 @@ def plans(vault, core, operator, auth, cwd):
         core.mine(2)
         release.set()
         out, said = (text.decode() for text in child.communicate(timeout=60))
-        insist(child.returncode == 0 and proxy.calls.count(SCAN) == 1 and "walked the new blocks to height" in said and
+        insist(child.returncode == 1 and "2 of 2 coin(s) cannot move yet" in said and out.count("\ncoin ") == 2 and
+               proxy.calls.count(SCAN) == 1 and "walked the new blocks to height" in said and
                "Bitcoin Core getblock: Bitcoin Core did not answer" in said, f"operator plan: {child.returncode} {said}")
     with Proxy(core, lambda *_: None) as proxy, planning(operator, vault, proxy, auth, cwd, cwd / "again") as child:
-        insist(child.communicate(timeout=60)[0].decode().replace("/again", "/plan") == out,
-               "the walked plan differs from the plan of a fresh scan")
+        insist(child.communicate(timeout=60)[0].decode() == out, "the walked plan differs from the plan of a fresh scan")
     for call, lost in ((SCAN, True), ("getblock", False), ("getrawtransaction", False)):
         never = threading.Event()
 

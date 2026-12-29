@@ -814,13 +814,16 @@ targets = ["btc-policy-operator", "btc-policy-verify"]
 checks = ["node-plan"]
 
 [[entry]]
-patterns = ["Operator/Plan.lean", "Operator/Compose.lean", "Operator/Inventory.lean", "Operator/Common.lean", "tests/node/plan.py"]
+patterns = ["Operator/Plan.lean", "Operator/Compose.lean", "Operator/Inventory.lean", "Operator/Common.lean",
+            "Operator/Recovery.lean", "tests/node/plan.py"]
 controls = ["plan-null-ignored", "plan-close-skipped", "plan-mempool-unread", "plan-network-unchecked",
             "plan-header-unchecked", "plan-rows-unbounded", "plan-parent-unsigned", "plan-recovery-as-parent", "plan-second-parent-ignored",
             "plan-change-confirmed", "plan-change-optional", "plan-floor-without-left-out",
             "plan-floor-without-immature", "plan-preview-unchecked", "refresh-age-without-margin",
             "refresh-aside-over-cap", "refresh-aside-parents-counted", "refresh-old-coin-silent",
-            "plan-write-unflushed", "plan-write-left"]
+            "plan-write-unflushed", "plan-write-left",
+            "recovery-immature-composed", "recovery-previous-unread", "recovery-own-transaction-unread",
+            "recovery-offer-unchecked", "recovery-parents-unbounded"]
 full = "The composer controls rebuild the operator in isolation and run it against a real Bitcoin Core."
 
 [[entry]]
@@ -875,7 +878,8 @@ controls = ["backup-retired-member-admitted"]
 full = "The descriptor backup control rebuilds the installed programs in isolation."
 
 [[entry]]
-patterns = ["Operator/Ceremony.lean", "Operator/Backup.lean", "Operator/Common.lean", "Operator/Main.lean", "Node/Config.lean",
+patterns = ["Operator/Ceremony.lean", "Operator/Backup.lean", "Operator/Common.lean", "Operator/Recovery.lean",
+            "Operator/Vault.lean", "Verifier/Reader.lean", "Operator/Main.lean", "Node/Config.lean",
             "c/node.c", "tests/node/ceremony_files.py"]
 controls = ["template-spelling-unchecked", "template-local-values-unchecked", "template-operator-unpinned",
             "backup-index-open", "backup-index-any-name", "artifact-limit-widened", "ceremony-file-mode-from-umask",

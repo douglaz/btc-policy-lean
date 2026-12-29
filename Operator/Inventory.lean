@@ -241,15 +241,20 @@ private def progress (last : IO.Ref String) (phase : Phase) : IO Unit := do
     last.set line
     say line
 
+/-- The chain state of a Bitcoin Core that must serve this network (`WTC-3`). -/
+def Core.chain (core : Core) (network : Option Node.Configuration.Network) : Run J := do
+  let info ← core.call "getblockchaininfo"
+  if let some network := network then
+    unless ← read (Node.Backend.identity network info) "chain" do
+      throw "this Bitcoin Core does not serve the network of the sealed set"
+  return info
+
 /-- Every confirmed vault coin at the tip, in outpoint order, as `reading` asks for it. A composer names
     its vault's network, which this Bitcoin Core must serve (`WTC-3`). -/
 def Core.accept (core : Core) (script : ByteArray) (reading : Reading α)
     (network : Option Node.Configuration.Network := none) : Run (Accepted × α) := do
   -- A wrong address or credential is refused here, before the scan's own retries.
-  let info ← core.call "getblockchaininfo"
-  if let some network := network then
-    unless ← read (Node.Backend.identity network info) "chain" do
-      throw "this Bitcoin Core does not serve the network of the sealed set"
+  let info ← core.chain network
   if ← read (field info "initialblockdownload" >>= bool) "initialblockdownload" then
     throw "Bitcoin Core is still in its initial block download"
   let scanning ← IO.mkRef true
@@ -298,21 +303,8 @@ def Core.parented (core : Core) (rows : List Row) : Run (List Psbt.Coin) := do
   return coins.reverse
 
 /-- The inventory of a command that composes over no mempool. -/
-def Core.inventory (core : Core) (script : ByteArray)
-    (keep : Accepted → Row → ByteArray → Run ByteArray := fun _ _ _ => pure .empty) : Run Accepted :=
-  return (← core.accept script { keep, prove := fun _ _ _ => return some () }).1
-
-/-- Chosen coins from `--coin TXID:VOUT`, or every vault coin when none is named. -/
-def Core.chosen (core : Core) (s : Sealed) (args : Args) : Run (Accepted × List Row) := do
-  let named ← (args.all "coin").mapM parseOutpoint
-  let accepted ← core.inventory s.script fun _ row bytes =>
-    return if named.isEmpty || named.contains (row.coin.txid, row.coin.vout) then bytes else .empty
-  let mut chosen := if named.isEmpty then accepted.rows else []
-  for (txid, vout) in named do
-    let row ← need (accepted.rows.find? fun row => row.coin.txid == txid && row.coin.vout == vout)
-      s!"{hexEncode (Psbt.reversed txid)}:{vout} is not an unspent confirmed vault coin"
-    chosen := chosen ++ [row]
-  if chosen.isEmpty then throw "the vault holds no confirmed coin"
-  return (accepted, chosen)
+def Core.inventory (core : Core) (script : ByteArray) (network : Option Node.Configuration.Network := none) :
+    Run Accepted :=
+  return (← core.accept script { prove := fun _ _ _ => return some () } network).1
 
 end Operator

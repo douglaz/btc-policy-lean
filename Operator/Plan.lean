@@ -319,8 +319,6 @@ def writeRefresh (vault : Sealed) (core : Core) (network : Node.Configuration.Ne
   if batches.isEmpty then return s!"nothing is eligible for a refresh: {held} coin(s) held back"
   let fees ← fees core
   let batches := batches.zipIdx.map fun (rows, index) => Batch.priced vault fees.rate rows index
-  let warn := fun (text : String) => do
-    unless ← Coordinator.write? IO.getStderr s!"WARNING: {text}\n" do throw "a warning could not be written: nothing was planned"
   let mut aside := []
   for batch in batches do
     if let some reason := batch.aside vault then
@@ -330,7 +328,7 @@ def writeRefresh (vault : Sealed) (core : Core) (network : Node.Configuration.Ne
         s!"median time past {first + span}: {reason}"]
       -- `OPR-63`'s second threshold.
       if 5 * span ≤ 6 * (accepted.time - first) then
-        warn (s!"{batch.name} holds a coin past 5/6 of its Recovery timelock, and this plan does not move it. " ++
+        Coordinator.warn (s!"{batch.name} holds a coin past 5/6 of its Recovery timelock, and this plan does not move it. " ++
           "Refresh again when the fee rate is lower, or spend the coin")
   let written := batches.filter fun batch => (batch.aside vault).isNone
   let rest := aside ++ [s!"{held} coin(s) held back"]
@@ -341,7 +339,7 @@ def writeRefresh (vault : Sealed) (core : Core) (network : Node.Configuration.Ne
   unless size ≤ Compose.parentLimit do
     throw s!"the previous transactions of the coins to refresh take {size} bytes, more than {Compose.parentLimit}"
   if vault.vault.refreshMaxFeerate < fees.floor then
-    warn (s!"refresh_max_feerate {vault.vault.refreshMaxFeerate} sat/vB is below this Bitcoin Core's floor of {fees.floor} " ++
+    Coordinator.warn (s!"refresh_max_feerate {vault.vault.refreshMaxFeerate} sat/vB is below this Bitcoin Core's floor of {fees.floor} " ++
       "sat/vB: its mempool takes no batch of this plan until the floor falls")
   undoing fun made => do
     made.folder out

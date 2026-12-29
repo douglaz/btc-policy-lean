@@ -292,7 +292,7 @@ def older_sets(desk):
         backup = json.dumps({key: manifest[key] for key in ("vault_descriptor", "network")})
         (folder / "descriptor-backup.json").write_text(backup.ljust(16385))
         packet = desk.root / f"{name}.psbt"
-        for command in (("plan", "--to", "bc1qabsent", "--fee", "1000", "--out", packet), ("finalize", "--psbt", packet)):
+        for command in (("plan", "--to", "bc1qabsent", "--fee", "1000", "--out", packet), ("finalize", "--psbt", packet, "--out", packet)):
             says(desk.run("recover", command[0], "--sealed", folder, *command[1:]), 1, "--core-auth is required",
                  f"recover refused an older set: {command[0]} on {name}")
         says(desk.run("status", "--sealed", folder), 1, needle, f"status took the older set {name}")

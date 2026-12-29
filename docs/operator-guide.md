@@ -838,26 +838,45 @@ that disappears later ends the run with exit 1 and no alert.
 
 ## 8. Recovery
 
-Recovery moves every coin with two of the three cold keys and no guardian. It needs the
-sealed folder and the operator's own Bitcoin Core, nothing else. Both `recover` commands first
-hold the folder's `descriptor-backup.json` to its two members and to the manifest, before they
-contact Bitcoin Core: they refuse it the way `backup verify` does (section 9). Each coin can move once the
-chain's median time past is `(recovery_timelock − 4194304) × 512` seconds beyond the median
-time past of the block before the coin's own.
+Recovery moves every coin with two of the three cold keys and no guardian. It needs the operator's own
+Bitcoin Core and the sealed folder, or with `--backup` in place of `--sealed` its `descriptor-backup.json`
+alone, which names the descriptor and the network. Both `recover` commands hold that file to its two
+members, and to the manifest where there is one, before they contact Bitcoin Core: they refuse it the way
+`backup verify` does (section 9). Each coin can move once the chain's median time past is
+`(recovery_timelock − 4194304) × 512` seconds beyond the median time past of the block before the coin's own.
 
 1. Plan, to an address of your own.
 
    ```sh
    btc-policy-operator recover plan --sealed desk/assembly/sealed --core 127.0.0.1:8332 \
        --core-auth desk/core.auth --to bcrt1qq969fyga46mr3aefyvsyrd6umfg4zpzpkm65qt \
-       --fee 10000 --out desk/recovery.psbt
+       --out desk/recovery.psbt
    ```
 
+   The report of every coin comes first, whatever follows it:
+
    ```text
-   recovery 20c8f977f4de231ff418f2bb1072b33f4514fd5c463266c3d1f2337845b9788e version 2 sequence 4194305 on 1 input(s), 69989719 sat to bcrt1qq969fyga46mr3aefyvsyrd6umfg4zpzpkm65qt, fee 10000 sat
-   coin 651d43459352eafe5202f0f6edba2886acc23dbc37da03bdcc842d31298e8f9d:1 69999719 sat: spendable at median time past 1798495429, 511 s after the tip's 1798494918
+   tip height 131, median time past 1798495680
+   coin 651d43459352eafe5202f0f6edba2886acc23dbc37da03bdcc842d31298e8f9d:1 69999719 sat: spendable at median time past 1798495429, reached at the tip's 1798495680
+   earliest maturity at median time past 1798495429
+   recovery 20c8f977f4de231ff418f2bb1072b33f4514fd5c463266c3d1f2337845b9788e version 2 sequence 4194305 on 1 input(s), 69998714 sat to bcrt1qq969fyga46mr3aefyvsyrd6umfg4zpzpkm65qt
+   fee 1005 sat, 5.00 sat/vB over 201 vB, 0.00% of the coins spent, from the backend's estimate
    unsigned: two of the three recovery keys sign it before recover finalize
    ```
+
+   The fee is your Bitcoin Core's estimate, or its floors where it has none. `--fee SATS` sets the whole fee
+   instead. A fee above a tenth of the coins, or below what that Bitcoin Core's mempool takes now, is a
+   warning and not a refusal: read that line before anyone signs.
+
+   A plan spends every coin and never leaves one out by itself. If it cannot, it writes nothing, and the
+   refusal ends with the coins that can be recovered now:
+
+   ```text
+   refused: 1 of 2 coin(s) cannot move yet; the report says when each can. These can be recovered now: --coin 651d43459352eafe5202f0f6edba2886acc23dbc37da03bdcc842d31298e8f9d:1
+   ```
+
+   Give those arguments to the same command to recover these coins alone, or wait for the others. The same
+   happens when there are more coins than one transaction takes: recover them in parts.
 
 2. Two cold key holders sign `desk/recovery.psbt`, one after the other. On a test network:
 
@@ -872,11 +891,11 @@ time past of the block before the coin's own.
    destination against the one the Operator named to them, from their own copy of the
    descriptor backup.
 
-3. Check it. Without `--broadcast yes` nothing is sent.
+3. Check it. Without `--broadcast yes` nothing is sent. `--out` is a new file for the final transaction.
 
    ```sh
    btc-policy-operator recover finalize --sealed desk/assembly/sealed --core 127.0.0.1:8332 \
-       --core-auth desk/core.auth --psbt desk/recovery.psbt
+       --core-auth desk/core.auth --psbt desk/recovery.psbt --out desk/recovery-1.hex
    ```
 
    With one signature:
@@ -885,28 +904,21 @@ time past of the block before the coin's own.
    refused: input 0 carries 1 valid recovery signature(s); Recovery needs 2
    ```
 
-   With two, before the lock has matured:
-
-   ```text
-   refused: recovery 20c8f977f4de231ff418f2bb1072b33f4514fd5c463266c3d1f2337845b9788e: two cold signatures on each of 1 input(s)
-   coin 651d43459352eafe5202f0f6edba2886acc23dbc37da03bdcc842d31298e8f9d:1 69999719 sat: spendable at median time past 1798495429, 511 s after the tip's 1798494918
-   Bitcoin Core does not take it yet: non-BIP68-final (the lock has not matured)
-   ```
-
-   With two, after:
+   With two:
 
    ```text
    recovery 20c8f977f4de231ff418f2bb1072b33f4514fd5c463266c3d1f2337845b9788e: two cold signatures on each of 1 input(s)
    coin 651d43459352eafe5202f0f6edba2886acc23dbc37da03bdcc842d31298e8f9d:1 69999719 sat: spendable at median time past 1798495429, reached at the tip's 1798495680
-   accepted by Bitcoin Core's mempool test; not sent without --broadcast
+   fee 1005 sat, 5.00 sat/vB over 201 vB, 0.00% of the coins spent
+   accepted by Bitcoin Core's mempool test; not sent without --broadcast yes
    ```
 
-4. Send it: the same command with `--broadcast yes`. The last line becomes
-   `broadcast 20c8f977f4de231ff418f2bb1072b33f4514fd5c463266c3d1f2337845b9788e`.
+4. Send it: the same command with `--broadcast yes` and another new `--out`. The last line becomes
+   `broadcast 20c8f977f4de231ff418f2bb1072b33f4514fd5c463266c3d1f2337845b9788e`. If a run ends without that
+   line, the transaction may still be out. Repeat the command with a new `--out`: it looks for this
+   transaction first, says `Bitcoin Core's mempool holds it already` or that it is in the chain, and sends nothing.
 
-The signatures do not expire. Sign as soon as the plan exists and keep the signed file: then
-only the wait remains. A coin that moves afterwards, by a spend or a Refresh, needs a new
-plan.
+The signatures do not expire. A coin that moves after the plan, by a spend or a Refresh, needs a new plan.
 
 ## 9. Check a backup
 
@@ -1266,31 +1278,32 @@ runs the first three, over TLS between separate hosts.
    kill $!; sleep 1
    btc-policy-operator status --sealed $S --journal desk/journal; echo "exit $?"
    TO=$(cli -rpcwallet=miner getnewaddress)
-   btc-policy-operator recover plan --sealed $S $CORE --to "$TO" --fee 10000 --out desk/recovery.psbt
-   btc-policy-operator test-sign --sealed $S --key keys/cold-0.key --psbt desk/recovery.psbt
-   btc-policy-operator recover finalize --sealed $S $CORE --psbt desk/recovery.psbt; echo "exit $?"
-   btc-policy-operator test-sign --sealed $S --key keys/cold-2.key --psbt desk/recovery.psbt
-   btc-policy-operator recover finalize --sealed $S $CORE --psbt desk/recovery.psbt; echo "exit $?"
+   btc-policy-operator recover plan --sealed $S $CORE --to "$TO" --fee 10000 --out desk/recovery.psbt; echo "exit $?"
    ```
 
    In order: `configuration generation has already run` and `exit 123`; `guardian signing
    public key is absent from the vault descriptor` and `exit 113`; five `UNREACHABLE`
-   lines, `QUORUM LOST` and `exit 3`; the plan; the one-key refusal and `exit 1`; the refusal
-   before the lock has matured and `exit 1`.
+   lines, `QUORUM LOST` and `exit 3`; the report of the coin, and the refusal before the lock has
+   matured with `exit 1`.
 
 10. Let the lock mature. On regtest, move the chain's clock 700 seconds ahead and mine eleven
-    blocks. Then send the Recovery.
+    blocks. Then plan and sign the Recovery, from the descriptor backup alone, and send it.
 
     ```sh
     cli setmocktime $(( $(date +%s) + 700 ))
     cli generatetoaddress 11 "$MINER" > /dev/null
     cli setmocktime 0
-    btc-policy-operator recover finalize --sealed $S $CORE --psbt desk/recovery.psbt --broadcast yes
+    B=$S/descriptor-backup.json
+    btc-policy-operator recover plan --backup $B $CORE --to "$TO" --fee 10000 --out desk/recovery.psbt
+    btc-policy-operator test-sign --sealed $S --key keys/cold-0.key --psbt desk/recovery.psbt
+    btc-policy-operator recover finalize --backup $B $CORE --psbt desk/recovery.psbt --out desk/recovery.hex; echo "exit $?"
+    btc-policy-operator test-sign --sealed $S --key keys/cold-2.key --psbt desk/recovery.psbt
+    btc-policy-operator recover finalize --backup $B $CORE --psbt desk/recovery.psbt --out desk/recovery.hex --broadcast yes
     cli generatetoaddress 1 "$MINER" > /dev/null
     cli -rpcwallet=miner getreceivedbyaddress "$TO"
     ```
 
-    The last lines are `broadcast <txid>` and `0.69989719`.
+    The one-key refusal has `exit 1`. The last lines are `broadcast <txid>` and `0.69989719`.
 
 11. Check the backup and print the retirement plan (sections 9 and 10).
 

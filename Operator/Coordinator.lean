@@ -233,6 +233,9 @@ def write? (stream : IO IO.FS.Stream) (text : String) : BaseIO Bool := do
     stream.flush : IO Unit).toBaseIO
   return written.isOk
 
+def warn (text : String) : Run Unit := do
+  unless ← write? IO.getStderr s!"WARNING: {text}\n" do throw "a warning could not be written: nothing was written or sent"
+
 /-- `OPR-51`, word for word. -/
 private def warning : String :=
   "delivery may already have happened; terminating ingress/watch is NOT proof the transaction did not/will not " ++

@@ -309,6 +309,10 @@ private def checkTemplate (parsed : DescriptorGrammar.Parsed) :
   return { descriptor := parsed.canonical, userKey := user.material, threshold, nodeKeys,
            recoveryTimelock := lock, recoveryKeys := recoveryKeys.map (·.material) }
 
+/-- `OPR-74`: the vault's template from its descriptor alone, which must be in its one canonical spelling. -/
+def coldTemplate (descriptor : String) : Except Refusal VaultTemplate := do
+  checkTemplate (← checkDescriptor descriptor descriptor)
+
 private def checkWalletId (manifest : ArtifactSchema.Manifest) (sibling : String)
     (computed : ByteArray) : Except Refusal Unit := do
   let expected := hexEncode computed

@@ -53,7 +53,7 @@ WEAK = ("--allow-weak-kdf",)
 STEPS = ("ceremony", "isolation", "mainnet-refusals", "submit-no-delivery", "startup", "status-wallet", "hot-spend",
          "spend-observed", "refresh",
          "failover", "status-one-lost", "restart-refused", "clone-fault", "status-no-spare", "quorum-loss",
-         "recovery-one-key", "recovery-before-lock", "recovery", "watch-unrequested", "watch-stopped",
+         "recovery-before-lock", "recovery-one-key", "recovery", "watch-unrequested", "watch-stopped",
          "second-pin-freeze", "escape-package", "duress-freeze", "standalone-escape", "backup-verify", "backup-refusals", "retire-plan",
          "successor-refusals", "guide-rehearsal", "spend-inconclusive", "secret-scan")
 
@@ -381,25 +381,24 @@ def clone_fault(drill, a):
 def recovery(drill, a):
     chain = drill.chain
     packet, final = a.desk / "recovery.psbt", a.desk / "recovery.hex"
-    planned = a.op("recover plan", *drill.desk.flags, "--to", chain.address, "--fee", 10000, "--out", packet)
-    txid = planned.split()[1]
-    insist(f"sequence {LOCK}" in planned and "s after the tip's" in planned, f"recovery plan: {planned}")
+    plan = ("recover plan", *drill.desk.flags, "--to", chain.address, "--fee", 10000, "--out", packet)
+    refused = a.op(*plan, expect=1)
+    insist("cannot move yet" in refused and not packet.exists(), f"early Recovery: {refused}")
+    drill.step("recovery-before-lock", "recover plan reports when each coin can move and writes nothing before the lock "
+               "matures", "refused-as-expected")
+    stamp = max(chain("getblockchaininfo")["mediantime"], int(time.time())) + (LOCK & 0xFFFF) * 512 + 60
+    chain("setmocktime", stamp)
+    chain.mine(11)
+    chain("setmocktime", 0)
+    planned = a.op(*plan)
+    txid = re.search(r"^recovery ([0-9a-f]{64}) ", planned, re.M)[1]
+    insist(f"sequence {LOCK}" in planned and "reached at the tip's" in planned, f"recovery plan: {planned}")
     finalize = ("recover finalize", *drill.desk.flags, "--psbt", packet, "--out", final)
     a.sign(a.cold[0], packet)
     refused = a.op(*finalize, expect=1)
     insist("carries 1 valid recovery signature(s); Recovery needs 2" in refused, f"one-key Recovery: {refused}")
     drill.step("recovery-one-key", "recover finalize refuses a Recovery signed by one cold key", "refused-as-expected")
     a.sign(a.cold[2], packet)
-    for sent in ((), ("--broadcast", "yes")):
-        refused = a.op(*finalize, *sent, expect=1)
-        insist("non-BIP68-final" in refused and "the lock has not matured" in refused, f"early Recovery: {refused}")
-    insist(txid not in chain.pool(), "an immature Recovery entered a mempool")
-    drill.step("recovery-before-lock", "two cold signatures, no guardian: Bitcoin Core refuses it as non-BIP68-final "
-               "before the lock matures", "refused-as-expected")
-    stamp = max(chain("getblockchaininfo")["mediantime"], int(time.time())) + (LOCK & 0xFFFF) * 512 + 60
-    chain("setmocktime", stamp)
-    chain.mine(11)
-    chain("setmocktime", 0)
     sent = a.op(*finalize, "--broadcast", "yes")
     insist(f"broadcast {txid}" in sent and "reached at the tip's" in sent, f"mature Recovery: {sent}")
     chain.mine()
@@ -478,7 +477,7 @@ def backup(drill, a, b):
     shutil.copytree(copy, damaged)
     retired_member(damaged)
     for words in (("recover", "plan", "--to", drill.chain.address, "--fee", 10000, "--out", a.desk / "retired.psbt"),
-                  ("recover", "finalize", "--psbt", a.desk / "retired.psbt")):
+                  ("recover", "finalize", "--psbt", a.desk / "retired.psbt", "--out", a.desk / "retired.hex")):
         refusal = drill.op(*words[:2], "--sealed", damaged, *drill.desk.flags, *words[2:], expect=1)
         insist(all(word in refusal for word in (*retired, "Fix:")), f"{' '.join(words[:2])} on the retired member: {refusal}")
     insist(not (a.desk / "retired.psbt").exists(), "recover plan wrote a packet from a refused descriptor backup")
@@ -604,7 +603,7 @@ def vault_c(drill, cv):
 GUIDE = Path(__file__).resolve().parents[2] / "docs/operator-guide.md"
 REHEARSAL = ("assembled 5 unsigned templates", "sealed 12 public files", "serving point reached", "descriptor wallet serving",
              "status: ok", "node 0 accepted", "pending 1", "exit 0", "observed: ", "0.30000000", "configuration generation has already run", "exit 123",
-             "guardian signing public key is absent from the vault descriptor", "exit 113", "QUORUM LOST", "exit 3", "Recovery needs 2", "exit 1", "the lock has not matured", "exit 1", "broadcast ",
+             "guardian signing public key is absent from the vault descriptor", "exit 113", "QUORUM LOST", "exit 3", "cannot move yet", "exit 1", "Recovery needs 2", "exit 1", "broadcast ",
              "0.69989719", "backup: verified", "audit record written to desk/retire-record.json",
              "Bitcoin Core stopping")
 
