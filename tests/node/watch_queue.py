@@ -191,6 +191,7 @@ def halfheard(vault):
     out, log, limit = desk / "halfheard.out", desk / "halfheard.jsonl", 64 * 512
     # The first line meets the limit on a file's size. Then there is room again, and the log takes nothing more.
     out.write_bytes(b"\n" * (limit - 20))
+    log.write_text('{"at":')  # What an earlier run left.
     tail, cat, mv, ln = map(shutil.which, ("tail", "cat", "mv", "ln"))
     swap = hook(vault, "swap", f"[ ! -e {log}.1 ] || exit 0\n{tail} -c 20 {out} > {out}.1\n{cat} {out}.1 > {out}\n"
                                f"{mv} {log} {log}.1\n{ln} -s /dev/full {log}")
@@ -201,9 +202,9 @@ def halfheard(vault):
             operator, "watch", "--sealed", sealed, "--journal", journal, "--count", 3, "--interval", 0, "--log", log, *swap))],
             env={}, cwd=desk, stdout=stream, stderr=subprocess.PIPE, text=True, timeout=60)
     first, *rows = out.read_text().splitlines()
-    taken = Path(f"{log}.1").read_text()
+    broken, line = Path(f"{log}.1").read_text().splitlines()
     c.insist(ended.returncode == 3 and [row[:6] for row in rows] == ["watch:", '{"at":'] * 2 + ["watch:"] * 2
-             and len(first) == 20 and taken.startswith(first) and [row["class"] for row in records(Path(f"{log}.1"))] == [MOVED]
+             and len(first) == 20 and line.startswith(first) and broken == '{"at":' and json.loads(line)["class"] == MOVED
              and ended.stderr.count("did not take a line") == 2 and json.loads(file.read_text())["nodes"][0]["cursor"] == 3,
              f"a line that one output took was raised again or lost: {rows} {ended}")
 
@@ -237,6 +238,11 @@ def refused(vault):
         before = journal.read_text(), file.exists(), lock.read_text()
         attempt(f"a log at {path.name}", "name another file", "--log", path)
         c.insist(before == (journal.read_text(), file.exists(), lock.read_text()), "a refused log was opened")
+    for number, path in enumerate((file, Path(f"{file}.new"))):
+        link = desk / f"log-link-{number}"
+        link.symlink_to(path.name)
+        attempt(f"a link to {path.name}, which is not there yet", "name another file", "--log", link)
+        c.insist(file.read_text() == good, "a refused log was opened")
 
     with ExitStack() as stack:
         guardians(stack, ports, [[QUIET]] * 5)

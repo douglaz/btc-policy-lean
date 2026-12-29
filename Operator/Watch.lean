@@ -36,9 +36,10 @@ structure Memory where
   active : List Alert := []
   /-- What was consumed from each guardian, in node order. -/
   kept : List Kept := []
-  /-- The reject count that each guardian's last answer gave for each peer, with the moment of that read. -/
+  /-- The reject count that each guardian's last answer gave for each peer, with the moment of that read. Every
+      moment here is in milliseconds of the clock that is never set back. -/
   counts : List ((Nat × Nat) × Nat × Nat) := []
-  /-- Rejects first seen at a second, per guardian: `(second, guardian, rejects)`. -/
+  /-- Rejects first seen at a moment, per guardian: `(moment, guardian, rejects)`. -/
   rejects : List (Nat × Nat × Nat) := []
   /-- The last pending list read from each guardian. -/
   pending : List (Nat × List String) := []
@@ -70,11 +71,11 @@ private def quorum (rows : List Status.Row) (threshold : Nat) : Option Alert :=
 private def freshness (settings : Settings) (memory : Memory) (rows : List Status.Row) (now : Nat) :
     Memory × List Alert := Id.run do
   let mut counts := memory.counts
-  let mut rejects := memory.rejects.filter fun (at_, _, _) => now ≤ at_ + settings.burstSecs
+  let mut rejects := memory.rejects.filter fun (at_, _, _) => now ≤ at_ + settings.burstSecs * 1000
   for row in rows do
     for (peer, count) in (row.queue.map (·.counts)).getD [] do
       if let some (_, seen, at_) := counts.find? (·.1 == (row.index, peer)) then
-        if seen < count && now ≤ at_ + settings.burstSecs then
+        if seen < count && now ≤ at_ + settings.burstSecs * 1000 then
           rejects := rejects ++ [(now, row.index, count - seen)]
       counts := ((row.index, peer), count, now) :: counts.filter (·.1 != (row.index, peer))
   let alerts := (List.range rows.length).filterMap fun index =>
@@ -130,7 +131,7 @@ private def events (memory : Memory) (poll : Status.Poll) : List Kept × List Al
           "look at the vault's coins with your own Bitcoin Core" }]) : Option (List (Option Alert))).getD []
   (kept, alerts.filterMap id)
 
-/-- The conditions that hold now, and the events no earlier poll reported. -/
+/-- The conditions that hold now, and the events no earlier poll reported. `now` is a moment of `Memory`. -/
 def assess (vault : Sealed) (settings : Settings) (memory : Memory) (poll : Status.Poll)
     (now : Nat) :
     Memory × List Alert × List Alert :=
@@ -221,6 +222,17 @@ private def Output.take (output : Output) (text : String) : BaseIO Bool := do
     unless broken do note s!"{output.name} did not take a line: {error}"
   return written.isOk
 
+/-- Ends the last line of a log when an earlier run left it broken. One that cannot be read back is taken as broken. -/
+private def endLine (path : String) : IO Unit := do
+  unless (← System.FilePath.metadata path).type == .file do return
+  let last ← (IO.FS.withFile path .read fun file => do
+    let mut last : UInt8 := 10
+    repeat
+      let some byte := (← file.read 65536).data.back? | break
+      last := byte
+    return last).toBaseIO
+  unless last.toOption == some 10 do IO.FS.withFile path .append fun file => do file.putStr "\n"; file.flush
+
 @[extern "btc_policy_operator_kill_hook"]
 private opaque killHook (pid : UInt32) : BaseIO Unit
 
@@ -253,13 +265,16 @@ private def runHook (command : String) (secs : Nat) (alert : Alert) (text : Stri
     that no output took: nobody can hear it any more. -/
 def run (vault : Sealed) (key : Option Node.Secret.Key) (bearers : Nat → Option ByteArray)
     (settings : Settings) : Run Bool := do
-  if let some path := settings.log then
-    attempt (discard (IO.FS.Handle.mk path .append)) s!"cannot append to {path}"
   let file := settings.journal.map (filePath vault)
   let lock ← file.mapM takeLock
   let mut memory : Memory := { kept := ← (file.mapM (load vault) : Run (Option (List Kept))).map (·.getD []) }
   -- A file that cannot be replaced is refused now, and not found out after the first alert.
   if let some file := file then save vault file memory.kept
+  if let some path := settings.log then
+    attempt (discard (IO.FS.Handle.mk path .append)) s!"cannot append to {path}"
+    -- Again, now that every file is there: a symbolic link to one that was not led nowhere before.
+    checkLog vault settings.journal settings.log
+    attempt (endLine path) s!"cannot append to {path}"
   let net ← Net.open vault key bearers
   let screen : Output := {
     name := "standard output", broken := ← IO.mkRef false
@@ -277,7 +292,7 @@ def run (vault : Sealed) (key : Option Node.Secret.Key) (bearers : Nat → Optio
       for _ in [:settings.interval] do IO.sleep 1000
     let poll ← Status.poll net settings.journal settings.stale
     let now ← Coordinator.unixNow
-    let (next, conditions, events) := assess vault settings memory poll now
+    let (next, conditions, events) := assess vault settings memory poll (← IO.monoMsNow)
     let moved := changes memory.active conditions ++ events.map ("raised", ·)
     let mut heard := true
     for (state, alert) in moved do

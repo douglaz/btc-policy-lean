@@ -373,7 +373,7 @@ def check(root, node, operator, inventory):
                                 timeout=60)
     told = result.stdout.decode()
     c.insist(result.returncode == 3 and all(text in told for text in (
-        "ALERTS [CHANNEL_FRESHNESS_REJECT, RECOVERY_PATH_SPEND, UNKNOWN], DELIVERY FAILING to members [1, 2, 4]\n",
+        "EVENTS UNREAD (unreadable reply), ALERTS [CHANNEL_FRESHNESS_REJECT, RECOVERY_PATH_SPEND, UNKNOWN], DELIVERY FAILING to members [1, 2, 4]\n",
         "UNREACHABLE (an unexpected HTTP status)\n", "EVENTS UNREAD (unreadable reply)\n", "pending more than 512\n",
         "heartbeat older than 60 s STALE", "pending 1\n",
         "PENDING NOT SUBMITTED HERE: more than 512 at guardians [3, 4]; `pending` compares them\n"))

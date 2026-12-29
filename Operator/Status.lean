@@ -174,10 +174,10 @@ private def guardian (net : Net) (reads : Reads) (stale : Nat) : Row := Id.run d
     | .error "HTTP 500" => ("pending unreadable: POISONED", [], true, true)
     | .error why => (s!"PENDING UNREAD ({why})", [], false, true)
   -- A surface that was not read is never reported as clean.
-  let (entries, events) := match listed reads.events "alerts" with
-    | .ok entries => (some entries, [])
-    | .error why => (none, [s!"EVENTS UNREAD ({why})"])
   let queue := readQueue net.vault.nodes.length reads.events
+  let events := if queue.isSome then [] else match reads.events with
+    | .ok _ => ["EVENTS UNREAD (unreadable reply)"]
+    | .error why => [s!"EVENTS UNREAD ({why})"]
   let health ← match reads.health with
     | .ok health => pure health
     | .error why =>
@@ -206,7 +206,7 @@ private def guardian (net : Net) (reads : Reads) (stale : Nat) : Row := Id.run d
     let since := rows.filterMap (Json.field · "failing_since")
     guard !since.isEmpty
     return (member, since.any fun since => !(since matches .null))
-  let alerts := distinct ((entries.getD []).map alertKind)
+  let alerts := distinct (((listed reads.events "alerts").toOption.getD []).map alertKind)
   let wallet := flag health "vault_wallet_serving"
   let vaultSource := match wallet with
     | some true => "descriptor wallet serving"
