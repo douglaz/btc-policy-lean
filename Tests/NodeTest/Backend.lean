@@ -73,6 +73,9 @@ def run : IO UInt32 := do
       return served.toUTF8.extract start (start + 1)
   let whole := "HTTP/1.1 200 OK\r\nContent-Length: 1\r\n\r\nx"
   check ((← ok (closing whole)) == "x".toUTF8 && (← bad (closing (whole ++ "y")) .framing)) "a reply did not end with its stream"
+  let spare := "HTTP/1.1 200 OK\r\ncontent-LENGTH: 1\r\n\r\nxyz".toUTF8
+  check ((← ok (receive (beyond := true) (limit := 16) fun count => pure (spare.extract 0 count))) == "x".toUTF8 &&
+    (← bad (receive (limit := 16) fun count => pure (spare.extract 0 count)) .framing)) "bytes after a complete reply"
   check (!(loopback "127.0.0.1:1_0").isOk) "grouped port"
   check ((loopback "localhost:1000").isOk == false) "ambient address"
   check ((amount (.number "0.000000019")).isOk == false) "fractional satoshi"

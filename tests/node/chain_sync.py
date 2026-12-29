@@ -212,8 +212,9 @@ def plans(vault, core, operator, auth, cwd):
     for call in ("getblockchaininfo", SCAN):
         with (Proxy(core, lambda name, _: b" " if name == call else None) as proxy,
               planning(operator, vault, proxy, auth, cwd, cwd / "tail") as child):
-            insist(child.wait(30) == 1 and b"no usable HTTP reply" in child.stderr.read() and proxy.calls.count(call) == 1,
-                   f"bytes after the {call} reply were ignored")
+            said = child.communicate(timeout=60)[1]
+            insist(b"no usable HTTP reply" not in said and proxy.calls.count(SCAN) == 1 and "getrawtransaction" in proxy.calls,
+                   f"bytes after the {call} reply changed the plan: {said}")
     release = threading.Event()
     rule = lambda call, nth: release if call == SCAN else False if call == "getblock" and nth == 0 else None
     with Proxy(core, rule) as proxy, planning(operator, vault, proxy, auth, cwd, cwd / "plan") as child:

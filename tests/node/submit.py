@@ -31,8 +31,9 @@ WARNING = ("delivery may already have happened; terminating ingress/watch is NOT
            "broadcast; the change may already be spent; NEVER reissue without an independent chain check.\n")
 NO_DELIVERY = ("DEFINITE NO DELIVERY: no /sign request byte was written; the earlier pre-ingress warning does not apply to "
                "this batch\n")
-# What a stand-in does with a request beside answering it: no listener at all, no reply, or a foreign id.
-ABSENT, LOST, FOREIGN, ACCEPT = object(), object(), object(), object()
+# What a stand-in does with a request beside answering it: no listener at all, no reply, a foreign id,
+# or an acceptance and more after it.
+ABSENT, LOST, FOREIGN, ACCEPT, LONGER = object(), object(), object(), object(), object()
 NULL, ERROR = object(), object()
 # The shortest watch of a run that must end by its deadline: a loaded machine still reaches every guardian in it.
 TTL, GRACE = 6, 1
@@ -113,10 +114,13 @@ class Guardian(Handler):
         answer = run.answers.get(self.server.server_port, ACCEPT)
         if answer is LOST:
             self.close_connection = True
-        elif answer in (ACCEPT, FOREIGN):
+        elif answer in (ACCEPT, FOREIGN, LONGER):
             self.reply(200, {"accepted": {
-                "commitment_id": run.entries()[-1]["commitment_id"] if answer is ACCEPT and run.entries() else "dd" * 32,
+                "commitment_id": run.entries()[-1]["commitment_id"] if answer is not FOREIGN and run.entries() else "dd" * 32,
                 "first_seen": 1, "remaining_secs": 2}})
+            if answer is LONGER:
+                time.sleep(0.3)
+                self.wfile.write(b" ")
         else:
             self.reply(*(answer if isinstance(answer, tuple) else (200, answer)))
 
@@ -420,6 +424,8 @@ def passed_over(desk, double):
          "node {4} accepted after an unreadable reply from [{0}, {1}, {3}] and refusal BAD_PIN from [{2}]\n"),
         (last, (again, again, ACCEPT, down, down), ABSENT,
          " after refusal NONCE_REPLAYED from [{0}, {1}]; the request may have been delivered\n"),
+        # `OPR-50`: a reply to /sign is complete only at the end of its stream.
+        (last, (LONGER, ACCEPT, down, down, down), ABSENT, "node {1} accepted after no answer from [{0}]\n"),
         # A connect that failed delivered nothing, so the replayed nonce after it is someone else's.
         (last, (ABSENT, again, ACCEPT, down, down), ABSENT,
          "node {2} accepted after no answer from [{0}] and refusal NONCE_REPLAYED from [{1}]\n"),

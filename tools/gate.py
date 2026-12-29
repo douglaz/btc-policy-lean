@@ -71,7 +71,7 @@ NODE_CONTROLS = {
     "plan-parent-unsigned", "plan-recovery-as-parent", "plan-second-parent-ignored", "plan-change-confirmed",
     "plan-change-optional", "plan-floor-without-left-out", "plan-floor-without-immature", "plan-preview-unchecked",
     "refresh-age-without-margin", "refresh-aside-over-cap", "refresh-aside-parents-counted", "refresh-old-coin-silent",
-    "plan-write-unflushed", "plan-write-left",
+    "plan-write-unflushed", "plan-write-left", "operator-reply-end-awaited", "sign-reply-at-length",
     "status-catching-up-accepted", "status-window-per-guardian", "status-recheck-ages-heartbeats", "status-journal-before-answers",
     "status-repeats-peer-text", "watch-repeats-peer-text", "watch-escape-unavailable-omitted",
     "status-count-unbounded", "watch-counts-foreign", "watch-second-foreign-silent", "pending-prints-foreign-id",
@@ -2136,7 +2136,9 @@ def node_controls(plant):
             ("cookie-limit-widened", "Operator/Vault.lean", "def cookieLimit : Nat := 4096", "def cookieLimit : Nat := 4097",
              "refused_early", "a cookie file was not judged as opened: large"),
             ("cookie-head-unwiped", "Node/Http.lean", "    Secret.wipe header\n", "", "wiped",
-             "secrets in memory during the watch: ")):
+             "secrets in memory during the watch: "),
+            ("sign-reply-at-length", "Operator/Client.lean", ' (toEnd := path == "/sign")', "", "passed_over",
+             "a guardian passed over: ")):
         @plant(name)
         def run(scratch, source=source, old=old, new=new, case=case, diagnostic=diagnostic):
             replace_once(scratch / source, old, new)
@@ -2189,7 +2191,9 @@ def node_controls(plant):
              "set_aside", "plan: an old coin left behind: "),
             ("plan-write-unflushed", "Common", "; file.flush", "", "early", "plan: a failed write left its files: 0"),
             ("plan-write-left", "Plan", "unless (← (IO.FS.removeFile path).toBaseIO) matches .ok _ do discard", "if false then discard",
-             "early", "plan: a failed write left its files: 1")):
+             "early", "plan: a failed write left its files: 1"),
+            ("operator-reply-end-awaited", "../Node/Http", "receive · limit cut (beyond := true)", "receive · limit cut (toEnd := true)",
+             "replies", "plan: a reply of Bitcoin Core: a whole reply")):
         @plant(name)
         def run(scratch, source=source, old=old, new=new, case=case, diagnostic=diagnostic):
             replace_once(scratch / f"Operator/{source}.lean", old, new)

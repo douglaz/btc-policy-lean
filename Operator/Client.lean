@@ -49,7 +49,8 @@ def Net.offer (net : Net) (index : Nat) (endpoint method path : String) (body : 
     | some credential => s!"Authorization: Bearer {credential}\r\n"
     | none => ""
   let head := s!"{method} {path} HTTP/1.1\r\nHost: {endpoint}\r\n{authorization}{length}Connection: close\r\n\r\n"
-  let reply ← (Node.Http.roundTrip link head.toUTF8 body limit).run.toBaseIO
+  -- `OPR-50`: a reply to a request that can move money is complete only when the guardian ends the stream.
+  let reply ← (Node.Http.roundTrip link head.toUTF8 body limit (toEnd := path == "/sign")).run.toBaseIO
   link.close
   if let .ok (.ok answer) := reply then return (true, some answer)
   return (true, none)

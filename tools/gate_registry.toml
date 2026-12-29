@@ -716,7 +716,7 @@ full = "These packet controls rebuild the node in isolation."
 
 [[entry]]
 patterns = ["Node/Http.lean"]
-controls = ["backend-redirect", "operator-reply-end-unread"]
+controls = ["backend-redirect", "operator-reply-end-unread", "operator-reply-end-awaited"]
 full = "These packet controls rebuild the node in isolation."
 
 [[entry]]
@@ -797,8 +797,8 @@ controls = ["status-catching-up-accepted", "status-window-per-guardian", "status
 full = "The status controls rebuild the operator and run it against scripted guardians."
 
 [[entry]]
-patterns = ["Operator/Coordinator.lean", "Operator/Record.lean", "tests/node/submit.py"]
-controls = ["submit-takes-another-commitment", "submit-delivery-forgotten", "submit-warning-unchecked",
+patterns = ["Operator/Client.lean", "Operator/Coordinator.lean", "Operator/Record.lean", "tests/node/submit.py"]
+controls = ["submit-takes-another-commitment", "submit-delivery-forgotten", "sign-reply-at-length", "submit-warning-unchecked",
             "submit-lost-report-ignored", "submit-record-after-offer", "submit-watch-takes-any-output",
             "submit-saved-replaced", "submit-unconfirmed", "submit-pin-kept-in-watch", "submit-body-unwiped",
             "refresh-batch-after-unobserved", "freeze-draws-expiry"]

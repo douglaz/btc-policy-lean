@@ -403,10 +403,11 @@ def Cut.feed (cut : Cut) (chunk : ByteArray) : Cut :=
   go chunk 0 kept depth open_ escaped
 
 /-- A channel peer can echo the request in any response field. Gather owned
-    chunks and parse headers and body from scoped, final-size arrays. With `toEnd` the reply is
-    complete only once the far end has closed the stream right after the body. -/
+    chunks and parse headers and body from scoped, final-size arrays. A reply is complete with the bytes
+    that its head declares. With `toEnd` it is complete only once the far end has closed the stream right
+    after them. With `beyond`, bytes after them are not part of it and are dropped (`OPR-50`). -/
 private def receiveResponse (read : Nat → Call ByteArray) (limit : Nat) (onlyOk : Bool)
-    (consume : Nat → ByteArray → IO α) (cut := false) (toEnd := false) : Call α := do
+    (consume : Nat → ByteArray → IO α) (cut := false) (toEnd := false) (beyond := false) : Call α := do
   let chunks ← IO.mkRef ([] : List ByteArray)
   let next : Nat → Call ByteArray := fun count => do
     let chunk ← read count
@@ -434,9 +435,9 @@ private def receiveResponse (read : Nat → Call ByteArray) (limit : Nat) (onlyO
     let (status, size) ← try liftExcept (responseHead head (if cut then 10 ^ 12 else limit) onlyOk)
       finally Secret.wipe head
     let total := endOfHead + size
+    if total < count && !beyond then throw .framing
     if cut then
-      if total < count then throw .framing
-      let mut body := ({} : Cut).feed (assemble (← chunks.get).reverse endOfHead (count - endOfHead))
+      let mut body := ({} : Cut).feed (assemble (← chunks.get).reverse endOfHead (min count total - endOfHead))
       while count < total do
         let chunk ← read (min 65536 (total - count))
         if chunk.isEmpty then throw .transport
@@ -447,14 +448,13 @@ private def receiveResponse (read : Nat → Call ByteArray) (limit : Nat) (onlyO
     while count < total do
       let chunk ← next (min 65536 (total - count))
       count := count + chunk.size
-    unless count == total do throw .framing
     if toEnd then unless (← read 1).isEmpty do throw .framing
     consume status (assemble (← chunks.get).reverse endOfHead size)
   finally
     for chunk in ← chunks.get do Secret.wipe chunk
 
-def receive (read : Nat → Call ByteArray) (limit : Nat) (cut := false) (toEnd := false) : Call ByteArray :=
-  receiveResponse read limit true (fun _ body => pure body) cut toEnd
+def receive (read : Nat → Call ByteArray) (limit : Nat) (cut := false) (toEnd := false) (beyond := false) : Call ByteArray :=
+  receiveResponse read limit true (fun _ body => pure body) cut toEnd beyond
 
 /-- If the send races the timeout, the runtime still owns its write buffers until
     the completion callback. The payload gets a separate allocation with the same lifetime. The header
@@ -576,27 +576,27 @@ def postOperator (link : Link) (endpoint : String) (payload : ByteArray) (limit 
     exportMs
 
 /-- One request with a caller-built head on a link the caller opened, with any reply status. -/
-def roundTrip (link : Link) (head payload : ByteArray) (limit : Nat) : Call (Nat × ByteArray) :=
+def roundTrip (link : Link) (head payload : ByteArray) (limit : Nat) (toEnd := false) : Call (Nat × ByteArray) :=
   linkedExchange link head payload WriteFence.allow
-    (fun read => receiveResponse read limit false (fun status body => pure (status, body)))
+    (fun read => receiveResponse read limit false (fun status body => pure (status, body)) (toEnd := toEnd))
 
 def post (endpoint path auth : String) (payload : ByteArray) (limit millis : Nat) (fence : WriteFence)
-    (link : Option Linker := none) (cut := false) (toEnd := false) : Call ByteArray :=
-  exchange endpoint path (pure auth.toUTF8) payload millis (receive · limit cut toEnd) fence link
+    (link : Option Linker := none) (cut := false) : Call ByteArray :=
+  exchange endpoint path (pure auth.toUTF8) payload millis (receive · limit cut) fence link
 
 /-- `OPR-17`: `post` on this machine with a credential that is asked for in each exchange. -/
 def postWith (endpoint path : String) (credential : Call ByteArray) (payload : ByteArray) (limit millis : Nat)
     (fence : WriteFence) (cut := false) : Call ByteArray :=
-  exchange endpoint path credential payload millis (receive · limit cut (toEnd := true)) fence
+  exchange endpoint path credential payload millis (receive · limit cut (beyond := true)) fence
 
 /-- One exchange with no deadline, for `WTC-4`'s long operations alone. It ends with the complete
     reply, a transport failure, or when its supervisor resolves `closed`. -/
 def postLong (endpoint path : String) (credential : Call ByteArray) (payload : ByteArray) (limit : Nat) (closed : IO.Promise Unit)
-    (toEnd := false) : Call ByteArray := do
+    (beyond := false) : Call ByteArray := do
   let port ← liftExcept (loopbackPort endpoint)
   ExceptT.mk do
     try (loopbackExchange port (headOf endpoint path credential payload.size) payload closed
-      (receive · limit (toEnd := toEnd)) .allow).run
+      (receive · limit (beyond := beyond)) .allow).run
     catch _ => return .error .transport
 
 end Node.Http

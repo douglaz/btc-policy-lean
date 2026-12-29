@@ -16,10 +16,12 @@ import re
 import resource
 import shutil
 import signal
+import socket
 import subprocess
 import sys
 import threading
 import time
+from types import SimpleNamespace
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 import ceremony as c
@@ -394,6 +396,44 @@ def parents(desk):
     insist("The parent" not in run.out and "After the parent confirms" not in run.out, f"item 17 with no coin left out: {run.out}")
 
 
+def replies(desk):
+    """A reply of Bitcoin Core is complete with the length that it declares, on a connection that stays open."""
+    vault, _ = desk.vault()
+    body = answer(b'{"chain":"regtest","initialblockdownload":true}')
+    head = b"HTTP/1.1 200 OK\r\nContent-Length: %d\r\n" % len(body)
+    whole, lost, shape = head + b"\r\n" + body, "no connection, or it was lost", "no usable HTTP reply"
+    done = "Bitcoin Core is still in its initial block download"
+    for what, first, later, reason in (
+            ("a whole reply", whole, b"", done), ("bytes in the same read", whole + b"[]", b"", done),
+            ("bytes in a later read", whole, b"[]", done), ("a reply without its last byte", whole[:-1], b"", lost),
+            ("a second length", head + b"content-LENGTH: %d\r\n\r\n" % len(body) + body, b"", shape),
+            ("a transfer encoding", head + b"transfer-ENCODING: identity\r\n\r\n" + body, b"", shape)):
+        closed = []
+
+        def serve():
+            with server.accept()[0] as link:
+                while not link.recv(65536).endswith(b"}]"):
+                    pass
+                link.sendall(first)
+                link.settimeout(1)
+                try:
+                    if later:
+                        time.sleep(0.05)
+                        link.sendall(later)
+                    closed.append(link.recv(1) == b"")
+                except ConnectionError:
+                    closed.append(True)
+                except TimeoutError:
+                    closed.append(False)
+
+        with socket.create_server((j.HOST, 0)) as server:
+            worker = threading.Thread(target=serve, daemon=True)
+            worker.start()
+            run = desk.refresh(vault, core=SimpleNamespace(server_port=server.getsockname()[1]))
+            worker.join(10)
+        insist(run.returncode == 1 and reason in run.err and closed == [reason != lost], f"a reply of Bitcoin Core: {what}: {closed} {run.err}")
+
+
 def coverage(desk):
     """The Escape covers every known coin or nothing is planned, and each outcome has its own reason."""
     immature = "Immature coinbase value: "
@@ -591,7 +631,7 @@ def recovered(desk):
 
 
 # The last one moves the chain's clock by half a year.
-CASES = (confirms, unsupported, altered, parents, coverage, early, refreshes, set_aside, recovered)
+CASES = (confirms, unsupported, altered, parents, replies, coverage, early, refreshes, set_aside, recovered)
 
 
 def main():
