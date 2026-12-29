@@ -52,11 +52,6 @@ def polls(vault, name, scripts, *args, expect=3):
     return (told[:-1] if expect >= 0 else told), printed
 
 
-def expected(name, told, *polls):
-    for number, (got, wanted) in enumerate(zip(told, polls, strict=True), 1):
-        c.insist(got == list(wanted), f"{name}, poll {number}: {got}, not {list(wanted)}")
-
-
 def consumed(vault):
     """`CNF-179`: one guardian's queue over fourteen polls."""
     alone = "reported by 1 of 5"
@@ -69,9 +64,12 @@ def consumed(vault):
         (crowd[1:], 2058), (crowd[1:1024], 2057), ([recovery(txid("a")), recovery(txid(1024)), moved("b")], 2060))]
     told, printed = polls(vault, "queue", [script])
     unread = [(DOWN, state, 0, "alerts not read") for state in ("raised", "cleared")]
-    expected("queue", told, [], [(SPENT, "raised", 0, alone), (MOVED, "raised", 0, alone)], [], [],
-             [(GAP, "raised", 0, "alerts dropped")], [], [(MOVED, "raised", 0, alone)], [(MOVED, "raised", 0, alone)], [],
-             unread[:1], [], unread[1:], [(GAP, "raised", 0, "cursor went back")], [(SPENT, "raised", 0, alone)])
+    c.insist(told[:4] == [[], [(SPENT, "raised", 0, alone), (MOVED, "raised", 0, alone)], [], []]
+             and told[6:9] == [[(MOVED, "raised", 0, alone)], [(MOVED, "raised", 0, alone)], []]
+             and told[13] == [(SPENT, "raised", 0, alone)], f"watch lost or repeated a spend: {told}")
+    c.insist(told[4:6] == [[(GAP, "raised", 0, "alerts dropped")], []]
+             and told[12] == [(GAP, "raised", 0, "cursor went back")], f"watch did not tell of lost events: {told}")
+    c.insist(told[9:12] == [unread[:1], [], unread[1:]], f"watch took an unreadable queue: {told}")
     c.insist("poll 10: 5 of 5 guardians can sign, 1 alert(s) active" in printed, "an unread queue cost a signer")
 
 
@@ -80,8 +78,9 @@ def explained(vault):
     fresh = vault[3] / "explained"
     fresh.write_text("")
     own = answer(pending=[txid("own")], submits=fresh, alerts=[moved("own")])
-    told, _ = polls(vault, "explained", [[own, own], [QUIET, answer(alerts=[recovery(txid("own"))])]], "--journal", fresh)
-    expected("explained", told, [], [(SPENT, "raised", 1, "reported by 1 of 5")])
+    told, _ = polls(vault, "explained", [[own, own], *([QUIET, answer(alerts=[event])] for event in (
+        recovery(txid("own")), moved("other")))], "--journal", fresh)
+    c.insist(told == [[], [(kind, "raised", node, "reported by 1 of 5") for node, kind in ((1, SPENT), (2, MOVED))]], f"watch explained a spend wrongly: {told}")
 
 
 def agreed(vault):
@@ -91,9 +90,8 @@ def agreed(vault):
 
     told, _ = polls(vault, "agreed", [[step("s"), step("s", node), step("s", node, "v", *(["w"] if node == 0 else []))]
                                       for node in range(3)])
-    expected("agreed", told, [(MOVED, "raised", node, "reported by 3 of 5") for node in range(3)],
-             [(MOVED, "raised", node, "reported by 1 of 5") for node in range(3)],
-             [(MOVED, "raised", node, "reported by 1 to 3 of 5" if node == 0 else "reported by 3 of 5") for node in range(3)])
+    c.insist(told == [[(MOVED, "raised", node, f"reported by {level} of 5") for node, level in enumerate(levels)]
+                      for levels in ("333", "111", ("1 to 3", 3, 3))], f"watch agreement differs: {told}")
 
 
 def freshness(vault):
@@ -104,8 +102,8 @@ def freshness(vault):
     told, _ = polls(vault, "freshness", [
         [step(0, 40), step(0, 43), step(0, 43)], [step(5, 0, 5), step(7, 0, 7), step(7, 0, 7)],
         [step(0, 40), step(0, 40), step(0, 43, delay=3)], [step(10), step(12), step(12)]], "--burst-secs", 2)
-    expected("freshness", told, [], [(BURST, "raised", node, "burst") for node in (0, 1)],
-             [(BURST, "cleared", node, "burst") for node in (0, 1)])
+    c.insist(told == [[], *([(BURST, state, node, "burst") for node in (0, 1)] for state in ("raised", "cleared"))],
+             f"watch reject bursts differ: {told}")
 
 
 def record(vault, name):
@@ -130,7 +128,7 @@ def remembered(vault):
     kept = "--journal", journal
     for alerts, args, wanted in ((queue, kept, old), (queue, kept, []), ([*queue, moved("c")], kept, old[1:]), (queue, (), old)):
         told, _ = polls(vault, "remembered", [[answer(alerts=alerts)]], *args, expect=3 if wanted else 0)
-        expected("a later run", told, wanted)
+        c.insist(told == [wanted], f"a later run did not go on from the last: {told}")
     digests = [hashlib.sha256(f"{kind}\n{txid(name)}\n{txid(name)}:0".encode()).hexdigest() + "+"
                for kind, name in ((MOVED, "c"), (MOVED, "b"), (SPENT, "a"))]
     held = json.loads(file.read_text())
@@ -148,15 +146,16 @@ def interrupted(vault):
     kept, spend = ("--journal", journal), (MOVED, "raised", 0, "reported by 1 of 5")
     script = [[answer(alerts=[moved("a")])]]
     # The hook runs after the lines and before the file is replaced.
-    told, _ = polls(vault, "killed", script, *kept, *hook(vault, "kill", "kill -9 $PPID"), expect=-9)
-    expected("a later run", polls(vault, "killed", script, *kept)[0], [spend])
+    first, _ = polls(vault, "killed", script, *kept, *hook(vault, "kill", "kill -9 $PPID"), expect=-9)
+    again, _ = polls(vault, "killed", script, *kept)
+    c.insist(first == again == [[spend]], f"a killed watch lost an event: {first}, {again}")
 
     journal, file = record(vault, "blocked")
     kept = "--journal", journal
-    told, _ = polls(vault, "blocked", [script[0] * 2], *kept, *hook(vault, "block", f"{shutil.which('mkdir')} -p {file}.new/full"))
-    expected("a replacement that fails", told, [spend], [])
+    first, _ = polls(vault, "blocked", [script[0] * 2], *kept, *hook(vault, "block", f"{shutil.which('mkdir')} -p {file}.new/full"))
     shutil.rmtree(f"{file}.new")
-    expected("after a replacement that failed", polls(vault, "blocked", script, *kept)[0], [spend])
+    again, _ = polls(vault, "blocked", script, *kept)
+    c.insist(first == [[spend], []] and again == [[spend]], f"a replacement that failed: {first}, {again}")
 
     # The line of the first event cannot be written, and the queue drops the event before the next poll.
     journal, file = record(vault, "untold")
@@ -181,7 +180,8 @@ def refused(vault):
     def attempt(what, reason, *args):
         result = subprocess.run([str(a) for a in (operator, "watch", "--sealed", sealed, "--once", *kept, *args)], env={},
                                 cwd=desk, capture_output=True, timeout=60)
-        c.insist(result.returncode == 1 and reason in result.stderr.decode() and not result.stdout, f"{what}: {result}")
+        c.insist(result.returncode == 1 and reason in result.stderr.decode() and not result.stdout,
+                 f"watch was not refused for {what}: {result}")
 
     for what, text, mode, reason in (("another vault", re.sub('"[0-9a-f]{64}"', f'"{txid(0)}"', good), 0o600, "another vault"),
                                      ("a damaged file", good[:-9], 0o600, "is damaged"), ("an empty file", "", 0o600, "is damaged"),

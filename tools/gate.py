@@ -76,6 +76,7 @@ NODE_CONTROLS = {
     "recovery-parents-unbounded", "recovery-address-unproved",
     "status-catching-up-accepted", "status-window-per-guardian", "status-recheck-ages-heartbeats", "status-journal-before-answers",
     "status-repeats-peer-text", "watch-repeats-peer-text", "watch-escape-unavailable-omitted",
+    "watch-recovery-explained", "watch-gap-untold", "watch-consumed-before-line", "watch-file-holds-text",
     "status-count-unbounded", "watch-counts-foreign", "watch-second-foreign-silent", "pending-prints-foreign-id",
     "record-missing-reads-empty", "status-age-unbounded", "pending-names-unbounded", "submit-node-wraps",
     "receive-chunk-unwiped",
@@ -2116,6 +2117,21 @@ def node_controls(plant):
             replace_once(scratch / f"Operator/{source}.lean", old, new)
             command(("lake", "build", "btc-policy-node", "btc-policy-operator", "btc-policy-verify"), scratch)
             expect_failure((sys.executable, "-I", "tests/node/kit.py", "--only", "watch"), scratch, "kit: " + diagnostic)
+
+    for name, source, old, new, diagnostic in (
+            ("watch-recovery-explained", "Watch", 'let explained := kind == "UNRECOGNIZED_SPEND" && ', "let explained := ",
+             "watch explained a spend wrongly: "),
+            ("watch-gap-untold", "WatchMemory", 'then some "alerts dropped" else none', "then none else none", "watch did not tell of lost events: "),
+            ("watch-consumed-before-line", "Watch", "if untold.any (of index) then { (item?", "if false then { (item?",
+             "an event was kept as consumed before its line: "),
+            ("watch-file-holds-text", "WatchMemory", "  hexEncode (sha256 s!",
+             '  if spend.kind == "UNRECOGNIZED_SPEND" then spend.txid else hexEncode (sha256 s!',
+             "the watch file holds more or less than cursors and hashes: ")):
+        @plant(name)
+        def run(scratch, source=source, old=old, new=new, diagnostic=diagnostic):
+            replace_once(scratch / f"Operator/{source}.lean", old, new)
+            command(("lake", "build", "btc-policy-node", "btc-policy-operator", "btc-policy-verify"), scratch)
+            expect_failure((sys.executable, "-I", "tests/node/kit.py", "--only", "queue"), scratch, "kit: " + diagnostic)
 
     @plant("submit-node-wraps")
     def run(scratch):

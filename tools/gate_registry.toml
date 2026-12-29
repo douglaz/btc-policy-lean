@@ -848,6 +848,16 @@ controls = ["watch-escape-unavailable-omitted", "watch-repeats-peer-text", "watc
 full = "The watch controls rebuild the operator and exercise alert transitions."
 
 [[entry]]
+patterns = ["Operator/Watch.lean", "tests/node/watch_queue.py"]
+controls = ["watch-recovery-explained", "watch-consumed-before-line"]
+full = "These controls rebuild the operator and run the watch over scripted alert queues."
+
+[[entry]]
+patterns = ["Operator/WatchMemory.lean", "tests/node/watch_queue.py"]
+controls = ["watch-gap-untold", "watch-file-holds-text"]
+full = "These controls rebuild the operator and run the watch over scripted alert queues."
+
+[[entry]]
 patterns = ["Node/Enroll.lean", "Node/Guardian.lean", "Node/Main.lean", "Node/Config.lean", "tests/node/kit.py",
             "tests/node/watch.py", "tests/node/watch_queue.py", "tests/node/submit.py", "tests/node/escape_wallet.py",
             "tests/node/ceremony_desk.py",
