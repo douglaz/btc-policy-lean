@@ -2,14 +2,15 @@
 
 | Library or input | Version | Family | Properties served |
 | --- | --- | --- | --- |
-| Lean and its standard library | 4.30.0 | Lean compiler, kernel and runtime | Library compilation, checked byte-array primitives and proof replay |
+| Lean and its standard library | 4.37.1 | Lean compiler, kernel and runtime | Library compilation, checked byte-array primitives and proof replay. Lean's runtime puts its allocator, mimalloc, and its SAT solver, CaDiCaL 3.0.1, into every program. Both carry the MIT licence, and no program calls the solver. |
 | Verifier encodings and hashes | Repository source | Lean implementation | SHA-256, SHA-512, HMAC-SHA512, RIPEMD-160, HASH160, tagged hashes, descriptor checksum and BIP32 public key serialization and derivation |
-| Nixpkgs | `aff8a0b28396750446e5537a96461bc4facdb287` | Build and development environment | Pinned compiler, runtime and test tools |
+| Nixpkgs | `aff8a0b28396750446e5537a96461bc4facdb287` | Build and development environment | Pinned libraries, shim compiler and test tools |
+| Nixpkgs for Lean | `08188e72276848880a783b2a36619fe3766f3173` | Build environment | Lean 4.37.1 alone, with the compiler and the runtime libraries it brings |
 | libsecp256k1 | 0.8.0 from the pinned Nixpkgs | libsecp256k1 | Compressed point parsing and serialization, public key tweak-add, strict DER, high-S detection and ECDSA verification |
-| OpenSSL | 3.6.3 from the pinned Nixpkgs | libssl and libcrypto | `btc-policy-node` and `btc-policy-operator`: TLS 1.3 on a routable manifest's links, the Ed25519 TLS key and its X.509 certificate, and the operator kit's TLS clients and the escape wallet's listener. The sealed-key binding in the certificate is checked with libsecp256k1. `btc-policy-verify` does not link it. |
+| OpenSSL | 3.6.3 from the pinned Nixpkgs | libssl and libcrypto | `btc-policy-node` and `btc-policy-operator`: TLS 1.3 on a routable manifest's links, the Ed25519 TLS key and its X.509 certificate, and the operator kit's TLS clients and the escape wallet's listener. The sealed-key binding in the certificate is checked with libsecp256k1. `btc-policy-verify` does not link it. Lean names its own OpenSSL, 3.5.10, in every link, and the pinned one comes first in the runpath: the gate checks that both programs load it and that the verifier loads none. |
 | iproute2 | From the pinned Nixpkgs | Test tooling | Bridge, veth pairs and network namespaces of the five-host regtest |
-| C compiler and linker | From the pinned Nixpkgs toolchain | Native build toolchain | Compiles the shim and Lean's generated C and links the executable with Nix store runpaths |
-| glibc, GNU C++ runtime, GMP and libuv | From the pinned Nixpkgs toolchain | Lean native runtime dependencies | Operating system services, native runtime support and arithmetic |
+| C compiler and linker | From the pinned Nixpkgs for the shim, from the Nixpkgs for Lean for the rest | Native build toolchain | Compiles the shim and Lean's generated C and links the executable with Nix store runpaths |
+| glibc, GNU C++ runtime, GMP and libuv | From the Nixpkgs for Lean | Lean native runtime dependencies | Operating system services, native runtime support and arithmetic |
 | Bitcoin Improvement Proposals | `0eb2775bd8fffe05fabc61a6a263db0f9f503a1a` | Published test data | BIP32, BIP143, BIP173, BIP174, BIP350 and the BIP380 descriptor family |
 | C2SP Wycheproof | `c0cfeee0654850a5f407628a00381e6e685227cd` | Published test data | secp256k1 ECDSA with SHA-256 and DER signatures |
 | Python standard library | 3.14.7 | Gate and test tooling | Fixture loading, `hashlib` and `hmac` reference digests, independent BIP32 private-side arithmetic and Base58Check serialization, expected report encoding, and negative controls |
