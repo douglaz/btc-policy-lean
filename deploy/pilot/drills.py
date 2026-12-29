@@ -918,13 +918,16 @@ class Vault:
             raise ValueError(f"{error}; the last status exited {seen[0]}: {seen[1]}") from error
         return "ok" if seen[0] == 0 else "ATTENTION only for the Rust guardians' scan fallback"
 
+    def watch_command(self, *args):
+        """`watch` with the vault's log and hook."""
+        return [str(a) for a in (self.pilot.operator, "watch", "--sealed", self.sealed, "--key", self.key, "--journal",
+                                 self.journal, "--log", self.log, "--on-alert", self.hook.path, *args)]
+
     def watch(self, *args, expect=None):
-        """One `watch --once` with the vault's log and hook; the lines it added."""
+        """One `watch --once`; the lines it added."""
         before = self.log.read_text().count("\n") if self.log.exists() else 0
-        result = subprocess.run([str(a) for a in (self.pilot.operator, "watch", "--sealed", self.sealed, "--key",
-                                                  self.key, "--journal", self.journal, "--once", "--log", self.log,
-                                                  "--on-alert", self.hook.path, *args)],
-                                env={}, cwd=self.pilot.desk, capture_output=True, timeout=180)
+        result = subprocess.run(self.watch_command("--once", *args), env={}, cwd=self.pilot.desk, capture_output=True,
+                                timeout=180)
         insist(expect is None or result.returncode == expect, f"watch exited {result.returncode}: {result.stderr[-300:]}")
         return [json.loads(line) for line in self.log.read_text().splitlines()[before:]]
 
@@ -1371,15 +1374,23 @@ def drill_10(pilot, chain):
     node = 2
     vm = h.vms[node]
     insist(abs(clock_offset(pilot, vm)) < 2, f"guardian-{vm}'s clock was already off before the step")
+    # A burst is measured within one run, from the first count that the run reads: the spend's messages give
+    # that count, and those of the freeze raise it.
+    watcher = subprocess.Popen(h.watch_command("--interval", 1, "--burst", 1), env={}, cwd=pilot.desk,
+                               stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
     try:
         pilot.ssh(vm, "date -s @$(( $(date +%s) + 900 ))")
         reply, hot, _ = h.spend("spend-1", pilot.unit // 10, h.pins[0], save=True)
-        lines = h.watch_until({"CHANNEL_FRESHNESS_REJECT_BURST": 1}, 60, "--burst", 1)
         h.silent(hot, 10, "the Hot under a stepped clock")
         insist(not chain.broadcast(hot), "the Hot left early")
         h.freeze("spend-1", hot)
         status = h.lockdowns(3)
+        until(lambda: '"class":"CHANNEL_FRESHNESS_REJECT_BURST","state":"raised"' in h.log.read_text(), 60,
+              "watch to raise CHANNEL_FRESHNESS_REJECT_BURST")
+        lines = [line for line in map(json.loads, h.log.read_text().splitlines()) if line["state"] == "raised"]
     finally:
+        watcher.kill()
+        watcher.wait()
         pilot.ssh(vm, f"date -s @{time.time():.3f}")
     offset = clock_offset(pilot, vm)
     insist(abs(offset) < 2, f"guardian-{vm}'s clock is {offset:.1f} s off the desk's after the restore")
