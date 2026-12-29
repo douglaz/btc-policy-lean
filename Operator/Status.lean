@@ -222,8 +222,8 @@ private def guardian (net : Net) (reads : Reads) (stale : Nat) : Row := Id.run d
     else if old then some (if age.isSome then "stale heartbeat" else "no heartbeat")
     else if unread then some "pending unread"
     else none
-  return ⟨index, s!"{name}: {", ".intercalate parts}", live, locked, healthy, ids, down, readQueue net.vault.nodes.length reads.events, !unread,
-    some level, links⟩
+  return ⟨index, s!"{name}: {", ".intercalate parts}", live, locked, healthy, ids, down,
+    readQueue net.vault.nodes.length reads.events, !unread, some level, links⟩
 
 /-- The spending bound `S25.federationSpendBound` proves: with `honest` guardians each
     holding its own window and a spend needing `q` of them, one window releases at most
