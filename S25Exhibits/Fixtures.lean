@@ -48,8 +48,9 @@ def txnId (tx : UnsignedTx) : Digest :=
 def fixtureSignature (signer message : Digest) : Signature :=
   [signer.toUInt8, message.toUInt8, (message / 256).toUInt8, 1]
 
-def fixtureMessage (tx : UnsignedTx) (_ : InputFact) (index : Nat) : Digest :=
-  txnId tx * 17 + index
+/-- Reads the amount of the input it signs, as `CHN-11`'s sighash does. -/
+def fixtureMessage (tx : UnsignedTx) (fact : InputFact) (index : Nat) : Digest :=
+  (txnId tx * 17 + index) * 257 + fact.amount
 
 def alternateWitness (sig : Signature) : Signature := sig.dropLast ++ [77, 1]
 

@@ -222,17 +222,27 @@ def channelReplayWindow : Bool :=
 def refusalFaultPrecedence : Bool :=
   let cfg := config false
   let env := timeEnv 100 5
-  let noOutput := { spend with hot := { member [firstCoin] [] 20 with missingWitness := [0] } }
-  let noMap := { spend with hot := { spend.hot with missingWitness := [0], outputMapsOk := false } }
-  let noWitness := { spend with hot := { spend.hot with missingWitness := [0] } }
+  let noOutput := { spend with hot := member [firstCoin] [] 20 }
+  let noMap := { spend with hot := { spend.hot with outputMapsOk := false } }
+  let unsigned := { noOutput with hot := { noOutput.hot with userSigs := [[]] } }
+  -- A signer that signs over no value does not get its signature read as one over the coin's.
+  let blank := { spend with hot := { member [{ firstCoin with amount := 0 }] spend.hot.tx.outputs 1 with
+    missingWitness := [0] } }
+  let otherAmount := { spend with hot := { spend.hot with facts := [{ firstCoin with amount := 1001 }] } }
+  let unverified := fun (req : SpendRequest) =>
+    let result := directSpend cfg env req
+    replyIs result 200 (.refused (Refusal.signView .userSignature)) &&
+      result.state.retainedHistory.evaluated.isEmpty && result.state.replayKeys.isEmpty
+  let twoMissing := { member [firstCoin, nextCoin] spend.hot.tx.outputs 1 with missingWitness := [0, 1] }
   let foreign := { firstCoin with script := [255] }
   let mismatch := { spend with hot := member [foreign] spend.hot.tx.outputs 21 }
   let structureError := .refused (Refusal.signView .txShape)
   replyIs (directSpend cfg env noOutput) 200 structureError &&
   replyIs (directSpend cfg env noMap) 200 structureError &&
-  replyIs (directSpend cfg env noWitness) 200
-    (.refused ⟨.PSBT_INCONSISTENT, "psbt_consistency", "validation failed",
-      some ⟨.spend, [.input 0 .PSBT_INCONSISTENT], false⟩⟩) &&
+  [unsigned, blank, otherAmount].all unverified &&
+  Refusal.signView .missingWitness false (twoMissing.faults cfg.policy env.preflight .spend .missingWitness) ==
+    ⟨.PSBT_INCONSISTENT, "psbt_consistency", "validation failed",
+      some ⟨.spend, [.input 0 .PSBT_INCONSISTENT, .input 1 .PSBT_INCONSISTENT], false⟩⟩ &&
   replyIs (directSpend cfg env mismatch) 200
     (.refused ⟨.PSBT_INCONSISTENT, "prevout_ground_truth", "validation failed",
       some ⟨.spend, [.input 0 .PSBT_INCONSISTENT], false⟩⟩)

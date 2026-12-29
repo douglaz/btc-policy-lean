@@ -336,8 +336,10 @@ def userWitnessesOk (cfg : Config) (tx : UnsignedTx) (facts : List InputFact) (s
     ((facts.zip sigs).zipIdx).all (fun ((fact, sig), index) =>
       sig.sighashAll && cfg.crypto.verifyUser (cfg.crypto.signingMessage tx fact index) sig)
 
+/-- An input with no `witness_utxo` states no value to sign over, so its signature does not verify
+whatever stands in its fact (`SPN-26`). -/
 def RawMember.userSigOk (cfg : Config) (m : RawMember) : Bool :=
-  userWitnessesOk cfg m.tx m.facts m.userSigs
+  m.missingWitness.isEmpty && userWitnessesOk cfg m.tx m.facts m.userSigs
 
 def CheckedTx.userSigOk (cfg : Config) (m : CheckedTx) : Bool :=
   userWitnessesOk cfg m.tx m.inputFacts m.userSigs
@@ -365,16 +367,20 @@ def RawMember.prevoutMismatch (m : RawMember) (coins : List Coin) (idx : Nat) (f
   !m.missingWitness.contains idx &&
     (coins.find? (fun c => c.fact.point == f.point)).any (fun c => c.fact != f)
 
+/-- The checks in `SPN-26`'s order: signatures, prevouts, policy evaluation up to the Hot budget
+(`POL-6`), then the shape and the class. The first refuses a member with no input to sign, or whose maps do
+not pair with its inputs; the rest of `POL-7` follows the signatures and the prevouts. Its row for a
+missing `witness_utxo` is not here, because the signature check has refused that member. That check reads
+every sighash type before it verifies a signature. -/
 def checkedMember (cfg : Config) (expiry : Nat) (role : Role) (m : RawMember)
     (coins : List Coin) (unconfirmed : List Outpoint) : Except Refusal CheckedTx := do
   let p := cfg.policy
-  if m.tx.inputs.isEmpty || m.tx.outputs.isEmpty ||
-      m.facts.length != m.tx.inputs.length || !m.outputMapsOk then throw .txShape
+  if m.tx.inputs.isEmpty || m.facts.length != m.tx.inputs.length then throw .txShape
   if m.userSigs.any (fun sig => !sig.isEmpty && !sig.sighashAll) then throw .sighash
   if !m.userSigOk cfg then throw .userSignature
   if m.facts.zipIdx.any (fun (f, idx) => m.prevoutMismatch coins idx f) then
     throw .prevout
-  if m.tx.inputs.zipIdx.any (fun (_, idx) => m.missingWitness.contains idx) then throw .missingWitness
+  if m.tx.outputs.isEmpty || !m.outputMapsOk then throw .txShape
   if !m.facts.all (fun f => p.vaultScripts.contains (f.script, f.witnessScript)) then throw .unknownInput
   if !m.facts.all (fun f => (coins.any (fun c => c.fact.point == f.point)) ||
       unconfirmed.contains f.point) then throw .replacement
@@ -382,6 +388,7 @@ def checkedMember (cfg : Config) (expiry : Nat) (role : Role) (m : RawMember)
   let output := outputValue m.tx.outputs
   if m.tx.outputs.any (fun o => !p.vault o && !p.escape o && !p.hotScripts.contains o.script) then
     throw .destination
+  if output > total then throw .txShape
   let fee := total - output
   if 10 * fee > total then throw .fee
   let outflow := outputValue (p.destinations m.tx)
@@ -391,11 +398,11 @@ def checkedMember (cfg : Config) (expiry : Nat) (role : Role) (m : RawMember)
       decide ((m.facts.map InputFact.point).Nodup) &&
       m.tx.version == 2 && m.tx.locktime == 0 &&
       m.tx.outputs.all p.aboveDust &&
-      decide (output ≤ total ∧ total ≤ maxU64 ∧ 0 < m.sizeLower ∧
-        m.sizeLower ≤ m.sizeUpper ∧ m.sizeUpper ≤ 100000) &&
-      decide ((m.tx.outputs.filter p.vault).length ≤ m.tx.inputs.length)) then
+      decide (total ≤ maxU64 ∧ 0 < m.sizeLower ∧
+        m.sizeLower ≤ m.sizeUpper ∧ m.sizeUpper ≤ 100000)) then
     throw .txShape
-  if !(decide (classified = some role)) then throw .txClass
+  if !(decide (classified = some role ∧ (m.tx.outputs.filter p.vault).length ≤ m.tx.inputs.length)) then
+    throw .txClass
   if role != .hot && !m.tx.inputs.all (fun i => i.sequence == 0xfffffffd) then
     throw .txShape
   if role == .escape && outflow * 100 < total * p.escapeCoverage then throw .escapeCoverage

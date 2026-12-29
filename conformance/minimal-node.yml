@@ -9,7 +9,7 @@
 # gate stage. The operator's rows OPR-32 to OPR-54, OPR-65, OPR-72 to OPR-75 and
 # OPR-82 to OPR-86, with CNF-126, CNF-151 and CNF-185, were built against the later
 # commit 5e128de of the specification, and OPR-60, OPR-66, OPR-87 and CNF-179 against 9616de5.
-# DUR-37, WTC-15 and OPR-86, with CNF-159 and CNF-166, were read again against 68e97d8.
+# CHN-30, DUR-37, WTC-15 and OPR-86, with CNF-159 and CNF-166, were read again against 68e97d8.
 schema_version: 2
 specification: "Protocol v2 clean architecture specification, numeric schema revision 5"
 specification_commit: 74e9401eb9e15f7e09813ee3c0c1e9b455536a4e
@@ -258,6 +258,7 @@ evidence:
   settlement-mempool: {run: s25-ingress, source: Tests/NodeTest/S25Assembly.lean, assertion: "S25 release pass missed a checked mempool conflict without a proposal", plants: [s25-settlement-needs-proposal]}
   terminal-kept: {run: s25-ingress, source: Tests/NodeTest/S25Assembly.lean, assertion: "S25 terminal Hot or its Hold revived after eviction", plants: [s25-settlement-unmarks-terminal]}
   watch-stepback: {run: s25-ingress, source: Tests/NodeTest/S25Assembly.lean, assertion: "S25 watch did not resume above the last block still active", plants: [watch-anchors-forgotten]}
+  ingress-refusal-order: {run: s25-ingress, source: Tests/NodeTest/S25Ingress.lean, assertion: "S25 refused against SPN-26's order: ", plants: [request-missing-value-unread]}
   ingress-refusals: {run: s25-ingress, source: Tests/NodeTest/S25Ingress.lean, assertion: "S25 expected refusal ", plants: []}
   partial-accepted: {run: s25-ingress, source: Tests/NodeTest/S25Ingress.lean, assertion: "S25 valid remote partial was refused", plants: []}
   partial-refusals: {run: s25-ingress, source: Tests/NodeTest/S25Ingress.lean, assertion: "S25 partial ", plants: []}
@@ -576,7 +577,7 @@ requirements:
   CHN-12: {status: partial, evidence: [quorum-witness], theorems: [S25.law6, S25.Exhibits.badUserWitnessDeniedPasses, S25.Exhibits.signFramingAndSighashPasses], limit: "The runs send only members whose user signatures verify. Refusing a missing, wrong or non-SIGHASH_ALL user signature is model evidence."}
   CHN-24: {status: partial, evidence: [partial-accepted, partial-refusals], theorems: [], limit: "The node accepts a partial whose commitment id an independent Python encoder computed, for one-input members at one expiry and one policy version. No published commitment vector, several inputs or field-by-field change is compared here."}
   CHN-29: {status: partial, evidence: [partial-accepted, partial-refusals], theorems: [S25.Exhibits.finalizedWitnessIdentityPasses], limit: "The node accepts a partial whose user-signature hash an independent Python encoder computed and refuses one with another hash. The hash covers one input and no published vector."}
-  CHN-30: {status: partial, evidence: [hot-after-hold, refresh-mined, escape-mined, ingress-refusals], theorems: [S25.Exhibits.refusalFaultPrecedencePasses], limit: "The journey exercises each accepted class, and the fixtures refuse a destination on no list as DEST_NOT_ALLOWED. The mixed-class and vault-output-count refusals are in the core and offline validator suites."}
+  CHN-30: {status: partial, evidence: [hot-after-hold, refresh-mined, escape-mined, ingress-refusals, ingress-refusal-order], theorems: [S25.Exhibits.refusalFaultPrecedencePasses, S25.Exhibits.fanOutIsClassPasses], limit: "The journey exercises each accepted class, and the fixtures refuse a destination on no list as DEST_NOT_ALLOWED and a Hot spend with more vault outputs than inputs for its class, with no replay entry. The mixed-class refusal is in the core and offline validator suites."}
   CHN-31: {status: partial, evidence: [hot-after-hold, refresh-no-hold, escape-window, staged-refusal], theorems: [S25.Exhibits.otherDestinationDeniedPasses], limit: "Each class shows its own behaviour in the journey. The mixed Hot and Escape member the clause closes off is refused in the core and offline validator suites, not here."}
 
   # Spend lifecycle.

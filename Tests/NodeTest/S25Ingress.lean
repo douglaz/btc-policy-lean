@@ -249,6 +249,22 @@ private def witnessFields (dir : System.FilePath) : IO Unit := do
   sent (← fixture dir) dir "field-refresh-sealed.json"
   sent (← fixture dir) dir "field-spend-sealed.json"
 
+/-- `SPN-26`'s order on the node: a signature over an input with no value does not verify and leaves no
+    history (`SPN-26`), a vault fan-out has no class and is not cached (`CHN-30`), and an overspend is no
+    consistent transaction, whatever leaves the vault (`POL-12`). -/
+private def refusalOrder (dir : System.FilePath) : IO Unit := do
+  let mut wrong := []
+  for (file, code, gate, cached, history) in [("no-value", "USER_SIG_INVALID", "user_signature", 0, 0),
+      ("fan-out", "PSBT_INCONSISTENT", "transaction_class", 0, 1),
+      ("overspend", "PSBT_INCONSISTENT", "psbt_consistency", 1, 1)] do
+    let service ← fixture dir
+    let reply ← json (← send service dir (file ++ ".json"))
+    let left ← snapshot service
+    unless ["code", "check"].map (fun name => field reply ["refusal", name]) == [some (.str code), some (.str gate)] &&
+        (left.replayKeys.length, left.retainedHistory.evaluated.length) == (cached, history) do
+      wrong := s!"{file} left {left.replayKeys.length} replay entries and {left.retainedHistory.evaluated.length} evaluated pairs: {reply.compress}" :: wrong
+  check wrong.isEmpty s!"S25 refused against SPN-26's order: {wrong}"
+
 private def ruling (dir : System.FilePath) : IO Unit := do
   let entered ← IO.Promise.new
   let unblock ← IO.Promise.new
@@ -769,6 +785,7 @@ def run (directory : String) (hold := false) : IO UInt32 := do
   carrier dir
   ruling dir
   witnessFields dir
+  refusalOrder dir
   resendWorkers dir
   alternateCapacity dir
   if hold then heldBody dir else IO.println "S25 ingress fixtures passed"

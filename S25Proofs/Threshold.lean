@@ -18,7 +18,7 @@ theorem checkedHotBound (cfg : Config) (expiry : Nat) (role : Role) (m : RawMemb
   refine ⟨?_, checkedHotCharge _ _ _ _ _ _ ok⟩
   unfold checkedMember at ok
   simp only [bind, Except.bind, pure, Except.pure, throw, throwThe, MonadExceptOf.throw, ifErrorOk] at ok
-  obtain ⟨_, _, _, _, _, _, _, _, _, _, _, _, _, _, _, made⟩ := ok
+  obtain ⟨_, _, _, _, _, _, _, _, _, _, _, _, _, _, _, _, made⟩ := ok
   cases made
   rfl
 

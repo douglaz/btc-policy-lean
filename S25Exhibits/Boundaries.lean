@@ -377,4 +377,12 @@ def policyBeforeDust : Bool :=
   (check [out hotScript 1, out vaultScript 0] matches .error .fee) &&
     (check [out hotScript 900, out vaultScript 0] matches .error .hotBudget)
 
+/-- `CHN-30`: a Hot spend with more vault outputs than inputs is refused for its class, which `SPN-24`
+does not cache. Its shape comes first: one of those outputs without value is refused for that. -/
+def fanOutIsClass : Bool :=
+  let hot (last : Nat) := member [firstCoin] [out hotScript 790, out vaultScript 150, out vaultScript last] 1
+  let check := fun last => checkedMember (config false) 150 .hot (hot last) [⟨firstCoin, none⟩] []
+  check 50 matches .error .txClass && check 0 matches .error .txShape &&
+    !{ spend with hot := hot 50 }.cacheableRefusal (config false) .txClass
+
 end S25.Exhibits

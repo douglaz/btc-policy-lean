@@ -210,9 +210,9 @@ theorem checkedHotCharge (cfg : Config) (expiry : Nat) (m : RawMember) (coins : 
   unfold checkedMember at ok
   simp only [bind, Except.bind, pure, Except.pure, throw, throwThe, MonadExceptOf.throw, ifErrorOk,
     Bool.not_eq_true] at ok
-  obtain ⟨_, _, _, _, _, _, _, _, _, budget, _, classified, _, _, _, eq⟩ := ok
+  obtain ⟨_, _, _, _, _, _, _, _, _, _, budget, _, classified, _, _, _, eq⟩ := ok
   cases eq
-  have hot : cfg.policy.classify m.tx = some .hot := by simpa using classified
+  have hot : cfg.policy.classify m.tx = some .hot := (by simpa using classified : _ ∧ _).1
   simpa [hot, show (Role.hot == Role.hot) = true from rfl] using budget
 
 theorem idPure (x : α) : (pure x : Id α) = x := rfl

@@ -34,7 +34,7 @@ def encode_field(key, value):
     return bytes([len(key)]) + key + bytes([len(value)]) + value
 
 
-def member_bytes(outputs):
+def member_bytes(outputs, value=10000):
     version, locktime = struct.pack("<I", 2), bytes(4)
     point = bytes([0x11]) * 32 + bytes(4)
     sequence = struct.pack("<I", 0xfffffffd)
@@ -42,7 +42,7 @@ def member_bytes(outputs):
     tx = version + b"\1" + point + b"\0" + sequence + bytes([len(outputs)]) + result + locktime
     double = lambda data: c.sha256(c.sha256(data))
     digest = double(version + double(point) + double(sequence) + point + b"\1\x51" +
-                    struct.pack("<Q", 10000) + sequence + double(result) + locktime + b"\1\0\0\0")
+                    struct.pack("<Q", value) + sequence + double(result) + locktime + b"\1\0\0\0")
     return tx, point, sequence, digest
 
 
@@ -52,12 +52,13 @@ WITNESS_FIELDS = {"script-empty": (5, b""), "script-other": (5, b"\x52"), "scrip
                   "scriptwitness-empty": (8, b""), "scriptwitness": (8, b"\1\1\x51")}
 
 
-def psbt(outputs, extra=PSBT_MARKER, field=None):
-    tx, _, _, digest = member_bytes(outputs)
+def psbt(outputs, extra=PSBT_MARKER, field=None, valued=True):
+    """Without `valued` the input states no `witness_utxo`, and its signature is one over no value."""
+    tx, _, _, digest = member_bytes(outputs, 10000 if valued else 0)
     user = c.public((1).to_bytes(32, "big"))
     sig = bytes.fromhex(low_s_sign((1).to_bytes(32, "big"), digest)) + b"\1"
     return base64.b64encode(b"psbt\xff" + encode_field(b"\0", tx) + encode_field(b"\xfc", extra) + b"\0" +
-                            encode_field(b"\1", struct.pack("<QB", 10000, 1) + b"\x51") +
+                            (encode_field(b"\1", struct.pack("<QB", 10000, 1) + b"\x51") if valued else b"") +
                             encode_field(b"\2" + user, sig) +
                             (encode_field(bytes([field[0]]), field[1]) if field else b"") +
                             bytes(1 + len(outputs))).decode()
@@ -191,6 +192,9 @@ def fixtures(root):
         "refuse.json": request(wrong, "refuse", escape)[0],
         "refuse-alt.json": request(wrong, "refuse-alt", psbt([(0x53, 9500)], b"different field"))[0],
         "refuse-malformed.json": request(wrong, "refuse-bad", "cHNidP8=")[0],
+        "no-value.json": request(psbt([(0x52, 8000), (0x51, 1500)], valued=False), "no-value", escape)[0],
+        "fan-out.json": request(psbt([(0x52, 7000), (0x51, 1400), (0x51, 1400)]), "fan-out", escape)[0],
+        "overspend.json": request(psbt([(0x52, 9000), (0x51, 1500)]), "overspend", escape)[0],
         "exact.channel": envelope(normal_pad, 1),
         "exact-retry.channel": envelope(normal_pad, 7),
         "exact-after-handoff.channel": envelope(normal_pad, 8),
