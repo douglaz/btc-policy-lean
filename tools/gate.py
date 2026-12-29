@@ -2217,8 +2217,8 @@ def node_controls(plant):
     @plant("watch-escape-unavailable-omitted")
     def run(scratch):
         replace_once(scratch / "Operator/Watch.lean",
-                     "++ locked ++ unavailable ++ bursts ++ unrequested",
-                     "++ locked ++ bursts ++ unrequested")
+                     "++ locked ++ unavailable ++ failing",
+                     "++ locked ++ failing")
         command(("lake", "build", "btc-policy-node", "btc-policy-operator", "btc-policy-verify"), scratch)
         expect_failure((sys.executable, "-I", "tests/node/kit.py", "--only", "watch"), scratch,
                        "kit: watch Automatic Escape transitions differ: ")

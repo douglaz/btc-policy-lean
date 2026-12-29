@@ -148,6 +148,18 @@ def assess (vault : Sealed) (settings : Settings) (memory : Memory) (poll : Stat
       kind, key, level,
       summary := s!"guardian {row.index}: Automatic Escape chain readiness is {level}",
       members := [("guardian", toString row.index)] }
+  let peers := List.range rows.length
+  let failing := rows.flatMap fun row => peers.filterMap fun peer => do
+    let kind := "PEER_DELIVERY_FAILING"
+    let key := s!"{guardianKey row.index} peer {peer}"
+    -- Only a row that says so ends it: an unreachable guardian says nothing of its links.
+    let some (_, fails) := row.links.find? (·.1 == peer)
+      | memory.active.find? (fun alert => alert.kind == kind && alert.key == key)
+    if !fails then none else some {
+      kind, key, level := "failing",
+      summary := s!"guardian {row.index} gave up a delivery to guardian {peer} and has had no reply from it " ++
+        "since: check the link between them",
+      members := [("guardian", toString row.index), ("peer", toString peer)] }
   let pending := lastRead memory.pending rows fun row => if row.pendingRead then some row.pending else none
   -- The guardian chooses how many it lists, so the number is told nowhere. One more raises the alert again.
   let unrequested := pending.filterMap fun (index, ids, fresh) =>
@@ -161,7 +173,7 @@ def assess (vault : Sealed) (settings : Settings) (memory : Memory) (poll : Stat
   let (memory, bursts) := freshness settings memory rows now
   let (memory, spends) := recoverySpends memory rows
   ({ memory with pending := pending.map fun (index, ids, _) => (index, ids) },
-    down ++ (quorum rows vault.threshold).toList ++ locked ++ unavailable ++ bursts ++ unrequested, spends)
+    down ++ (quorum rows vault.threshold).toList ++ locked ++ unavailable ++ failing ++ bursts ++ unrequested, spends)
 
 /-- The alerts raised and cleared between two sets of conditions. -/
 def changes (before now : List Alert) : List (String × Alert) :=

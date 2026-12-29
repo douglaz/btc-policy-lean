@@ -21,6 +21,8 @@ structure Row where
   pendingRead : Bool := false
   /-- The chain readiness level from an answering health surface. -/
   chainLevel : Option String := none
+  /-- Each peer whose delivery row the last health answer had, and whether that link is failing (`API-19`). -/
+  links : List (Nat × Bool) := []
 
 private def flag (value : StrictJson.Value) (name : String) : Option Bool :=
   match Json.field value name with
@@ -141,6 +143,13 @@ private def guardian (net : Net) (reads : Reads) (stale : Nat) : Row := Id.run d
   let failing := (((Json.field health "peers").bind Json.items).getD #[]).toList.filter (flag · "ok" == some false)
   let members := (List.range net.vault.nodes.length).filter fun member =>
     failing.any fun peer => (Json.field peer "member").bind Json.nat == some member
+  -- A row without `failing_since` says nothing of its link. The guardian's time is only compared with null.
+  let links := (List.range net.vault.nodes.length).filterMap fun member => do
+    let rows := (((Json.field health "peers").bind Json.items).getD #[]).toList.filter fun row =>
+      member != index && (Json.field row "member").bind Json.nat == some member
+    let since := rows.filterMap (Json.field · "failing_since")
+    guard !since.isEmpty
+    return (member, since.any fun since => !(since matches .null))
   let alerts := distinct ((entries.getD []).map alertKind)
   let wallet := flag health "vault_wallet_serving"
   let vaultSource := match wallet with
@@ -161,7 +170,7 @@ private def guardian (net : Net) (reads : Reads) (stale : Nat) : Row := Id.run d
     else if old then some (if age.isSome then "stale heartbeat" else "no heartbeat")
     else if unread then some "pending unread"
     else none
-  return ⟨index, s!"{name}: {", ".intercalate parts}", live, locked, healthy, ids, down, entries, !unread, some level⟩
+  return ⟨index, s!"{name}: {", ".intercalate parts}", live, locked, healthy, ids, down, entries, !unread, some level, links⟩
 
 /-- The spending bound `S25.federationSpendBound` proves: with `honest` guardians each
     holding its own window and a spend needing `q` of them, one window releases at most

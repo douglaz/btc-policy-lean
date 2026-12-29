@@ -29,6 +29,7 @@ HOSTILE = "$(touch pwned)`touch pwned`;touch pwned"
 CLASSES = ("GUARDIAN_UNREACHABLE_OR_STALE", "QUORUM_LOSSES_REDUCED", "LOCKED_DOWN", "RECOVERY_PATH_SPEND",
            "CHANNEL_FRESHNESS_REJECT_BURST", "UNREQUESTED_PENDING_COMMITMENT")
 ESCAPE = "AUTOMATIC_ESCAPE_UNAVAILABLE"
+LINK = "PEER_DELIVERY_FAILING"
 # A guardian can write a short PIN with the length of a list or the age of a heartbeat.
 PIN = 4821
 CROWD = [hashlib.sha256(str(index).encode()).hexdigest() for index in range(PIN)]
@@ -201,6 +202,29 @@ def chain_readiness(ports, operator, sealed, desk, journal):
              "watch dropped the Automatic Escape alert while its guardian was unreachable")
 
 
+def raises(log, *classes):
+    """What a run told of these classes, in order."""
+    return [(row["class"], row["state"], row["key"], row["level"]) for row in records(log) if row["class"] in classes]
+
+
+def links(ports, operator, sealed, desk, journal, healthy):
+    """One alert for each link that a guardian reports as failing. Only that guardian's own word ends it."""
+    def report(since):
+        return answer(chain={**sync("ready"), "peers": [
+            {"member": member, "ok": member != 2 or since is None, "failing_since": since if member == 2 else None}
+            for member in (0, 2, 3, 4)]})
+
+    log = desk / "watch-links.jsonl"
+    with ExitStack() as stack:
+        guardians(stack, ports, [[healthy], [report(None), report(1757456380), report(1757456999), answer(health=False),
+                                             report(None)], *([[healthy]] * 3)])
+        printed = watch(operator, sealed, desk, *journal, "--count", 5, "--interval", 0, "--log", log, expect=3)
+    moves = raises(log, LINK)
+    c.insist(moves == [(LINK, "raised", "guardian 1 peer 2", "failing"), (LINK, "cleared", "guardian 1 peer 2", "failing")]
+             and "poll 4: 4 of 5 guardians can sign, 3 alert(s) active" in printed and "17574" not in printed,
+             f"watch peer links differ: {moves}")
+
+
 def crowded(ports, operator, sealed, desk, journal, healthy, spent):
     """A guardian's list says nothing by its length, and one more foreign id in it raises the alert again."""
     log, moved = desk / "crowded.jsonl", [*CROWD[1:], "dd" * 32]
@@ -246,6 +270,7 @@ def check(root, node, operator, inventory):
     ]
     log, journal = desk / "watch.jsonl", ("--journal", desk / "journal")
     crowded(ports, operator, vault.sealed, desk, journal, healthy, spent)
+    links(ports, operator, vault.sealed, desk, journal, healthy)
     with ExitStack() as stack, (desk / "journal").open() as inherited:
         guardians(stack, ports, scripts)
         printed = watch(operator, vault.sealed, desk, *journal, "--count", 4, "--interval", 0, "--log", log,
