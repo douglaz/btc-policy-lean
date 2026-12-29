@@ -102,14 +102,18 @@ def agreed(vault):
 
 
 def freshness(vault):
-    """The first count of a run and the first after a pause are a baseline; the rises of all peers add up."""
+    """The first count of a run, 0 included, and the first after a pause are a baseline; the rises of all peers add up."""
     def step(*counts, **more):
         return answer(alerts=[stale(peer, count) for peer, count in enumerate(counts)], **more)
 
+    def both(count):
+        return answer(alerts=[stale(1, count), stale(1, 1)])
+
     told, _ = polls(vault, "freshness", [
-        [step(0, 40), step(0, 43), step(0, 43)], [step(5, 0, 5), step(7, 0, 7), step(7, 0, 7)],
-        [step(0, 40), step(0, 40), step(0, 43, delay=3)], [step(10), step(12), step(12)]], "--burst-secs", 2)
-    c.insist(told == [[], *([(BURST, state, node, "burst") for node in (0, 1)] for state in ("raised", "cleared"))],
+        [both(4), both(7), both(7)], [step(5, 0, 5), step(7, 0, 7), step(7, 0, 7)],
+        [step(0, 40), step(0, 40), step(0, 43, delay=3)], [step(10), step(12), step(12)],
+        [QUIET, step(3), step(3)]], "--burst-secs", 2)
+    c.insist(told == [[], *([(BURST, state, node, "burst") for node in (0, 1, 4)] for state in ("raised", "cleared"))],
              f"watch reject bursts differ: {told}")
 
 

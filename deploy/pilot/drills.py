@@ -1374,8 +1374,8 @@ def drill_10(pilot, chain):
     node = 2
     vm = h.vms[node]
     insist(abs(clock_offset(pilot, vm)) < 2, f"guardian-{vm}'s clock was already off before the step")
-    # A burst is measured within one run, from the first count that the run reads: the spend's messages give
-    # that count, and those of the freeze raise it.
+    # A burst is measured within one run, from the count at its first read. The messages of the spend and of the
+    # freeze come after that read.
     watcher = subprocess.Popen(h.watch_command("--interval", 1, "--burst", 1), env={}, cwd=pilot.desk,
                                stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
     try:

@@ -36,7 +36,7 @@ structure Memory where
   active : List Alert := []
   /-- What was consumed from each guardian, in node order. -/
   kept : List Kept := []
-  /-- The highest reject count each guardian gave for each peer, with the second of the last read of it. -/
+  /-- The reject count that each guardian's last answer gave for each peer, with the moment of that read. -/
   counts : List ((Nat × Nat) × Nat × Nat) := []
   /-- Rejects first seen at a second, per guardian: `(second, guardian, rejects)`. -/
   rejects : List (Nat × Nat × Nat) := []

@@ -18,7 +18,7 @@ structure Queue where
   /-- How many events came with the cursor. -/
   held : Nat
   spends : List Spend := []
-  /-- The highest channel reject count listed for each peer. -/
+  /-- The highest channel reject count listed for each peer, and 0 for a peer that certainly had none. -/
   counts : List (Nat × Nat) := []
 
 structure Row where
@@ -124,7 +124,7 @@ private def readQueue (members : Nat) (answer : Answer) : Option Queue := do
   let cursor ← (Json.field body "cursor").bind Json.nat
   let entries ← (Json.field body "alerts").bind Json.items
   guard (entries.size ≤ queueLimit && entries.size ≤ cursor)
-  entries.toList.foldlM (init := { cursor, held := entries.size : Queue }) fun queue entry => do
+  let queue ← entries.toList.foldlM (init := { cursor, held := entries.size : Queue }) fun queue entry => do
     let text := fun name => (Json.field entry name).bind Json.text
     let kind ← text "kind"
     if kind == "CHANNEL_FRESHNESS_REJECT" then
@@ -139,6 +139,9 @@ private def readQueue (members : Nat) (answer : Answer) : Option Queue := do
     let outpoint ← (text "outpoint").filter isOutpoint
     let _ ← (text "script").filter lowerHex
     return { queue with spends := { kind, txid, outpoint } :: queue.spends }
+  -- Only a queue that has dropped nothing says that it had no reject of a peer it does not name.
+  let clean := if queue.held < cursor then [] else (List.range members).filter fun peer => !queue.counts.any (·.1 == peer)
+  return { queue with counts := queue.counts ++ clean.map (·, 0) }
 
 /-- The commitment ids of a `/pending` answer. Anything else in its place makes it unreadable. -/
 private def pendingIds (answer : Answer) : Except String (List String) := do
