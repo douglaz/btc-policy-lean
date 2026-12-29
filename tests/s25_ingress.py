@@ -271,7 +271,7 @@ def live(executable, root, markers):
     with socket.socket() as probe:
         probe.bind(("127.0.0.1", 0))
         port = probe.getsockname()[1]
-    with subprocess.Popen([executable, "s25-ingress-listen", root, f"127.0.0.1:{port}"], env={}) as node:
+    with subprocess.Popen([executable, "s25-ingress-listen", root, f"127.0.0.1:{port}"], env=KEEP_FREED) as node:
         try:
             deadline = time.monotonic() + 5
             while True:

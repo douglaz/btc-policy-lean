@@ -458,7 +458,8 @@ def check(root, node, operator, inventory):
         c.insist(timed_out(5, fault) == (False, True),
                  "watch inherited the parent environment or let a timed-out hook finish")
     # Once the runtime has reaped the hook, its PID can be that of another process.
-    c.insist(timed_out(2, "waitid:error=ECHILD") == (True, True), "watch killed by the PID of a hook that was reaped")
+    for fault in ("waitid:error=ECHILD", "pidfd_send_signal:error=ESRCH"):
+        c.insist(timed_out(2, fault) == (True, True), "watch killed by the PID of a hook that was reaped")
 
     for args, reason in ((("--once", "--count", 2), "--once and --count exclude each other"),
                          (("--count", 0), "--count must be at least 1"),

@@ -112,7 +112,8 @@ READ_START int uv_read_start(uv_stream_t *stream, uv_alloc_cb alloc, uv_read_cb 
  * leader at any moment, and its PID can then be reused. Only an unreaped child answers waitid, and
  * the descriptor names that process whatever happens to its PID. Without a descriptor, or on a
  * kernel before Linux 6.9, which cannot signal a group through one, the group is killed by PID right
- * after that answer: the watch waits for the hook, so a hook that nobody kills would hold it. */
+ * after that answer: the watch waits for the hook, so a hook that nobody kills would hold it. ESRCH
+ * says that nothing of the group is left, so its number is not used. */
 LEAN_EXPORT lean_obj_res btc_policy_operator_kill_hook(uint32_t pid)
 {
     if (pid > 1 && pid <= INT_MAX) {
@@ -120,12 +121,13 @@ LEAN_EXPORT lean_obj_res btc_policy_operator_kill_hook(uint32_t pid)
         int leader = pidfd_open((pid_t)pid, 0);
         if (waitid(leader >= 0 ? P_PIDFD : P_PID, leader >= 0 ? (id_t)leader : pid, &state,
                    WEXITED | WNOHANG | WNOWAIT) == 0 &&
-            (leader < 0 || pidfd_send_signal(leader, SIGKILL, NULL, PIDFD_SIGNAL_PROCESS_GROUP) != 0))
+            (leader < 0 || (pidfd_send_signal(leader, SIGKILL, NULL, PIDFD_SIGNAL_PROCESS_GROUP) != 0 &&
+                            errno != ESRCH)))
             kill(-(pid_t)pid, SIGKILL);
         if (leader >= 0)
             close(leader);
     }
-    return lean_io_result_mk_ok(lean_box(0));
+    return lean_box(0);
 }
 
 /* The watch runs hooks directly. Close inherited descriptors at exec, while keeping

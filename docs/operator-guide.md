@@ -849,7 +849,7 @@ program exited non-zero, did not start or ran past `--hook-secs` (10) and was ki
 program runs directly with two arguments, the class and the line. Its environment contains
 only `BTC_POLICY_ALERT_CLASS`, `BTC_POLICY_ALERT_SUMMARY` and `BTC_POLICY_ALERT_JSON`. Give
 the hook an absolute path and use absolute paths for any programs it starts. At the timeout,
-watch kills the hook's process group and reaps the hook. The hook's standard input is empty and
+watch kills the hook's process group and waits for the hook to end. The hook's standard input is empty and
 its output is discarded, so nothing it prints reaches watch's own output. Nothing in a line is a credential. The lines name
 guardians, their sealed endpoints and how many guardians are lost, and never a text, an id, a number or the length
 of a list that a guardian chose: a hostile guardian that received a PIN could write it there.
@@ -860,7 +860,8 @@ each spend it has told. A guardian chooses that count, so the file is readable b
 written after the lines and the hooks of each poll: a watch that is killed before that tells the same events again, and
 loses none that the guardians still list. If the file itself cannot be replaced, standard error says so and the watch goes on.
 
-**When a line cannot be written.** One of the two outputs is enough. If the disk of the log is full or the reader of
+**When a line cannot be written.** One of the two outputs is enough, if somebody reads it or it is kept: `/dev/null`
+takes every line, so with it as standard output only the log counts. If the disk of the log is full or the reader of
 standard output is gone, standard error says so once, the other output has every line, and the watch goes on. If neither
 took a line, nobody can hear the watch: it finishes the lines and the hooks of that poll, leaves its file as it was, says so
 on standard error and exits 1. The next run tells the events of that poll again, an `EVENT_GAP` if a guardian dropped one
