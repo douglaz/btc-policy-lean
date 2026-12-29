@@ -185,15 +185,16 @@ private def outputHasDerivation (bytes : @& ByteArray) (entries : Array ParentPr
       hasDerivation := true
   return some hasDerivation
 
-/-- `CHN-34`: the least and the most virtual bytes of a finalized member, from the size of each input's user
-    signature. A node's signature is 8 to 71 bytes of DER and its sighash byte. -/
+/-- `CHN-34`: the least and the most virtual bytes of a finalized member. A node's signature is 8 to 71 bytes
+    of DER and its sighash byte. Only the least one reads the sizes of the user signatures: the most takes the
+    longest there too, so that it is the size a composer plans with. -/
 def witnessBounds (txSize scriptSize threshold : Nat) (users : List Nat) : Nat × Nat :=
   let prefixLength := fun size => (Verifier.Encoding.compactSize size).size
   let perInput := fun userSize sigSize =>
     prefixLength (threshold + 4) + 1 + threshold * (prefixLength sigSize + sigSize) +
       prefixLength userSize + userSize + 2 + prefixLength scriptSize + scriptSize
-  let weight := fun size => txSize * 4 + 2 + (users.map (perInput · size)).sum
-  ((weight 9 + 3) / 4, (weight 72 + 3) / 4)
+  let weight := fun (users : List Nat) size => txSize * 4 + 2 + (users.map (perInput · size)).sum
+  ((weight users 9 + 3) / 4, (weight (users.map fun _ => 72) 72 + 3) / 4)
 
 /-- Read public outpoints for backend preflight without interpreting PSBT input
     or output maps. The registration decoder owns the full framing decision. -/

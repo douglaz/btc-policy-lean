@@ -14,7 +14,7 @@ SPECIFICATION_COMMIT = "74e9401eb9e15f7e09813ee3c0c1e9b455536a4e"
 REQUIRED = ({f"L{i}" for i in range(1, 7)} | {"routes", "bounds"} |
             {f"{area}-{number}" for area, numbers in {
                 "CHN": (2, 4, 9, 11, 12, 24, 29, 30, 31),
-                "SPN": (7, 8, 16, 25, 33, 39, 45, 48),
+                "SPN": (7, 8, 16, 25, 33, 39, 45, 47, 48),
                 "DUR": (9, 22, 24, 29, 31, 37, 38),
                 "NCH": (7, 8, 21, 22, 32, 41, 43),
                 "API": (2, 4, 5, 6, 17, 18, 19, 21),

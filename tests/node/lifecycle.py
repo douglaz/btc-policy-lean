@@ -337,6 +337,34 @@ def witness(vault):
             + b"".join(map(push, keys[5:])) + b"\x53\xae\x68")
 
 
+def capped_refresh(port_number, vault, txid):
+    """A full batch at exactly the fee cap, each user signature a byte below the longest, which a
+    composer cannot know. The guardian takes it, and refuses one satoshi more (SPN-47, CHN-34)."""
+    ws, value = witness(vault), 100000000
+    script = b"\x00\x20" + c.sha256(ws)
+    prevs = [bytes.fromhex(txid)[::-1] + le(index, 4) for index in range(1, 25)]
+    sequence = le(0xFFFFFFFD, 4)
+    # 3-of-5: 73 t + 34 n + 232 weight units of witness for each input.
+    size = (4 * (8 + 1 + 41 * 24 + 1 + 43) + 2 + 24 * 621 + 3) // 4
+    for fee, taken in ((c.FIXTURES["refresh_max_feerate"] * size + 1, False), (c.FIXTURES["refresh_max_feerate"] * size, True)):
+        output = txout(24 * value - fee, script)
+        tx = le(2, 4) + b"\x18" + b"".join(prev + b"\0" + sequence for prev in prevs) + b"\1" + output + le(0, 4)
+        maps = []
+        for prev in prevs:
+            digest = hash256(le(2, 4) + hash256(b"".join(prevs)) + hash256(sequence * 24) + prev + blob(ws) +
+                             le(value, 8) + sequence + hash256(output) + le(0, 4) + le(1, 4))
+            while len(signature := low_s(vault.user, digest) + b"\x01") != 71:
+                pass
+            maps.append(psbt_map([(b"\x01", txout(value, script)), (b"\x02" + c.public(vault.user), signature)]))
+        encoded = base64.b64encode(b"psbt\xff" + psbt_map([(b"\0", tx)]) + b"".join(maps) + b"\0").decode()
+        body = signed(vault, "refresh", primary=encoded)
+        if taken:
+            status, answer = request(port_number, "POST", "/sign", body)
+            c.insist(status == 200 and set(json.loads(answer)) == {"accepted"}, "a full Refresh batch at the fee cap was refused")
+        else:
+            verdict(port_number, body, "REFRESH_FEE_EXCEEDS_CAP", "refresh_fee_cap")
+
+
 def refusal_checks(port_number, vault, txid, n, value, *, refresh_signs):
     for method, path, expected in (("GET", "/unknown", 404), ("GET", "/sign", 405),
                                    ("GET", "/channel", 405), ("POST", "/events", 405),
@@ -490,7 +518,7 @@ def fake(vault, server):
     server.broadcasts = 0
     server.script = b"\x00\x20" + c.sha256(witness(vault))
     server.parent = tx_bytes(secrets.token_bytes(32) + le(0, 4), le(0xFFFFFFFF, 4),
-                             [txout(100000000, server.script)])
+                             [txout(100000000, server.script)] * 25)
     server.txid = hash256(server.parent)[::-1].hex()
     worker = threading.Thread(target=server.serve_forever)
     worker.start()
@@ -586,6 +614,7 @@ def installed(root, count, inventory, surfaces=False, limits=False):
                     if limits:
                         connection_limits(expected_port)
                         return
+                    capped_refresh(expected_port, vault, txid)
                     refusal_checks(expected_port, vault, txid, 0, 100000000, refresh_signs=True)
                     c.insist(os.getxattr(path, GENERATION) == b"1" and os.getxattr(path, LATCH) == b"",
                              "installed configuration attributes")

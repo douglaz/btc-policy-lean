@@ -96,7 +96,7 @@ NODE_CONTROLS = {
     "s25-carrier-answers-during-ruling", "s25-carrier-holds-every-copy", "s25-relay-unmarked-at-first-write",
     "s25-poison-unfreezes-heartbeat", "s25-native-heartbeat-bucket",
     "s25-settlement-unmarks-terminal",
-    "coordinator-signature-unverified", "signature-bound-widened", "pin-budget-correct-resets", "pin-budget-forgets-failures",
+    "coordinator-signature-unverified", "signature-bound-widened", "signature-bound-reads-user", "pin-budget-correct-resets", "pin-budget-forgets-failures",
     "s25-settlement-needs-proposal", "s25-settlement-unbounded", "s25-sign-pin-unwiped",
     "s25-tick-skips-volatile-latch",
     "s25-watch-active-stepback", "s25-watch-unlinked-range", "s25-watched-counts-mempool-spends",
@@ -1482,10 +1482,17 @@ def node_controls(plant):
 
     @plant("signature-bound-widened")
     def run(scratch):
-        replace_once(scratch / "Node/Request.lean", "(weight 72 + 3) / 4", "(weight 73 + 3) / 4")
+        replace_once(scratch / "Node/Request.lean", "fun _ => 72) 72 + 3) / 4", "fun _ => 72) 73 + 3) / 4")
         command(("lake", "build", "node-test"), scratch)
         expect_failure((".lake/build/bin/node-test", "s25-state"), scratch,
                        "node-test: S25 a guardian and the composer bound a size differently", exact=True)
+
+    @plant("signature-bound-reads-user")
+    def run(scratch):
+        replace_once(scratch / "Node/Request.lean", "(weight (users.map fun _ => 72) 72 + 3) / 4", "(weight users 72 + 3) / 4")
+        command(("lake", "build", "btc-policy-node"), scratch)
+        expect_failure((sys.executable, "-I", "tests/node/lifecycle.py", "--only", "installed"), scratch,
+                       "lifecycle: a full Refresh batch at the fee cap was refused", exact=True)
 
     @plant("pin-budget-correct-resets")
     def run(scratch):

@@ -332,7 +332,8 @@ private def sizeBounds : IO Unit := do
       let bounds := fun user => Node.Request.witnessBounds (8 + S25.compactSizeLength inputs + 41 * inputs + 1)
         (34 * nodes + 152) threshold (List.replicate inputs user)
       let planned := fun witness => Verifier.finalizedVsize (witness template) inputs []
-      check ((bounds 72).2 == planned Verifier.maximumWitness && (bounds 9).1 == planned Verifier.minimumWitness)
+      check ([9, 71, 72].all (fun user => (bounds user).2 == planned Verifier.maximumWitness) &&
+        (bounds 9).1 == planned Verifier.minimumWitness && (inputs < 4 || (bounds 71).1 < (bounds 72).1))
         "S25 a guardian and the composer bound a size differently"
 
 def run : IO UInt32 := do

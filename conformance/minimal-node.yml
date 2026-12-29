@@ -48,6 +48,7 @@ evidence:
   oversize-before-body: {run: node-lifecycle, source: tests/node/lifecycle.py, assertion: "oversize gate did not precede body read", plants: []}
   envelope-fit: {run: node-lifecycle, source: tests/node/lifecycle.py, assertion: "envelope size refusal", plants: []}
   coordinator-digest: {run: node-lifecycle, source: tests/node/lifecycle.py, assertion: "coordinator signature over another request was admitted", plants: [coordinator-signature-unverified]}
+  refresh-fee-cap: {run: node-lifecycle, source: tests/node/lifecycle.py, assertion: "a full Refresh batch at the fee cap was refused", plants: [signature-bound-reads-user]}
   listen-loopback: {run: node-lifecycle, source: tests/node/lifecycle.py, assertion: "non-loopback listener was accepted", plants: [lifecycle-non-loopback]}
   bind-before-claim: {run: node-lifecycle, source: tests/node/lifecycle.py, assertion: "marker created before bind succeeded", plants: [lifecycle-marker-before-bind]}
   no-durable-state: {run: node-lifecycle, source: tests/node/lifecycle.py, assertion: "persisted extra state", plants: [lifecycle-replay-file]}
@@ -524,6 +525,7 @@ requirements:
   SPN-33: {status: partial, evidence: [settlement-checked, settlement-mempool, terminal-kept, settlement-bounded, prune-refund], theorems: [Node.S25Agreement.settlement_scope, S25.Exhibits.independentPendingSettlementPasses, S25.Exhibits.repeatedSettlementKeepsOneEntryPasses], limit: "Settlement is read only from checked presence, in the mempool or confirmed, and refunds nothing exposed. A conflicting confirmation is not run against a live federation."}
   SPN-39: {status: partial, evidence: [hot-retry, handoff-race, handoff-exact-bytes, remote-only-exposed], theorems: [Node.S25Agreement.backend_result_scope, Node.S25Agreement.refused_handoff_unchanged, S25.Exhibits.separateBackendResultPasses], limit: "The fixtures show the send re-check, the retry after a refused or unknown answer and the charge exposed by the send. Ordering of partials and package assembly are shown only by the journey's accepted spends."}
   SPN-45: {status: pass, evidence: [refresh-subordinated, ingress-refusals], theorems: [Node.S25Agreement.refresh_admission_subordination]}
+  SPN-47: {status: partial, evidence: [refresh-fee-cap], theorems: [], limit: "A batch of 24 coins at 3-of-5 passes at exactly the cap with user signatures a byte below the longest, and one satoshi more is refused."}
   SPN-48: {status: partial, evidence: [refresh-mined, refresh-no-hold], theorems: [S25.Exhibits.checkedSettlementRefreshPasses], limit: "The journey shows an accepted Refresh confirmed with no Hold and never in /pending. The candidate_identity refusal and the Carrier identity of a Refresh are not exercised here."}
 
   # Duress and Lockdown.
