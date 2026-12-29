@@ -82,29 +82,42 @@ private def submitting (args : Args) (ttl : Bool := true) : Run (Sealed × Coord
     attempt (IO.eprintln short) "nothing was sent: standard error cannot be written"
   return (vault, { key := coordinatorKey vault key, core := Core.open args, journal, first, graceSecs }, validSecs)
 
+/-- The read credentials of a file that holds one `INDEX HEX` line per guardian, each as bytes in one array
+    that the caller wipes (`OPR-16`). The text of the file is wiped here. -/
+private def credentials (path : String) : Run (List (Nat × ByteArray)) := do
+  let text ← openSecret path 4096
+  try
+    unless text.validateUTF8 do throw s!"{path} is not UTF-8 text"
+    let mut found := []
+    let mut start := 0
+    for stop in [:text.size + 1] do
+      if stop == text.size || Node.Secret.byteAt text stop == 10 then
+        if let [space] := (List.range' start (stop - start)).filter (Node.Secret.byteAt text · == 32) then
+          if let some index := (String.fromUTF8? (text.extract start space)).bind (·.toNat?) then
+            found := found ++ [(index, text.extract (space + 1) stop)]
+        start := stop + 1
+    return found
+  finally Node.Secret.wipe text
+
 /-- `status`, `pending` and `watch` read with the coordinator key's certificate, or with the bearer
-    credentials of a file that holds one `INDEX HEX` line per guardian. Loopback guardians need
-    neither. A record that is not there is refused before any guardian is read. `first` runs before the
-    record is opened. -/
-private def reader (args : Args) (first : Sealed → Run Unit := fun _ => pure ()) :
-    Run (Sealed × Option Node.Secret.Key × (Nat → Option String)) := do
+    credentials of `--bearers`, which are wiped when `use` ends. Loopback guardians need neither. A record that
+    is not there is refused before any guardian is read. `first` runs before the record is opened. -/
+private def reading (args : Args) (use : Sealed → Option Node.Secret.Key → (Nat → Option ByteArray) → Run α)
+    (first : Sealed → Run Unit := fun _ => pure ()) : Run α := do
   let vault ← Sealed.load (← args.one "sealed")
   first vault
   let _ ← Status.journalRows (← args.opt "journal")
   let key ← (← args.opt "key").mapM (coordinatorKey vault)
-  let rows := fun (text : Option String) => ((text.getD "").splitOn "\n").filter (· != "")
-  let text ← (← args.opt "bearers").mapM fun path => do
-    need (String.fromUTF8? (← openSecret path 4096)) s!"{path} is not UTF-8 text"
-  let bearers := (rows text).filterMap fun line =>
-    match line.splitOn " " with
-    | [index, credential] => index.toNat?.map (·, credential)
-    | _ => none
-  return (vault, key, fun index => (bearers.find? (·.1 == index)).map (·.2))
+  let bearers ← match ← args.opt "bearers" with
+    | some path => credentials path
+    | none => pure []
+  try use vault key fun index => (bearers.find? (·.1 == index)).map (·.2)
+  finally for (_, credential) in bearers do Node.Secret.wipe credential
 
 private def status (args : Args) : Run (String × Bool) := do
   args.only 1 ["sealed", "key", "bearers", "journal", "stale-secs"]
-  let (vault, key, bearers) ← reader args
-  Status.report vault key bearers (← args.opt "journal") ((← args.optNat "stale-secs").getD 60)
+  let (journal, stale) := (← args.opt "journal", (← args.optNat "stale-secs").getD 60)
+  reading args (Status.report · · · journal stale)
 
 private def watch (args : Args) : Run (String × Bool) := do
   args.only 1 ["sealed", "key", "bearers", "journal", "stale-secs", "interval", "once", "count", "log", "on-alert",
@@ -115,13 +128,12 @@ private def watch (args : Args) : Run (String × Bool) := do
   if once == 1 && count.isSome then throw "--once and --count exclude each other"
   if count == some 0 then throw "--count must be at least 1"
   let (journal, log) := (← args.opt "journal", ← args.opt "log")
-  let (vault, key, bearers) ← reader args (Watch.checkLog · journal log)
   let number := fun (name : String) (default : Nat) => return (← args.optNat name).getD default
-  Watch.run vault key bearers {
+  let settings : Watch.Settings := {
     interval := ← number "interval" 30, count := if once == 1 then some 1 else count,
     stale := ← number "stale-secs" 60, burst := ← number "burst" 3, burstSecs := ← number "burst-secs" 300,
-    log, hook := ← args.opt "on-alert", hookSecs := ← number "hook-secs" 10,
-    journal }
+    log, hook := ← args.opt "on-alert", hookSecs := ← number "hook-secs" 10, journal }
+  reading args (Watch.run · · · settings) (first := (Watch.checkLog · journal log))
 
 private def backupVerify (args : Args) : Run (String × Bool) := do
   args.only 3 ["expect-generation", "cold-proof", "max-age-secs", "core", "core-auth", "escape-wallet"]
@@ -214,8 +226,7 @@ private def dispatch (args : Args) : Run String := do
   | ["pending"] =>
     args.only 1 ["sealed", "key", "bearers", "journal"]
     let journal ← args.one "journal"
-    let (vault, key, bearers) ← reader args
-    Status.pending vault key bearers journal
+    reading args (Status.pending · · · journal)
   | _ => throw ""
 
 def run (arguments : List String) : IO UInt32 := do

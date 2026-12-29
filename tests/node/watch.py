@@ -56,6 +56,8 @@ def stale(peer, count, skew=-400):
 class Guardian(http.server.BaseHTTPRequestHandler):
     """Serves a script indexed by health reads of this guardian or by a ready poll marker."""
     protocol_version = "HTTP/1.1"
+    # The last credential that each port was given.
+    credentials = {}
 
     def log_message(self, *_):
         pass
@@ -71,6 +73,7 @@ class Guardian(http.server.BaseHTTPRequestHandler):
 
     def do_GET(self):
         server = self.server
+        self.credentials[server.server_port] = self.headers.get("Authorization")
         if self.path == "/healthz":
             server.polls += 1
         step = server.script[min(server.poll_marker.polls, len(server.script)) - 1]

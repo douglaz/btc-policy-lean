@@ -257,7 +257,7 @@ private def settle (before next : Memory) (conditions untold : List Alert) : Mem
       else (index, ids) }
 
 /-- Polls `count` times, or forever. Healthy when no alert was raised in the run. -/
-def run (vault : Sealed) (key : Option Node.Secret.Key) (bearers : Nat → Option String)
+def run (vault : Sealed) (key : Option Node.Secret.Key) (bearers : Nat → Option ByteArray)
     (settings : Settings) : Run (String × Bool) := do
   if let some path := settings.log then
     attempt (discard (IO.FS.Handle.mk path .append)) s!"cannot append to {path}"

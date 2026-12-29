@@ -13,7 +13,7 @@ import sys
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 import ceremony as c
-from watch import answer, guardians, recovery, records, stage, stale, watch
+from watch import Guardian, answer, guardians, recovery, records, stage, stale, watch
 
 EVENTS = DOWN, SPENT, MOVED, GAP, BURST = ("GUARDIAN_UNREACHABLE_OR_STALE", "RECOVERY_PATH_SPEND", "UNRECOGNIZED_SPEND",
                                            "EVENT_GAP", "CHANNEL_FRESHNESS_REJECT_BURST")
@@ -213,9 +213,23 @@ def refused(vault):
     polls(vault, "refused", [[QUIET]], *kept, expect=0)
 
 
+def credentials(vault):
+    """`--bearers`: each guardian is given its own credential and no other."""
+    operator, sealed, ports, desk = vault
+    held = {index: txid(f"bearer {index}") for index in (0, 3, 4)}
+    c.write_private(desk / "bearers", "".join(f"{index} {value}\n" for index, value in held.items()) + "1  spaced\n2\n")
+    with ExitStack() as stack:
+        guardians(stack, ports, [[QUIET]] * 5)
+        watch(operator, sealed, desk, "--once", "--bearers", desk / "bearers", expect=0)
+        given = [Guardian.credentials[port] for port in ports]
+    (desk / "bearers").unlink()
+    c.insist(given == [f"Bearer {held[index]}" if index in held else None for index in range(5)],
+             "a guardian was given another credential than its own")
+
+
 def check(root, node, operator, inventory):
     vault = (operator, *stage(root, node, operator, inventory))
-    for case in (consumed, explained, agreed, freshness, remembered, interrupted, refused):
+    for case in (consumed, explained, agreed, freshness, remembered, interrupted, refused, credentials):
         case(vault)
     c.scan_evidence(vault[3], inventory)
     print("watch queues: consumed spends, gaps, the record, agreement, reject bursts, the watch file and its refusals: PASS")

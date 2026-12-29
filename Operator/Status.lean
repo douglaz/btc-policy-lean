@@ -269,7 +269,7 @@ def poll (net : Net) (path : Option String) (stale : Nat) : Run Poll := do
   let record ← journalRows path
   return ⟨rows, record, distinct ((rows.flatMap (·.pending)).filter (!record.ids.contains ·))⟩
 
-def report (vault : Sealed) (key : Option Node.Secret.Key) (bearers : Nat → Option String)
+def report (vault : Sealed) (key : Option Node.Secret.Key) (bearers : Nat → Option ByteArray)
     (journal : Option String) (stale : Nat) : Run (String × Bool) := do
   let ⟨rows, record, foreign⟩ ← poll (← Net.open vault key bearers) journal stale
   let n := rows.length
@@ -301,7 +301,7 @@ def report (vault : Sealed) (key : Option Node.Secret.Key) (bearers : Nat → Op
     its commitment there before it sends. A guardian can write a PIN into an id, so only an id of the
     record is printed (`OPR-8`). Another gets a name of its own, the same at every guardian. A list longer
     than the limit gives no name, only the other lists do, and no more names are given than the limit. -/
-def pending (vault : Sealed) (key : Option Node.Secret.Key) (bearers : Nat → Option String)
+def pending (vault : Sealed) (key : Option Node.Secret.Key) (bearers : Nat → Option ByteArray)
     (journal : String) : Run String := do
   let net ← Net.open vault key bearers
   let answers ← (List.range vault.nodes.length).mapM fun index =>

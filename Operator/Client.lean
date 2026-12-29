@@ -13,14 +13,14 @@ open Verifier
 structure Net where
   vault : Sealed
   linker : Node.Http.Linker
-  /-- The bearer credential that reads one member, where the kit holds one. -/
-  bearers : Nat → Option String := fun _ => none
+  /-- The bearer credential that reads one member, where the kit holds one. Its owner wipes it. -/
+  bearers : Nat → Option ByteArray := fun _ => none
 
 /-- With the coordinator key the kit holds a certificate bound to it, which authorizes
     `/sign` and the reads. Without it the certificate is bound to nothing, and a read needs
     the guardian's bearer credential. -/
 def Net.open (vault : Sealed) (key : Option Node.Secret.Key)
-    (bearers : Nat → Option String := fun _ => none) : Run Net := do
+    (bearers : Nat → Option ByteArray := fun _ => none) : Run Net := do
   let guard ← Node.Poison.create false false (pure true)
   unless vault.routable do return { vault, linker := guard.linker, bearers }
   let members ← vault.nodes.foldlM (fun keys node => do
@@ -46,12 +46,14 @@ def Net.offer (net : Net) (index : Nat) (endpoint method path : String) (body : 
   let length := if method == "GET" then "" else
     s!"Content-Type: application/json\r\nContent-Length: {body.size}\r\n"
   let authorization := match net.bearers index with
-    | some credential => s!"Authorization: Bearer {credential}\r\n"
-    | none => ""
-  let head := s!"{method} {path} HTTP/1.1\r\nHost: {endpoint}\r\n{authorization}{length}Connection: close\r\n\r\n"
+    | some credential => ["Authorization: Bearer ".toUTF8, credential, "\r\n".toUTF8]
+    | none => []
+  let head := Node.Secret.joined ([s!"{method} {path} HTTP/1.1\r\nHost: {endpoint}\r\n".toUTF8] ++ authorization ++
+    [s!"{length}Connection: close\r\n\r\n".toUTF8])
   -- `OPR-50`: a reply to a request that can move money is complete only when the guardian ends the stream.
-  let reply ← (Node.Http.roundTrip link head.toUTF8 body limit (toEnd := path == "/sign")).run.toBaseIO
+  let reply ← (Node.Http.roundTrip link head body limit (toEnd := path == "/sign")).run.toBaseIO
   link.close
+  Node.Secret.wipe head
   if let .ok (.ok answer) := reply then return (true, some answer)
   return (true, none)
 
