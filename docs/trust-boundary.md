@@ -48,6 +48,8 @@ The manifest and endorsement preimages use local revision-5 encoders, checked ag
 independent Python encoder and a fixed manifest-hash vector. The gate checks
 declaration dependencies and compiler attributes, then replays the declarations in a fresh
 Lean kernel environment.
+The one compiled override it accepts is the constructor number that Lean itself writes for an
+inductive type, and it reads both bodies to tell.
 
 The `Verifier.Secp` boundary takes public bytes and returns typed results. Its
 four foreign declarations call the small C shim. The shim uses libsecp256k1's
