@@ -39,6 +39,13 @@ structure Child where
   fee : Nat
   weight : Nat
 
+/-- The virtual size, rounded up as Bitcoin Core rounds it. -/
+def Child.vsize (child : Child) : Nat := (child.weight + 3) / 4
+
+/-- The least virtual size of a child that spends `inputs` outputs: 10 for its frame, 41 for each input without
+    its witness, 31 for a P2WPKH output, the smallest that a wallet's address has. -/
+def leastChildVsize (inputs : Nat) : Nat := 41 + 41 * inputs
+
 /-- The heaviest package Bitcoin Core takes, in weight units (`MAX_PACKAGE_WEIGHT`). -/
 def maxPackageWeight : Nat := 404000
 
@@ -80,7 +87,8 @@ private def btc (sats : Nat) : String :=
   s!"{sats / 100000000}.{"".pushn '0' (8 - part.length)}{part}"
 
 /-- A child that spends every exported output to a fresh address of the wallet, at a fee that
-    lifts parent and child together to the package feerate, and never above `maxChildFee`. -/
+    lifts parent and child together to the package feerate at the signed child's own size, and
+    never above `maxChildFee`. -/
 private def child (wallet : Wallet) (txid hex : String) (vsize fee : Nat) (outputs : List (Nat × Nat)) :
     Run Child := do
   -- The caller's text goes into Bitcoin Core's request, so it is hex and nothing else, on a
@@ -117,35 +125,49 @@ private def child (wallet : Wallet) (txid hex : String) (vsize fee : Nat) (outpu
     total := total + amount
   -- `OPR-86` step 2: fees may have risen since the flags were given, so each export reads the floor.
   let floor ← wallet.core.get "getmempoolinfo" "" fun row => field row "mempoolminfee" >>= Node.BackendJson.amount
-  let childFee := Compose.childFee (max wallet.rate ((floor + 999) / 1000)) vsize fee outputs.length
-  -- `OPR-86` step 2, before the wallet is asked for anything and before any submission.
-  unless childFee ≤ wallet.maxChildFee do
-    throw s!"the package feerate needs a {childFee} sat child fee, above --max-child-fee {wallet.maxChildFee}"
-  -- 546 sat is the highest standard dust threshold (P2PKH), so the child's output is never dust.
-  unless childFee + 546 ≤ total do throw s!"the exported outputs hold {total} sat: too little for a {childFee} sat child fee"
+  let childFee := Compose.childFee (max wallet.rate ((floor + 999) / 1000)) vsize fee
+  let allow := fun (due : Nat) => do
+    unless due ≤ wallet.maxChildFee do
+      throw s!"the package feerate needs a child fee of at least {due} sat, above --max-child-fee {wallet.maxChildFee}"
+    -- 546 sat is the highest standard dust threshold (P2PKH), so the child's output is never dust.
+    unless due + 546 ≤ total do throw s!"the exported outputs hold {total} sat: too little for a {due} sat child fee"
+  -- `OPR-86` step 2. What no child can go below is refused before the wallet is asked for anything.
+  let least := childFee (leastChildVsize outputs.length)
+  allow least
   let light := fun (child : Child) => do
     unless weight + child.weight ≤ maxPackageWeight do
       throw s!"parent and child weigh {weight + child.weight}, above the {maxPackageWeight} weight units of a package"
     return child
-  if let some known := (← wallet.children.get).find? fun known => known.parent == txid && childFee ≤ known.fee then
+  if let some known := (← wallet.children.get).find? fun known => known.parent == txid && childFee known.vsize ≤ known.fee then
     return ← light known
   let address ← read (str (← wallet.core.call "getnewaddress" "" wallet.name)) "address"
-  let raw ← read (str (← wallet.core.call "createrawtransaction"
-    s!"[{",".intercalate inputs}],[\{\"{address}\":{btc (total - childFee)}}]")) "raw child"
-  let signed ← wallet.core.call "signrawtransactionwithwallet" s!"\"{raw}\",[{",".intercalate prevouts}]" wallet.name
-  unless (← read (field signed "complete" >>= bool) "complete") do
-    throw "the Core wallet does not hold the keys of the exported outputs"
-  let childHex ← read (field signed "hex" >>= str) "signed child"
-  let childBytes ← need (hexDecode childHex) "the signed child is not hex"
-  let child ← read (Node.Backend.parseRaw childBytes (keepStacks := false)) "signed child"
-  let [payment] := child.tx.outputs.toList | throw "the signed child must have one payment"
-  let parent ← read (Node.BackendJson.hash (.string txid)) "parent txid"
-  unless child.tx.inputs.toList.map Node.Backend.point == outputs.map (fun (index, _) => (parent, index)) &&
-      payment.amount == total - childFee do throw "the signed child changes the planned inputs or fee"
-  let made := { parent := txid, id := Node.BackendJson.display child.id, hex := childHex, fee := childFee,
-                weight := child.weight }
-  wallet.children.modify (made :: ·)
-  light made
+  let sign := fun (due : Nat) => show Run Child from do
+    let raw ← read (str (← wallet.core.call "createrawtransaction"
+      s!"[{",".intercalate inputs}],[\{\"{address}\":{btc (total - due)}}]")) "raw child"
+    let signed ← wallet.core.call "signrawtransactionwithwallet" s!"\"{raw}\",[{",".intercalate prevouts}]" wallet.name
+    unless (← read (field signed "complete" >>= bool) "complete") do
+      throw "the Core wallet does not hold the keys of the exported outputs"
+    let childHex ← read (field signed "hex" >>= str) "signed child"
+    let childBytes ← need (hexDecode childHex) "the signed child is not hex"
+    let child ← read (Node.Backend.parseRaw childBytes (keepStacks := false)) "signed child"
+    let [payment] := child.tx.outputs.toList | throw "the signed child must have one payment"
+    let parent ← read (Node.BackendJson.hash (.string txid)) "parent txid"
+    unless child.tx.inputs.toList.map Node.Backend.point == outputs.map (fun (index, _) => (parent, index)) &&
+        payment.amount == total - due do throw "the signed child changes the planned inputs or fee"
+    return { parent := txid, id := Node.BackendJson.display child.id, hex := childHex, fee := due,
+             weight := child.weight }
+  -- Only the signed child tells its size, and a signature can be a byte longer than the last one: the child
+  -- is signed again until it pays for its own size. Each round needs a child larger than all before it.
+  let mut due := least
+  for _ in [0:16] do
+    let made ← sign due
+    let needed := childFee made.vsize
+    if needed ≤ due then
+      wallet.children.modify (made :: ·)
+      return ← light made
+    allow needed
+    due := needed
+  throw "each signed child was larger than the one before"
 
 /-- Parent and child in one `submitpackage` call, with both per-transaction results checked. -/
 private def package (wallet : Wallet) (request : StrictJson.Value) : Run String := do

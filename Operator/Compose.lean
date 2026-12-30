@@ -178,10 +178,8 @@ def Terms.choose (t : Terms) : Except String (Form × Pick) := do
   if !t.covers ((item? (t.heaviest.take t.most).reverse 0).getD 0) then throw "no covering set exists"
   throw "this search found no covering set"
 
-/-- What a CPFP child pays so that the parent and it together reach `rate` (`OPR-86`). The child spends
-    `outputs` outputs of the escape wallet to one new one, and always pays for itself. -/
-def childFee (rate parentSize parentFee outputs : Nat) : Nat :=
-  let size := 54 + 68 * outputs
-  max (rate * (parentSize + size) - parentFee) size
+/-- What a CPFP child of `size` vB pays so that the parent and it together reach `rate` (`OPR-86`). It always
+    pays for itself. -/
+def childFee (rate parentSize parentFee size : Nat) : Nat := max (rate * (parentSize + size) - parentFee) size
 
 end Operator.Compose

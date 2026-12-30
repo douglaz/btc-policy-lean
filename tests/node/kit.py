@@ -133,11 +133,13 @@ def fill(template, secrets_by_key):
 
 def ceremony(root, node, operator, inventory, *, ports, backends, hosts=("127.0.0.1",) * 5, network="regtest",
              recovery_lock=c.RECOVERY_LOCK, policy=POLICY, escape_operator=None, flags=("--allow-weak-kdf",),
-             secrets_for=lambda index: {}, inside=lambda index, folder, command: command, recovery=None, more=()):
+             secrets_for=lambda index: {}, inside=lambda index, folder, command: command, recovery=None, more=(),
+             escape_keys=1):
     """One vault from five guardian processes in folders of their own and one coordinator folder.
     `inside(k, folder, command)` wraps every command of the guardian spawned k-th: its host and
     its namespaces. That guardian serves at hosts[k], ports[k], beside backends[k], with
-    `secrets_for(k)`, whatever node id its key gives it. The first also pins the endpoints in `more`."""
+    `secrets_for(k)`, whatever node id its key gives it. The first also pins the endpoints in `more`.
+    The escape wallet is a P2WPKH one, or with `escape_keys` 3 a 2-of-3 multisig."""
     testnet = network != "bitcoin"
     pins = (b"1" + c.secret(inventory, 8).hex().encode(), b"9" + c.secret(inventory, 8).hex().encode())
     inventory.extend(pins)
@@ -168,13 +170,14 @@ def ceremony(root, node, operator, inventory, *, ports, backends, hosts=("127.0.
              and key_file.stat().st_mode & 0o777 == 0o600, "key new: wrong public key or mode")
     run([operator, "key", "new", "--out", key_file], cwd=root, expect=1)
     recovery = recovery or [c.secret(inventory) for _ in range(3)]
-    escape = c.destination(inventory, policy["max_derivation_index"], testnet)
+    escape = [c.destination(inventory, policy["max_derivation_index"], testnet) for _ in range(escape_keys)]
+    descriptor = escape[0].descriptor if escape_keys == 1 else multisig(row.expression for row in escape)
     hot = c.destination(inventory, policy["max_derivation_index"], testnet)
     desk = root / "coordinator"
     desk.mkdir(mode=0o700)
     spec = {"network": network, "user_pubkey": c.public(user).hex(),
             "recovery_pubkeys": [c.public(s).hex() for s in recovery], "recovery_timelock": recovery_lock,
-            "coordinator_auth_pubkey": c.public(coordinator).hex(), "escape_descriptor": escape.descriptor,
+            "coordinator_auth_pubkey": c.public(coordinator).hex(), "escape_descriptor": descriptor,
             "hot_allowlist": [hot.descriptor], "policy": policy, "read_auth": hosts[0] != "127.0.0.1",
             "guardians": [{"signing_pubkey": g.signing_pubkey, "channel_pubkey": g.channel_pubkey,
                            "endpoints": [f"{hosts[g.spawn_index]}:{ports[g.spawn_index]}", *(() if g.spawn_index else more)],
@@ -205,18 +208,27 @@ def ceremony(root, node, operator, inventory, *, ports, backends, hosts=("127.0.
         configs.append(guardian.folder / "config.toml")
     c.scan_evidence(desk, inventory)
     return Kit(sealed, manifest, [guardian.folder for guardian in guardians], configs, guardians, pins, user,
-               recovery, coordinator, (escape, hot))
+               recovery, coordinator, (*escape, hot))
 
 
-def escape_keys(core, wallet, destination):
-    """A Core descriptor wallet that holds the private side of a sealed escape descriptor."""
-    number = 0
-    for char in destination.expression.split("]")[1].split("/")[0]:
-        number = number * 58 + c.BASE58.index(char)
-    chain_code = number.to_bytes(82, "big")[13:45]
-    private = c.base58check(bytes.fromhex("04358394") + bytes(9) + chain_code + b"\x00" + destination.scalars[0])
+def multisig(expressions):
+    return c.checksum(f"wsh(sortedmulti(2,{','.join(expressions)}))")
+
+
+def escape_keys(core, wallet, *destinations):
+    """A Core descriptor wallet that holds the private side of a sealed escape descriptor: of its one key, or
+    of two keys of three."""
+    def private(destination):
+        number = 0
+        for char in destination.expression.split("]")[1].split("/")[0]:
+            number = number * 58 + c.BASE58.index(char)
+        chain_code = number.to_bytes(82, "big")[13:45]
+        return c.base58check(bytes.fromhex("04358394") + bytes(9) + chain_code + b"\x00" + destination.scalars[0]) + "/*"
+
+    held = [private(row) for row in destinations[:2]] + [row.expression for row in destinations[2:]]
+    descriptor = multisig(held) if destinations[1:] else c.checksum(f"wpkh({held[0]})")
     core("createwallet", wallet, False, True)
-    done = core("importdescriptors", [{"desc": c.checksum(f"wpkh({private}/*)"), "timestamp": "now",
+    done = core("importdescriptors", [{"desc": descriptor, "timestamp": "now",
                                        "range": [0, 8], "active": True}], wallet=wallet)
     c.insist(done[0]["success"], "the escape keys were not imported")
 

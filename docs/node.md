@@ -244,8 +244,10 @@ recipient and the pinned key from the sealed templates, serves plaintext on a lo
 endpoint and TLS 1.3 under its seeded key on a routable one, where it serves only a caller
 whose certificate is bound to a member's sealed channel key, and signs the child with a
 Bitcoin Core wallet that holds the escape descriptor's keys. `--max-child-fee` caps the
-child's fee in satoshis: an export that would need more at the package feerate is refused
-before the wallet is asked for anything. That feerate is `--package-feerate`, or the mempool
+child's fee in satoshis. The child pays for the size it has once it is signed, so it is signed
+again until its fee is enough. An export that would need more at the package feerate is refused
+before anything is submitted, and before the wallet is asked for anything when no child
+could be small enough. That feerate is `--package-feerate`, or the mempool
 minimum of the wallet's own Bitcoin Core, read for each export and rounded up to whole sat/vB,
 when that is higher. It prints one JSON line per
 event: `serving`, `session`, `package` or `refused`.

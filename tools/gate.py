@@ -65,7 +65,7 @@ NODE_CONTROLS = {
     "node-linked-hook", "node-panic-accessor", "node-reached-hook", "operator-panic-accessor",
     "node-mainnet-without-pilot", "operator-test-signer-signs-mainnet", "escape-wallet-admits-unbound",
     "escape-child-fee-unbounded", "escape-package-floor-unread", "escape-package-feerate-bounded",
-    "escape-package-weight-unbounded", "escape-child-kept-too-cheap",
+    "escape-package-weight-unbounded", "escape-child-kept-too-cheap", "escape-child-size-fixed",
     "sign-pin-bound-widened", "ceremony-seal-fixed-staging",
     "ceremony-shared-parent-admitted", "ceremony-read-auth-not-boolean", "ceremony-budget-ignored",
     "freeze-needs-cookie", "cookie-link-followed", "cookie-shared-admitted", "cookie-limit-widened", "cookie-head-unwiped",
@@ -2274,19 +2274,21 @@ def node_controls(plant):
 
     @plant("escape-child-fee-unbounded")
     def run(scratch):
-        replace_once(scratch / "Operator/EscapeWallet.lean", "  unless childFee ≤ wallet.maxChildFee do\n",
-                     "  unless true do\n")
+        replace_once(scratch / "Operator/EscapeWallet.lean", "    unless due ≤ wallet.maxChildFee do\n",
+                     "    unless true do\n")
         command(("lake", "build", "btc-policy-node", "btc-policy-operator", "btc-policy-verify"), scratch)
-        expect_failure((sys.executable, "-I", "tests/node/kit.py"), scratch, "kit: ceiling 5439: ")
+        expect_failure((sys.executable, "-I", "tests/node/kit.py", "--only", "escape"), scratch, "kit: ceiling 4639: ")
 
     for name, before, after, diagnostic in (
-        ("escape-package-floor-unread", "(max wallet.rate ((floor + 999) / 1000))", "wallet.rate", "kit: ceiling 5711: "),
+        ("escape-package-floor-unread", "(max wallet.rate ((floor + 999) / 1000))", "wallet.rate", "kit: ceiling 6215: "),
+        ("escape-child-size-fixed", "childFee made.vsize", "childFee (54 + 68 * outputs.length)",
+         "kit: ceiling 5919: HTTP 200, children paid [5440]"),
         ("escape-package-feerate-bounded", '\\"{child.hex}\\"],0"', '\\"{child.hex}\\"]"',
          "kit: the package was submitted under Bitcoin Core's own feerate bound"),
         ("escape-package-weight-unbounded", "unless weight + child.weight ≤ maxPackageWeight do", "unless true do",
-         "kit: a parent of 403564 weight units at a floor of 1000 sat/kvB was answered 200, its children paid [5440]"),
-        ("escape-child-kept-too-cheap", " && childFee ≤ known.fee then", " then",
-         "kit: a parent of 403563 weight units at a floor of 20001 sat/kvB was answered 200, its children paid [5440]"),
+         "kit: a parent of 403417 weight units at a floor of 1000 sat/kvB was answered 200, its children paid [5920]"),
+        ("escape-child-kept-too-cheap", " && childFee known.vsize ≤ known.fee then", " then",
+         "kit: a parent of 403416 weight units at a floor of 20001 sat/kvB was answered 200, its children paid [5920]"),
     ):
         @plant(name)
         def run(scratch, before=before, after=after, diagnostic=diagnostic):

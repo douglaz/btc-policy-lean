@@ -200,7 +200,8 @@ def spend (vault : Sealed) (core : Core) (network : Node.Configuration.Network) 
     let facts : Notice.Facts := {
       reads := live.length + young.length + pending.toList.length, pending := pending.isSome
       left := (left.length, sum left), young := (young.length, sum young), form, escapeFee
-      childFee := Compose.childFee terms.fees.rate (terms.size pick.count [escape]) escapeFee 1
+      -- The notice names a child of one P2WPKH input. `escape-wallet serve` measures the one it signs.
+      childFee := Compose.childFee terms.fees.rate (terms.size pick.count [escape]) escapeFee 122
       former := left.any (former vault accepted.height) }
     return { primary, escape := sweep, texts, preview := group.display ++ facts.text, charge }
   tryCatch composed fun reason => do
