@@ -12,7 +12,8 @@
 # L3, CHN-30, OPR-86 and OPR-87, with CNF-159, CNF-166 and CNF-179, were read again
 # against 68e97d8. L2, L4, L6, DUR-5, DUR-13, DUR-29, DUR-37, NCH-29, OPR-86, SPN-18, SPN-23,
 # SPN-39, WTC-15, CNF-158 and CNF-166 were read against 253942b, and so were OPR-12, OPR-32,
-# OPR-56 to OPR-59, OPR-62, OPR-74 and CNF-124.
+# OPR-56 to OPR-59, OPR-62, OPR-74 and CNF-124. MAN-16, MAN-17, WIR-13, WIR-33, STO-11 and
+# CNF-102 were read against 18cccb7.
 schema_version: 2
 specification: "Protocol v2 clean architecture specification, numeric schema revision 5"
 specification_commit: 74e9401eb9e15f7e09813ee3c0c1e9b455536a4e
@@ -79,7 +80,7 @@ evidence:
   weak-cost-only: {run: node-lifecycle, source: tests/node/lifecycle.py, assertion: "the weak PIN cost announcement differs", plants: []}
   template-credential: {run: node-lifecycle, source: tests/node/lifecycle.py, assertion: "a template that holds a backend credential was endorsed", plants: []}
   template-malformed: {run: node-lifecycle, source: tests/node/lifecycle.py, assertion: "the endorsement requester sent a template it could not parse", plants: []}
-  bundle-members: {run: node-lifecycle, source: tests/node/lifecycle.py, assertion: "the public bundle names more than its keys", plants: []}
+  bundle-members: {run: node-lifecycle, source: tests/node/lifecycle.py, assertion: "the public bundle does not name exactly its three keys", plants: []}
   bundle-file: {run: node-lifecycle, source: tests/node/lifecycle.py, assertion: "bundle.json differs from the bundle printed", plants: []}
   refused-bind-alive: {run: node-lifecycle, source: tests/node/lifecycle.py, assertion: "a refused bind ended the ceremony", plants: []}
   refused-bind-unclaimed: {run: node-lifecycle, source: tests/node/lifecycle.py, assertion: "a refused bind claimed the configuration", plants: []}
@@ -309,6 +310,9 @@ evidence:
   read-credential-reuse: {run: journey, source: tests/node/journey.py, assertion: "a read credential that repeats the coordinator key was not refused", plants: []}
   key-vector: {run: node-kdf-vectors, source: tests/node/kdf_vectors.py, assertion: "WIR-33 independent key vector differs", plants: []}
   key-heap: {run: node-key-heap, source: tests/node/scan_key_heap.py, assertion: "key heap: the drawn key or its channel key remains", plants: [key-draw-unwiped]}
+  key-parent-gone: {run: node-key-heap, source: tests/node/scan_key_heap.py, assertion: "key heap: the ", plants: [guardian-parent-outlives-bundle]}
+  key-held-locked: {run: node-key-heap, source: tests/node/scan_key_heap.py, assertion: "key heap: after the bundle, unlocked ", plants: []}
+  key-redraw: {run: node-kdf-vectors, source: Tests/NodeTest/Kdf.lean, assertion: "key redraw: an invalid child did not draw a new parent secret", plants: []}
   pin-slots-locked: {run: node-key-heap, source: tests/node/scan_key_heap.py, assertion: "key heap: a PIN slot verifier is outside locked memory", plants: [pin-slots-unlocked]}
   pin-slots-both-locked: {run: node-key-heap, source: tests/node/scan_key_heap.py, assertion: "key heap: the PIN slot verifiers are not both in locked memory", plants: []}
   pin-heap: {run: node-key-heap, source: tests/node/scan_key_heap.py, assertion: "key heap: a PIN remains", plants: [ceremony-pins-unwiped]}
@@ -321,7 +325,7 @@ evidence:
   pin-typed-ahead: {run: node-config, source: tests/node/ceremony.py, assertion: "a PIN line typed ahead was echoed", plants: []}
   storage-check: {run: node-config, source: tests/node/ceremony.py, assertion: "storage check result differs", plants: []}
   config-mode: {run: node-config, source: tests/node/ceremony.py, assertion: "a configuration file with mode ", plants: [config-mode-unchecked]}
-  key-vector-native: {run: node-kdf-vectors, source: tests/node/kdf_vectors.py, assertion: "WIR-33: native signing or channel public key differs", plants: []}
+  key-vector-native: {run: node-kdf-vectors, source: tests/node/kdf_vectors.py, assertion: "WIR-33: a native public key differs", plants: [guardian-wrong-child]}
   key-scalar-range: {run: node-kdf-vectors, source: tests/node/kdf_vectors.py, assertion: "scalar ", plants: [key-scalar-reduced]}
   carrier-vector: {run: node-kdf-vectors, source: Tests/NodeTest/Kdf.lean, assertion: "Carrier identity differs from the independent vector", plants: [relay-un-stretched-identity]}
   refused-start-alive: {run: journey, source: tests/node/journey.py, assertion: "a refused start ended the guardian", plants: []}
@@ -657,6 +661,7 @@ requirements:
   WIR-7: {status: pass, evidence: [request-schema, relay-padding], theorems: []}
   WIR-15: {status: pass, evidence: [published-template, template-canonical], theorems: []}
   WIR-21: {status: pass, evidence: [coordinator-digest, coordinator-vector], theorems: []}
+  WIR-13: {status: pass, evidence: [bundle-members, bundle-file, key-vector-native], theorems: []}
   WIR-33: {status: pass, evidence: [key-vector, key-vector-native], theorems: []}
   WIR-34: {status: partial, evidence: [published-manifest, published-verifier, published-assembly], theorems: [], limit: "The published fields give the published preimage and digest, and the verifier and the node report that digest. The other input spellings of each descriptor are rendered by the vector stage and not by this run."}
   WIR-37: {status: pass, evidence: [published-wire, published-envelope, coordinator-vector, padded-vector, envelope-length, published-locks], theorems: []}
@@ -670,8 +675,8 @@ requirements:
   MAN-11: {status: pass, evidence: [config-cases, manifest-refusals, endorsed-startup, refused-bind-unclaimed], theorems: [Node.S25Agreement.startup_valid]}
   MAN-14: {status: partial, evidence: [config-cases, pilot-endorsement-refused, pilot-start-refused, pilot-start-proceeds], theorems: [], limit: "See CNF-176: no bitcoin guardian is run to serving."}
   MAN-15: {status: partial, evidence: [ceremony-folder-contents, template-no-retired-key, no-durable-state, key-heap, pin-heap], theorems: [], limit: "The ceremony leaves only its public bundle and socket in its folder, and the drawn key and the PINs leave no copy on the heap. The drawn keys are not known to the test, so no scan can search files and streams for them. Swapping and core dumps are not exercised."}
-  MAN-16: {status: partial, evidence: [key-scalar-range, key-vector-native, key-heap], theorems: [], limit: "Zero, the group order and larger values are refused and the smallest and largest valid scalars are kept unreduced. The generator cannot be made to return an invalid draw, so the second draw is not run. Locked memory and disabled core dumps are in the native code and not exercised."}
-  MAN-17: {status: partial, evidence: [bundle-members, bundle-file, bundle-owner-only, key-vector, key-vector-native], theorems: [], limit: "The bundle, its file and the derivation are checked. That the channel key's memory is locked is not exercised."}
+  MAN-16: {status: partial, evidence: [key-scalar-range, key-vector, key-vector-native, key-redraw, key-heap], theorems: [], limit: "Zero, the group order and larger values are refused and the smallest and largest valid scalars are kept unreduced. A child that BIP-32 declares invalid, at either step and for either reason, makes the guardian draw another parent secret. The system generator cannot be made to return an invalid draw, so its own second draw is not run. Locked memory and disabled core dumps are in the native code and not exercised."}
+  MAN-17: {status: partial, evidence: [bundle-members, bundle-file, bundle-owner-only, key-vector, key-vector-native, key-parent-gone, key-held-locked], theorems: [], limit: "The bundle, its file and the derivation are checked. A scan of a whole guardian after its bundle is out finds the signing and channel keys in locked pages alone, and neither the parent secret nor the first step's child key. Registers and kernel memory are not read."}
   MAN-18: {status: pass, evidence: [guardian-clone-refused, config-cases], theorems: []}
   MAN-19: {status: pass, evidence: [config-cases], theorems: []}
   MAN-20: {status: partial, evidence: [pin-input-refusals, pin-echo-off, pin-typed-ahead, ceremony-echo-off, pin-input-wiped], theorems: [], limit: "Lengths, equal PINs and a missing line are refused by the guardian's own reader on the test binary. No full ceremony is ended by two equal PINs. That the two PINs are no typing slip apart is a procedure, not a check."}
@@ -695,7 +700,7 @@ requirements:
   STO-9: {status: partial, evidence: [volatile-latch-first, panic-free], theorems: [Node.S25Agreement.lock_order_acyclic, Node.S25Agreement.deadline_agrees], limit: "The lock order is typed and proved acyclic over the lock ranks. That no runtime worker takes a lock is a rule of the code; no test measures it."}
   STO-13: {status: partial, evidence: [deadline-thread-independent, heartbeat-frozen], theorems: [], limit: "The lifecycle fixture refuses thread starts while the runtime starts its drivers and checks that deadline ticks continue. The fixture checks the maximum gap without measuring a hard latency bound."}
   STO-10: {status: pass, evidence: [volatile-latch-first, fault-latch, outer-failure-unpoisoned], theorems: [S25.poisonLocks, S25.law2, Node.S25Agreement.volatile_before_persistence, Node.S25Agreement.poison_agrees]}
-  STO-11: {status: partial, evidence: [relay-copy-wiped, channel-envelope-wiped, key-heap, pin-heap, pin-input-wiped, pin-argon2-output-wiped, pin-tagged-output-wiped], theorems: [], limit: "The heap scans and wipe checks cover the drawn key, the PINs, the relay payload and the channel envelope. Stack buffers and unwinding paths are not scanned."}
+  STO-11: {status: partial, evidence: [relay-copy-wiped, channel-envelope-wiped, key-heap, key-parent-gone, pin-heap, pin-input-wiped, pin-argon2-output-wiped, pin-tagged-output-wiped], theorems: [], limit: "The heap scans and wipe checks cover the parent secret and the keys derived from it, the PINs, the relay payload and the channel envelope. Stack buffers and unwinding paths are not scanned."}
   STO-14: {status: partial, evidence: [live-due-escape-waits, scan-percent, live-status-shows-scan], theorems: [], limit: "The node serves before any scan or wallet work ends, and the refresher's first pass is immediate. The other drivers' cadences are not measured."}
   STO-15: {status: pass, evidence: [no-durable-state], theorems: []}
   STO-16: {status: partial, evidence: [ingress-refusals, outbox-cap, relay-expiry-release, relay-prune-charge], theorems: [S25.Exhibits.sharedOutboxCapacityPasses], limit: "The fixtures refuse a fan-out that does not fit and release the space on expiry and on terminal work. The 64 MiB bound itself is not filled."}
@@ -714,7 +719,7 @@ requirements:
   CNF-91: {status: partial, evidence: [live-replaced-block, undo-inventory, undo-by-hash, undo-bound, undo-unproved, undo-repeated, undo-gives-way, repair-scan-replaced, cache-repair-held, wallet-repair-latch, wallet-ranges, wallet-hole, wallet-lag-fallback], theorems: [], limit: "The birthday of an output that a reorg above the settled block could revive is computed and used, and no case replays such a reorg on a real Core. The 1, 2, 100 and 101 replaced blocks, the missing block and prevout, the replaced common block and the unanswered read are scripted."}
   CNF-92: {status: partial, evidence: [live-busy-escape, live-no-whole-mempool, view-no-whole-mempool, view-keys-once, view-two-collections, view-ancestor-changed, view-before-proposal, view-before-handoff, view-ledger-generation, view-fee-apart, export-fee-again], theorems: [], limit: "The production release pass over a scripted backend whose mempool changes at every read. On a real Core one Escape leaves beside 20 000 other transactions and 20 arrivals a second. The tip, each kind of coin reply, the target and an ancestor change across the collections; all but the ancestor also change before the proposal and before the handoff. The one local generation that is changed is the authorized history. The node produces no retirement certificate, so those two rows do not apply."}
   CNF-109: {status: partial, evidence: [view-keys-once, view-no-whole-mempool, view-ancestor-gone, view-ancestor-limit, replacement-grounded, replacement-keys-once, replacement-parent-missing, replacement-one-spender], theorems: [], limit: "Scripted: an Escape over two parents that share theirs, and the reads of a Refresh that replaces another over two confirmed coins. A replacement whose inputs an unconfirmed parent made is refused, and no case runs it."}
-  CNF-102: {status: partial, evidence: [key-vector, key-vector-native, key-scalar-range], theorems: [], limit: "The vector is reproduced by an independent library and by the native code, and zero, the group order and larger values are refused, not reduced. The generator cannot be made to return such a value, so the second draw is not run."}
+  CNF-102: {status: partial, evidence: [key-vector, key-vector-native, key-scalar-range, key-redraw, bundle-members, key-parent-gone, key-held-locked], theorems: [], limit: "The vector is reproduced from its parent secret by an independent library and by the native code, and zero, the group order and larger values are refused, not reduced. A MAC whose left half is the group order, or makes the child key zero, at either step, leads to a new parent secret. The system generator cannot be made to return an out-of-range value, so that second draw is not run."}
   CNF-124: {status: partial, evidence: [deposit-address, deposit-address-live, deposit-address-retired, deposit-address-withheld, balance-report, balance-calls, funding-help], theorems: [], limit: "See OPR-56 to OPR-59. A vault spend confirms after it was in the mempool. It is not kept there for days, evicted or brought back."}
   CNF-126: {status: partial, evidence: [recovery-immature, recovery-crowd, recovery-old-coin, recovery-parent-bytes, recovery-whole-fee, recovery-no-set, recovery-altered, recovery-fee-shown, recovery-fee-dust, recovery-answer-lost, recovery-repeated, recovery-backup-network, recovery-other-word], theorems: [], limit: "See OPR-72 to OPR-75. The three holders sign on one machine, and WIR-43's fixture is not read here."}
   CNF-151: {status: partial, evidence: [refresh-age, refresh-young-coinbase, plan-close, plan-moved-tip], theorems: [], limit: "The age limit runs at equality with an interval of 60 seconds on real blocks. An interval of 172800 seconds is not run. See OPR-33 and OPR-82 for the evidence faults."}

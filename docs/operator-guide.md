@@ -32,8 +32,8 @@ The two PINs are the Normal PIN, which spends, and the Duress PIN, which looks t
 everyone watching and freezes the vault. Each guardian holds both as two unlabelled slots.
 
 **One process, one key.** A guardian is one process, from its ceremony to its end. At the
-ceremony it draws a 256-bit signing key from the system's random generator into locked
-memory, reads the two PINs once and hashes them into its two slots in memory. Neither the key
+ceremony it draws a 256-bit secret from the system's random generator into locked
+memory, derives its signing key from it and wipes it, reads the two PINs once and hashes them into its two slots in memory. Neither the key
 nor the slots are ever written to disk, to tmpfs or to paper, and the process allows no core
 dump. Everything the guardian later does, the endorsement and the start included, it does
 with what that one process holds.
@@ -66,8 +66,9 @@ keys or submit a start configuration. Run only trusted processes under that acco
 
    ```text
    {
-     "signing_pubkey": "024659f8f3963d3751dfd9440f9258e67051e64fa0418be738416f89c571a7776f",
-     "channel_pubkey": "02d67055de8c230b9b5e2d1279705554d9fc8a182ef46c2df88c6759b3e67568f9"
+     "parent_pubkey": "0324ad215a4f29dc89510cb2c3a161802fbb37ea1d0bd656dae6facb0dce6e01da",
+     "signing_pubkey": "03f08b56dc360334574144ab2d439e34e02e4674f226ac27667710b59afa16eea5",
+     "channel_pubkey": "026873ca82f10c22807fbb08ffa06234cff3223d40653c1f83b2ebc9c6d3782c5d"
    }
    ```
 
@@ -104,8 +105,8 @@ ceremony needs that wallet's public values.
    ```
 
 2. Write `desk/ceremony.json`. List the guardians in ascending order of `signing_pubkey`:
-   the position in the list is the guardian's node id. Each entry is the guardian's bundle
-   plus its `endpoints` and the `chain_backend` address of its own Bitcoin Core.
+   the position in the list is the guardian's node id. Each entry is the `signing_pubkey`
+   and `channel_pubkey` of the guardian's bundle, without its `parent_pubkey`, plus its `endpoints` and the `chain_backend` address of its own Bitcoin Core.
 
    ```json
    {
@@ -123,7 +124,7 @@ ceremony needs that wallet's public values.
        "max_msg_bytes": 1048576, "hold_secs": 120, "max_commitment_age_secs": 600
      },
      "guardians": [
-       {"signing_pubkey": "0246…", "channel_pubkey": "02d6…",
+       {"signing_pubkey": "03f0…", "channel_pubkey": "0268…",
         "endpoints": ["guardian-0.example:8443"], "chain_backend": "127.0.0.1:8332"}
      ]
    }
@@ -1291,7 +1292,7 @@ runs the first three, over TLS between separate hosts.
 
    ```sh
    jq -s --argjson base $BASE --arg core "127.0.0.1:$RPC" 'sort_by(.signing_pubkey) | to_entries
-       | map(.value + {endpoints: ["127.0.0.1:\($base + .key)"], chain_backend: $core})' g*/bundle.json > desk/guardians.json
+       | map((.value | del(.parent_pubkey)) + {endpoints: ["127.0.0.1:\($base + .key)"], chain_backend: $core})' g*/bundle.json > desk/guardians.json
    jq -n --arg user "$(pub keys/user.pub)" --arg c0 "$(pub keys/cold-0.pub)" --arg c1 "$(pub keys/cold-1.pub)" \
        --arg c2 "$(pub keys/cold-2.pub)" --arg coord "$(pub desk/coordinator.pub)" --arg escape "$ESCAPE" \
        --arg hot "$HOT" --slurpfile guardians desk/guardians.json '{

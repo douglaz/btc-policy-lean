@@ -316,7 +316,7 @@ def ceremony_echo(root, node, inventory):
                         child.wait(timeout=5)
                         raise ValueError(f"the ceremony ended: {child.stderr.read()[:200]}")
                     bundle += chunk
-                c.insist(set(json.loads(bundle)) == {"signing_pubkey", "channel_pubkey"}, "ceremony bundle on a terminal")
+                c.insist(set(json.loads(bundle)) == {"parent_pubkey", "signing_pubkey", "channel_pubkey"}, "ceremony bundle on a terminal")
                 c.insist(termios.tcgetattr(slave) == original, "the ceremony left the terminal echo off")
                 c.insist(child.poll() is None and (folder / "ceremony.sock").is_socket(),
                          "the guardian did not stay to take its requests")

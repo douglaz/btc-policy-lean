@@ -24,7 +24,7 @@ nix develop --no-update-lock-file --command lake build btc-policy-node btc-polic
 
 Install `btc-policy-node` with mode 0755. A guardian is one process: start it from an
 unrelated directory with `env -i /path/to/btc-policy-node --ceremony /path/to/ram/guardian`,
-an owner-only folder on a RAM disk, and type the Normal and the Duress PIN. It draws its key
+an owner-only folder on a RAM disk, and type the Normal and the Duress PIN. It makes its key
 in memory, prints its public bundle and waits on `ceremony.sock` in that folder. Endorse the
 public template with `btc-policy-node --endorse DIR FILE`, then place the completed configuration
 with mode 0600 on the RAM disk and start with `btc-policy-node --start DIR FILE`. The endorsement
@@ -554,9 +554,11 @@ fact that changes and changes back between them is not seen.
   test shows that a guardian's slots are indistinguishable; that rests on the format and on the
   ceremony giving both slots the same parameters. The guess rates are one measurement on one
   processor. [PIN slots](#pin-slots)
-- The memory scan checks that the ceremony wipes the drawn key bytes, the PIN lines and their
+- The memory scan checks that the ceremony wipes the drawn bytes, the PIN lines and their
   Argon2id states, and that both PIN slot verifiers are in locked pages and in no other writable
-  page. Locked pages stay out of swap. Nothing here keeps them out of a hibernation image or a
+  page. A second scan reads a whole guardian that has printed its bundle: it holds its signing key and
+  its channel key in locked pages alone, and neither the parent secret nor the key between it and the
+  signing key. Locked pages stay out of swap. Nothing here keeps them out of a hibernation image or a
   snapshot: the host must.
 - Under the loopback form, loopback is the perimeter. Writing a response to a local client
   that never reads has no deadline of its own. A response on a TLS connection has five

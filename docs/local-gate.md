@@ -145,10 +145,12 @@ guardian, only for throwaway regtest fixtures.
 
 The configuration stage covers the load refusals and the scalar boundaries 0, 1, q − 1, q
 and 2²⁵⁶ − 1. The vector stage checks BLAKE2b, Argon2id, the PIN slot vectors and the
-published channel-key vector, including both native public keys. The key heap stage runs a
+published node-key vector from its parent secret, including the three native public keys, and that a
+child BIP-32 calls invalid makes the guardian draw again. The key heap stage runs a
 guardian ceremony on a known test draw and two known PINs, scans every writable mapping of
-the waiting process for the drawn key, its channel key, both PINs and their Argon2id states,
-and checks that it detects a deliberately retained draw.
+the waiting process for the draw, the keys derived from it, both PINs and their Argon2id states,
+and checks that it detects a deliberately retained draw. It then scans a whole guardian whose bundle
+is out, from a user namespace that may read a hardened process.
 
 The `node-plan` stage runs `tests/node/plan.py`: `spend plan`, `refresh plan`, both `recover` commands, `receive` and `balance` on
 throwaway vaults against a real Bitcoin Core on regtest, with no guardian. It signs the planned files, lets

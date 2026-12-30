@@ -4,8 +4,8 @@ import Node.Keys
 import Node.S25.Operator
 import Node.S25.Runtime
 
-/-! One guardian process, from its ceremony to its serving point. The process draws its signing
-    key, derives its channel key and enrolls its two PIN slots in locked memory, and none of them
+/-! One guardian process, from its ceremony to its serving point. The process draws a parent secret,
+    derives its signing key and its channel key and enrolls its two PIN slots in locked memory, and none of them
     is ever written anywhere: a guardian that stops is gone, and its configuration starts no other
     process. Until it starts, it answers endorsement and start requests on an owner-only socket
     in its ceremony folder, and the start turns this same process into the serving node. -/
@@ -98,7 +98,7 @@ private def wipeCredentials (config : Configuration.Loaded) : BaseIO Unit := do
 
 /-- The shared revision-5 public validator runs before any local check. Revision 4 and older
     configurations are refused here, and so is any configuration that is not this guardian's:
-    the key it holds was drawn in this process, so a copied configuration names another key. -/
+    the key it holds was made in this process, so a copied configuration names another key. -/
 def validate (held : Held) (path : String) (pilot : Bool) : ExceptT StartupError IO Ready := do
   let (file, bytes, isVolatile) ← match ← Secret.openConfigFile path held.allowDurable with
     | .ok opened => pure opened
@@ -256,8 +256,9 @@ private partial def answer (held : Held) (listener : Secret.CeremonyListener) : 
   answer held listener
 
 /-- The public bundle the coordinator assembles. It names no secret. -/
-def bundle (signingPublic channelPublic : ByteArray) : String :=
+def bundle (parentPublic signingPublic channelPublic : ByteArray) : String :=
   "{\n" ++
+  s!"  \"parent_pubkey\": \"{Verifier.hexEncode parentPublic}\",\n" ++
   s!"  \"signing_pubkey\": \"{Verifier.hexEncode signingPublic}\",\n" ++
   s!"  \"channel_pubkey\": \"{Verifier.hexEncode channelPublic}\"\n" ++ "}"
 
@@ -272,20 +273,29 @@ private def publish (folder : System.FilePath) (text : String) : ExceptT Error I
     let _ ← (IO.FS.removeFile staged).toBaseIO
     throw .bundleFile
 
-/-- The guardian's secrets for this process: its key from `draw`, its channel key, and the two
-    PIN slots at `cost`. Both PIN lines are read before either is hashed, and both are wiped on
+/-- What one ceremony makes: the two keys with their public values, and the PIN slots. -/
+structure Enrolled where
+  signing : Secret.Key
+  channel : Secret.Key
+  parentPublic : ByteArray
+  signingPublic : ByteArray
+  channelPublic : ByteArray
+  pinSlots : Configuration.PinSlots
+
+/-- The guardian's secrets for this process: its signing key from the parent secret `draw` gives, its
+    channel key, and the two PIN slots at `cost`. The parent is gone before this returns. Both PIN lines are read before either is hashed, and both are wiped on
     every path. -/
 def enroll (draw : ExceptT Error IO Secret.Key) (cost : Argon2.Params) :
-    ExceptT Error IO (Secret.Key × Secret.Key × ByteArray × ByteArray × Configuration.PinSlots) := do
-  let signing ← draw
+    ExceptT Error IO Enrolled := do
+  let { parentPublic, signing } ← Keys.make draw
   let some channel ← Secret.channelKey signing | throw .channelDerivation
   let (signingPublic, channelPublic) ← Enroll.publicKeys signing
   let (normal, duress) ← Enroll.readPins
-  let slots ← try Enroll.slots cost normal duress
+  let pinSlots ← try Enroll.slots cost normal duress
     finally
       Secret.wipe normal
       Secret.wipe duress
-  return (signing, channel, signingPublic, channelPublic, slots)
+  return { signing, channel, parentPublic, signingPublic, channelPublic, pinSlots }
 
 /-- `MAN-38`: the weak PIN digest cost announces itself on every ceremony it lowers. -/
 def weakCostWarning : String :=
@@ -311,8 +321,8 @@ def ceremony (folder : String) (draw : ExceptT Error IO Secret.Key) (weak allowD
     if weak then IO.eprintln weakCostWarning
     let prepared : ExceptT Error IO Held := do
       let .ok secrets ← (enroll draw (Enroll.pinCost weak)).run.toBaseIO | throw .keyLock
-      let (signing, channel, signingPublic, channelPublic, pinSlots) ← liftExcept secrets
-      let text := bundle signingPublic channelPublic
+      let { signing, channel, parentPublic, signingPublic, channelPublic, pinSlots } ← liftExcept secrets
+      let text := bundle parentPublic signingPublic channelPublic
       publish folder (text ++ "\n")
       let writeBundle : IO Unit := do
         IO.println text

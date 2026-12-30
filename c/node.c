@@ -942,6 +942,37 @@ LEAN_EXPORT lean_obj_res btc_policy_node_key_generate(void)
     return lean_box(0);
 }
 
+static void *tweak_on_stack(void *arg)
+{
+    struct signature_job *job = arg;
+    job->status = secp256k1_ec_seckey_tweak_add(secp256k1_context_static, job->key, job->digest)
+        ? SIGNATURE_VALID : SIGNATURE_INVALID;
+    return NULL;
+}
+
+/* MAN-16: one step of BIP-32's private child derivation. The child key takes the place of the key
+   it comes from, in the same locked memory, so nothing holds the earlier key once this returns. A
+   tweak of the group order or more, or a child key of zero, leaves the memory zero. */
+LEAN_EXPORT uint8_t btc_policy_node_key_advance(b_lean_obj_arg handle, b_lean_obj_arg tweak)
+{
+    struct node_key *key = lean_get_external_data(handle);
+    struct signature_stack stack;
+    bool derived = false;
+    if (lean_sarray_size(tweak) == 32 && signature_stack_open(&stack)) {
+        struct signature_job *job = (void *)(stack.bytes + SIGNATURE_STACK_SIZE);
+        job->status = SIGNATURE_INVALID;
+        signature_copy(job->key, key->scalar, sizeof(key->scalar));
+        signature_copy(job->digest, lean_sarray_cptr(tweak), sizeof(job->digest));
+        derived = signature_stack_run(stack, tweak_on_stack, job) && job->status == SIGNATURE_VALID;
+        if (derived)
+            signature_copy(key->scalar, job->key, sizeof(key->scalar));
+        signature_stack_close(stack);
+    }
+    if (!derived)
+        WIPE(key, sizeof(*key));
+    return derived;
+}
+
 static secp256k1_context *blinded_context(void)
 {
     lean_object *random = btc_policy_node_random_bytes(32);

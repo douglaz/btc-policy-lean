@@ -92,23 +92,28 @@ def check_scalar_boundaries(binary):
 
 
 def wire_key(protocol_vectors, binary):
-    """WIR-33's channel key from its published signing scalar. The vector's preimage step is not
-    used: a guardian draws its signing key from the system generator in its own process."""
+    """WIR-33's signing and channel keys from its published parent secret, and MAN-16's redraw."""
     vector = json.loads(protocol_vectors.read_text())["node_key"]
     reference_tools = runpy.run_path(str(Path(__file__).with_name("ceremony.py")))
-    scalar = bytes.fromhex(vector["signing_secret"])
+    parent = bytes.fromhex(vector["parent_secret"])
+    scalar = reference_tools["guardian_steps"](parent)[1]
     channel = reference_tools["channel_scalar"](scalar)
     public = reference_tools["public"]
-    if (public(scalar).hex(), channel.hex(), public(channel).hex()) != tuple(
-        vector[name] for name in ("signing_pubkey", "channel_secret", "channel_pubkey")
-    ):
+    if (public(parent).hex(), reference_tools["GUARDIAN_CHAIN"].hex(), scalar.hex(), public(scalar).hex(),
+            channel.hex(), public(channel).hex()) != tuple(vector[name] for name in (
+            "parent_pubkey", "chain_code", "signing_secret", "signing_pubkey", "channel_secret", "channel_pubkey")):
         raise ValueError("WIR-33 independent key vector differs")
-    print("WIR-33: independent channel key matches", flush=True)
-    native = subprocess.run([binary, "key-vector", vector["signing_secret"]], env={}, check=True,
+    print("WIR-33: independent signing and channel keys match", flush=True)
+    native = subprocess.run([binary, "key-vector", vector["parent_secret"]], env={}, check=True,
                             capture_output=True, text=True)
-    if native.stdout.splitlines() != [vector["signing_pubkey"], vector["channel_pubkey"]] or native.stderr:
-        raise ValueError("WIR-33: native signing or channel public key differs")
-    print("WIR-33: native signing and channel public keys match", flush=True)
+    if native.stderr or native.stdout.splitlines() != [
+            vector[name] for name in ("parent_pubkey", "signing_pubkey", "channel_pubkey")]:
+        raise ValueError("WIR-33: a native public key differs")
+    print("WIR-33: native parent, signing and channel public keys match", flush=True)
+    redraw = subprocess.run([binary, "key-redraw"], env={}, capture_output=True, text=True)
+    if redraw.returncode != 0 or redraw.stdout != "drawn again after 4 invalid children\n":
+        raise ValueError(f"MAN-16 redraw: {redraw.stderr.strip()}")
+    print("MAN-16: an invalid child at either step discards the parent secret", flush=True)
 
 
 def main():

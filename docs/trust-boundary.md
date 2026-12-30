@@ -259,8 +259,8 @@ descriptor shape, the sealed bound, the queried scripts and machine load.
 ## Revision-5 node
 
 The live node crosses the clock, socket, filesystem and chain-backend boundaries. A guardian
-is one process from its ceremony to its end. It draws its signing key from `getrandom` into
-locked memory and keeps its two PIN slots in locked memory too; neither is ever written out, so
+is one process from its ceremony to its end. It draws a parent secret from `getrandom` into
+locked memory, derives its signing key there and keeps its two PIN slots in locked memory too; neither is ever written out, so
 the guardian's memory is the only copy. Locked pages stay out of swap, and the host must keep
 them out of hibernation images and snapshots. Before its start it answers only on an owner-only Unix socket in its folder.
 The guardian and the calling commands check that the socket peer has their own user ID.

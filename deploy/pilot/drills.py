@@ -701,6 +701,13 @@ class Chain:
         return txid
 
 
+def check_bundle(bundle):
+    """MAN-17's three keys. The guardian of an earlier build, which a mixed run can hold, publishes no
+    parent key. These vaults do not ask for hardware signers, so their ceremony input never names it."""
+    insist(set(bundle) - {"parent_pubkey"} == {"signing_pubkey", "channel_pubkey"},
+           "the public bundle names more than its keys")
+
+
 class Guardian:
     """One guardian process of a vault on its VM, from its ceremony to its end, behind the SSH
     session that started it. Its key and PIN slots exist in that process alone."""
@@ -715,10 +722,10 @@ class Guardian:
         self.child = l.Node(pilot.ssh_args(vm, command), pilot.desk, typed, env=pilot.env)
         lines = [self.child.line(120)]
         while lines[-1] != b"}\n":
-            insist(len(lines) < 4, f"guardian-{vm} printed no public bundle")
+            insist(len(lines) < 5, f"guardian-{vm} printed no public bundle")
             lines.append(self.child.line(60))
         self.bundle = json.loads(b"".join(lines))
-        insist(set(self.bundle) == {"signing_pubkey", "channel_pubkey"}, "the public bundle names more than its keys")
+        check_bundle(self.bundle)
 
     def call(self, mode, path, expect=0):
         """`--endorse` or `--start` to this guardian, as its operator types it on its VM."""
@@ -827,8 +834,9 @@ class Vault:
                 "recovery_pubkeys": [c.public(s).hex() for s in self.recovery], "recovery_timelock": LOCK,
                 "coordinator_auth_pubkey": c.public(coordinator).hex(), "escape_descriptor": self.escape.descriptor,
                 "hot_allowlist": [hot.descriptor], "policy": self.policy, "read_auth": True,
-                "guardians": [member.bundle | {"endpoints": [f"{address(member.vm)}:{self.port}"],
-                                               "chain_backend": self.chain.vms[member.vm].backend["rpc_addr"]}
+                "guardians": [{name: member.bundle[name] for name in ("signing_pubkey", "channel_pubkey")} |
+                              {"endpoints": [f"{address(member.vm)}:{self.port}"],
+                               "chain_backend": self.chain.vms[member.vm].backend["rpc_addr"]}
                               for member in self.members]}
         if wallet is not None:
             spec["escape_operator"] = wallet.public

@@ -355,6 +355,12 @@ controls = ["ceremony-evidence-copy"]
 
 [[entry]]
 patterns = ["c/node.c"]
+functions = ["btc_policy_node_key_advance", "tweak_on_stack"]
+checks = ["node-key-heap"]
+controls = ["guardian-parent-outlives-bundle"]
+
+[[entry]]
+patterns = ["c/node.c"]
 functions = ["btc_policy_node_key_load", "btc_policy_node_wipe_bytes", "program_constant"]
 checks = ["node-config"]
 controls = ["key-load-shared", "key-scalar-reduced", "wipe-constant-admitted"]
@@ -383,6 +389,10 @@ checks = ["node-key-heap"]
 [[entry]]
 patterns = ["Node/Keys.lean", "tests/node/scan_key_heap.py"]
 controls = ["key-draw-unwiped"]
+
+[[entry]]
+patterns = ["Node/Keys.lean", "tests/node/kdf_vectors.py", "Tests/NodeTest/Kdf.lean"]
+controls = ["guardian-wrong-child"]
 
 [[entry]]
 patterns = ["Node/Keys.lean", "tests/node/ceremony.py"]

@@ -1,8 +1,11 @@
 """Scan writable mappings after the ceremony's enrollment drops both native keys and both PINs.
-The two PIN slots stay held: their verifiers must be in locked pages and nowhere else."""
+The two PIN slots stay held: their verifiers must be in locked pages and nowhere else. A second scan
+reads a whole guardian that has published its bundle: of its keys it holds only the signing key and the
+channel key, in locked pages, and neither the parent secret nor the first step's child key (MAN-17)."""
 
 import argparse
 from hashlib import blake2b
+import json
 from pathlib import Path
 import runpy
 import secrets
@@ -10,6 +13,7 @@ import selectors
 import signal
 import struct
 import subprocess
+import sys
 
 from argon2.low_level import Type, hash_secret_raw
 
@@ -121,22 +125,56 @@ def scan_child(binary, typed, patterns, scan, positive, expected, locked):
                 raise ValueError(f"key heap: node-test exit {status}")
 
 
+def scan_guardian(binary, tools, scan):
+    """MAN-17 on a guardian that waits for its endorsement, after its bundle is out. A hardened process
+    can be read only with the capability that this run has in a user namespace of its own."""
+    lifecycle = runpy.run_path(str(Path(__file__).with_name("lifecycle.py")))
+    parent = secrets.token_bytes(31) + b"\1"
+    middle, signing = tools["guardian_steps"](parent)
+    # libsecp256k1 keeps a scalar as four little-endian words, so its copies read backwards.
+    patterns = {name: [value, value[::-1], value.hex().encode()] for name, value in (
+        ("parent secret", parent), ("first child key", middle), ("signing key", signing),
+        ("channel key", tools["channel_scalar"](signing)))}
+    with tools["ram_folder"]("btc-policy-heap-") as root, lifecycle["HeldGuardian"](
+            root / "guardian", parent, [b"1" + secrets.token_hex(8).encode(), b"9" + secrets.token_hex(8).encode()],
+            binary=binary, test=binary) as guardian:
+        if json.loads((guardian.folder / "bundle.json").read_text())["parent_pubkey"] != tools["public"](parent).hex():
+            raise ValueError("key heap: the guardian published another parent public key")
+        locked = set()
+        found, mappings = scan(guardian.process.pid, patterns, locked)
+    for name in ("parent secret", "first child key"):
+        if name in found | locked:
+            raise ValueError(f"key heap: the {name} outlived the bundle")
+    if found or locked != {"signing key", "channel key"}:
+        raise ValueError(f"key heap: after the bundle, unlocked {sorted(found)}, locked {sorted(locked)}")
+    print(f"key heap: a guardian with its bundle out holds its signing and channel keys in locked pages only, and "
+          f"neither the parent secret nor the first child key, in {mappings} writable mappings")
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("binary", type=Path)
+    parser.add_argument("--guardian", action="store_true", help="scan a whole guardian, inside a user namespace")
     args = parser.parse_args()
     folder = Path(__file__).resolve().parent
     tools = runpy.run_path(str(folder / "ceremony.py"))
     scan = runpy.run_path(str(folder / "heap.py"))["scan"]
+    if args.guardian:
+        try:
+            scan_guardian(args.binary.resolve(), tools, scan)
+        except (OSError, ValueError) as error:
+            parser.exit(1, f"{error}\n")
+        return
     # The draw stands in for the system generator, so the scan knows the scalar it looks for.
     while True:
-        signing = secrets.token_bytes(32)
-        if 0 < int.from_bytes(signing, "big") < tools["ORDER"]:
+        parent = secrets.token_bytes(32)
+        if 0 < int.from_bytes(parent, "big") < tools["ORDER"]:
             break
+    middle, signing = tools["guardian_steps"](parent)
     channel = tools["channel_scalar"](signing)
     public = tools["public"]
     pins = [b"1" + secrets.token_hex(8).encode("ascii"), b"9" + secrets.token_hex(8).encode("ascii")]
-    hexed = signing.hex().encode("ascii")
+    hexed = parent.hex().encode("ascii")
     typed = hexed[:32] + b"\n" + hexed[32:] + b"\n" + b"".join(pin + b"\n" for pin in pins)
     expected = [public(signing).hex(), public(channel).hex()]
 
@@ -154,7 +192,7 @@ def main():
             for index, salt in enumerate(salts)
         }
         return {
-            "scalar bytes": [signing, hexed[:32], hexed[32:], channel],
+            "scalar bytes": [parent, hexed[:32], hexed[32:], middle, signing, channel],
             "PIN bytes": pins,
             "Argon2id or BLAKE2b state": sorted(states),
         } | verifiers
@@ -179,6 +217,11 @@ def main():
         if found != {"scalar bytes"}:
             raise ValueError("key heap: positive control did not isolate the retained draw")
         print(f"key heap positive control: retained draw detected across {mappings} writable mappings")
+        nested = subprocess.run(["unshare", "--user", "--map-root-user", sys.executable, "-I", __file__,
+                                 args.binary, "--guardian"], capture_output=True, text=True, timeout=60)
+        if nested.returncode != 0:
+            raise ValueError(nested.stderr.strip())
+        print(nested.stdout, end="")
     except (OSError, ValueError) as error:
         parser.exit(1, f"{error}\n")
 

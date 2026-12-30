@@ -129,7 +129,7 @@ class SoakGuardian(d.Guardian):
                   'pid=$!; token "$pid" > node.pid.start && printf "%s\\n" "$pid" > node.pid && '
                   "timeout 30 sh -c 'cat > pins'", stdin=typed)
         self.bundle = until(self.printed_bundle, 600, f"guardian-{vm}'s public bundle")
-        insist(set(self.bundle) == {"signing_pubkey", "channel_pubkey"}, "the public bundle names more than its keys")
+        d.check_bundle(self.bundle)
 
     def printed_bundle(self):
         insist(self.alive(), f"the guardian on guardian-{self.vm} exited during the ceremony")

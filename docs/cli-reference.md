@@ -55,10 +55,10 @@ Usage: btc-policy-node --help
 ```
 
 A guardian is one process, from its ceremony to its end. `--ceremony DIR` is that process. It
-draws a 256-bit signing key from the system's random generator into locked memory, derives
-its channel key, reads the Normal PIN and the Duress PIN as two lines on standard input (a
+draws a 256-bit parent secret from the system's random generator into locked memory, derives
+its signing key and its channel key, reads the Normal PIN and the Duress PIN as two lines on standard input (a
 terminal suppresses echo) and hashes them into two PIN slots it keeps in locked memory. It prints the
-public bundle the coordinator assembles, `{"signing_pubkey", "channel_pubkey"}`, writes the
+public bundle, `{"parent_pubkey", "signing_pubkey", "channel_pubkey"}`, writes the
 same to `DIR/bundle.json`, and then answers requests on the owner-only Unix socket
 `DIR/ceremony.sock`. No private key and no PIN slot is ever written anywhere, and the process
 allows no core dump. `DIR` must be an owner-only (0700) folder on tmpfs or ramfs. An explicit
@@ -199,9 +199,13 @@ its host is `0.0.0.0`, `[::]` or a routable IP literal. Without it the listener 
 host of the node's own first endpoint, and the first address of that host when it is a name.
 A pinned host name of the node's own that resolves to nothing at startup exits 130.
 
-The signing key is drawn once, at the ceremony: 32 bytes from `getrandom`, drawn again if
-they are zero or not below the group order, loaded into a locked allocation and wiped where
-they were read. The signing and channel scalars are held in locked allocations for the life
+The parent secret is drawn once, at the ceremony: 32 bytes from `getrandom` into a locked
+allocation, drawn again if they are zero or not below the group order. The signing key is its
+unhardened BIP-32 child `/0/0` under one public chain code, the SHA-256 of
+`btc-policy/guardian-chain-code/v0`. Each step overwrites the key before it in that allocation, so
+the parent secret is gone before the bundle is printed. If BIP-32 calls a child invalid, the
+guardian draws a new parent secret. Whoever takes a signing key can compute its parent, which has
+no other use. The signing and channel scalars are held in locked allocations for the life
 of the process. At a start the guardian checks the manifest hash and endorsements, that its
 signing key is a member of the vault descriptor and is its entry's, its channel key and its
 local endpoint.

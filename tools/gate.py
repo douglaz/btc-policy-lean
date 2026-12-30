@@ -61,7 +61,7 @@ NODE_CONTROLS = {
     "config-pin-input-unwiped", "config-argon2-output-unwiped", "config-tagged-output-unwiped",
     "connection-cap-exceeded", "decode-wipe-in-verifier", "envelope-digest-joined", "envelope-fields-unwiped",
     "envelope-sender-unbound", "health-peers-any-give-up",
-    "guardian-clone-accepted", "key-draw-unwiped", "key-load-shared", "key-scalar-reduced", "lifecycle-latch-first", "lifecycle-marker-before-bind",
+    "guardian-clone-accepted", "guardian-parent-outlives-bundle", "guardian-wrong-child", "key-draw-unwiped", "key-load-shared", "key-scalar-reduced", "lifecycle-latch-first", "lifecycle-marker-before-bind",
     "lifecycle-non-loopback", "lifecycle-outer-poison", "lifecycle-replay-file", "lifecycle-shed-pin",
     "node-handle-alias", "node-handle-inductive", "node-linked-hook", "node-panic-accessor", "node-reached-hook", "node-walk-core-override", "operator-panic-accessor",
     "node-mainnet-without-pilot", "operator-test-signer-signs-mainnet", "escape-wallet-admits-unbound",
@@ -1404,6 +1404,26 @@ def node_controls(plant):
                      "    match ← Secret.loadKey (scalar.extract 0 scalar.size) with")
         command(("lake", "build", "node-test"), scratch)
         expect_failure(key_heap_command(), scratch, "key heap: the drawn key or its channel key remains", exact=True)
+
+    @plant("guardian-parent-outlives-bundle")
+    def run(scratch):
+        replace_once(scratch / "c/node.c", "        signature_copy(job->key, key->scalar, sizeof(key->scalar));\n"
+                     "        signature_copy(job->digest, lean_sarray_cptr(tweak), sizeof(job->digest));",
+                     "        static unsigned char kept[2][32];\n        static unsigned steps;\n"
+                     "        signature_copy(kept[steps++ % 2], key->scalar, sizeof(key->scalar));\n"
+                     "        signature_copy(job->key, key->scalar, sizeof(key->scalar));\n"
+                     "        signature_copy(job->digest, lean_sarray_cptr(tweak), sizeof(job->digest));")
+        command(("lake", "build", "node-test"), scratch)
+        # The ceremony's own scan runs first, and sees the same bytes.
+        expect_failure(("unshare", "--user", "--map-root-user", *key_heap_command(), "--guardian"), scratch,
+                       "key heap: the parent secret outlived the bundle", exact=True)
+
+    @plant("guardian-wrong-child")
+    def run(scratch):
+        replace_once(scratch / "Node/Keys.lean", "serializeChildNumber 0)", "serializeChildNumber 1)")
+        command(("lake", "build", "node-test"), scratch)
+        with TemporaryDirectory(prefix="node-kdf-", dir=scratch / ".lake") as folder:
+            expect_failure(kdf_vector_command(folder), scratch, "WIR-33: a native public key differs", exact=True)
 
     @plant("ceremony-pins-unwiped")
     def run(scratch):
@@ -3397,10 +3417,13 @@ def node_config(root):
     command(scalar_boundary_command(), root)
 
 
+def kdf_vector_command(folder):
+    return (sys.executable, "-I", "tests/node/kdf_vectors.py", ".lake/build/bin/node-test", folder,
+            "--protocol-vectors", "tests/vectors/protocol-vectors.json")
+
+
 def node_kdf_vectors(root):
-    command((sys.executable, "-I", "tests/node/kdf_vectors.py", ".lake/build/bin/node-test",
-             os.environ.get("TMPDIR") or root / ".lake", "--protocol-vectors",
-             "tests/vectors/protocol-vectors.json"), root)
+    command(kdf_vector_command(os.environ.get("TMPDIR") or root / ".lake"), root)
 
 
 def node_signature_stack(root):

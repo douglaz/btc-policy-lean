@@ -45,6 +45,7 @@ def run : List String → IO UInt32
   | ["storage-check", path, "--allow-durable-storage"] => Config.storage path true
   | ["kdf-vectors", file] => Kdf.vectors file
   | ["key-vector", scalar] => Kdf.keyVector scalar
+  | ["key-redraw"] => Kdf.keyRedraw
   | ["scalar-check", hex] => Kdf.scalarCheck hex
   | ["key-heap"] => Kdf.keyHeap false
   | ["key-heap", "--positive"] => Kdf.keyHeap true

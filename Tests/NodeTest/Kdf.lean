@@ -116,12 +116,52 @@ private def publicKeys (signing : Secret.Key) : IO (String × String) := do
     | throw (IO.userError "channel public key failed")
   return (Verifier.hexEncode signingPublic, Verifier.hexEncode channelPublic)
 
-/-- WIR-33's channel key, from a published signing scalar. -/
+private def parentOf (scalar : ByteArray) : ExceptT Configuration.Error IO Secret.Key := do
+  match ← Secret.loadKey scalar with
+  | .ok key => return key
+  | .error _ => throw .keyLock
+
+/-- WIR-33's keys, from a published parent secret. -/
 def keyVector (scalar : String) : IO UInt32 := do
-  let .ok signing ← Secret.loadKey (← bytes "key vector" scalar) | throw (IO.userError "key vector refused")
-  let (signingPublic, channelPublic) ← publicKeys signing
+  let .ok made ← (Keys.make (do parentOf (← bytes "key vector" scalar))).run
+    | throw (IO.userError "key vector refused")
+  let (signingPublic, channelPublic) ← publicKeys made.signing
+  IO.println (Verifier.hexEncode made.parentPublic)
   IO.println signingPublic
   IO.println channelPublic
+  return 0
+
+/-- `MAN-16`: a MAC whose left half is the group order, or makes the child key zero, at either step
+    of the parent 1. The guardian must take the keys of the second parent, 2. A guardian that asked for
+    another child number would get a valid child of the first one here. -/
+def keyRedraw : IO UInt32 := do
+  let order := 0xfffffffffffffffffffffffffffffffebaaedce6af48a03bbfd25e8cd0364141
+  let scalar := Verifier.Encoding.be 32
+  -- Through a reference, so that no scalar is a constant of the program, which no key takes.
+  let load := fun (secret : Nat) => do parentOf (scalar (← (← IO.mkRef secret).get))
+  let real := fun (secret : Nat) (chain : ByteArray) => do
+    let .ok key ← (load secret).run | throw (IO.userError "key redraw scalar")
+    let some point ← Secret.publicKey key | throw (IO.userError "key redraw point")
+    let data := point ++ ⟨#[0, 0, 0, 0]⟩
+    let digest := Verifier.hmacSha512 chain data
+    return (data, digest.extract 32 64, (Verifier.Encoding.bigValue (digest.extract 0 32) + secret) % order)
+  let (first, chain, middle) ← real 1 Keys.chainCode
+  let (second, _, _) ← real middle chain
+  let .ok expected ← (Keys.make (load 2)).run | throw (IO.userError "key redraw reference")
+  let expected ← publicKeys expected.signing
+  let mut refused := 0
+  for (data, secret) in [(first, 1), (second, middle)] do
+    for left in [order, order - secret] do
+      let mac := fun key message =>
+        if message == data then scalar left ++ (Verifier.hmacSha512 key message).extract 32 64
+        else Verifier.hmacSha512 key message
+      let draws ← IO.mkRef 0
+      let .ok made ← (Keys.make (do draws.modify (· + 1); load (← draws.get)) mac).run
+        | throw (IO.userError "key redraw: no key was made")
+      unless (← draws.get) == 2 && (← publicKeys made.signing) == expected do
+        throw (IO.userError "key redraw: an invalid child did not draw a new parent secret")
+      refused := refused + 1
+  IO.println s!"drawn again after {refused} invalid children"
   return 0
 
 def scalarCheck (hex : String) : IO UInt32 := do
@@ -164,7 +204,7 @@ def keyHeap (positive : Bool) : IO UInt32 := do
       if let some drawn := scalar then retained.set (drawn.copySlice 0 .empty 0 drawn.size)
     return scalar
   let cost : Argon2.Params := { passes := 1, memoryKiB := 8, lanes := 1 }
-  let .ok (_, _, signingPublic, channelPublic, slots) ← (Guardian.enroll (Keys.generateFrom draw) cost).run
+  let .ok { signingPublic, channelPublic, pinSlots := slots, .. } ← (Guardian.enroll (Keys.generateFrom draw) cost).run
     | throw (IO.userError "key heap enrollment failed")
   let saltText := fun (slot : Configuration.PinSlot) => do
     Secret.withBytes (← Secret.slotSalt slot.store slot.index) fun salt => pure (Verifier.hexEncode salt)
@@ -179,8 +219,8 @@ def keyHeap (positive : Bool) : IO UInt32 := do
     throw (IO.userError "key heap positive control lost its draw")
   return 0
 
-/-- A guardian whose key the test holds, so a test can also sign as that member. The production
-    node has no such mode: its key is drawn in the process and never read from anywhere. `limits`
+/-- A guardian whose parent secret the test holds, so a test can also sign as that member. The production
+    node has no such mode: its secret is drawn in the process and never read from anywhere. `limits`
     are the backend's times in milliseconds, scaled down so that a long scan takes seconds. -/
 def guardian (folder keyFile : String) (weak : Bool) (limits : Rpc.Limits := {}) : IO UInt32 := do
   let held : ExceptT Configuration.Error IO Secret.Key := do
@@ -188,9 +228,7 @@ def guardian (folder keyFile : String) (weak : Bool) (limits : Rpc.Limits := {})
     let scalar ← decoded text 32
     Secret.wipe text
     let some scalar := scalar | throw .keyLock
-    match ← Secret.loadKey scalar with
-    | .ok key => return key
-    | .error _ => throw .keyLock
+    parentOf scalar
   let setting := fun name => return (← IO.getEnv name) == some "1"
   Guardian.ceremony folder held (weak || (← setting "BTC_POLICY_ALLOW_WEAK_KDF"))
     (← setting "BTC_POLICY_ALLOW_DURABLE_STORAGE") limits

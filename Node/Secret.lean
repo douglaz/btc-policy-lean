@@ -60,6 +60,11 @@ opaque generateKey : BaseIO (Option Key) := pure none
 @[extern "btc_policy_node_key_public"]
 opaque publicKey (key : @& Key) : BaseIO (Option ByteArray) := pure none
 
+/-- `MAN-16`: puts BIP-32's child key under the public `tweak` in the place of the key, in its own
+    locked memory. `false` for a child BIP-32 declares invalid; the key is then wiped and unusable. -/
+@[extern "btc_policy_node_key_advance"]
+opaque advanceKey (key : @& Key) (tweak : @& ByteArray) : BaseIO Bool := pure false
+
 /-- RFC 6979 ECDSA, low-S DER. The caller adds the SIGHASH_ALL byte. -/
 @[extern "btc_policy_node_key_sign"]
 opaque signDigest (key : @& Key) (digest : @& ByteArray) : BaseIO (Option ByteArray) := pure none

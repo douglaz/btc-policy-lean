@@ -10,7 +10,7 @@ escape wallet. A sufficiently large group of armed guardians can block spends th
 sign. [Formal core](docs/formal-core.md) states the conditions. If the guardians are gone, two of
 three cold keys recover the coins after a timelock.
 
-Each guardian draws its own 256-bit signing key in memory and never writes the key or its PINs to
+Each guardian makes its own 256-bit signing key in memory and never writes the key or its PINs to
 a file, so a guardian that stops is lost for good. A 3-of-5 vault survives losing two. The vault
 is a standard P2WSH script on Bitcoin L1 and needs no consensus change. The protocol is defined
 by [btc-policy-spec](https://github.com/douglaz/btc-policy-spec). This repository implements

@@ -113,6 +113,24 @@ def channel_scalar(scalar):
     raise ValueError("channel key counter exhausted")
 
 
+GUARDIAN_CHAIN = sha256(b"btc-policy/guardian-chain-code/v0")
+
+
+def child(scalar, chain, index):
+    """BIP-32's private parent key to private child key, unhardened: the child and its chain code."""
+    digest = hmac.digest(chain, public(scalar) + index.to_bytes(4, "big"), "sha512")
+    tweak = int.from_bytes(digest[:32], "big")
+    number = (tweak + int.from_bytes(scalar, "big")) % ORDER
+    insist(tweak < ORDER and number, "invalid fixture child derivation")
+    return number.to_bytes(32, "big"), digest[32:]
+
+
+def guardian_steps(parent):
+    """MAN-16: the first step's child of a guardian's parent secret, and its signing key."""
+    middle, chain = child(parent, GUARDIAN_CHAIN, 0)
+    return middle, child(middle, chain, 0)[0]
+
+
 def checksum(body):
     generators = [0xF5DEE51989, 0xA9FDCA3312, 0x1BAB10E32D, 0x3706B1677A, 0x644D626FFD]
     symbols = []
@@ -167,14 +185,10 @@ def destination(inventory, max_index, testnet=True):
     expression = f"[{fingerprint}]{base58check(payload)}/*"
     points, scalars = [point], [scalar]
     for index in range(max_index + 1):
-        material = hmac.digest(chain, point + index.to_bytes(4, "big"), "sha512")
-        tweak = int.from_bytes(material[:32], "big")
-        child = (tweak + int.from_bytes(scalar, "big")) % ORDER
-        insist(tweak < ORDER and child, "invalid fixture child derivation")
-        child = child.to_bytes(32, "big")
-        inventory.append(child)
-        points.append(public(child))
-        scalars.append(child)
+        derived = child(scalar, chain, index)[0]
+        inventory.append(derived)
+        points.append(public(derived))
+        scalars.append(derived)
     return Destination(checksum(f"wpkh({expression})"), fingerprint, expression, points, scalars)
 
 
@@ -356,21 +370,27 @@ class HeldKey:
     """A member whose key the test holds and that never runs as a guardian process. Only an
     offline fixture has one; a running guardian's key exists in its own process alone."""
 
-    def __init__(self, scalar):
-        self.scalar = scalar
-        self.signing_pubkey = public(scalar).hex()
+    def __init__(self, parent):
+        self.scalar = scalar = guardian_steps(parent)[1]
+        self.parent_pubkey, self.signing_pubkey = public(parent).hex(), public(scalar).hex()
         self.channel_pubkey = public(channel_scalar(scalar)).hex()
 
     def endorse(self, manifest, node, unsigned):
         return sign_endorsement(manifest, node, self.scalar)
 
 
+def held_parent(inventory):
+    """A parent secret the test draws. What it derives is scanned for as well."""
+    parent = secret(inventory)
+    middle, scalar = guardian_steps(parent)
+    inventory.extend((middle, scalar, channel_scalar(scalar)))
+    return parent
+
+
 def held_keys(inventory):
     """The default members: keys the test draws, for fixtures that start no guardian."""
     def spawn(index, pins):
-        scalar = secret(inventory)
-        inventory.append(channel_scalar(scalar))
-        return HeldKey(scalar)
+        return HeldKey(held_parent(inventory))
     return spawn
 
 

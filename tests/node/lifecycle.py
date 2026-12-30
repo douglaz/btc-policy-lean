@@ -166,13 +166,14 @@ class Guardian(Node):
         LIVE_GUARDIANS.add(self)
         lines = [self.line()]
         while lines[-1] != b"}\n":
-            c.insist(len(lines) < 4, "the guardian printed no public bundle")
+            c.insist(len(lines) < 5, "the guardian printed no public bundle")
             lines.append(self.line())
         bundle = json.loads(b"".join(lines))
-        c.insist(set(bundle) == {"signing_pubkey", "channel_pubkey"}, "the public bundle names more than its keys")
+        c.insist(list(bundle) == ["parent_pubkey", "signing_pubkey", "channel_pubkey"],
+                 "the public bundle does not name exactly its three keys")
         c.insist(json.loads((folder / "bundle.json").read_text()) == bundle, "bundle.json differs from the bundle printed")
         c.insist(stat.S_IMODE((folder / "ceremony.sock").stat().st_mode) == 0o600, "ceremony socket mode")
-        self.signing_pubkey, self.channel_pubkey = bundle["signing_pubkey"], bundle["channel_pubkey"]
+        self.parent_pubkey, self.signing_pubkey, self.channel_pubkey = bundle.values()
 
     def call(self, mode, path, *flags, expect=0, timeout=600):
         """`--endorse` or `--start` for this guardian, as its operator types it on its host."""
@@ -211,14 +212,14 @@ class Guardian(Node):
 
 
 class HeldGuardian(Guardian):
-    """A guardian run by the test binary on a key the test holds, for a test that must also sign
+    """A guardian run by the test binary on a parent secret the test holds, for a test that must also sign
     as this member. The installed node has no such mode, and none that takes `limits`, the backend's
     times in milliseconds."""
 
-    def __init__(self, folder, scalar, pins, weak=True, limits=(), **options):
+    def __init__(self, folder, parent, pins, weak=True, limits=(), **options):
         folder.mkdir(mode=0o700, exist_ok=True)
-        c.write_private(folder / "held.key", scalar.hex() + "\n")
-        self.scalar = scalar
+        c.write_private(folder / "held.key", parent.hex() + "\n")
+        self.scalar = c.guardian_steps(parent)[1]
         test = options.pop("test", BIN / "node-test")
         super().__init__(options.pop("binary"), folder, pins, command=[
             test, "guardian", folder, folder / "held.key", *(["--allow-weak-kdf"] if weak else []),
@@ -232,9 +233,7 @@ def guardians(root, binary, inventory, *, held=(), env=None, wrap=lambda index: 
     def spawn(index, pins):
         folder = root / f"{name}-{index}"
         if index in held:
-            scalar = c.secret(inventory)
-            inventory.append(c.channel_scalar(scalar))
-            return HeldGuardian(folder, scalar, pins, binary=binary, env=env, wrap=wrap(index), weak=bool(flags),
+            return HeldGuardian(folder, c.held_parent(inventory), pins, binary=binary, env=env, wrap=wrap(index), weak=bool(flags),
                                 limits=limits)
         return Guardian(binary, folder, pins, env=env, wrap=wrap(index), flags=flags)
     return spawn
