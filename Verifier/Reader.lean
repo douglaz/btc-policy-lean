@@ -593,11 +593,12 @@ def readArtifacts (directory : System.FilePath) (cold := false) : IO (Except Ref
 def Artifact.present (directory : System.FilePath) (file : Artifact) : BaseIO Bool :=
   return !((← (directory / file.filename).symlinkMetadata.toBaseIO) matches .error (.noFileOrDirectory ..))
 
-/-- Whether the text of `backup-index.json` names the wallet policy file. Its other names and every hash
-    are for `backup verify`. -/
+/-- Whether the text of `backup-index.json` names the wallet policy file. `files` maps names to strings
+    (`MAN-33`); its other names and what the strings say are for `backup verify`. -/
 def indexNamesPolicy (text : String) : Except IndexError Bool := do
   let .ok (.object members) := StrictJson.parse text | throw .json
   let some (_, .object files) := members.find? (·.1 == "files") | throw .members
+  unless files.all (·.2 matches .string _) do throw .members
   return files.any (·.1 == Artifact.walletPolicy.filename)
 
 /-- Offline verification: the shared checks, then the wallet policy file if the set has one. The index names

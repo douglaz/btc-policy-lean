@@ -383,6 +383,7 @@ def corpus(desk):
     offline(gone, "artifact:wallet-policy.json:missing", "a set that lost its policy file")
     for text, code, reason in (("", "backup-index:json", "backup-index:json: "), ("[]", "backup-index:json", "backup-index:json: "),
                                (whole.replace('"files"', '"file"'), "backup-index:members", "backup-index:members: "),
+                               (json.dumps({"files": {POLICY: 1}}), "backup-index:members", "backup-index:members: "),
                                (whole.replace("{", '{"files":{},', 1), "backup-index:json", "backup-index:json: "),
                                (whole.ljust(16385), "artifact:backup-index.json:oversized", "larger than the 16384 bytes MAN-33 allows")):
         (unread / "backup-index.json").write_text(text)
