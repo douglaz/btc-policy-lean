@@ -452,7 +452,7 @@ theorem advanceGuard {cfg : Config} {s : NodeState} {env : StepEnv} {call : Node
   | markRelayed _ row => exact shield.guard.still (markRelayedStill s row)
 
 /-- A peer cannot close the Escape window through any call the running node makes for it
-(`NodeCall.peer`): those that admit its message, and those that rule on a Spend or a Refresh it
+(`NodeCall.peer`): those that take in its message, and those that rule on a Spend or a Refresh it
 relayed and commit its acceptance or its refusal. The premises are those of
 `peerCannotCloseEscapeWindow`, for the clocks of that one call. -/
 theorem peerCallCannotCloseEscapeWindow (cfg : Config) (s : NodeState) (evidence : Evidence)
