@@ -5,14 +5,11 @@ namespace Node.S25Backend
 
 open S25
 
-/-- `WTC-10`'s bracket: the same named reads twice between two reads of the tip, with `between` after
-    the first. Both must agree. -/
-def bracket [BEq α] (client : Rpc.Client) (tip : Backend.Anchor) (collect : Http.Call α) (between : Http.Call β) :
-    Http.Call (α × β) := do
+/-- `WTC-10`'s bracket: the same named reads twice between two reads of the tip. Both must agree. -/
+def bracket [BEq α] (client : Rpc.Client) (tip : Backend.Anchor) (collect : Http.Call α) : Http.Call α := do
   let first ← collect
-  let value ← between
   unless (← collect) == first && (← Backend.tip client) == tip do throw .stale
-  return (first, value)
+  return first
 
 /-- The median time of the block an output of this depth confirmed in. -/
 private def confirmedAt (client : Rpc.Client) (tip : Backend.Anchor) (depth : Nat) : Http.Call Nat := do
@@ -33,7 +30,7 @@ private def read (client : Rpc.Client) (script : Bytes) (refresh : Bool) (inputs
     -- one transaction that spends them ground these.
     let spenders ← if live.all (·.isSome) then pure [] else Backend.spenders client points
     return (live, ← Backend.prevouts client points (mempool := false), spenders)
-  let ((live, mined, spenders), _) ← bracket client tip collect (pure ())
+  let (live, mined, spenders) ← bracket client tip collect
   unless live.length == inputs.length && mined.length == inputs.length do throw .malformed
   let mut coins := []
   let mut unavailable := []

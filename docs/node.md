@@ -192,9 +192,11 @@ the node broadcasts it. If Core refuses it only for its fee, and the fee is belo
 the exact size, a node configured with `[escape_operator]` hands it to its escape wallet. In every
 other case nothing leaves on that pass, and the next pass asks again. The requirement is the larger of
 Core's two relay floors, compared in whole sat/kvB (`WTC-15`); without a reading of it nothing is
-exported. The export happens inside `[T, T + combine_slack_secs]` and strictly after
-`T + delivery_horizon_secs`, so the horizon must sit below the slack. With the defaults the
-window is `(T + 60, T + 180]`. The federation never submits a below-floor parent itself.
+exported. The node asks for it only for such an export, before it opens the session and again right
+before it sends, so a Core that does not answer this call holds up no other delivery. The export
+happens inside `[T, T + combine_slack_secs]` and strictly after `T + delivery_horizon_secs`, so the
+horizon must sit below the slack. With the defaults the window is `(T + 60, T + 180]`. The federation
+never submits a below-floor parent itself.
 
 The node and the escape wallet prove to each other that they hold the 32-byte credential of
 `credential_hex`, which never crosses the socket. Both JSON POSTs use the same HTTP/1.1

@@ -615,7 +615,7 @@ private def authorization (dir : System.FilePath) : IO Unit := do
   check ((← authorize duress hot .localWitness (← directView duress hot)) == .error .eligibility)
     "S25 armed Lockdown authorized Hot"
   let view ← directView duress escape
-  let missing := { view with packageChecked := true, standaloneRate := some 50000 }
+  let missing := { view with packageChecked := true }
   let below := { missing with preWitness := some ⟨escape.gen, escape.checked, view.stamp⟩ }
   let stale := { below with preWitness := some ⟨escape.gen + 1, escape.checked, view.stamp⟩ }
   check ((← authorize duress escape .localWitness stale) == .error .evidence)

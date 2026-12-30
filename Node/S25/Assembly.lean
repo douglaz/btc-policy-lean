@@ -61,6 +61,8 @@ structure Operator where
 structure Port where
   /-- `testmempoolaccept` on the exact bytes at the checked tip. -/
   accepts : Digest → ByteArray → IO (Option Acceptance)
+  /-- `WTC-15`'s standalone relay requirement in sat/kvB, or nothing after a failed reading. -/
+  requirement : IO (Option Nat)
   /-- `sendrawtransaction` whose socket write the fence starts. -/
   submit : ByteArray → Http.WriteFence → IO BackendResult
   /-- Opens a fresh session for one parent txid. It sends no transaction bytes. -/
@@ -76,34 +78,37 @@ def evidence (cfg : S25.Config) (view : ChainView) (exact : Finalized) (size : N
     cfg.policy.escapeScripts.contains o.script && S25.dustThresholdAt cfg.policy.dustRelay o.script ≤ o.amount)
   return ⟨view.stamp, exact, size, exact.quorumOk cfg, verdict == .accepted, below, spendable⟩
 
-/-- A session is opened only for an eligible Escape that Core refused for its fee, and
-    only past the local horizon. Nothing else contacts the escape operator. -/
-def operatorFor (shared : S25State.Shared) (worker : Locks.Section) (port : Port) (final : FinalEvidence) :
+/-- A session is opened only for an eligible Escape that Core refused for its fee, whose fee is below the
+    requirement, and only past the local horizon. Nothing else contacts the escape operator. The
+    requirement is read last: a backend that does not answer then holds up no other delivery. -/
+def operatorFor (shared : S25State.Shared) (worker : Locks.Section) (port : Port) (exact : Finalized) (size : Nat) :
     IO (Option Operator) := do
-  unless final.belowFloor do return none
   let (state, env) ← shared.timedSnapshot worker
-  let some c := Candidate.find state final.exact.member.commitId | return none
-  unless c.role == .escape && c.eligible shared.config state env (checkHold := false) &&
-      state.pastHorizon shared.config env.nowEff do return none
-  port.openOperator final.exact.member.txid
+  let some c := Candidate.find state exact.member.commitId | return none
+  unless shared.config.policy.escapeOperator.isSome && c.role == .escape &&
+      c.eligible shared.config state env (checkHold := false) && state.pastHorizon shared.config env.nowEff do return none
+  unless (← port.requirement).any (fun rate => exact.member.fee < S25.relayFee rate size) do return none
+  port.openOperator exact.member.txid
 
 private def verdict (port : Port) (stamp : Digest) (exact : Finalized) : IO (Nat × Option Acceptance) :=
   Secret.withBytes (witnessed exact) fun bytes =>
     return (virtualSize exact bytes, ← port.accepts stamp bytes)
 
 /-- Current evidence on the exact bytes for one authority step (`DUR-29`). Core's verdict comes first,
-    then, for an eligible below-floor Escape, a fresh session and the verdict again. `renew` comes
-    last: it reads the pinned observations and the fee requirement once more, and gives nothing when
-    an observation changed. -/
+    then, for an eligible below-floor Escape, a fresh session, the verdict again and the fee requirement
+    once more. `renew` comes last: it reads the pinned observations again, and gives nothing when one of
+    them changed. -/
 private def withEvidence (shared : S25State.Shared) (worker : Locks.Section) (port : Port) (exact : Finalized)
     (view : ChainView) (renew : IO (Option ChainView))
     (use : ChainView → Option Operator → IO (Option α)) : IO (Option α) := do
   let (size, accepted) ← verdict port view.stamp exact
-  let some final := evidence shared.config view exact size accepted | return none
-  let operator ← operatorFor shared worker port final
+  if accepted.isNone then return none
+  let operator ← if accepted == some .belowFee then operatorFor shared worker port exact size else pure none
   try
     let accepted ← if operator.isSome then Prod.snd <$> verdict port view.stamp exact else pure accepted
+    let standaloneRate ← if operator.isSome && accepted == some .belowFee then port.requirement else pure none
     let some fresh ← renew | return none
+    let fresh := { fresh with standaloneRate }
     let some final := evidence shared.config fresh exact size accepted | return none
     use { fresh with finalEvidence := some final, operator := operator.map (·.session) } operator
   finally
@@ -170,9 +175,17 @@ def acceptance (client : Rpc.Client) (stamp : Digest) (bytes : ByteArray) : Http
   | "min relay fee not met" | "mempool min fee not met" => return .belowFee
   | _ => return .refused
 
+/-- The larger of Core's two relay floors, in whole sat/kvB as Core states them. -/
+def standaloneRate (client : Rpc.Client) : Http.Call Nat := do
+  let info ← Rpc.call client "getmempoolinfo"
+  let pool ← liftExcept (BackendJson.field info "mempoolminfee" >>= BackendJson.amount)
+  let relay ← liftExcept (BackendJson.field info "minrelaytxfee" >>= BackendJson.amount)
+  return max pool relay
+
 def core (client linked : Rpc.Client)
     (openOperator : Digest → IO (Option Operator)) : Port where
   accepts stamp bytes := return (← (acceptance client stamp bytes).run).toOption
+  requirement := return (← (standaloneRate client).run).toOption
   submit bytes fence := do
     match ← (Backend.send linked bytes fence).run with
     | .ok _ => return .broadcast

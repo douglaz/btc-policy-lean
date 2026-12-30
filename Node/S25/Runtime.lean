@@ -46,13 +46,6 @@ def relaySend (identity : Envelope.Identity) (key : Secret.Key) (clock : Clock.S
       | _ => .taken
   return .unreachable
 
-/-- `WTC-15`: the larger of Core's two relay floors, in whole sat/kvB as Core states them. -/
-def standaloneRate (client : Rpc.Client) : Call Nat := do
-  let info ← Rpc.call client "getmempoolinfo"
-  let pool ← liftExcept (field info "mempoolminfee" >>= amount)
-  let relay ← liftExcept (field info "minrelaytxfee" >>= amount)
-  return max pool relay
-
 /-- Each queued partial's place in the channel retry schedule, by queue entry. -/
 abbrev PartialWaits := IO.Ref (List (Nat × S25Ingress.RelayPeer))
 
@@ -96,10 +89,9 @@ structure ReleaseView where
 def ReleaseView.valid (view : ReleaseView) (state : NodeState) : Bool :=
   view.authorizedCount.all (· == state.retainedHistory.accepted.length)
 
-/-- `DUR-29`: the same evidence but for the fee requirement, which every check reads afresh (`WTC-15`). -/
+/-- `DUR-29`: the same evidence. The fee requirement is no part of it (`WTC-15`). -/
 def ReleaseView.agrees (view pinned : ReleaseView) : Bool :=
-  view.chain.fresh && view.seen == pinned.seen &&
-    { view.chain with standaloneRate := pinned.chain.standaloneRate } == pinned.chain
+  view.chain.fresh && view.seen == pinned.seen && view.chain == pinned.chain
 
 private def pointOf (point : Outpoint) : Backend.Point := (point.txid, point.index)
 
@@ -144,9 +136,7 @@ private def Runtime.escapeView (rt : Runtime) (state : NodeState) (c : Candidate
     tip, live := points.zip (← Backend.prevouts rt.client points)
     mined := spent.zip (← Backend.prevouts rt.client spent (mempool := false))
     named := ids.zip (← Backend.presence rt.client ids) : Observed }
-  -- `DUR-37`: only an export needs the fee requirement, so a failed reading costs nothing else.
-  let reading := try return some (← standaloneRate rt.client) catch _ => return none
-  let (seen, standaloneRate) ← S25Backend.bracket rt.client tip collect reading
+  let seen ← S25Backend.bracket rt.client tip collect
   -- DUR-31: an Escape that the mempool or the chain already holds has nothing to release.
   unless seen.named.head?.any (·.2 == .absent) do return {}
   let live := Std.HashMap.ofList seen.live
@@ -168,7 +158,7 @@ private def Runtime.escapeView (rt : Runtime) (state : NodeState) (c : Candidate
   return {
     seen, authorizedCount := some accepted.length
     chain := {
-      stamp := tip.hash, fresh := true, watched, activeAuthorized := active, standaloneRate
+      stamp := tip.hash, fresh := true, watched, activeAuthorized := active
       packageChecked := true
       preWitness := if grounded then some ⟨c.gen, c.checked, tip.hash⟩ else none } }
 

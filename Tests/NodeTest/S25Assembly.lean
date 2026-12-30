@@ -41,13 +41,15 @@ private def Probe.new : IO Probe := return ⟨← IO.mkRef [], ← IO.mkRef [], 
 
 /-- `beforeFence` runs after the handoff is claimed and before its fence. -/
 private def Probe.port (probe : Probe) (accepted : Option S25Assembly.Acceptance) (answer : S25.BackendResult)
-    (beforeFence : IO Unit := pure ()) (session : Option S25.OperatorSession := none) : S25Assembly.Port :=
+    (beforeFence : IO Unit := pure ()) (session : Option S25.OperatorSession := none) (rate : Option Nat := none) :
+    S25Assembly.Port :=
   let write := fun (fence : Http.WriteFence) => do
     beforeFence
     let sent ← fence started
     if sent.isSome then probe.writes.modify (· + 1)
     return sent.isSome
   { accepts := fun _ _ => pure accepted
+    requirement := pure rate
     submit := fun bytes fence => do
       probe.copies.modify (bytes :: ·)
       return if ← write fence then answer else .unknown
@@ -96,8 +98,7 @@ private def hot (dir : System.FilePath) : IO Unit := do
   let clock ← IO.mkRef (1000, 10)
   let (service, c, view) ← openHot dir clock [(0, 15), (2, 14)]
   let probe ← Probe.new
-  let short := { view with standaloneRate := some 1000000 }
-  check ((← propose service (probe.port (some .belowFee) .refused) c short).isNone && (← probe.opened.get).isEmpty)
+  check ((← propose service (probe.port (some .belowFee) .refused (rate := some 1000000)) c view).isNone && (← probe.opened.get).isEmpty)
     "S25 below-fee Hot contacted the escape operator"
   let some first ← propose service (probe.port (some .accepted) .refused) c view
     | throw (IO.userError "S25 remote-only Hot proposal was refused")
@@ -157,10 +158,9 @@ private def stale (dir : System.FilePath) : IO Unit := do
       resident after c (!·.wasBroadcast)) "S25 cancelled Hot proposal changed exposure, journal or broadcast state"
     check (← probe.wiped) "S25 cancelled Hot proposal kept its payload copy"
 
-/-- `rate` is in sat/vB. -/
-private def escapeView (service : S25Ingress.Service) (c : S25.Candidate) (rate : Nat) : IO S25.ChainView := do
+private def escapeView (service : S25Ingress.Service) (c : S25.Candidate) : IO S25.ChainView := do
   let view ← directView service c
-  return { view with packageChecked := true, standaloneRate := some (1000 * rate)
+  return { view with packageChecked := true
                      preWitness := some ⟨c.gen, c.checked, view.stamp⟩ }
 
 /-- A Duress pair with a quorum on its Escape, ticked at `T`. -/
@@ -204,7 +204,7 @@ private def escapeLatchFailure (dir : System.FilePath) (mode : String) : IO Unit
       "S25 failed latch persistence did not refuse new signing"
   let probe ← Probe.new
   let port := probe.port (some .accepted) .broadcast
-  let view ← escapeView service c 4
+  let view ← escapeView service c
   let some id ← propose service port c view | throw (IO.userError "S25 failed latch persistence blocked Escape combine")
   check ((← handoff service port id view) == some .broadcast) "S25 failed latch persistence blocked Escape release"
 
@@ -212,7 +212,7 @@ private def escape (dir : System.FilePath) : IO Unit := do
   let clock ← IO.mkRef (1000, 10)
   let (service, c, deadline) ← dueEscape dir clock
   let probe ← Probe.new
-  let standalone ← escapeView service c 4
+  let standalone ← escapeView service c
   let some first ← propose service (probe.port (some .accepted) .broadcast) c standalone
     | throw (IO.userError "S25 standalone Escape proposal was refused")
   check ((← handoff service (probe.port (some .accepted) .broadcast) first standalone) == some .broadcast)
@@ -223,11 +223,11 @@ private def escape (dir : System.FilePath) : IO Unit := do
 
   -- Below the standalone floor, only a past-horizon export to an authenticated session.
   let session : S25.OperatorSession := ⟨service.shared.config.policy.wallet, 70, c.checked.txid, .loopback, true, true⟩
-  let cpfp ← escapeView service c 50
-  let opening := fun session => probe.port (some .belowFee) .broadcast (session := session)
+  let cpfp := standalone
+  let opening := fun session => probe.port (some .belowFee) .broadcast (session := session) (rate := some 50000)
   let exporter := opening (some session)
   clock.set (deadline + 6, 76)
-  check ((← propose service (probe.port (some .refused) .broadcast (session := some session)) c cpfp).isNone)
+  check ((← propose service (probe.port (some .refused) .broadcast (session := some session) (rate := some 50000)) c cpfp).isNone)
     "S25 Escape rejected for another reason became a CPFP export"
   clock.set (deadline + 5, 75)
   check ((← propose service exporter c cpfp).isNone) "S25 Escape exported at the local horizon"
@@ -364,6 +364,11 @@ private structure Backed where
 private def Backed.create (facts : Facts) : IO Backed :=
   return ⟨← IO.mkRef facts, ← IO.mkRef fun _ => pure (), ← IO.mkRef [], ← IO.mkRef 0⟩
 
+/-- Runs `act` as the second collection of each view starts, when its first key is asked for again. -/
+private def Backed.between (b : Backed) (act : IO Unit) (method : String) : IO Unit := do
+  let asked := ((← b.log.get).reverse.takeWhile (!·.startsWith "getblockchaininfo")).reverse
+  if method == "gettxout" && asked.length > 1 && asked.head? == asked.getLast? then act
+
 private def Backed.count (b : Backed) (call : String) : IO Nat := return ((← b.log.get).filter (·.startsWith call)).length
 
 private def Backed.client (b : Backed) : Rpc.Client := coreFixture (log := b.log) fun method args => do
@@ -498,10 +503,11 @@ private def ancestry (dir : System.FilePath) : IO Unit := do
   for changed in [absent, mined] do
     b.facts.set base
     b.log.set []
-    b.before.set fun method => do
-      if method == "getmempoolinfo" then
-        b.facts.set (if (← b.count method) % 2 == 1 then changed else base)
-    check (!(← rt.view state escape).chain.fresh && (← b.count "getmempoolinfo") == 2)
+    let turns ← IO.mkRef 0
+    b.before.set <| b.between do
+      turns.modify (· + 1)
+      b.facts.set (if (← turns.get) % 2 == 1 then changed else base)
+    check (!(← rt.view state escape).chain.fresh && (← turns.get) == 2)
       "S25 Escape was released over an ancestor whose status changed"
   b.before.set fun _ => pure ()
   -- 24 unconfirmed ancestors are proved, 25 are not.
@@ -561,6 +567,8 @@ private def release (dir : System.FilePath) : IO Unit := do
     return (← b.count "testmempoolaccept", ← b.count "sendrawtransaction")
   check ((← pass fun _ => pure ()) == (2, 1)) "S25 release pass did not hand off a due Escape"
   check ((← b.count "getrawmempool") == 0) "S25 release pass asked for the whole mempool"
+  -- DUR-37: a backend that leaves this call open for its whole deadline then costs the delivery nothing.
+  check ((← b.count "getmempoolinfo") == 0) "S25 release pass asked for a fee requirement that nothing needs"
   let at_ := fun (nth : Nat) (action : IO Unit) (method : String) => do
     if method == "testmempoolaccept" && (← b.count method) == nth then action
   let with_ := fun coins => fun (facts : Facts) => { facts with coins }
@@ -574,9 +582,10 @@ private def release (dir : System.FilePath) : IO Unit := do
       ("an authorized output's confirmation", with_ [own, small, { change with depth := 1 }]),
       ("the target's input", with_ [small, change]),
       ("the target", fun facts => { facts with resident := [c.checked.txid] })] : List (String × (Facts → Facts))) do
-    let toggled ← pass fun method => do
-      if method == "getmempoolinfo" then
-        b.facts.set (if (← b.count method) % 2 == 1 then changed base else base)
+    let turns ← IO.mkRef 0
+    let toggled ← pass <| b.between do
+      turns.modify (· + 1)
+      b.facts.set (if (← turns.get) % 2 == 1 then changed base else base)
     check (toggled == (0, 0)) s!"S25 Escape was released while {name} changed between two collections"
     for step in [1, 2] do
       check ((← pass (at_ step (b.facts.modify changed))) == (step, 0))
@@ -856,9 +865,9 @@ def operator (directory endpoint auth mode : String) : IO UInt32 := do
   let clock ← IO.mkRef (1000, 10)
   let (service, c, deadline) ← dueEscape (System.FilePath.mk directory) clock
   clock.set (deadline + 6, 76)
-  let view ← escapeView service c 50
+  let view ← escapeView service c
   let probe ← Probe.new
-  let port := { probe.port (some .belowFee) .refused with
+  let port := { probe.port (some .belowFee) .refused (rate := some 50000) with
     openOperator := S25Operator.openOperator service.shared (some { endpoint, credential := (Verifier.hexDecode auth).getD .empty, recipient := 70 }) }
   let proposed ← propose service port c view
   let result ← match proposed with

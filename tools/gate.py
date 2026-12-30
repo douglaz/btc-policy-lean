@@ -1092,7 +1092,7 @@ def node_controls(plant):
     @plant("s25-operator-contacted-early")
     def run(scratch):
         replace_once(scratch / "Node/S25/Assembly.lean",
-                     " &&\n      state.pastHorizon shared.config env.nowEff do return none", " do return none")
+                     " && state.pastHorizon shared.config env.nowEff do return none", " do return none")
         s25_partial_failure(scratch, "--handoff-unit",
                             "node-test: S25 escape operator was contacted without a due fee shortfall")
 
@@ -1131,8 +1131,12 @@ def node_controls(plant):
 
     @plant("s25-export-any-rejection")
     def run(scratch):
-        replace_once(scratch / "Node/S25/Assembly.lean", "let below := verdict == .belowFee &&",
-                     "let below := verdict != .accepted &&")
+        for before, after in (
+            ("let below := verdict == .belowFee &&", "let below := verdict != .accepted &&"),
+            ("if accepted == some .belowFee then operatorFor", "if accepted != some .accepted then operatorFor"),
+            ("operator.isSome && accepted == some .belowFee", "operator.isSome && accepted != some .accepted"),
+        ):
+            replace_once(scratch / "Node/S25/Assembly.lean", before, after)
         s25_partial_failure(scratch, "--handoff-unit",
                             "node-test: S25 Escape rejected for another reason became a CPFP export")
 
@@ -1684,13 +1688,17 @@ def node_controls(plant):
         ("watch-reset-above-short-chain", "Node/S25/Runtime.lean", "low := min held.low (tip.height - lookback)", "low := held.low",
          started, "node-test: S25 watch did not start again below a shorter tip"),
         ("view-compares-whole-mempool", "Node/S25/Runtime.lean",
-         "  let (seen, standaloneRate) ← S25Backend.bracket rt.client tip collect reading\n",
+         "  let seen ← S25Backend.bracket rt.client tip collect\n",
          "  let pool := do liftExcept (field (← Rpc.call rt.client \"getrawmempool\" \"false,true\") \"mempool_sequence\" >>= nat)\n"
          "  let before ← pool\n"
-         "  let (seen, standaloneRate) ← S25Backend.bracket rt.client tip collect reading\n"
+         "  let seen ← S25Backend.bracket rt.client tip collect\n"
          "  unless (← pool) == before do throw .stale\n",
          ancestry, "node-test: S25 Escape over authorized unconfirmed parents was refused"),
-        ("view-needs-fee-reading", "Node/S25/Runtime.lean", "catch _ => return none\n  let (seen,", "catch e => throw e\n  let (seen,",
+        ("view-asks-fee-requirement", "Node/S25/Runtime.lean", "  let seen ← S25Backend.bracket",
+         "  let _ ← (S25Assembly.standaloneRate rt.client).run\n  let seen ← S25Backend.bracket",
+         release, "node-test: S25 release pass asked for a fee requirement that nothing needs"),
+        ("view-needs-fee-reading", "Node/S25/Runtime.lean", "  let seen ← S25Backend.bracket",
+         "  let _ ← S25Assembly.standaloneRate rt.client\n  let seen ← S25Backend.bracket",
          delivery, "node-test: S25 Escape partial waited for a fee requirement of null"),
         ("request-missing-value-unread", "Node/Request.lean",
          "    missingWitness := (entries.toList.zipIdx.filter (fun (entry, _) => entry.utxo.isNone)).map Prod.snd\n", "",
@@ -1706,11 +1714,11 @@ def node_controls(plant):
          "node-test: S25 pair registered after gate 12 was named: [true]"),
         ("ruling-refusal-after-lockdown", "Node/S25/Ingress.lean", "    committed := committed.isSome\n", "",
          lambda _: (sys.executable, "-IB", "tests/s25_ingress.py", "--unit"), "node-test: S25 expected refusal BAD_PIN/pin: "),
-        ("fee-requirement-in-whole-vbytes", "Node/S25/Runtime.lean", "  return max pool relay\n",
+        ("fee-requirement-in-whole-vbytes", "Node/S25/Assembly.lean", "  return max pool relay\n",
          "  return (max pool relay + 999) / 1000 * 1000\n",
          delivery, "node-test: S25 Escape was delivered wrongly: refused for its fee at the requirement"),
         ("view-collected-once", "Node/S25/Backend.lean", "unless (← collect) == first && (← Backend.tip client) == tip do",
-         "unless (← Backend.tip client) == tip do",
+         "let _ ← collect\n  unless (← Backend.tip client) == tip do",
          release, "node-test: S25 Escape was released while a cached coin changed between two collections"),
         ("refresh-grounded-by-mempool", "Node/S25/Backend.lean", "Backend.prevouts client points (mempool := false)", "Backend.prevouts client points",
          replacement, "node-test: S25 Refresh replacement was not grounded on the chain"),
