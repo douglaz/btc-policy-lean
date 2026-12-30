@@ -274,7 +274,7 @@ def ceremonies(drill, wallet):
     drill.step("isolation", "inside a guardian's mount namespace its own folder is the only one of the run: the "
                "other guardians', the coordinator's and the key holders' folders are not there")
 
-    mainnet = Vault(drill, "mainnet", network="bitcoin", flags=(*WEAK, "--pilot-mainnet"))
+    mainnet = Vault(drill, "mainnet", lock=c.RECOVERY_LOCK, network="bitcoin", flags=(*WEAK, "--pilot-mainnet"))
     refused = mainnet.kit.guardians[0].call("--start", mainnet.kit.configs[0], expect=135)
     insist(refused.stderr == b"network bitcoin needs the explicit pilot setting --pilot-mainnet\n",
            "mainnet startup refusal text")
