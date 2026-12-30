@@ -641,16 +641,19 @@ The tool that drives the device must give back the partial signature alone and a
 not finalize the input: `spend submit`, `refresh submit` and `recover finalize` refuse such a file. The signed files go back
 to the coordinator for `spend submit` or `refresh submit`.
 
-These devices were **tested on a simulator**, driven by their vendors' host libraries. No real device was. Each registered the
-policy, showed the vault's address, and signed a Hot, an Escape, a Refresh and a Recovery.
+These devices were **tested on a simulator**, driven by their vendors' host libraries. No real device was. On regtest vaults of
+2-of-3 and 3-of-5 with live guardians each registered the policy and showed the vault's address. The BitBox02 and the Nano S Plus
+signed a Hot, an Escape and a Refresh that the guardians took, and all three models signed a Recovery. The larger sizes were signed
+for with a test script in the guardians' place.
 
-| Device | Version | Vaults signed for | Keys in one policy | What to know |
+| Device | Version | Largest vault signed for | Keys in one policy | What to know |
 | --- | --- | --- | --- | --- |
-| BitBox02 | Firmware 9.30.0 | 2-of-3, 3-of-5, 8-of-15 | 20 at most, so up to 8-of-15 | Keeps the registration. Shows the vault's output as `This BitBox (same account)` and its address |
-| Ledger Nano S Plus | Bitcoin app 2.5.1 | 2-of-3, 3-of-5, 6-of-11 | 15 at most, so up to 6-of-11 | Keeps no registration: its tool stores a code (HMAC). Shows the vault's output as one more payment |
-| Ledger Nano X | Bitcoin app 2.5.1 | 2-of-3, 3-of-5, 6-of-11, as a recovery key | 15 at most, so up to 6-of-11 | The same |
+| BitBox02 | Firmware 9.30.0 | 8-of-15 | 20 at most | Keeps the registration. Shows the vault's output as `This BitBox (same account)` and its address, and an output to another address of the policy's first branch in the same words. Its host library refuses the challenge of `backup challenge` ([section 9](#9-check-a-backup)) |
+| Ledger Nano S Plus | Bitcoin app 2.5.1 | 6-of-11 | 15 at most | Keeps no registration: its tool stores a code (HMAC). Shows the vault's output as one more payment |
+| Ledger Nano X | Bitcoin app 2.5.1 | 6-of-11, as a recovery key | 15 at most | The same |
 
-Neither shows the timelock in days, or that a transaction is an Escape or a Recovery. A device that does not show the destination and amount
+The BitBox02 and the Nano S Plus signed files with an output to the policy's second branch and showed nothing of it. The offline
+verifier and every guardian refuse such a file. None of the three shows the timelock in days, or that a transaction is an Escape or a Recovery. A device that does not show the destination and amount
 of every output outside its own policy must not be used.
 
 ### What a Spend's display does not show
@@ -1196,6 +1199,9 @@ and again whenever a copy is moved.
    ```text
    challenge 8de3aed8452ce1883f7b557a5bb5ed4271360714b8c9213dd1b4782a2cac6a11 made at 1797604715: two recovery keys sign desk/challenge.psbt, then backup verify --cold-proof desk/challenge.psbt
    ```
+
+   A BitBox02 cannot sign it: the challenge spends a coin of no transaction, and that device's host library wants the
+   whole previous transaction. Prove such a key with a Recovery on `signet` ([section 11](#11-mainnet)), or use two holders with other devices here.
 
 4. Verify. `--expect-generation` is the manifest hash everyone confirmed at the seal.
    `--escape-wallet` names the Bitcoin Core wallet that holds the escape keys, so run this
