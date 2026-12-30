@@ -5,6 +5,7 @@ import argparse
 import base64
 from contextlib import contextmanager, ExitStack
 from dataclasses import dataclass, field
+import errno
 import hashlib
 import hmac
 import json
@@ -565,10 +566,23 @@ def filesystem(path):
     return subprocess.check_output(["stat", "--file-system", "--format=%T", path], text=True).strip()
 
 
+def open_to_wipe(file):
+    """`file`, open for writing. A killed guardian's program stays busy for some milliseconds after the guardian
+    is reaped if another process reads its `/proc` entry just then."""
+    end = monotonic() + 5
+    while True:
+        try:
+            return file.open("r+b", buffering=0)
+        except OSError as error:
+            if error.errno != errno.ETXTBSY or monotonic() >= end:
+                raise
+        sleep(0.01)
+
+
 def wipe_tree(path):
     for file in path.rglob("*"):
         if file.is_file() and not file.is_symlink():
-            with file.open("r+b", buffering=0) as handle:
+            with open_to_wipe(file) as handle:
                 remaining = file.stat().st_size
                 while remaining:
                     size = min(remaining, 65536)

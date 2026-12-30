@@ -1029,7 +1029,7 @@ def main():
                          "--ram-worker", *sys.argv[1:]])
     c.insist(os.getpid() == 1, "lifecycle checks require their own PID namespace")
     inventory = []
-    with c.ram_folder("policy-lifecycle-") as root:
+    with c.ram_folder("policy-lifecycle-") as root, stopping_guardians():
         if args.only in (None, "installed", "surfaces", "connection-limits"):
             (root / "installed").mkdir()
             installed(root / "installed", args.count, inventory, surfaces=args.only == "surfaces",
