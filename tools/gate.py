@@ -2428,7 +2428,7 @@ def node_controls(plant):
                      "        lean_dec(moved);\n")
         command(("lake", "build", "node-test"), scratch)
         expect_failure((sys.executable, "-IB", "tests/s25_ingress.py", "--live"), scratch,
-                       "channel digest input")
+                       "AssertionError: S25 live ingress heap retained ")
 
     @plant("signature-hex-boxed")
     def run(scratch):

@@ -270,9 +270,14 @@ def heap(executable, root, markers, command="s25-ingress-heap", label="S25 ingre
 
 def live(executable, root, markers):
     def cleared():
-        found, count = scan(node.pid, markers)
-        assert not found, "S25 live ingress heap retained " + ", ".join(sorted(found))
-        return count
+        # A relay owns its payload for a while after the reply, and each scan stops the node. What no wipe reached
+        # stays in the freed pages.
+        for pause in (0, 1, 5):
+            time.sleep(pause)
+            found, count = scan(node.pid, markers)
+            if not found:
+                return count
+        raise AssertionError("S25 live ingress heap retained " + ", ".join(sorted(found)))
 
     with socket.socket() as probe:
         probe.bind(("127.0.0.1", 0))
