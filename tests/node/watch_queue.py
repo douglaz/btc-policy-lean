@@ -115,6 +115,8 @@ def freshness(vault):
         [step(0, 40), step(0, 40), step(0, 43, delay=3)],
         [step(10, cursor=5), step(12, 1, cursor=6), step(12, 1, cursor=6)],
         [QUIET, step(3), step(3)]], "--burst-secs", 2)
+    dropped = [row for poll in told for row in poll if row[2] == 3]
+    c.insist(dropped == [(GAP, "raised", 3, "alerts dropped")], f"watch counted rejects of a queue that dropped events: {dropped}")
     c.insist(told == [[(GAP, "raised", 3, "alerts dropped")], *(
         [(BURST, state, node, "burst") for node in (0, 1, 4)] for state in ("raised", "cleared"))],
              f"watch reject bursts differ: {told}")

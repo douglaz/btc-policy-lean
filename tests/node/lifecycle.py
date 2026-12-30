@@ -403,6 +403,8 @@ def refusal_checks(port_number, vault, txid, n, value, *, refresh_signs):
         if kind == "refresh" and not refresh_signs:
             verdict(port_number, correct, "REFRESH_TOO_SOON", "refresh_min_interval")
         else:
+            # Sent as a second begins, so that no second ends on the way and the Hold below is one exact number.
+            sleep(-time() % 1)
             sent = int(time())
             status, answer = request(port_number, "POST", "/sign", correct)
             answered = int(time())
@@ -416,7 +418,8 @@ def refusal_checks(port_number, vault, txid, n, value, *, refresh_signs):
                      re.fullmatch("[0-9a-f]{64}", row["commitment_id"]) is not None and
                      sent <= row["first_seen"] <= answered,
                      "accepted reply contains unexpected fields or values")
-            # SPN-34: the Hold runs from the commit, which can fall in a later second than the ingress.
+            # SPN-34: the Hold runs from the registration. A machine too slow for one second leaves an interval,
+            # and the ingress fixtures read the number at a known clock.
             hold, latest = (c.FIXTURES["hold_secs"], answered - row["first_seen"]) if kind == "spend" else (0, 0)
             c.insist(0 <= row["remaining_secs"] - hold <= latest, f"{kind} remaining_secs is {row['remaining_secs']}")
         verdict(port_number, correct, "NONCE_REPLAYED", "coord_nonce")

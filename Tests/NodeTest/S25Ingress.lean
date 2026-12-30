@@ -488,6 +488,14 @@ private def boundInPreflight (dir : System.FilePath) : IO Unit := do
   finally unblock.resolve ()
   let _ ← IO.ofExcept (← IO.wait job)
 
+/-- `SPN-34`: the Hold of 40 seconds runs from the registration, here 3 seconds after the ingress. -/
+private def holdStart (dir : System.FilePath) : IO Unit := do
+  let clock ← IO.mkRef (1000, 10)
+  let service ← fixture dir (source := some (fixtureClock clock)) (readPreflight := clock.set (1003, 13))
+  let reply ← json (← send service dir "normal.json")
+  check (["first_seen", "remaining_secs"].map (field reply ["accepted", ·]) == [some (toJson 1000), some (toJson 43)])
+    s!"S25 Hold did not run from the registration: {reply.compress}"
+
 private def authorization (dir : System.FilePath) : IO Unit := do
   let clock ← IO.mkRef (1000, 10)
   let service ← fixture dir (source := some (fixtureClock clock))
@@ -849,6 +857,7 @@ def run (directory : String) (hold := false) : IO UInt32 := do
   refusalOrder dir
   boundAtCommit dir
   boundInPreflight dir
+  holdStart dir
   resendWorkers dir
   alternateCapacity dir
   if hold then heldBody dir else IO.println "S25 ingress fixtures passed"

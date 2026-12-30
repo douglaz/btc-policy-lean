@@ -2159,7 +2159,7 @@ def node_controls(plant):
             ("watch-last-words-lost", "Status", "pendingRead := !unread, queue }", "pendingRead := !unread }",
              "a failed health read lost a spend: "),
             ("watch-dropped-reject-read-as-none", "Status", "if queue.held < cursor then [] else", "",
-             "watch reject bursts differ: "),
+             "watch counted rejects of a queue that dropped events: "),
             ("watch-gap-untold", "WatchMemory", 'then some "alerts dropped" else none', "then none else none", "watch did not tell of lost events: "),
             ("watch-consumed-before-line", "Watch", "if let (true, some file) := (heard, file) then", "if let some file := file then",
              "an event was kept as consumed before its line: "),

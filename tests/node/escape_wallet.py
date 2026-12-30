@@ -269,6 +269,9 @@ def owed_answer(operator, root, vault, credential, port):
                 with socket.create_connection((l.HOST, port), timeout=30) as other:
                     insist(post(other, "/export", {})[0] == 401, "an export without a session was taken")
                 insist("before a session" in wallet.line().decode(), "the other caller was not recorded")
+                # That connection is counted after its record is written. Only then could the program end too early.
+                time.sleep(1)
+                insist(wallet.process.poll() is None, "the escape wallet ended while an export was owed its answer")
                 core.decodes.set()
                 insist(status.result() == 503, "the export's answer is not the refusal of its package")
             lines = [wallet.line().decode() for _ in range(2)]
