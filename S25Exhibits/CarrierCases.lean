@@ -288,20 +288,21 @@ def bindsAtCommit : Bool :=
     bound (accept (gate12 inFlight)) == none
 
 /-- `SPN-5`, `SPN-18`: a request that gate 13 or 14 refused under the commit hold keeps that answer and stages,
-also when the node locks down before the finish step. One that passed them meets gate 15, and one that met the
-Lockdown under the commit hold met gate 11. -/
+also when the node locks down before the finish step. One that passed them meets gate 15, also when another
+admission raised the high water since, and one that met the Lockdown under the commit hold met gate 11. -/
 def refusedBeforeLockdown : Bool :=
   let cfg := config false
   let owner := token 40
-  let commit := { timeEnv 100 5 with committed := true }
+  let commit := { timeEnv 100 5 with committed := some none }
   let wrongPin := { spend with pin := [9] }
-  let finish (req : SpendRequest) (env : StepEnv) (reason : Refusal) (stages : Bool) :=
-    let locked := { (beginLocal cfg req owner).state with lockedDown := true }
+  let finish (req : SpendRequest) (env : StepEnv) (reason : Refusal) (stages : Bool) (water := 0) :=
+    let locked := { (beginLocal cfg req owner).state with lockedDown := true, coordHighWater := water }
     let last := Node.step cfg locked env (.rulingSpend owner req .finish)
     replyIs last 200 (.refused reason.signView) && last.effects.isEmpty == !stages &&
       last.state.intents.all (fun i => i.retired == !stages && (i.holders == [1]) == stages)
   finish wrongPin commit .pin true && finish spend { commit with pinBudgetOk := false } .pinBudget true &&
-    finish spend { timeEnv 147 6 with committed := true } .horizon true && finish spend commit .lockdown false &&
+    finish spend { timeEnv 147 6 with committed := some (some .horizon) } .horizon true &&
+    finish spend commit .lockdown false && finish spend commit .lockdown false (water := 147) &&
     finish wrongPin (timeEnv 100 5) .lockdown false
 
 /-- `SPN-23`: the pair of a Spend whose refusal gate 20 would replay is bound at gate 12, also when the

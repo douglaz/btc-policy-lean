@@ -179,8 +179,9 @@ private def spend (dir : System.FilePath) : IO Unit := do
   let job ← fresh.shared.spawnOwner .sign fun owner => do
     let expired ← owner.chargePin fresh.localConfig.pinBudget .invalid 1000 id
     let valid ← owner.chargePin fresh.localConfig.pinBudget .normal 1200 id
-    return expired.any (·.2.isNone) && (valid.bind Prod.snd).any (·.decision == .pass)
-  check ((← IO.ofExcept (← IO.wait job)) == some true) "S25 expired Spend charged the PIN budget"
+    return expired.any (fun (env, charge) => env.committed == some (some .expiry) && charge.isNone) &&
+      valid.any (fun (env, charge) => env.committed == some none && charge.any (·.decision == .pass))
+  check ((← IO.ofExcept (← IO.wait job)) == some true) "S25 commit hold lost gate 13's decision or charged an expired Spend"
 
 private def carrier (dir : System.FilePath) : IO Unit := do
   let service ← fixture dir
@@ -325,7 +326,7 @@ private def refusedThenLocked (dir : System.FilePath) : IO Unit := do
   let answer := fun commit =>
     (S25Reply.encode cfg.policy .sign (S25Ingress.rulingStep cfg token request .finish { admitted with lockedDown := true }
       (S25Ingress.finishEnv commit env {})).obs)
-  refusal (answer (some (env, none))) "BAD_PIN" "pin"
+  refusal (answer (some ({ env with committed := some none }, none))) "BAD_PIN" "pin"
   refusal (answer none) "FRAUD_SUSPECTED" "lockdown"
 
 private def ruling (dir : System.FilePath) : IO Unit := do

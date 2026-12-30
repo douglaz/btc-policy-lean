@@ -58,14 +58,13 @@ def beginSpend (cfg : S25.Config) (token : SpendToken) (request : SpendRequest)
     (state : NodeState) (env : StepEnv) : StepResult :=
   rulingStep cfg token request .begin state env
 
-/-- What the finish step takes from the commit hold: its clock, its budget's answer, and whether the node was
-    still serving there. -/
+/-- What the finish step takes from the commit hold: its clock, with gate 13's decision when the node was still
+    serving there, and its budget's answer. -/
 def finishEnv (committed : Option (StepEnv × Option Budget.Charge)) (reg : StepEnv) (preflight : ChainView) : StepEnv :=
   { (committed.map Prod.fst).getD reg with
     registration := some reg.sample
     preflight := preflight
     transport := .retry
-    committed := committed.isSome
     pinBudgetOk := !(committed.bind Prod.snd).any (·.decision == .locked) }
 
 def unwindSpend (cfg : S25.Config) (token : SpendToken) (request : SpendRequest) (auth : Authentication)
@@ -438,7 +437,7 @@ private def Service.runRuling (service : Service) (owner : S25State.Owner) (body
     let result ← owner.transactIO fun state reg => do
       let env := finishEnv committed reg preflight
       let request ← if acquired && !state.refusesSigning &&
-          (spendClockGate checked (env.effective state) body.expiry).isNone &&
+          (env.commitGate checked state body.expiry).isNone &&
           (spendClockGate checked (env.registrationSample state) body.expiry).isNone then
           service.spendMembers body binding
         else pure binding

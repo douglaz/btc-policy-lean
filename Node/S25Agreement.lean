@@ -198,7 +198,7 @@ theorem refresh_admission_subordination (cfg : S25.Config) (state : NodeState) (
 
 theorem spend_decode_precedes_replay (cfg : S25.Config) (state : NodeState) (env : StepEnv)
     (request : SpendRequest) (intent : HolderIntent) (pin : PinVerdict)
-    (clock : spendClockGate cfg (env.effective state) request.auth.expiry = none)
+    (clock : env.commitGate cfg state request.auth.expiry = none)
     (registration : spendClockGate cfg (env.registrationSample state) request.auth.expiry = none)
     (budget : env.pinBudgetOk = true) (valid : (pin == .invalid) = false)
     (decodeFailed : (request.hot.hasNonWitnessUtxo || request.escape.hasNonWitnessUtxo) = true) :

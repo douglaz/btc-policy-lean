@@ -84,6 +84,11 @@ def expiryGate (cfg : Config) (env : StepEnv) (expiry : Nat) : Option Refusal :=
 def spendClockGate (cfg : Config) (env : StepEnv) (expiry : Nat) : Option Refusal :=
   (expiryGate cfg env expiry).or (if expiry < env.nowEff + cfg.policy.deliveryHorizon then some .horizon else none)
 
+/-- Gate 13: the decision of the commit hold where there was one. The high water can have risen since then, and
+gate 16 reads it as it stands. -/
+def StepEnv.commitGate (env : StepEnv) (cfg : Config) (s : NodeState) (expiry : Nat) : Option Refusal :=
+  env.committed.getD (spendClockGate cfg (env.effective s) expiry)
+
 def NonceRecord.live (n : NonceRecord) (env : StepEnv) : Bool :=
   n.owner.isSome || n.expiry > env.nowEff || n.monoDeadline.any (env.nowMono < ·)
 
@@ -387,8 +392,7 @@ registered since then stays unnamed by a refusal at gate 13, 14 or 16. -/
 def NodeState.ruleSpend (cfg : Config) (admitted : NodeState) (env : StepEnv)
   (req : SpendRequest) (intent : HolderIntent) (pin : PinVerdict) : Transition RelayDelivery := Id.run do
   let finish := admitted.publishSpend cfg req intent
-  let commitEnv := env.effective admitted
-  if let some reason := spendClockGate cfg commitEnv req.auth.expiry then
+  if let some reason := env.commitGate cfg admitted req.auth.expiry then
     return finish (.refused reason) true true
   if !env.pinBudgetOk then return finish (.refused .pinBudget) true true
   if pin == .invalid then return finish (.refused .pin) true true
@@ -470,14 +474,14 @@ def NodeState.endRulingWith (cfg : Config) (s : NodeState) (env : StepEnv) (t : 
     i.ruling && !i.retired && i.signatureTag == tag && i.carrierHash == cfg.crypto.carrierHash req)
     | return .refuse s .nonceReplay
   let needPreflight := !unwind && !s.refusesSigning && !(pin == .invalid) && env.pinBudgetOk &&
-    (spendClockGate cfg (env.effective s) req.auth.expiry).isNone
+    (env.commitGate cfg s req.auth.expiry).isNone
   if needPreflight && !s.inFlightTokens.contains t then return .refuse s .saturated
   let released := (s.setNonceOwner n.key none 0).releaseToken t
   if unwind then return ⟨released.putIntent i.retire, .ok, []⟩
   -- Gates 13 and 14 were decided under the commit hold. A Lockdown since then meets gate 15, which a
   -- request that they refused never reaches. Poison silences every answer.
-  let refusedAtCommit := env.committed && !s.poisoned && (pin == .invalid || !env.pinBudgetOk ||
-    (spendClockGate cfg (env.effective s) req.auth.expiry).isSome)
+  let refusedAtCommit := !s.poisoned && env.committed.any (fun clock =>
+    clock.isSome || pin == .invalid || !env.pinBudgetOk)
   if s.refusesSigning && !refusedAtCommit then return .refuse (released.putIntent i.retire) .lockdown
   if (env.registrationSample s).nowMono ≥ i.deadlineMono then
     return .refuse (released.putIntent i.retire) .expiry

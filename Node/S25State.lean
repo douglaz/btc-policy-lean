@@ -363,7 +363,9 @@ def Owner.chargePin (owner : Owner) (config : Budget.Config) (pin : S25.PinVerdi
       | .duress => Budget.Verdict.duress
       | .invalid => Budget.Verdict.wrong
     owner.shared.write (bindIntent state)
-    if (S25.spendClockGate owner.shared.config env expiry).isSome then return some (env, none)
+    let clock := S25.spendClockGate owner.shared.config env expiry
+    let env := { env with committed := some clock }
+    if clock.isSome then return some (env, none)
     let charge := Budget.charge config (← owner.shared.pinBudget.get) env.nowMono verdict
     owner.shared.pinBudget.set charge.next
     return some (env, some charge)

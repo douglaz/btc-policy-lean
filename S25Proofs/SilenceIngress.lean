@@ -182,10 +182,10 @@ theorem registrationPins (env : StepEnv) (y : NodeState) (a : Bool) (d : Nat) (s
   unfold StepEnv.registrationSample
   split <;> rfl
 
-theorem effectivePins (env : StepEnv) (y : NodeState) (a : Bool) (d : Nat) (sl : List SelectedSlot)
-    (it : List HolderIntent) :
-    env.effective { y with armed := a, overlayDeadline := d, selectedSlots := sl, intents := it } =
-      env.effective y := rfl
+theorem commitGatePins (cfg : Config) (env : StepEnv) (expiry : Nat) (y : NodeState) (a : Bool) (d : Nat)
+    (sl : List SelectedSlot) (it : List HolderIntent) :
+    env.commitGate cfg { y with armed := a, overlayDeadline := d, selectedSlots := sl, intents := it } expiry =
+      env.commitGate cfg y expiry := rfl
 
 theorem pairPins (y : NodeState) (a : Bool) (d : Nat) (sl : List SelectedSlot) (it : List HolderIntent) :
     ({ y with armed := a, overlayDeadline := d, selectedSlots := sl, intents := it } : NodeState).pair = y.pair := rfl
@@ -219,7 +219,7 @@ theorem ruleSpendTwin {cfg : Config} {l r : NodeState} (twin : Twin cfg l r) (en
   rw [HolderIntent.eraseEq iEq] at hL
   unfold NodeState.ruleSpend at hL hR
   simp only [Id.run, idPure, NodeState.acceptedReplay, invalid,
-    registrationPins, effectivePins, pairPins] at hL hR
+    registrationPins, commitGatePins, pairPins] at hL hR
   repeat' split at hL
   all_goals
     subst hL
@@ -823,7 +823,7 @@ theorem endRulingWithTwin {cfg : Config} {l r : NodeState} (twin : Twin cfg l r)
       have deadline : il.deadlineMono = ir.deadlineMono := by rw [HolderIntent.eraseEq same]
       simp only [twin.field NodeState.inFlightTokens (fun _ => rfl),
         twin.field NodeState.refusesSigning (fun _ => rfl), twin.field NodeState.poisoned (fun _ => rfl),
-        twin.field (fun s => env.effective s) (fun _ => rfl),
+        twin.field (fun s => env.commitGate cfg s req.auth.expiry) (fun _ => rfl),
         twin.field (fun s => env.registrationSample s) (fun _ => by cases env.registration <;> rfl),
         invalid, deadline] at belowL belowR ⊢
       have retired : Twin cfg _ _ := putIntentTwin released
