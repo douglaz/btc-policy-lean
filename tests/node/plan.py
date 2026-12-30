@@ -836,6 +836,16 @@ def devices(desk):
         insist(not any(key[:1] == b"\x06" for texts in plain for text in texts for key in j.psbt_maps(text)[1][0]),
                "a plan of a vault without a wallet policy has a derivation field")
         policy.write_text(row["wallet_policy_json"])
+        # CNF-187: only Recovery goes on with a file that the index does not name, or an index that it cannot read.
+        index = vault.sealed / "backup-index.json"
+        for text, reason in ((None, "backup-index.json does not name it"), ("{}", "backup-index:members: ")):
+            if text:
+                index.write_text(text)
+            for plan in (spend, refresh):
+                run = plan()
+                insist(run.returncode == 1 and reason in run.err and not run.folder.exists(), f"a plan beside an index without the file: {run.err}")
+            insist(j.psbt_maps(files(sealed())[0]) == j.psbt_maps(j.with_hints(plain[2][0], theirs)), "Recovery stopped at the index")
+        index.write_text(json.dumps({"files": {h.POLICY: ""}}))
         # An Escape pays no vault output. A Spend's change is its second output and a Refresh has one.
         marks = {"escape": (), "hot": (1,), "refresh": (0,)}
         for plan, texts, wanted in ((spend, plain[0], [(own, marks["escape"]), (own, marks["hot"])]), (refresh, plain[1], [(own, marks["refresh"])]),
@@ -871,6 +881,10 @@ def devices(desk):
             insist(run.returncode == 1 and "wallet-policy.json: wallet-policy:not-canonical" in run.err and not proxy.calls and not run.folder.exists(),
                    f"a plan from a damaged wallet policy: {what}: {proxy.calls} {run.err}")
         insist(files(recover()) == plain[2], "a Recovery without --wallet-policy changed with the file")
+        policy.unlink()
+        for plan in (spend, sealed):
+            run = plan()
+            insist(run.returncode == 1 and "wallet-policy.json: missing from the sealed set" in run.err, f"a plan without the file that the index names: {run.err}")
     finally:
         core("setmocktime", 0)
 

@@ -73,21 +73,25 @@ private def policyFault (path : String) (refusal : Refusal) : String :=
   s!"{path}: {refusal.code}: it is not the wallet policy of this vault. {restoreBackup}"
 
 /-- `OPR-94`: what the set's own `wallet-policy.json` names, once it passed `MAN-48`'s check: nothing for a
-    vault without the file. A file that the index lists and the folder lacks is a fault of the file. An index
-    that is there and cannot be read refuses too, except in Recovery (`cold`), which needs no field. -/
+    vault without the file. `CNF-187`: a file that the index names and the folder lacks is refused, and so
+    are a file that the index does not name and an index that is there and cannot be read, except in Recovery
+    (`cold`), which goes on with what the folder has. -/
 private def Sealed.policy (vault : Sealed) (cold := false) : Run Psbt.Signers := do
   let name := Artifact.walletPolicy.filename
   let path := s!"{vault.directory}/{name}"
-  if (← (System.FilePath.symlinkMetadata path).toBaseIO) matches .error (.noFileOrDirectory ..) then
-    let (index, indexName) := (s!"{vault.directory}/backup-index.json", "backup-index.json")
-    if (← (System.FilePath.symlinkMetadata index).toBaseIO) matches .error (.noFileOrDirectory ..) then return []
-    let read : Run Bool := do
-      let bytes ← readRegular index indexName s!"cannot read {index}" s!"{indexName}: not a regular file. {restoreBackup}"
-      let files := Json.field (← Json.parse (← need (String.fromUTF8? bytes) s!"{indexName} is not UTF-8 text") indexName) "files"
-      return (files.bind (Json.field · name)).isSome
-    let listed ← if cold then tryCatch read fun _ => pure false else read
-    if listed then throw s!"{name}: missing from the sealed set. {restoreBackup}"
+  let (index, indexName) := (s!"{vault.directory}/backup-index.json", Artifact.backupIndex.filename)
+  let read : Run Bool := do
+    unless ← Artifact.backupIndex.present vault.directory do return false
+    let bytes ← readRegular index indexName s!"cannot read {index}" s!"{indexName}: not a regular file. {restoreBackup}"
+    let text ← need (String.fromUTF8? bytes) s!"{indexName} is not UTF-8 text"
+    match indexNamesPolicy text with
+    | .ok named => return named
+    | .error reason => throw s!"{(Refusal.backupIndex reason).code}: {indexName} cannot be read. {restoreBackup}"
+  let named ← if cold then tryCatch read fun _ => pure false else read
+  unless ← Artifact.walletPolicy.present vault.directory do
+    if named then throw s!"{name}: missing from the sealed set. {restoreBackup}"
     return []
+  unless named || cold do throw s!"{name}: {indexName} does not name it. {restoreBackup}"
   let bytes ← readRegular path name s!"cannot read {path}" s!"{name}: not a regular file. {restoreBackup}"
   let text ← need (String.fromUTF8? bytes) s!"{name} is not UTF-8 text"
   let accounts ← liftExcept ((vault.vault.checkPolicy text).mapError (policyFault name))

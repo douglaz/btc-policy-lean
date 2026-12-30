@@ -36,7 +36,7 @@ The build uses no external Lean package. The local `secp-shim` package under `c/
 pinned libsecp256k1 and holds the node's wiped native buffers. The node and operator kit also
 link the pinned OpenSSL for TLS 1.3. The verifier links libsecp256k1 without OpenSSL.
 
-The verifier checks the five public artifacts of a sealed ceremony, and its `wallet-policy.json` when it has one, for mutual consistency
+The verifier checks the five public artifacts of a sealed ceremony, and its `wallet-policy.json` when it has one or its index names one, for mutual consistency
 and verifies every channel endorsement under the signing keys in the supplied vault
 descriptor. Use a trusted descriptor or wallet ID to identify the ceremony you intended to
 verify. It also validates Refresh and Spend requests, where a Spend carries one Escape, and
@@ -457,7 +457,9 @@ With a `wallet-policy.json` in the sealed set, `spend plan`, `refresh plan`, `re
 name in each file the keys that sign it, so that a hardware signer finds its own: BIP-174's derivation field of the
 user key in every input and in every output to the vault, or of the three recovery keys in every input. They add
 nothing else, never a global extended public key, and without the file they add nothing. A file that is not this
-vault's wallet policy refuses these four commands and `backup verify`, and no other. `recover plan --backup` reads it
+vault's wallet policy refuses these four commands and `backup verify`, and no other. They also refuse a file that
+`backup-index.json` names and the set lacks. A file that the index does not name, or an index that cannot be read, refuses all but
+`recover plan`. `recover plan --backup` reads it
 from `--wallet-policy`; leave that flag out if the file is damaged, for a signer that needs no such field.
 `spend submit`, `refresh submit` and `recover finalize` compare these fields with nothing, and send none to a guardian.
 No command takes a PSBT with a global extended public key, or one whose input the signer finalized: a signer must

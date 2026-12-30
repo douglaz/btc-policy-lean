@@ -1277,6 +1277,7 @@ A failed check exits 1 and names the file and the fix:
 | `node-<id>.toml: it is not the canonical template of this manifest for this member (WIR-15)` | The template was edited, saved with other line ends or belongs to another vault. Restore it from another copy of the same generation |
 | `<file>: larger than the … bytes MAN-33 allows` | It is not the file the ceremony wrote. Restore it from another copy of the same generation |
 | `wallet-policy.json: wallet-policy:…: it is not the wallet policy of this vault` or `independence:…` | Do not register it on a device. Restore the set from another copy of the same generation |
+| `wallet-policy.json: missing from the sealed set`, `wallet-policy.json: backup-index.json does not name it` or `backup-index:…`, from a command that names the signers' keys | The set lost the file or its entry, or the index is damaged. Restore the set from another copy of the same generation. `btc-policy-verify verify` refuses such a set too, and `recover plan` goes on unless the index names a file that is gone |
 | `backup-index.json: it has the member …`, `lists …, which is no other file of the sealed set` or `does not list …` | The index is not the one `ceremony seal` wrote. Copy the sealed folder again |
 
 ## 10. Retire a vault

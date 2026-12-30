@@ -10,8 +10,11 @@ or wallet ID from that ceremony.
 the folder holds one. Each key in it must be admitted under MAN-47 and derive, through `/0/0`, the
 descriptor's key at the same place, and the whole text must be the one the ceremony writes for those keys. The independence
 comparisons then cover the parents, their `/0` children and the master fingerprints. The file's own origin of a
-person's key proves nothing about the device: only its fingerprint's repetition is judged. A folder without
-the file passes. The guardians never receive the file, and no command that sends a request depends on it.
+person's key proves nothing about the device: only its fingerprint's repetition is judged.
+`backup-index.json` must name the file exactly when the folder holds it: a file without an entry, an entry without the file
+and an index that cannot be read are refused. A folder without an index counts as one that names nothing, and a folder
+that lost the file and its entry passes, because nothing signed names the file. Every other name in the index and every hash are for
+`backup verify`. The guardians never receive the file, and no command that sends a request depends on it.
 
 ## LiveVault
 
@@ -29,7 +32,7 @@ directory enumeration or network access.
 | File | Reader limit in bytes |
 |---|---:|
 | `manifest.json` | 131,072 |
-| `descriptor.txt`, and `wallet-policy.json` when `verify` finds it | 16,384 each |
+| `descriptor.txt`, and `backup-index.json` and `wallet-policy.json` when `verify` finds them | 16,384 each |
 | `wallet-id.txt`, `manifest-hash.txt`, `coordinator-auth.pubkey` | 256 each |
 
 These limits apply to the file bytes before UTF-8 decoding and trimming ASCII space, tab,

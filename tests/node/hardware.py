@@ -4,8 +4,8 @@ constant. No guardian process and no backend runs.
 `WIR-44`: the two published inputs seal the published wallet policy file, descriptor and `wallet_id`.
 `CNF-186`: without the option the ceremony writes the bytes that the program published before it wrote
 (`tests/vectors/ceremony/without-option.json`), and a half-given option is refused. `CNF-187`: the offline
-verifier, `backup verify` and `backup challenge` refuse every other text of the file.
-`CNF-114`: `ceremony assemble` writes nothing before the recovery timelock is confirmed. `CNF-188`: the option's
+verifier, `backup verify` and `backup challenge` refuse every other text of the file, and hold the index to
+it. `CNF-114`: `ceremony assemble` writes nothing before the recovery timelock is confirmed. `CNF-188`: the option's
 comparisons. `CNF-189`: the challenge's derivation fields. `CNF-190`, `CNF-191`: the pairs and outputs that a
 device cannot refuse, given to the offline validator and to `spend submit`."""
 
@@ -368,23 +368,41 @@ def corpus(desk):
     passed = desk.edited(lambda _: put(0, desk.user.text(fingerprint="0a0b0c0d")))
     says(desk.run(desk.verifier, "verify", passed), 0, vault["wallet_id"], "another fingerprint of the user key")
     says(desk.run(desk.operator, "backup", "verify", passed), 3, "ok: wallet-policy.json", "another fingerprint of the user key")
-    unlisted, gone, both = (desk.edited(lambda text: text) for _ in range(3))
+    unlisted, gone, both, bare = (desk.edited(lambda text: text) for _ in range(4))
     desk.reindex(unlisted, {POLICY: None})
     (gone / POLICY).unlink()
+    (bare / "backup-index.json").unlink()
+    index, unread = gone / "backup-index.json", desk.edited(lambda text: text)
+    whole = index.read_text()
+    offline = lambda folder, code, what: says(desk.run(desk.verifier, "verify", folder), 1, f"{code}\n", f"offline verification of {what}")
+    challenge = lambda folder, reason, what: says(desk.run(
+        desk.operator, "backup", "challenge", "--sealed", folder, "--out", folder / "challenge"), 1, reason, f"a challenge from {what}")
+    for folder, what in ((unlisted, "a set whose index does not name the policy file"), (bare, "a set with the policy file and no index")):
+        offline(folder, "backup-index:wallet-policy-unlisted", what)
+        challenge(folder, "wallet-policy.json: backup-index.json does not name it", what)
+    offline(gone, "artifact:wallet-policy.json:missing", "a set that lost its policy file")
+    for text, code, reason in (("", "backup-index:json", "backup-index:json: "), ("[]", "backup-index:json", "backup-index:json: "),
+                               (whole.replace('"files"', '"file"'), "backup-index:members", "backup-index:members: "),
+                               (whole.replace("{", '{"files":{},', 1), "backup-index:json", "backup-index:json: "),
+                               (whole.ljust(16385), "artifact:backup-index.json:oversized", "larger than the 16384 bytes MAN-33 allows")):
+        (unread / "backup-index.json").write_text(text)
+        offline(unread, code, "a set with an index that cannot be read")
+        challenge(unread, reason, "a set with an index that cannot be read")
     says(desk.run(desk.operator, "backup", "verify", unlisted), 1, "wallet-policy.json: not part of the sealed set", "a file without an entry")
     says(desk.run(desk.operator, "backup", "verify", gone), 1, "wallet-policy.json: missing from the backup", "an entry without its file")
     says(desk.run(desk.operator, "backup", "challenge", "--sealed", gone, "--out", gone / "challenge"), 1,
          "wallet-policy.json: missing from the sealed set", "a challenge from a set that lost its policy file")
-    index = gone / "backup-index.json"
-    index.write_text(index.read_text().ljust(16385))
+    index.write_text(whole.ljust(16385))
     says(desk.run(desk.operator, "backup", "challenge", "--sealed", gone, "--out", gone / "challenge"), 1,
          "backup-index.json: larger than the 16384 bytes MAN-33 allows", "a challenge over an index beyond its limit")
+    index.write_text(whole)
     os.mkfifo(gone / POLICY)
     says(desk.run(desk.operator, "backup", "challenge", "--sealed", gone, "--out", gone / "challenge"), 1,
          "wallet-policy.json: not a regular file", "a challenge from a set whose policy file is a pipe")
     (both / POLICY).unlink()
     desk.reindex(both, {POLICY: None})
     says(desk.run(desk.operator, "backup", "verify", both), 3, "no wallet policy file", "a set that lost the file and its entry")
+    says(desk.run(desk.verifier, "verify", both), 0, vault["wallet_id"], "offline verification without the file and its entry")
     return len(cases)
 
 

@@ -80,12 +80,12 @@ def readText (path : String) : Run String :=
 
 /-- `MAN-33`: the most bytes a listed artifact may hold, by its name in the set. -/
 def artifactLimit (name : String) : Option Nat :=
-  let shared : List Verifier.Artifact := [.manifest, .descriptor, .walletId, .manifestHash, .coordinatorKey, .walletPolicy]
+  let shared : List Verifier.Artifact := [.manifest, .descriptor, .walletId, .manifestHash, .coordinatorKey, .walletPolicy, .backupIndex]
   match shared.find? (·.filename == name) with
   | some file => some file.limit
   | none =>
     if name == "ceremony.json" || begins name "node-" then some Node.Configuration.maxBytes
-    else if name == "descriptor-backup.json" || name == "backup-index.json" then some 16384
+    else if name == "descriptor-backup.json" then some 16384
     else if begins name "endorsement-" then some 256 else none
 
 /-- Refuses the bytes of a listed artifact over its limit, before they are parsed or written. -/

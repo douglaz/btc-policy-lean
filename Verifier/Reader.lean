@@ -8,7 +8,7 @@ import Verifier.SocketAddress
 namespace Verifier
 
 inductive Artifact where
-  | manifest | descriptor | walletId | manifestHash | coordinatorKey | walletPolicy
+  | manifest | descriptor | walletId | manifestHash | coordinatorKey | walletPolicy | backupIndex
   deriving Repr
 
 def Artifact.filename : Artifact → String
@@ -18,11 +18,12 @@ def Artifact.filename : Artifact → String
   | .manifestHash => "manifest-hash.txt"
   | .coordinatorKey => "coordinator-auth.pubkey"
   | .walletPolicy => "wallet-policy.json"
+  | .backupIndex => "backup-index.json"
 
 /-- `MAN-33`: the most bytes each file may hold, a final newline included. -/
 def Artifact.limit : Artifact → Nat
   | .manifest => 128 * 1024
-  | .descriptor | .walletPolicy => 16 * 1024
+  | .descriptor | .walletPolicy | .backupIndex => 16 * 1024
   | .walletId | .manifestHash | .coordinatorKey => 256
 
 inductive ReadError where
@@ -47,6 +48,10 @@ inductive Destination where
 
 inductive EndorsementError where
   | hexForm | length | der | highS | invalidScalar | verification | preimage | crypto
+  deriving Repr
+
+inductive IndexError where
+  | json | members | policyUnlisted
   deriving Repr
 
 inductive Refusal where
@@ -76,6 +81,7 @@ inductive Refusal where
   | policyRange (field : String)
   | independence (reason : ManifestIndependence.Error)
   | walletPolicy (reason : WalletPolicy.Error)
+  | backupIndex (reason : IndexError)
   | manifestWidths
   | manifestHashMismatch
   | endorsement (index : Nat) (reason : EndorsementError)
@@ -160,6 +166,11 @@ private def endorsementReason : EndorsementError → String
   | .preimage => "preimage"
   | .crypto => "crypto"
 
+private def indexReason : IndexError → String
+  | .json => "json"
+  | .members => "members"
+  | .policyUnlisted => "wallet-policy-unlisted"
+
 /-- Render a refusal for diagnostics. Key errors report the role and reason. -/
 def Refusal.code : Refusal → String
   | .artifact file reason => s!"artifact:{file.filename}:{readReason reason}"
@@ -193,6 +204,7 @@ def Refusal.code : Refusal → String
     | .derivation => "derivation"
     | .intersection => "key-intersection"
   | .walletPolicy reason => "wallet-policy:" ++ reason.code
+  | .backupIndex reason => "backup-index:" ++ indexReason reason
   | .manifestWidths => "manifest-widths"
   | .manifestHashMismatch => "manifest-hash-mismatch"
   | .endorsement index reason => s!"endorsement:{endorsementReason reason}:{index}"
@@ -577,14 +589,29 @@ def readArtifacts (directory : System.FilePath) (cold := false) : IO (Except Ref
   | .ok text =>
     readRevisionFive directory text cold
 
-/-- Offline verification: the shared checks, then the wallet policy file if the set has one. No other
-    reader takes a fault of that file for a fault of the set. -/
+/-- Whether the folder has an entry of this name, a broken link included. -/
+def Artifact.present (directory : System.FilePath) (file : Artifact) : BaseIO Bool :=
+  return !((← (directory / file.filename).symlinkMetadata.toBaseIO) matches .error (.noFileOrDirectory ..))
+
+/-- Whether the text of `backup-index.json` names the wallet policy file. Its other names and every hash
+    are for `backup verify`. -/
+def indexNamesPolicy (text : String) : Except IndexError Bool := do
+  let .ok (.object members) := StrictJson.parse text | throw .json
+  let some (_, .object files) := members.find? (·.1 == "files") | throw .members
+  return files.any (·.1 == Artifact.walletPolicy.filename)
+
+/-- Offline verification: the shared checks, then the wallet policy file if the set has one. The index names
+    that file exactly when the set has it (`CNF-187`), and a folder without an index names nothing. No other
+    reader takes a fault of either for a fault of the set. -/
 def verifyArtifacts (directory : System.FilePath) : IO (Except Refusal LiveVault) :=
   (do
     let vault ← ExceptT.mk (readArtifacts directory)
-    match ← (directory / Artifact.walletPolicy.filename).symlinkMetadata.toBaseIO with
-    | .error (.noFileOrDirectory ..) => return vault
-    | _ => pure ()
+    let named ← if ← Artifact.backupIndex.present directory then
+        fromCheck ((indexNamesPolicy (← readText directory .backupIndex (trim := false))).mapError .backupIndex)
+      else pure false
+    unless named do
+      if ← Artifact.walletPolicy.present directory then throw (.backupIndex .policyUnlisted)
+      return vault
     discard <| fromCheck (vault.checkPolicy (← readText directory .walletPolicy (trim := false)))
     return vault : ExceptT Refusal IO LiveVault).run
 
