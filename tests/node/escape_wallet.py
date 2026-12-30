@@ -237,7 +237,9 @@ def owed_answer(operator, root, vault, credential, port):
                 core.decodes.set()
                 insist(status.result() == 503, "the export's answer is not the refusal of its package")
             lines = [wallet.line().decode() for _ in range(2)]
-            insist(f"export for {txid} not packaged" in lines[0] and lines[1] == "served 2 connection(s)\n"
+            # The other caller's connection is counted after its record is written, so perhaps not yet here.
+            insist(f"export for {txid} not packaged" in lines[0]
+                   and lines[1] in ("served 1 connection(s)\n", "served 2 connection(s)\n")
                    and wallet.process.wait(timeout=10) == 0, f"the escape wallet ended without the export's record: {lines}")
         finally:
             core.decodes.set()
