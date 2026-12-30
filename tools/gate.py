@@ -2347,6 +2347,12 @@ def node_controls(plant):
          "kit: the package was submitted under Bitcoin Core's own feerate bound"),
         ("escape-package-weight-unbounded", "unless weight + child.weight ≤ maxPackageWeight do", "unless true do",
          "kit: a parent of 403417 weight units at a floor of 1000 sat/kvB was answered 200, its children paid [5920]"),
+        ("escape-locked-wallet-served", "| .wsh script | .shWsh script => locked script", "| .wsh script | .shWsh script => false",
+         "kit: an escape wallet whose descriptor is locked said "),
+        ("escape-open-wallet-refused", "locked left && locked right", "locked left || locked right",
+         "kit: an escape wallet whose descriptor is open said "),
+        ("escape-address-each-export", "wallet.addresses.modify ((txid, address) :: ·)", "pure ()",
+         "kit: the exports of one parent took 4 addresses"),
         ("escape-child-kept-too-cheap", " && childFee known.vsize ≤ known.fee then", " then",
          "kit: a parent of 403416 weight units at a floor of 20001 sat/kvB was answered 200, its children paid [5920]"),
     ):

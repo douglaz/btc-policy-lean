@@ -671,6 +671,10 @@ holds the keys of the sealed `escape_descriptor`.
    {"event":"serving","endpoint":"escape.example:8444","tls":true,"recipient":1}
    ```
 
+   It does not start when every way to spend the `escape_descriptor` needs a time lock (`after` or
+   `older`): the child it builds waits for none, so Bitcoin Core would never take it. The ceremony
+   admits such a descriptor, so choose one with a way to spend at once if you want this export.
+
    It prints one line per event and keeps running. It serves up to 128 connections side by side,
    so a caller that connects and stalls holds up no guardian.
 

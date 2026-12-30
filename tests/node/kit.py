@@ -134,12 +134,13 @@ def fill(template, secrets_by_key):
 def ceremony(root, node, operator, inventory, *, ports, backends, hosts=("127.0.0.1",) * 5, network="regtest",
              recovery_lock=c.RECOVERY_LOCK, policy=POLICY, escape_operator=None, flags=("--allow-weak-kdf",),
              secrets_for=lambda index: {}, inside=lambda index, folder, command: command, recovery=None, more=(),
-             escape_keys=1):
+             escape_keys=1, escape_form=None):
     """One vault from five guardian processes in folders of their own and one coordinator folder.
     `inside(k, folder, command)` wraps every command of the guardian spawned k-th: its host and
     its namespaces. That guardian serves at hosts[k], ports[k], beside backends[k], with
     `secrets_for(k)`, whatever node id its key gives it. The first also pins the endpoints in `more`.
-    The escape wallet is a P2WPKH one, or with `escape_keys` 3 a 2-of-3 multisig."""
+    The escape wallet is a P2WPKH one, with `escape_keys` 3 a 2-of-3 multisig, or what `escape_form` makes
+    of its keys."""
     testnet = network != "bitcoin"
     pins = (b"1" + c.secret(inventory, 8).hex().encode(), b"9" + c.secret(inventory, 8).hex().encode())
     inventory.extend(pins)
@@ -171,7 +172,7 @@ def ceremony(root, node, operator, inventory, *, ports, backends, hosts=("127.0.
     run([operator, "key", "new", "--out", key_file], cwd=root, expect=1)
     recovery = recovery or [c.secret(inventory) for _ in range(3)]
     escape = [c.destination(inventory, policy["max_derivation_index"], testnet) for _ in range(escape_keys)]
-    descriptor = escape[0].descriptor if escape_keys == 1 else multisig(row.expression for row in escape)
+    descriptor = escape[0].descriptor if escape_keys == 1 else (escape_form or multisig)([row.expression for row in escape])
     hot = c.destination(inventory, policy["max_derivation_index"], testnet)
     desk = root / "coordinator"
     desk.mkdir(mode=0o700)

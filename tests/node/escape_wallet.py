@@ -124,10 +124,14 @@ class CoreHandler(http.server.BaseHTTPRequestHandler):
         return {"package_msg": "success", "tx-results": {name: {"txid": name} for name in (self.server.txid, txid)}}
 
 
-def serve(operator, root, sealed, core, ceiling, *extra):
-    child = l.Node([operator, "escape-wallet", "serve", "--sealed", sealed, "--credential", root / "credential.hex",
+def launch(operator, root, sealed, core, ceiling, *extra):
+    return l.Node([operator, "escape-wallet", "serve", "--sealed", sealed, "--credential", root / "credential.hex",
                     "--core", f"{l.HOST}:{core.server_port}", "--core-auth", root / "core.auth", "--wallet", "escape",
                     "--package-feerate", str(RATE), "--max-child-fee", str(ceiling), *extra], root)
+
+
+def serve(*arguments):
+    child = launch(*arguments)
     insist(json.loads(child.line())["event"] == "serving", "escape-wallet serve did not start")
     return child
 
@@ -187,29 +191,54 @@ def child_fee_ceiling(operator, root, vault, credential, port):
 
 
 def packages(operator, root, vault, credential, port):
-    """One parent exported again and again, to one serving wallet."""
+    """One parent exported again and again, to one serving wallet, which takes one address for all its children."""
     limit = 404_000 - CHILD_WEIGHT
     # At this floor the second signature is 3 bytes longer, so that its child is 1 vB larger than the first.
     dear, dear_fee = (RATE + 2) * 1000, (RATE + 2) * (PARENT_VSIZE + CHILD_VSIZE + 1)
     with answering(scripted(os.urandom(32).hex(), vault)) as core:
         wallet = serve(operator, root, vault.sealed, core, dear_fee)
         try:
-            # The floor, the parent's weight, and what the child then pays, or none when it is too heavy.
-            for core.floor, core.weight, fee in ((1000, limit + 1, None), (1000, limit, CHILD_FEE),
-                                                 (RISEN, limit, RISEN_FEE), (1000, limit, RISEN_FEE), (dear, 600, dear_fee)):
+            # The floor, the parent's weight, the bytes each signature is longer, and what the child then pays, or
+            # none when it is too heavy or its signature takes it above the ceiling.
+            for core.floor, core.weight, core.longer, fee in (
+                    (dear, 600, [7], None), (1000, limit + 1, [], None), (1000, limit, [], CHILD_FEE),
+                    (RISEN, limit, [], RISEN_FEE), (1000, limit, [], RISEN_FEE), (dear, 600, [0, 3], dear_fee)):
                 del core.packages[:]
-                core.longer = [0, 3] if core.floor == dear else []
                 with socket.create_connection((l.HOST, port), timeout=30) as link:
                     status = export(link, credential, *session(link, vault, core.txid))
                 event = json.loads(wallet.line())
                 insist((status, paid(core)) == ((200, [fee]) if fee else (503, [])),
                        f"a parent of {core.weight} weight units at a floor of {core.floor} sat/kvB was answered "
                        f"{status}, its children paid {paid(core)}: {event}")
-                insist(fee or "404000 weight units" in event["reason"], f"the heavy package was refused for: {event}")
+                insist(fee or ("404000 weight units" if core.weight > limit else "--max-child-fee") in event["reason"],
+                       f"the package was refused for: {event}")
                 insist(all(rest == [0] for _, *rest in core.packages),
                        "the package was submitted under Bitcoin Core's own feerate bound")
+            asked = core.methods.count("getnewaddress")
+            insist(asked == 1, f"the exports of one parent took {asked} addresses")
         finally:
             wallet.kill()
+
+
+def time_locks(node, operator, root, inventory, port, auth):
+    """An escape wallet that can only spend behind a time lock is refused at the start, before Bitcoin Core is
+    asked for anything. One with a way around its lock is served."""
+    for name, form in (("locked", "or_i(and_v(v:pk({}),after(900000)),and_v(v:pk({}),older(144)))"),
+                       ("open", "or_i(and_v(v:pk({}),after(900000)),pk({}))")):
+        (root / name).mkdir()
+        with k.ceremony(root / name, node, operator, inventory, ports=l.available_ports(5),
+                        backends=["127.0.0.1:8332"] * 5, secrets_for=lambda _: auth, escape_keys=2,
+                        escape_operator={"endpoint": f"{l.HOST}:{port}", "recipient": 1},
+                        escape_form=lambda keys, form=form: c.checksum(f"wsh({form.format(*keys)})")) as vault:
+            pass
+        with answering(Core(os.urandom(32).hex())) as core:
+            wallet = launch(operator, root, vault.sealed, core, CHILD_FEE)
+            try:
+                said = wallet.process.stdout.readline() or wallet.process.stderr.read()
+                insist((b"needs a time lock" in said and not core.methods) if name == "locked" else b'"serving"' in said,
+                       f"an escape wallet whose descriptor is {name} said {said}, and asked {core.methods}")
+            finally:
+                wallet.kill()
 
 
 def real_package(operator, root, vault, credential, port, core):
@@ -370,6 +399,7 @@ def check(root, node, operator, inventory):
         pass
     child_fee_ceiling(operator, root, vault, credential, port)
     packages(operator, root, vault, credential, port)
+    time_locks(node, operator, root, inventory, port, auth)
     real_package(operator, root, vault, credential, port, core)
     owed_answer(operator, root, vault, credential, port)
     member_binding(operator, root, vault, credential, port, inventory)

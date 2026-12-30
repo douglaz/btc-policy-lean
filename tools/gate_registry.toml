@@ -905,7 +905,8 @@ full = "The mainnet refusal controls rebuild the installed programs in isolation
 patterns = ["Operator/EscapeWallet.lean", "tests/node/escape_wallet.py", "tests/node/kit.py"]
 controls = ["escape-wallet-admits-unbound", "escape-child-fee-unbounded", "escape-package-floor-unread",
             "escape-package-feerate-bounded", "escape-package-weight-unbounded", "escape-child-kept-too-cheap",
-            "escape-child-size-fixed"]
+            "escape-child-size-fixed", "escape-locked-wallet-served", "escape-open-wallet-refused",
+            "escape-address-each-export"]
 full = "The escape wallet controls rebuild the installed programs in isolation."
 
 [[entry]]

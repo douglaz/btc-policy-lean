@@ -31,6 +31,14 @@ def init (out : String) : Run String := do
   return s!"tls_pubkey_hex {hexEncode key}\ncredential.hex and tls-seed.hex written to {out}: " ++
     "the credential goes to each guardian over a private channel, the seed never leaves this machine"
 
+/-- Whether every way to spend needs a time lock. -/
+private def locked : DescriptorGrammar.Script → Bool
+  | .older _ | .after _ => true
+  | .verify child => locked child
+  | .andV left right => locked left || locked right
+  | .orI left right => locked left && locked right
+  | _ => false
+
 /-- A signed child of one parent. -/
 structure Child where
   parent : String
@@ -62,6 +70,8 @@ structure Wallet where
   /-- The children made for each parent, the latest first, so a repeated export submits the same package
       while its child still pays enough. -/
   children : IO.Ref (List Child)
+  /-- The address each parent's children pay, so exports that fail take no more than one from the wallet. -/
+  addresses : IO.Ref (List (String × String))
   /-- Held for a whole package, so two guardians that export one parent at once get one child. -/
   packaging : Std.Mutex Unit
 
@@ -86,7 +96,7 @@ private def btc (sats : Nat) : String :=
   let part := toString (sats % 100000000)
   s!"{sats / 100000000}.{"".pushn '0' (8 - part.length)}{part}"
 
-/-- A child that spends every exported output to a fresh address of the wallet, at a fee that
+/-- A child that spends every exported output to an address of the wallet, one for each parent, at a fee that
     lifts parent and child together to the package feerate at the signed child's own size, and
     never above `maxChildFee`. -/
 private def child (wallet : Wallet) (txid hex : String) (vsize fee : Nat) (outputs : List (Nat × Nat)) :
@@ -140,7 +150,12 @@ private def child (wallet : Wallet) (txid hex : String) (vsize fee : Nat) (outpu
     return child
   if let some known := (← wallet.children.get).find? fun known => known.parent == txid && childFee known.vsize ≤ known.fee then
     return ← light known
-  let address ← read (str (← wallet.core.call "getnewaddress" "" wallet.name)) "address"
+  let address ← match (← wallet.addresses.get).lookup txid with
+    | some address => pure address
+    | none =>
+      let address ← read (str (← wallet.core.call "getnewaddress" "" wallet.name)) "address"
+      wallet.addresses.modify ((txid, address) :: ·)
+      pure address
   let sign := fun (due : Nat) => show Run Child from do
     let raw ← read (str (← wallet.core.call "createrawtransaction"
       s!"[{",".intercalate inputs}],[\{\"{address}\":{btc (total - due)}}]")) "raw child"
@@ -312,6 +327,11 @@ def admission (code : UInt32) : Option String :=
 def serve (vault : Sealed) (core : Core) (name credentialPath : String) (seedPath listen : Option String)
     (rate maxChildFee : Nat) (count : Option Nat) : Run String := do
   let (endpoint, recipient, pinned) ← provisioned vault
+  let descriptor ← need (DescriptorGrammar.parse vault.vault.escapeDescriptor).toOption
+    "the sealed escape descriptor cannot be read"
+  -- The child has no lock time and no relative lock, so Bitcoin Core could never sign or take it.
+  if match descriptor.output with | .bare script | .wsh script | .shWsh script => locked script | _ => false then
+    throw "every way to spend the sealed escape descriptor needs a time lock, and a child cannot wait for one"
   let bindEndpoint := listen.getD endpoint
   unless pinned.isSome || (Node.Http.loopback bindEndpoint).isOk do
     throw "a plaintext escape wallet must listen on loopback"
@@ -332,7 +352,7 @@ def serve (vault : Sealed) (core : Core) (name credentialPath : String) (seedPat
       pure (some (← need made "the TLS identity could not be created"))
   let some listener ← Node.Http.Listener.bind host port 16 | throw s!"cannot listen on {bindEndpoint}"
   let wallet : Wallet := { vault, core, name, recipient, credential, rate, maxChildFee,
-                           children := ← IO.mkRef [], packaging := ← Std.Mutex.new () }
+                           children := ← IO.mkRef [], addresses := ← IO.mkRef [], packaging := ← Std.Mutex.new () }
   let _ ← core.call "getwalletinfo" "" name
   let refused := fun (reason : String) => s!"\{\"event\":\"refused\",\"reason\":{Json.quote reason}}"
   -- The connections served, and those among the open ones that are owed an answer to a proved export.
