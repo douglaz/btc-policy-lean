@@ -11,7 +11,7 @@ The commands come from three installed programs: `btc-policy-node` (a guardian),
 
 `btc-policy-operator` prints `refused: <reason>` and exits 1 when a command refuses an
 option or operation. An unrecognized command or an argument list the parser cannot read
-prints usage and exits 2. `status` exits 3 when
+prints usage and exits 2, and so does any fault in the options of `receive`. `status` exits 3 when
 something needs attention. `watch` exits 3 when it raised an alert, and 1 when nothing took a line of
 it (section 7). `backup verify` exits 3 when a check was not run.
 
@@ -303,11 +303,33 @@ After that each guardian follows new blocks from its own watch-only descriptor w
 block when its Core has no wallet support, which `status` reports as `VAULT SCAN FALLBACK`.
 [Vault cache](node.md#vault-cache)
 
-The vault's address is the one address of the sealed descriptor:
+### The deposit address
+
+The vault has one address, which comes from the sealed descriptor. There is no index, so every deposit reuses
+it. `receive` reads the sealed folder alone and works whatever state the guardians are in:
 
 ```sh
-bitcoin-cli deriveaddresses "$(cat desk/assembly/sealed/descriptor.txt)"
+btc-policy-operator receive --sealed desk/assembly/sealed
 ```
+
+**Before the first deposit to a mainnet vault, derive the address again with Bitcoin Core**, which reads descriptors
+and writes addresses with code of its own, and compare the two byte for byte. A program that derives a wrong address sends the money
+where nobody can spend it, and nothing shows that before the deposit. This Core needs no chain and no connection:
+
+```sh
+D=$(mktemp -d)
+bitcoind -datadir="$D" -chain=main -connect=0 -listen=0 -rpcport=18555 -daemonwait
+check() { bitcoin-cli -datadir="$D" -chain=main -rpcport=18555 "$@"; }
+check getdescriptorinfo "$(cat desk/assembly/sealed/descriptor.txt)"
+check deriveaddresses "$(cat desk/assembly/sealed/descriptor.txt)"
+check stop
+```
+
+`descriptor` in the first answer is the text of `descriptor.txt`, and its `older(N)` is the vault's Recovery
+timelock. The one address of the second answer is the line that `receive` printed. If either differs, do not
+fund the vault. Use the Bitcoin Core version of the [library table](libraries.md), and `-chain=signet` or
+`-chain=regtest` for a vault of that network. This finds a mistake of the program. It does not find a descriptor
+that a hostile ceremony made.
 
 ## 5. Spend, refresh and freeze
 
@@ -1106,7 +1128,18 @@ controls, to the escape wallet, or by Recovery to the successor's address.
 When the coins of the old vault have moved and confirmed on your own Bitcoin Core, stop every `watch` of it, on every
 machine, and every timer that starts one. Then delete its watch files, `<journal>.<first 16 characters of the manifest
 hash>.watch`, beside each journal it was given. They hold a number that the old guardians chose. No command does this for
-you. Keep the journal. Look at the old address from time to time with your own Bitcoin Core: a late deposit raises no alert.
+you. Keep the journal.
+
+Retire the address, so that nobody is given it again:
+
+```sh
+btc-policy-operator receive --sealed desk/assembly/sealed --retire
+```
+
+It writes `desk/assembly/sealed.<first 16 characters of the wallet id>.retired` beside the sealed folder, and `receive`
+on that folder then refuses. The mark does not travel with a copy of the folder, and it cannot stop a payment: tell
+everyone who has the address. Keep the sealed folder and the cold keys, and look at the address from time to time with
+your own Bitcoin Core: a late deposit raises no alert, and Recovery moves it once its lock has matured.
 
 ## 11. Mainnet
 
@@ -1291,7 +1324,7 @@ runs the first three, over TLS between separate hosts.
 8. Fund the vault with one bitcoin and spend 0.3 of it (section 5). The hold is 15 seconds.
 
    ```sh
-   cli -rpcwallet=miner sendtoaddress "$(cli deriveaddresses "$(cat $S/descriptor.txt)" | jq -r '.[0]')" 1
+   cli -rpcwallet=miner sendtoaddress "$(btc-policy-operator receive --sealed $S)" 1
    cli generatetoaddress 1 "$MINER" > /dev/null
    PAYEE=$(cli -rpcwallet=hot getnewaddress)
    SPEND_PLAN=$(btc-policy-operator spend plan --sealed $S $CORE --destination "$PAYEE" --amount 30000000 --out desk/spend-1) || exit 1

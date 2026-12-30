@@ -1,4 +1,4 @@
-"""`spend plan`, `refresh plan` and `recover` against a real Bitcoin Core.
+"""`spend plan`, `refresh plan`, `recover` and `receive` against a real Bitcoin Core.
 
 The test holds every key of its vaults and starts no guardian. It signs each planned file with the
 program's own signer, adds the nodes' signatures, and lets Core judge and mine the transaction. A proxy
@@ -34,6 +34,10 @@ METHODS = {"getblockchaininfo", "getbestblockhash", "scantxoutset", "gettxout", 
            "getblockheader", "estimatesmartfee", "getmempoolinfo", "gettxspendingprevout"}
 RECONCILE = "Send no new request until an independent check of the chain accounts for every coin of the vault"
 ONCE = "This wallet's floor counts the change once for the roots its parent spent."
+# What the pinned Bitcoin Core's deriveaddresses gives, offline on each network, for the one descriptor of these sets.
+FROZEN = {"good-bitcoin": "bc1qfg9u3ac3d4w5j9t54zmqu2agjkl7h0n0cpqh6rkxtc26am6gnaescjhpap",
+          "good-signet": "tb1qfg9u3ac3d4w5j9t54zmqu2agjkl7h0n0cpqh6rkxtc26am6gnaes06pw8w",
+          "good-regtest": "bcrt1qfg9u3ac3d4w5j9t54zmqu2agjkl7h0n0cpqh6rkxtc26am6gnaeszrtgj5"}
 RATE = 2  # The relay floor of journey.Core in sat/vB, above every other floor while there is no estimate.
 
 
@@ -202,6 +206,11 @@ class Desk:
             preexec_fn=largest and (lambda: (signal.signal(signal.SIGXFSZ, signal.SIG_IGN), resource.setrlimit(resource.RLIMIT_FSIZE, (largest, largest)))))
         done.folder, done.out, done.err = out, (done.stdout or b"").decode(), done.stderr.decode()
         return done
+
+    def ask(self, *words, stdout=subprocess.PIPE):
+        """A command that writes no file."""
+        return subprocess.run([self.operator, *words], env={}, cwd=self.root, stdin=subprocess.DEVNULL, stdout=stdout,
+                              stderr=subprocess.PIPE, text=True, timeout=90)
 
     def spend(self, vault, amount, to=None, **options):
         return self.plan(vault, "spend", "plan", "--destination", to or vault.payee, "--amount", amount, **options)
@@ -831,8 +840,51 @@ def recovered(desk):
         desk.core("setmocktime", 0)
 
 
+def receives(desk):
+    """The one address is Bitcoin Core's own on every network, and a retired one is given no more."""
+    core = desk.core
+    vault, _ = desk.vault()
+    descriptor, sealed = vault.manifest["vault_descriptor"], vault.sealed
+    address, = core("deriveaddresses", descriptor)
+    insist(core("getdescriptorinfo", descriptor)["descriptor"] == descriptor, "Bitcoin Core reads another descriptor")
+    sets = Path(__file__).resolve().parents[1] / "reader_sets"
+    for folder, wanted in (*((sets / name, known) for name, known in FROZEN.items()), (sealed, address)):
+        run = desk.ask("receive", "--sealed", folder)
+        insist((run.returncode, run.stdout, run.stderr) == (0, wanted + "\n", ""), f"the deposit address: {folder.name}: {run}")
+    with open("/dev/full", "w") as full:
+        run = desk.ask("receive", "--sealed", sealed, stdout=full)
+    insist(run.returncode == 1 and "standard output could not be written" in run.stderr, f"an address nobody saw: {run}")
+    damaged = vault.folder / "damaged"
+    shutil.copytree(sealed, damaged)
+    (damaged / "wallet-id.txt").write_text("00" * 32 + "\n")
+    run = desk.ask("receive", "--sealed", damaged)
+    insist(run.returncode == 1 and "is refused: " in run.stderr and not run.stdout, f"a damaged set gave an address: {run}")
+    for words in ((), ("--sealed", sealed, "more"), ("--sealed", sealed, "--sealed", sealed),
+                  ("--sealed", sealed, "--retire", "--retire"), ("--sealed", sealed, "--core", "127.0.0.1:1")):
+        run = desk.ask("receive", *words)
+        insist(run.returncode == 2 and "Usage: " in run.stderr and not run.stdout, f"the grammar of receive: {words}: {run}")
+    for command, text in (("receive", "every deposit reuses this address"),):
+        insist(text in desk.ask(command, "--help").stdout, f"the help of {command} lacks: {text}")
+
+    # The mark lies beside the folder, by whatever name the folder is given, and the sealed set stays as it was.
+    held = lambda: {path: path.is_file() and path.read_bytes() for path in sealed.rglob("*")}
+    before = held()
+    run = desk.ask("receive", "--sealed", f"{sealed}/", "--retire")
+    wallet = (sealed / "wallet-id.txt").read_text().strip()
+    mark = sealed.with_name(f"{sealed.name}.{wallet[:16]}.retired")
+    row = json.loads(mark.read_text()) if mark.exists() else {}
+    insist(run.returncode == 0 and run.stdout.startswith(f"retired {address}\n") and (row.get("wallet_id"), row.get("address")) ==
+           (wallet, address) and before == held(), f"retiring an address: {run} {row}")
+    link = vault.folder / "link"
+    link.symlink_to(sealed)
+    for words in ((sealed,), (link,), (sealed, "--retire")):
+        run = desk.ask("receive", "--sealed", *words)
+        insist(run.returncode == 1 and "is retired" in run.stderr and not run.stdout and address not in run.stderr,
+               f"a retired address was given: {run}")
+
+
 CASES = (recovers_some, set_aside, recovers_long, recovers, confirms, unsupported, altered, parents, replies, coverage, early,
-         refreshes, recovered)
+         refreshes, recovered, receives)
 
 
 def main():

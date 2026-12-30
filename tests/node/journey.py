@@ -421,6 +421,14 @@ class Operator(escape_operator.Operator):
             self.table += f'tls_pubkey_hex = "{identity.public.hex()}"\n'
 
 
+def deposit_address(vault, core, operator):
+    """`receive` gives the address that Bitcoin Core derives from the sealed descriptor (OPR-57)."""
+    shown = subprocess.run([operator, "receive", "--sealed", vault.v.sealed], env={}, capture_output=True, text=True, timeout=60)
+    address, = core("deriveaddresses", (vault.v.sealed / "descriptor.txt").read_text().strip())
+    insist((shown.returncode, shown.stdout) == (0, address + "\n"), f"the deposit address is not Bitcoin Core's: {shown} {address}")
+    log(f"receive: {address}, as Bitcoin Core derives it")
+
+
 def ceremony_checks(vault, binary, verifier, cwd):
     result = subprocess.run([verifier, "verify", vault.v.sealed], env={}, cwd=cwd, capture_output=True, timeout=60)
     insist(result.returncode == 0, "btc-policy-verify refused the sealed revision-5 set")
@@ -858,6 +866,7 @@ def journey(bindir):
 
         a = Vault("a", root, [core.backend] * 5, inventory, binary=binary)
         ceremony_checks(a, binary, verifier, cwd)
+        deposit_address(a, core, bindir / "btc-policy-operator")
         deposit, spare = core.fund(a.v, COIN), core.fund(a.v, 50_000_000)
         core.mine()
         with a.nodes(binary, cwd):

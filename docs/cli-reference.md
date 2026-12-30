@@ -363,7 +363,8 @@ Each refusal prints the listed message on standard error and exits with the list
 `btc-policy-operator --help` prints every command, and `btc-policy-operator spend --help` also what a
 Spend's display does not show. An unrecognized command or an argument list the
 parser cannot read prints usage on standard error and exits 2. A recognized command exits 1 with
-`refused: <reason>` on standard error when it refuses an option or operation. `status` exits 3 when
+`refused: <reason>` on standard error when it refuses an option or operation. `receive` exits 2,
+with the reason before the usage, on any fault in their options. `status` exits 3 when
 something needs attention, `watch` exits 3 when it raised an alert and 1 when neither standard output nor
 `--log` took a line of it, and `backup verify` exits 3 when a check was not run. `spend submit`,
 `refresh submit` and `freeze` exit 0 only when the coordinator's own Bitcoin Core showed every transaction, and exit 1 otherwise. Their display and that success go to
@@ -405,6 +406,7 @@ Usage: btc-policy-operator --help
        btc-policy-operator backup verify DIR [--expect-generation HASH] [--cold-proof FILE]
            [--max-age-secs N] [--core HOST:PORT --core-auth FILE --escape-wallet NAME]
        btc-policy-operator retire plan --sealed DIR [--balance SATS] [--successor DIR] [--record FILE]
+       btc-policy-operator receive --sealed DIR [--retire]
        SUBMITTING is --core HOST:PORT --core-auth FILE --journal FILE --watch-grace-secs N [--node N].
        Give --watch-grace-secs at least the guardians' longest combine_slack_secs and 60 more.
        spend submit and freeze show the spend, take the word SPEND and then the PIN from standard input.
@@ -417,6 +419,10 @@ Usage: btc-policy-operator --help
        status exits 3 when something needs attention,
        watch exits 3 when it raised an alert and 1 when neither standard output nor --log took a line of it.
        backup verify exits 3 when a check was not run.
+       receive prints the vault's one deposit address. It has no index: every deposit reuses this address.
+       Before the first mainnet deposit compare it with deriveaddresses of an offline Bitcoin Core.
+       receive --retire marks the address as no longer to be used, in the file
+       DIR.<16 characters of the wallet id>.retired beside DIR. After that receive refuses to print it.
 ```
 
 | Command | What it does |
@@ -433,6 +439,7 @@ Usage: btc-policy-operator --help
 | `recover plan`, `recover finalize` | Move the coins with two cold keys and no guardian, after the timelock, from the sealed set or the descriptor backup alone. Once the command line is good, the plan reports every coin before it refuses anything, and without `--fee` takes the backend's rate. [Recovery](operator-guide.md#8-recovery) |
 | `backup challenge`, `backup verify` | Check a backup before the vault is funded |
 | `retire plan` | State the routes out of a vault and check a successor |
+| `receive` | Print the vault's one deposit address, from the sealed set alone, or mark it as retired. [Deposit address](operator-guide.md#the-deposit-address) |
 | `test-sign` | Sign with a key file on a test network, after validating and displaying the whole group and before rewriting any file. It never signs for `bitcoin` |
 
 **What one window can release.** `hot_max_per_window` is a bound on each guardian's own

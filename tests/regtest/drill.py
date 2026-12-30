@@ -215,7 +215,8 @@ class Vault:
 
     def fund(self, amount):
         chain = self.drill.chain
-        address = chain("deriveaddresses", self.kit.manifest["vault_descriptor"])[0]
+        address = self.op("receive").strip()
+        insist([address] == chain("deriveaddresses", self.kit.manifest["vault_descriptor"]), f"another deposit address: {address}")
         return chain("sendtoaddress", address, Decimal(amount) / COIN, wallet="miner")
 
     def sign(self, key, *paths):

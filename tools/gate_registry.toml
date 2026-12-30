@@ -837,7 +837,7 @@ controls = ["submit-takes-another-commitment", "submit-delivery-forgotten", "sig
 full = "The submission controls rebuild the operator in isolation and run it against scripted guardians."
 
 [[entry]]
-patterns = ["Operator/Plan.lean", "Operator/Compose.lean", "Operator/Notice.lean", "Operator/Inventory.lean",
+patterns = ["Operator/Plan.lean", "Operator/Compose.lean", "Operator/Notice.lean", "Operator/Inventory.lean", "Operator/Funding.lean",
             "Operator/Vault.lean", "Operator/Psbt.lean", "Operator/Main.lean", "Operator/TestSign.lean",
             "Verifier/Validate.lean", "Verifier/Psbt.lean", "Node/Backend.lean", "Node/BackendJson.lean",
             "tests/node/plan.py", "tests/node/journey.py", "tests/node/lifecycle.py", "tests/node/ceremony.py",
@@ -847,7 +847,7 @@ checks = ["node-plan"]
 
 [[entry]]
 patterns = ["Operator/Plan.lean", "Operator/Compose.lean", "Operator/Inventory.lean", "Operator/Common.lean",
-            "Operator/Recovery.lean", "Verifier/Payee.lean", "tests/node/plan.py"]
+            "Operator/Recovery.lean", "Operator/Funding.lean", "Verifier/Payee.lean", "tests/node/plan.py"]
 controls = ["plan-null-ignored", "plan-close-skipped", "plan-mempool-unread", "plan-network-unchecked",
             "plan-header-unchecked", "plan-rows-unbounded", "plan-parent-unsigned", "plan-recovery-as-parent", "plan-second-parent-ignored",
             "plan-change-confirmed", "plan-change-optional", "plan-floor-without-left-out",
@@ -855,7 +855,8 @@ controls = ["plan-null-ignored", "plan-close-skipped", "plan-mempool-unread", "p
             "refresh-aside-over-cap", "refresh-aside-parents-counted", "refresh-old-coin-silent",
             "plan-write-unflushed", "plan-write-left",
             "recovery-immature-composed", "recovery-previous-unread", "recovery-own-transaction-unread",
-            "recovery-offer-unchecked", "recovery-parents-unbounded", "recovery-address-unproved"]
+            "recovery-offer-unchecked", "recovery-parents-unbounded", "recovery-address-unproved",
+            "receive-mark-unread", "receive-network-unread"]
 full = "The composer controls rebuild the operator in isolation and run it against a real Bitcoin Core."
 
 [[entry]]

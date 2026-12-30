@@ -78,6 +78,7 @@ NODE_CONTROLS = {
     "plan-write-unflushed", "plan-write-left", "operator-reply-end-awaited", "sign-reply-at-length",
     "recovery-immature-composed", "recovery-previous-unread", "recovery-own-transaction-unread", "recovery-offer-unchecked",
     "recovery-parents-unbounded", "recovery-address-unproved",
+    "receive-mark-unread", "receive-network-unread",
     "status-catching-up-accepted", "status-window-per-guardian", "status-recheck-ages-heartbeats", "status-journal-before-answers",
     "status-repeats-peer-text", "watch-repeats-peer-text", "watch-escape-unavailable-omitted",
     "watch-recovery-explained", "watch-last-words-lost", "watch-dropped-reject-read-as-none", "watch-gap-untold", "watch-consumed-before-line", "watch-file-holds-text",
@@ -383,7 +384,7 @@ def node_smoke(root):
                                 "ceremony assemble", "ceremony seal", "spend plan", "spend submit", "refresh plan",
                                 "refresh submit", "freeze", "test-sign", "recover plan", "recover finalize",
                                 "key new", "escape-wallet init", "escape-wallet serve", "status", "pending", "watch",
-                                "backup challenge", "backup verify", "retire plan"))):
+                                "backup challenge", "backup verify", "retire plan", "receive"))):
             executable = directory / name
             command(("install", "-m", "0755", root / ".lake/build/bin" / name, executable), root)
             linked = command(("ldd", executable), root, capture=True)
@@ -2392,6 +2393,10 @@ def node_controls(plant):
              "recovers_long", "plan: coins of one long transaction: "),
             ("recovery-address-unproved", "../Verifier/Payee", "    if renderPayee network script == lowered then return script\n",
              "    return script\n", "recovers", "plan: a Recovery to no address: "),
+            ("receive-mark-unread", "Funding", "match ← path.symlinkMetadata.toBaseIO with",
+             'match ← (System.FilePath.mk "none").symlinkMetadata.toBaseIO with', "receives", "plan: a retired address was given: "),
+            ("receive-network-unread", "Funding", "renderPayee vault.vault.network vault.script", 'renderPayee "regtest" vault.script',
+             "receives", "plan: the deposit address: good-bitcoin: "),
             ("operator-reply-end-awaited", "../Node/Http", "receive · limit cut (beyond := true)", "receive · limit cut (toEnd := true)",
              "replies", "plan: a reply of Bitcoin Core: a whole reply")):
         @plant(name)

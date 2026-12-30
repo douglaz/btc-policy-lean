@@ -150,7 +150,7 @@ guardian ceremony on a known test draw and two known PINs, scans every writable 
 the waiting process for the drawn key, its channel key, both PINs and their Argon2id states,
 and checks that it detects a deliberately retained draw.
 
-The `node-plan` stage runs `tests/node/plan.py`: `spend plan`, `refresh plan` and both `recover` commands on
+The `node-plan` stage runs `tests/node/plan.py`: `spend plan`, `refresh plan`, both `recover` commands and `receive` on
 throwaway vaults against a real Bitcoin Core on regtest, with no guardian. It signs the planned files, lets
 Core judge and mine them, and puts a proxy in front of Core for the replies that must refuse a plan. Its cases
 run four at a time, each with its own Core, in about 40 seconds.

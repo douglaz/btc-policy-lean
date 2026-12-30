@@ -11,7 +11,8 @@
 # commit 5e128de of the specification, and OPR-60, OPR-66, OPR-87 and CNF-179 against 9616de5.
 # L3, CHN-30, OPR-86 and OPR-87, with CNF-159, CNF-166 and CNF-179, were read again
 # against 68e97d8. L2, L4, L6, DUR-5, DUR-13, DUR-29, DUR-37, NCH-29, OPR-86, SPN-18, SPN-23,
-# SPN-39, WTC-15, CNF-158 and CNF-166 were read against 253942b.
+# SPN-39, WTC-15, CNF-158 and CNF-166 were read against 253942b, and so were OPR-56,
+# OPR-57 and OPR-59.
 schema_version: 2
 specification: "Protocol v2 clean architecture specification, numeric schema revision 5"
 specification_commit: 74e9401eb9e15f7e09813ee3c0c1e9b455536a4e
@@ -549,6 +550,13 @@ evidence:
   recovery-offer-holds: {run: node-plan, source: tests/node/plan.py, assertion: "the many coins that were offered: ", plants: []}
   recovery-whole-fee: {run: node-plan, source: tests/node/plan.py, assertion: "two coins that pay one fee: ", plants: []}
   recovery-no-set: {run: node-plan, source: tests/node/plan.py, assertion: "one coin too small: ", plants: [recovery-offer-unchecked]}
+  deposit-address: {run: node-plan, source: tests/node/plan.py, assertion: "the deposit address: ", plants: [receive-network-unread]}
+  deposit-address-live: {run: journey, source: tests/node/journey.py, assertion: "the deposit address is not Bitcoin Core's: ", plants: []}
+  deposit-address-damaged: {run: node-plan, source: tests/node/plan.py, assertion: "a damaged set gave an address: ", plants: []}
+  deposit-address-lost: {run: node-plan, source: tests/node/plan.py, assertion: "an address nobody saw: ", plants: []}
+  deposit-address-retired: {run: node-plan, source: tests/node/plan.py, assertion: "retiring an address: ", plants: []}
+  deposit-address-withheld: {run: node-plan, source: tests/node/plan.py, assertion: "a retired address was given: ", plants: [receive-mark-unread]}
+  funding-help: {run: node-plan, source: tests/node/plan.py, assertion: "the help of ", plants: []}
   plan-write-failed: {run: node-plan, source: tests/node/plan.py, assertion: "a failed write left its files: ", plants: [plan-write-unflushed, plan-write-left]}
   submit-passed-over: {run: node-kit, source: tests/node/submit.py, assertion: "a guardian passed over: ", plants: [submit-takes-another-commitment, submit-delivery-forgotten, sign-reply-at-length]}
   submit-no-guardian-text: {run: node-kit, source: tests/node/submit.py, assertion: "a guardian's text reached the output", plants: []}
@@ -767,6 +775,9 @@ requirements:
   OPR-52: {status: partial, evidence: [status-chain-states, status-chain-recheck, status-chain-last-read, status-chain-shared-window, status-heartbeat-at-read, status-own-spend, status-peer-text, status-heartbeat-bound, record-missing], theorems: [], limit: "The kit checks all chain states, absent and malformed reports, an unknown alert kind, peer member and HTTP status, repeated and unordered alerts and members, an /events answer without its list, a pending count above 512 and a heartbeat age above --stale-secs or 512, each given as the limit, a heartbeat from the future, the second health read, a heartbeat age taken when its guardian was asked, and a single shared recheck window that lets a slow scan reply finish. Per-node event cursors are outside this evidence."}
   OPR-53: {status: partial, evidence: [pending-sets, pending-peer-id, status-own-spend, record-missing], theorems: [], limit: "pending reports agreed, divergent and unrecognized commitments and unread guardians. An id that the record lacks is given as a local name, the same at every guardian, because a guardian can write a PIN into it, and at most 512 get one. A commitment that this coordinator submits during the poll is recognized."}
   OPR-54: {status: partial, evidence: [submit-record-first, submit-record-fields, batch-observed, status-own-spend, pending-sets], theorems: [], limit: "The record of a Spend holds the ordered outpoints of 36 bytes, and none of a Refresh. Spends with several inputs are not run in the kit. The reader takes the earlier form, a commitment id alone on a line."}
+  OPR-56: {status: partial, evidence: [deposit-address, deposit-address-damaged, deposit-address-lost, funding-help], theorems: [], limit: "receive reads the sealed set alone and takes no option that names a guardian, a key or a Bitcoin Core. That it opens no connection follows from its source and is not traced."}
+  OPR-57: {status: partial, evidence: [deposit-address, deposit-address-live], theorems: [], limit: "The pinned Bitcoin Core derives the address again from the sealed descriptor, live on regtest and offline as frozen constants on bitcoin, signet and regtest. docs/libraries.md has the table of oracles. The comparison before a first mainnet deposit is a step of the operator guide, and no program enforces it."}
+  OPR-59: {status: partial, evidence: [deposit-address-retired, deposit-address-withheld], theorems: [], limit: "The specification names no form of the mark. It is a file beside the sealed folder, so a copy of the folder elsewhere does not carry it, and nothing can stop a payment to the address."}
   OPR-60: {status: partial, evidence: [watch-queue, watch-last-words, watch-gap, watch-explained, watch-agreement, watch-remembers, watch-killed, watch-replace-failed, watch-line-first, watch-unheard], theorems: [], limit: "Every guardian's queue is read in each poll, consumed once and compared with the record and with the other guardians. The hook is the channel of notification, see OPR-87. What an Operator does while that channel is down is in the guide and no test shows it. rotate, which ends these duties, is not implemented."}
   OPR-65: {status: partial, evidence: [batch-order, batch-observed, refresh-age, refresh-batches, refresh-no-op, refresh-set-aside, refresh-aside-others, refresh-aside-late, refresh-aside-dust, refresh-fee-shown, refresh-cap-below-floor], theorems: [], limit: "Two batches run, both observed or the first not. refresh plan fills batches of 24 by age, counts the coins it holds back, and writes nothing when none is old enough. A batch above the tenth or below the dust threshold is set aside whole with its count, sum and earliest maturity, and the others go out unchanged. The refusals of refresh plan run for a coin that is gone and not for each fault of the evidence."}
   OPR-66: {status: partial, evidence: [watch-file-content, watch-refused], theorems: [], limit: "Only the watch's side is built: one file at a path that the record and the vault give, which holds no text of a guardian, and a lock that a rotation can take. rotate is not implemented, so the Operator stops the watch of a retired vault and deletes its file."}

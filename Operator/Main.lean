@@ -1,6 +1,7 @@
 import Operator.Ceremony
 import Operator.Plan
 import Operator.Recovery
+import Operator.Funding
 import Operator.EscapeWallet
 import Operator.Watch
 import Operator.Retire
@@ -39,6 +40,7 @@ private def modes : String :=
   "\n       btc-policy-operator backup verify DIR [--expect-generation HASH] [--cold-proof FILE]" ++
   "\n           [--max-age-secs N] [--core HOST:PORT --core-auth FILE --escape-wallet NAME]" ++
   "\n       btc-policy-operator retire plan --sealed DIR [--balance SATS] [--successor DIR] [--record FILE]" ++
+  "\n       btc-policy-operator receive --sealed DIR [--retire]" ++
   "\n       SUBMITTING is --core HOST:PORT --core-auth FILE --journal FILE --watch-grace-secs N [--node N]." ++
   "\n       Give --watch-grace-secs at least the guardians' longest combine_slack_secs and 60 more." ++
   "\n       spend submit and freeze show the spend, take the word SPEND and then the PIN from standard input." ++
@@ -50,7 +52,11 @@ private def modes : String :=
   "\n       that a later run tells only new ones. Without --journal every run tells again what the guardians still list." ++
   "\n       status exits 3 when something needs attention," ++
   "\n       watch exits 3 when it raised an alert and 1 when neither standard output nor --log took a line of it." ++
-  "\n       backup verify exits 3 when a check was not run."
+  "\n       backup verify exits 3 when a check was not run." ++
+  "\n       receive prints the vault's one deposit address. It has no index: every deposit reuses this address." ++
+  "\n       Before the first mainnet deposit compare it with deriveaddresses of an offline Bitcoin Core." ++
+  "\n       receive --retire marks the address as no longer to be used, in the file" ++
+  "\n       DIR.<16 characters of the wallet id>.retired beside DIR. After that receive refuses to print it."
 
 def usage : String := "Usage: btc-policy-operator --help" ++ modes
 
@@ -169,6 +175,12 @@ private def composing (args : Args) (out : String) : Run (Sealed × Node.Configu
   let vault ← Sealed.load (← args.one "sealed")
   return (vault, ← need (Node.Configuration.readNetwork vault.vault.network).toOption "the sealed set names no known network")
 
+/-- `OPR-5`: a fault in the command line itself, which is told with the usage and exits 2. -/
+private def grammar (parse : Run α) : Run α :=
+  tryCatch parse fun reason => do
+    let _ ← Coordinator.write? IO.getStderr (reason ++ "\n")
+    throw ""
+
 private def dispatch (args : Args) : Run String := do
   match args.words with
   | ["ceremony", "assemble"] =>
@@ -225,6 +237,12 @@ private def dispatch (args : Args) : Run String := do
     args.only 2 ["sealed", "balance", "successor", "record"]
     Retire.plan (← Sealed.load (← args.one "sealed")) (← args.optNat "balance")
       (← (← args.opt "successor").mapM Sealed.load) (← args.opt "record")
+  | ["receive"] =>
+    let directory ← grammar do
+      args.only 1 ["sealed", "retire"]
+      let _ ← args.opt "retire"
+      args.one "sealed"
+    Funding.receive (← Sealed.load directory) (args.flags.any (·.1 == "retire"))
   | ["pending"] =>
     args.only 1 ["sealed", "key", "bearers", "journal"]
     let journal ← args.one "journal"
@@ -242,7 +260,8 @@ def run (arguments : List String) : IO UInt32 := do
     IO.eprintln "refused: process hardening failed"
     return 1
   let switches := if arguments.head? == some "watch" then ["once"]
-    else if arguments.head? == some "ceremony" then ["allow-shared-parent"] else []
+    else if arguments.head? == some "ceremony" then ["allow-shared-parent"]
+    else if arguments.head? == some "receive" then ["retire"] else []
   let some args := Args.parseWith switches arguments
     | IO.eprintln usage; return 2
   if let some submit := submit args then
@@ -268,8 +287,9 @@ def run (arguments : List String) : IO UInt32 := do
   | none =>
     match ← (dispatch args).run with
     | .ok text =>
-      IO.println text
-      return 0
+      if ← Coordinator.write? IO.getStdout (text ++ "\n") then return 0
+      IO.eprintln "standard output could not be written: what the command had done stands"
+      return 1
     | .error "" =>
       IO.eprintln usage
       return 2

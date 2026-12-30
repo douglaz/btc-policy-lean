@@ -8,6 +8,7 @@
 | Nixpkgs for Lean | `08188e72276848880a783b2a36619fe3766f3173` | Build environment | Lean 4.37.1 alone, with the compiler and the runtime libraries it brings |
 | libsecp256k1 | 0.8.0 from the pinned Nixpkgs | libsecp256k1 | Compressed point parsing and serialization, public key tweak-add, strict DER, high-S detection and ECDSA verification |
 | OpenSSL | 3.6.3 from the pinned Nixpkgs | libssl and libcrypto | `btc-policy-node` and `btc-policy-operator`: TLS 1.3 on a routable manifest's links, the Ed25519 TLS key and its X.509 certificate, and the operator kit's TLS clients and the escape wallet's listener. The sealed-key binding in the certificate is checked with libsecp256k1. `btc-policy-verify` does not link it. Lean names its own OpenSSL, 3.5.10, in every link, and the pinned one comes first in the runpath: the gate checks that both programs load it and that the verifier loads none. |
+| Bitcoin Core | 31.1 from the pinned Nixpkgs | Bitcoin Core, C++ | Test tooling and the oracle of the deposit address: the regtest backends of every live suite, and `deriveaddresses` offline on each sealed network |
 | iproute2 | From the pinned Nixpkgs | Test tooling | Bridge, veth pairs and network namespaces of the five-host regtest |
 | C compiler and linker | From the pinned Nixpkgs for the shim, from the Nixpkgs for Lean for the rest | Native build toolchain | Compiles the shim and Lean's generated C and links the executable with Nix store runpaths |
 | glibc, GNU C++ runtime, GMP and libuv | From the Nixpkgs for Lean | Lean native runtime dependencies | Operating system services, native runtime support and arithmetic |
@@ -59,10 +60,11 @@ separate binaries built from the same Lean reader and libsecp256k1 shim.
 | DER, low-S and ECDSA acceptance (WIR-6, MAN-6, OPR-13) | Independent OpenSSL RFC 6979 signatures, published Wycheproof verdicts and clause-derived mutations | Hex, length, DER, high-S, scalar, wrong-key and wrong-digest acceptance errors, and skipped nodes | Other signature boundaries and security of ECDSA |
 | Retained public values and width (OPR-15, MAN-12) | Separate binary with clause-derived expected Python values, including a message bound wider than 32 bits. The Python JSON serializer provides an independent encoding comparison. | Field, value, escaping and order drift in the report on Linux x86-64 | Other platform widths and preservation of values outside the manifest JSON profile |
 | CLI and diagnostics (OPR-4, OPR-5, OPR-8) | Separate binary invocation with clause-derived process arguments and expected streams in Python, plus Linux syscall tracing and the checked flush control | Usage, help, invalid UTF-8, report and refusal routing, text reflection on tested inputs, missing flush checks and forbidden help-time accesses | Other commands, chain-facing success and arbitrary OS failures |
+| Vault deposit address (OPR-56, OPR-57) | Independent `getdescriptorinfo` and `deriveaddresses` of the pinned Bitcoin Core, whose descriptor, script and Bech32 code is its own C++: live on regtest, and offline as frozen constants for `bitcoin`, `signet` and `regtest` | A wrong witness script, script hash, network prefix, Bech32 encoding or checksum, and a descriptor that Bitcoin Core writes differently | A descriptor that holds a wrong or hostile key. Both sides use a build of libsecp256k1, the program only to check the keys, which stand in the script as they are written |
 | Dependency and declaration checks (OPS-46, OPS-48, OPS-49) | Pinned lock identities and separate binary ELF inspection with native binutils, plus dependency walk and replay from the same Lean family | Lock drift, forbidden declarations and compiler attributes, and unexpected runpaths or secp256k1 resolution | Second-machine reproducibility, release signing and a vulnerable-pin audit |
 
-OPR-57's Bitcoin Core address re-derivation before a first mainnet deposit is outside
-the offline verifier's scope.
+The offline verifier prints no deposit address. `btc-policy-operator receive` does, and OPR-57's comparison with
+Bitcoin Core before a first mainnet deposit is a step of the [operator guide](operator-guide.md#the-deposit-address).
 
 ## Validator evidence by property
 
