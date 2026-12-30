@@ -20,7 +20,7 @@ def relaySend (identity : Envelope.Identity) (key : Secret.Key) (clock : Clock.S
   let answered := fun reply => do
     if let some peers := peers then
       unless ← poisoned do peers.attempted peer reply
-  let some member := identity.members.find? (·.peer.id == peer) | return .taken
+  let some member := identity.members.find? (·.peer.id == peer) | return .refused
   for endpoint in member.peer.endpoints do
     unless ← live do return .refused
     let wall ← clock.unix
