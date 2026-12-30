@@ -87,12 +87,15 @@ theorem NodeCall.result_eq (cfg : Config) (s : NodeState) (c : NodeCall) :
     c.result cfg s = Node.stepWith cfg s c.env c.action (c.advance cfg s) := by
   cases c <;> rfl
 
-/-- A peer's message as the runtime handles it: the envelope guard, then the admitted relay
-or partial. -/
+/-- The calls the runtime makes for a peer's message (`relayed_steps_are_peer_calls` in
+`Node.S25Agreement`): the envelope guard, the admitted relay or partial, and the calls that rule on
+a relayed request, from its permit to the release of its own relay. A local request runs the
+latter too. -/
 def NodeCall.peer : NodeCall → Bool
-  | .channelGuard .. | .admittedRelay .. | .admittedPartial .. => true
-  | .step _ action => action.channel
-  | _ => false
+  | .step _ action => action.channel || match action with
+    | .acquireSpendToken .. | .releaseSpendToken .. | .rulingSpend .. | .completeAlternate .. => true
+    | _ => false
+  | _ => true
 
 /-- A store write the runtime makes outside `Node.stepWith`. -/
 inductive NodeWrite where

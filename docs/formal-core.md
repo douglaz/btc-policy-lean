@@ -69,7 +69,8 @@ every reachable state or schedule of the model. In short:
 `Law3` assumes a positive threshold, a nonempty input list and a shared signing-message
 function that distinguishes transactions at each input index. A Normal opening is an accepted
 Normal decision bound to a pair containing the newly opened Hot candidate, at a step that leaves the
-node unarmed. A step that arms on the pair's Duress bit opens nothing. The Lean statements
+node unarmed. An accepted holder decision can open the pair and arm the node in the same write.
+That write supplies no Normal opening for `Law3`. The Lean statements
 give the full premises for all six laws.
 
 ## The running node's transitions
@@ -86,7 +87,9 @@ evidence (`NodeCall`), and each direct write (`NodeWrite`).
 - `Law2`, `Law4` and `Law6` hold for every call under any evidence (`callLaw2`, `callLaw4`,
   `callLaw6`). So do the Lockdown and Escape-window guarantees (`callLockdownOnlyEscape`,
   `peerCallCannotCloseEscapeWindow`, `writeKeepsEscapeHeld`), and no run of calls and writes
-  shortens a Hold (`holdNeverShortenedByMoves`).
+  shortens a Hold (`holdNeverShortenedByMoves`). The Escape-window guarantee covers each call the
+  runtime makes for a peer's message, also those that rule on a relayed Spend or Refresh and commit
+  it (`NodeCall.peer`, `relayed_steps_are_peer_calls`).
 - `Node.S25Agreement` shows that each step the runtime commits is one such call, that its
   direct writes are admissible, and that the state a transaction reads under the guard is
   reachable and keeps the invariants (`store_steps_are_calls`, `fence_writes_are_calls`,

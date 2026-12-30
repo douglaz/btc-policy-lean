@@ -707,6 +707,48 @@ theorem store_steps_are_calls (cfg : S25.Config) (evidence : Evidence) (state : 
       .of cfg evidence state (.admittedRelay env header request token (admission == .stale)),
     fun header msg => .of cfg evidence state (.admittedPartial env header msg)⟩
 
+/-- Every call the runtime commits for a peer's message is one that
+    `peerCallCannotCloseEscapeWindow` covers: the two halves of the message, the permit, the ruling
+    or the refresh of a relayed request with its unwinding, the alternate Carrier, and the marks of
+    the request's own relay. `bindRuling`, the one write among them, is under
+    `writeKeepsEscapeHeld`. -/
+theorem relayed_steps_are_peer_calls (cfg : S25.Config) (evidence : Evidence) (state : NodeState)
+    (env : StepEnv) :
+    let worker := cfg.withEvidence evidence
+    let peer := fun result => ∃ (evidence : Evidence) (call : NodeCall),
+      call.peer = true ∧ result = call.result (cfg.withEvidence evidence) state
+    (∀ token header, peer (S25Ingress.channelAdmissionStep worker token header state env)) ∧
+    (∀ token header admission request,
+      peer (S25Ingress.resumeRelay worker token header admission request state env)) ∧
+    (∀ header msg, peer (S25Partial.admittedStep worker header msg state env)) ∧
+    (∀ token, peer (S25State.acquireSpendStep worker state token)) ∧
+    (∀ token, peer (S25State.releaseSpendStep worker state token)) ∧
+    (∀ token request, peer (S25Ingress.beginSpend worker token request state env)) ∧
+    (∀ token request phase, peer (S25Ingress.rulingStep worker token request phase state env)) ∧
+    (∀ token request auth, peer (S25Ingress.unwindSpend worker token request auth state)) ∧
+    (∀ claim unwind, peer (S25Ingress.alternateStep worker claim unwind state env)) ∧
+    (∀ token request, peer (S25Ingress.beginRefresh worker token request state env)) ∧
+    (∀ token request subordinated unwind,
+      peer (S25Ingress.finishRefresh worker token request subordinated unwind state env)) ∧
+    (∀ row, peer (S25State.markRelayedStep worker row state)) ∧
+    (∀ row handedOff, peer (S25.Node.stepReleaseRelay worker state env row handedOff)) :=
+  ⟨fun token header => ⟨evidence, .channelGuard env header _ token, rfl, rfl⟩,
+    fun token header admission request =>
+      ⟨evidence, .admittedRelay env header request token (admission == .stale), rfl, rfl⟩,
+    fun header msg => ⟨evidence, .admittedPartial env header msg, rfl, rfl⟩,
+    fun token => ⟨evidence, .step S25Clock.noInput (.acquireSpendToken token), rfl, rfl⟩,
+    fun token => ⟨evidence, .step S25Clock.noInput (.releaseSpendToken token), rfl, rfl⟩,
+    fun token request => ⟨evidence, .step env (.rulingSpend token request .begin), rfl, rfl⟩,
+    fun token request phase => ⟨evidence, .step env (.rulingSpend token request phase), rfl, rfl⟩,
+    fun token request auth =>
+      ⟨callEvidence auth _ .invalid, .step S25Clock.noInput (.rulingSpend token request .unwind), rfl, rfl⟩,
+    fun claim unwind => ⟨evidence, .step env (.completeAlternate claim unwind), rfl, rfl⟩,
+    fun token request => ⟨evidence, .beginRefresh env request token, rfl, rfl⟩,
+    fun token request subordinated unwind =>
+      ⟨evidence, .endRefresh env request token subordinated unwind, rfl, rfl⟩,
+    fun row => ⟨evidence, .markRelayed S25Clock.noInput row, rfl, rfl⟩,
+    fun row handedOff => ⟨evidence, .releaseRelay env row handedOff, rfl, rfl⟩⟩
+
 /-- The state a write fence commits is the state of one latch-free call of the core: the
     partial fence's refused dispatch, and the handoff fence's handoff. -/
 theorem fence_writes_are_calls (cfg : S25.Config) (evidence : Evidence) (state : NodeState) (env : StepEnv)

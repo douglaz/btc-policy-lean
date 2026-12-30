@@ -352,12 +352,89 @@ theorem callLockdownEscapePaysSealed (cfg : Config) (s : NodeState) (evidence : 
 
 /-! ## A peer and the Escape window -/
 
+theorem beginRulingGuard {cfg : Config} {s : NodeState} {env : StepEnv} {token : SpendToken}
+    {req : SpendRequest} {c : Candidate} {bound : Nat} (shield : Shield cfg s c bound)
+    (timely : Timely s env bound) : EscapeHeld (s.beginRuling cfg env token req).state c := by
+  unfold NodeState.beginRuling NodeState.reserveRuling
+  simp only [Id.run]
+  split
+  · exact shield.guard
+  · split
+    · exact shield.guard.still (releaseTokenStill _ _)
+    · rename_i admitted nonce ok
+      have guard := (shield.admission timely ok).1.guard
+      repeat' split
+      all_goals exact guard.still ⟨rfl, rfl, rfl, rfl, rfl⟩
+
+theorem endRulingGuard {cfg : Config} {s : NodeState} {env : StepEnv} {token : SpendToken}
+    {req : SpendRequest} {unwind : Bool} {c : Candidate} {bound : Nat} (shield : Shield cfg s c bound)
+    (timely : Timely s env bound) : EscapeHeld (s.endRuling cfg env token req unwind).state c := by
+  unfold NodeState.endRuling NodeState.endRulingWith
+  simp only [Id.run]
+  repeat' split
+  all_goals first
+    | exact shield.guard
+    | exact shield.guard.still ⟨rfl, rfl, rfl, rfl, rfl⟩
+    | exact ruleSpendGuard (shield.still ⟨rfl, rfl, rfl, rfl, rfl⟩)
+        (registrationBound _ _ _ timely.water timely.wall timely.registration)
+
+theorem beginRefreshGuard {cfg : Config} {s : NodeState} {env : StepEnv} {owner : SpendToken}
+    {req : RefreshRequest} {c : Candidate} {bound : Nat} (shield : Shield cfg s c bound)
+    (timely : Timely s env bound) : EscapeHeld (s.beginRefresh cfg env owner req).state c := by
+  unfold NodeState.beginRefresh
+  dsimp only
+  split
+  · exact shield.guard
+  · rename_i admitted nonce ok
+    have guard := (shield.admission timely ok).1.guard
+    repeat' split
+    all_goals exact guard.still ⟨rfl, rfl, rfl, rfl, rfl⟩
+
+theorem endRefreshGuard {cfg : Config} {s : NodeState} {env : StepEnv} {owner : SpendToken}
+    {req : RefreshRequest} {subordinated unwind : Bool} {c : Candidate} {bound : Nat}
+    (shield : Shield cfg s c bound) (timely : Timely s env bound) :
+    EscapeHeld (s.endRefresh cfg env owner req subordinated unwind).state c := by
+  unfold NodeState.endRefresh
+  simp only [Id.run]
+  repeat' split
+  all_goals first
+    | exact shield.guard
+    | exact shield.guard.still ⟨rfl, rfl, rfl, rfl, rfl⟩
+    | exact registerRefreshGuard (pruneGuard (shield.still ⟨rfl, rfl, rfl, rfl, rfl⟩)
+        (registrationBound _ _ _ timely.water timely.wall timely.registration))
+
+theorem completeAlternateGuard {cfg : Config} {s : NodeState} {env : StepEnv} {claim : AlternateClaim}
+    {unwind : Bool} {c : Candidate} (guard : EscapeHeld s c) :
+    EscapeHeld (s.completeAlternate cfg env claim unwind).state c := by
+  unfold NodeState.completeAlternate
+  simp only [Id.run]
+  repeat' split
+  all_goals first
+    | exact guard
+    | exact guard.still ⟨rfl, rfl, rfl, rfl, rfl⟩
+    | exact finishCarrierReceiptGuard (guard.still ⟨rfl, rfl, rfl, rfl, rfl⟩)
+
+theorem markRelayedStill (s : NodeState) (row : RelayReservation) : Still s (s.markRelayed row) := by
+  unfold NodeState.markRelayed
+  split <;> exact ⟨rfl, rfl, rfl, rfl, rfl⟩
+
 theorem advanceGuard {cfg : Config} {s : NodeState} {env : StepEnv} {call : NodeCall} {c : Candidate}
     {bound : Nat} (peer : call.peer = true) (shield : Shield cfg s c bound)
     (resident : Candidate.find s c.id = some c) (timely : Timely s env bound) :
     EscapeHeld (call.advance cfg s env).state c := by
   cases call with
-  | step _ action => exact runGuard peer shield resident timely
+  | step _ action =>
+    cases action with
+    | receiveRelay | receivePartial => exact runGuard rfl shield resident timely
+    | acquireSpendToken token => exact shield.guard.still (acquireStill cfg s token)
+    | releaseSpendToken token => exact shield.guard.still (releaseTokenStill s token)
+    | rulingSpend token req phase =>
+      cases phase
+      · exact beginRulingGuard shield timely
+      · exact endRulingGuard shield timely
+      · exact endRulingGuard shield timely
+    | completeAlternate claim unwind => exact completeAlternateGuard shield.guard
+    | _ => simp [NodeCall.peer, Action.channel] at peer
   | channelGuard _ header _ _ =>
     simp only [NodeCall.advance]
     split
@@ -369,11 +446,15 @@ theorem advanceGuard {cfg : Config} {s : NodeState} {env : StepEnv} {call : Node
     · exact staleRelayGuard (header := header) (req := req) (token := token) shield.guard
   | admittedPartial _ header msg =>
     exact storePartialGuard (peer := header.peer) (msg := msg) shield resident timely.now
-  | beginRefresh | endRefresh | releaseRelay | markRelayed => simp [NodeCall.peer] at peer
+  | beginRefresh => exact beginRefreshGuard shield timely
+  | endRefresh => exact endRefreshGuard shield timely
+  | releaseRelay => exact shield.guard.still ⟨rfl, rfl, rfl, rfl, rfl⟩
+  | markRelayed _ row => exact shield.guard.still (markRelayedStill s row)
 
-/-- A peer cannot close the Escape window through any call the running node makes for it: the
-envelope guard, the admitted relay, the admitted partial or the full channel step. The premises
-are those of `peerCannotCloseEscapeWindow`. -/
+/-- A peer cannot close the Escape window through any call the running node makes for it
+(`NodeCall.peer`): those that admit its message, and those that rule on a Spend or a Refresh it
+relayed and commit its acceptance or its refusal. The premises are those of
+`peerCannotCloseEscapeWindow`, for the clocks of that one call. -/
 theorem peerCallCannotCloseEscapeWindow (cfg : Config) (s : NodeState) (evidence : Evidence)
     (call : NodeCall) (c : Candidate) (slot : SelectedSlot) (bound : Nat)
     (peer : call.peer = true)
