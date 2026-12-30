@@ -335,8 +335,9 @@ def parents(desk):
         (run.folder / part).write_text(j.with_hints(with_parent(text, parent), hints, *marked))
     run.start("spend", "submit", "--hot", run.folder / "hot", "--escape", run.folder / "escape", "--valid-secs", TTL,
               "--watch-grace-secs", GRACE).end(desk.typed())
-    sent = run.posts and run.posts[0]["body"]
-    c.insist(run.status == 0 and (sent["spend"], sent["escape"]) == (pair["primary"], pair["escape"]),
+    # The stand-in guardians take no other request than the bare one, so one with the fields leaves no post.
+    sent = run.posts[0]["body"] if run.posts else {}
+    c.insist(run.status == 0 and (sent.get("spend"), sent.get("escape")) == (pair["primary"], pair["escape"]),
              f"a field that only a signer needs was sent on: {run}")
 
 
