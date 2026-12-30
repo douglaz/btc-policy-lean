@@ -186,7 +186,7 @@ def ceremony(root, node, operator, inventory, *, ports, backends, hosts=("127.0.
     if escape_operator is not None:
         spec["escape_operator"] = escape_operator
     (desk / "ceremony.json").write_text(c.dump(spec))
-    run([operator, "ceremony", "assemble", "--spec", desk / "ceremony.json", "--out", desk / "assembly"], cwd=desk)
+    run([operator, "ceremony", "assemble", "--spec", desk / "ceremony.json", "--out", desk / "assembly"], b"yes\n", desk)
     for index, guardian in enumerate(guardians):
         shutil.copyfile(desk / "assembly" / f"node-{index}.unsigned.toml", guardian.folder / "unsigned.toml")
         endorsed = guardian.call("--endorse", guardian.folder / "unsigned.toml", *pilot)

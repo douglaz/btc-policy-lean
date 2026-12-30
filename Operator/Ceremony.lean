@@ -1,4 +1,4 @@
-import Operator.Common
+import Operator.Coordinator
 import Node.Config
 import Node.Toml
 import Verifier.DescriptorGrammar
@@ -463,6 +463,44 @@ private def withoutTrailingSlash (path : System.FilePath) : System.FilePath :=
   | [] => path
   | kept => String.ofList kept.reverse
 
+/-- `OPR-78`: the default recovery timelock, 180 days. -/
+private def defaultLock : Nat := 4224679
+
+/-- A recovery timelock in days, rounded down to hundredths. -/
+private def lockDays (lock : Nat) : String :=
+  let hundredths := lockSecs lock * 100 / 86400
+  let fraction := hundredths % 100
+  s!"{hundredths / 100}.{if fraction < 10 then "0" else ""}{fraction} days"
+
+private def lockLine (lock : Nat) : String :=
+  s!"recovery timelock: {lockDays lock} ({lock - 0x00400000} units of 512 seconds)"
+
+/-- Seconds since 1970 as a date and a minute of UTC. -/
+private def utc (secs : Nat) : String :=
+  let date := Std.Time.PlainDate.ofEpochDay (.ofNat (secs / 86400))
+  let two := fun (n : Nat) => (if n < 10 then "0" else "") ++ toString n
+  s!"{date.year.toInt}-{two date.month.val.toNat}-{two date.day.val.toNat} {two (secs / 3600 % 24)}:{two (secs / 60 % 60)} UTC"
+
+/-- `OPR-79`'s one question, on standard error: the lock that this input seals and what it means for a coin
+    confirmed now. Only the exact line that it names goes on. For a lock below the default on mainnet
+    that is the lock's own value (`OPR-78`), since a wrapper can send a fixed word, and what is returned
+    is the record of it for the assembly folder. -/
+private def confirmLock (spec : Spec) : Run (List (String × String)) := do
+  let (now, secs) := (← Coordinator.unixNow, lockSecs spec.lock)
+  let short := spec.lock < defaultLock
+  let typed := short && spec.network == "bitcoin"
+  let answer := if !typed then "yes" else if secs < 86400 then s!"{secs} seconds" else lockDays spec.lock
+  let shown := s!"{lockLine spec.lock}, raw value {spec.lock}\n" ++
+    s!"earliest maturity for coins confirmed now: {utc (now + secs)}\n"
+  let warning := if short then s!"WARNING: this is below the default of {lockDays defaultLock}. Once it is over, two " ++
+    "recovery keys move a coin without any guardian.\n" else ""
+  unless ← Coordinator.write? IO.getStderr s!"{shown}{warning}Type {answer} to confirm:\n" do
+    throw "the question about the recovery timelock could not be written: nothing was written"
+  unless ← Node.Secret.confirmLine answer do throw "the recovery timelock was not confirmed: nothing was written"
+  return if typed then [("timelock-confirmation.txt",
+    "The Operator typed the value of a recovery timelock below the default (OPR-78).\n" ++
+      s!"typed: {answer}\nat: {utc now}\n{shown}")] else []
+
 /-- What `MAN-29` has the assembly tell the Operator: the escape wallet's custody (`MAN-26`), the
     duress delay as a ceiling (`DUR-14`) with its floor (`SEC-37`), and the recovery timelock. -/
 private def advice (spec : Spec) : List String :=
@@ -470,8 +508,6 @@ private def advice (spec : Spec) : List String :=
   let duress := number "duress_delay_secs" 0
   let hold := number "hold_secs" 0
   let epsilon := number "epsilon_secs" 60
-  let hundredths := (spec.lock % 2 ^ 22) * 512 * 100 / 86400
-  let fraction := hundredths % 100
   ["warning: an escape wallet that shares a seed with another wallet of this vault turns duress into theft. " ++
       "Prefer a multisig escape wallet whose keys are held apart from every other key.",
     s!"duress_delay_secs {duress} is a ceiling, not a guarantee: a Hot spend accepted before the first duress PIN, " ++
@@ -479,11 +515,11 @@ private def advice (spec : Spec) : List String :=
       s!"fire time less epsilon_secs, or to that moment if later. Without such a spend, and absent a backward " ++
       s!"clock step, Lockdown comes no earlier than {min duress (hold - epsilon)} s after the first duress PIN " ++
       "takes effect: the smaller of duress_delay_secs and hold_secs - epsilon_secs.",
-    s!"recovery timelock: {hundredths / 100}.{if fraction < 10 then "0" else ""}{fraction} days " ++
-      s!"({spec.lock % 2 ^ 22} units of 512 seconds)"]
+    lockLine spec.lock]
 
 /-- Round one: the unsigned manifest with its hash, the independence evidence and each member's
-    unsigned template. -/
+    unsigned template. The whole input is checked first, and nothing is written before the Operator
+    confirms the recovery timelock. -/
 def assemble (specPath : String) (folder : System.FilePath) (allowShared : Bool := false) : Run String := do
   let out := withoutTrailingSlash folder
   let notes ← checkNamespace (out.parent.getD ".") allowShared
@@ -497,7 +533,9 @@ def assemble (specPath : String) (folder : System.FilePath) (allowShared : Bool 
   let files := artifacts m false ++ (← spec.templates m ".unsigned.toml") ++
     [("independence.txt", independence), ("ceremony.json", specText)]
   checkLimits files
-  inNewFolder out (publish out files)
+  if ← out.pathExists then throw s!"{out} exists already"
+  let record ← confirmLock spec
+  inNewFolder out (publish out (files ++ record))
   return "\n".intercalate (notes ++
     [s!"manifest_hash {m.manifestHash}", s!"wallet_id {m.walletId}",
      s!"assembled {spec.guardians.length} unsigned templates in {folder}"] ++ advice spec)

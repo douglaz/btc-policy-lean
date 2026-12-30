@@ -58,8 +58,9 @@ def fresh_assembly(source, target):
 
 
 def operate(operator, args, cwd, *, umask=-1):
-    return subprocess.run([str(a) for a in (operator, *args)], cwd=cwd, env={}, capture_output=True, timeout=120,
-                          umask=umask)
+    """The line on standard input confirms an assembly, and no other command here reads it."""
+    return subprocess.run([str(a) for a in (operator, *args)], cwd=cwd, env={}, input=b"yes\n", capture_output=True,
+                          timeout=120, umask=umask)
 
 
 def refused(operator, args, what, needle, cwd):

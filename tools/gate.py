@@ -69,6 +69,7 @@ NODE_CONTROLS = {
     "escape-package-weight-unbounded", "escape-child-kept-too-cheap", "escape-child-size-fixed",
     "sign-pin-bound-widened", "ceremony-seal-fixed-staging",
     "ceremony-shared-parent-admitted", "ceremony-read-auth-not-boolean", "ceremony-budget-ignored",
+    "assembly-before-confirmation", "short-lock-takes-fixed-word",
     "option-half-given", "option-hot-fingerprint-admitted", "option-ancestors-uncompared",
     "policy-keys-uncompared", "policy-text-uncompared", "policy-unread-offline",
     "global-key-taken", "finalized-input-taken", "challenge-names-other-keys", "derivation-sent-on",
@@ -2132,6 +2133,12 @@ def node_controls(plant):
         expect_failure((sys.executable, "-I", "tests/node/kit.py"), scratch, "kit: the requested budget block")
 
     for name, source, original, mutant, diagnostic in (
+            ("assembly-before-confirmation", "Operator/Ceremony.lean",
+             "  let record ← confirmLock spec\n  inNewFolder out (publish out (files ++ record))\n",
+             "  inNewFolder out (publish out files)\n  discard <| confirmLock spec\n",
+             "the assembly of a lock of 180.00 days was written after ''"),
+            ("short-lock-takes-fixed-word", "Operator/Ceremony.lean", '  let typed := short && spec.network == "bitcoin"\n',
+             "  let typed := false\n", "the assembly of a lock of 179.99 days was written after 'yes\\n'"),
             ("option-half-given", "Operator/Ceremony.lean", "    if (Json.field value name).isSome then\n", "    if false then\n",
              "the ceremony took user_pubkey beside it"),
             ("option-hot-fingerprint-admitted", "Verifier/ManifestIndependence.lean", " || recovery.any hotOrigins.contains then",

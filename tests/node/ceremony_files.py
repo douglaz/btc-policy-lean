@@ -33,8 +33,9 @@ class Desk:
         self.count = 0
 
     def run(self, *args, umask=-1):
-        return subprocess.run([str(part) for part in (self.operator, *args)], cwd=self.root, env={}, capture_output=True,
-                              timeout=120, umask=umask)
+        """The line on standard input confirms an assembly, and no other command here reads it."""
+        return subprocess.run([str(part) for part in (self.operator, *args)], cwd=self.root, env={}, input=b"yes\n",
+                              capture_output=True, timeout=120, umask=umask)
 
     def fresh(self, source=None):
         self.count += 1

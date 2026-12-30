@@ -43,6 +43,7 @@ private def modes : String :=
   "\n       btc-policy-operator balance (--sealed DIR | --backup FILE) --core HOST:PORT --core-auth FILE" ++
   "\n       SUBMITTING is --core HOST:PORT --core-auth FILE --journal FILE --watch-grace-secs N [--node N]." ++
   "\n       Give --watch-grace-secs at least the guardians' longest combine_slack_secs and 60 more." ++
+  "\n       ceremony assemble shows the recovery timelock and writes nothing before you type the line that it names." ++
   "\n       spend submit and freeze show the spend, take the word SPEND and then the PIN from standard input." ++
   "\n       A submitting command exits 0 only when your own Bitcoin Core showed the transaction. One guardian" ++
   "\n       endpoint that answers slowly can use up the time of the ones after it. A pending id cannot say which" ++

@@ -188,6 +188,20 @@ ceremony needs that wallet's public values.
    btc-policy-operator ceremony assemble --spec desk/ceremony.json --out desk/assembly
    ```
 
+   It checks the whole input, then asks about the recovery timelock, which nobody can change once the vault is sealed:
+
+   ```text
+   recovery timelock: 180.00 days (30375 units of 512 seconds), raw value 4224679
+   earliest maturity for coins confirmed now: 2027-06-28 21:04 UTC
+   Type yes to confirm:
+   ```
+
+   Compare the days with what you decided: a wrong unit is the usual mistake here. Nothing is written
+   before you confirm, and any other line refuses. A lock below 180 days brings a warning, and on
+   `bitcoin` the question then asks for the lock's own value in place of `yes`, for example `90.00 days`, or in
+   seconds below one day. The folder keeps what you typed in `timelock-confirmation.txt`, a public file:
+   store it with the ceremony's records. A script gives the answer as one line on standard input.
+
    ```text
    manifest_hash ef2d68818dc886457cd346f9f2ac97327fef932a8e85158f6e268be9232a14b7
    wallet_id f875a4fb5ac9fe742688a7d4fc98820be9d8de76d7cac6b9fb97dd8e7b81d57d
@@ -1471,10 +1485,10 @@ runs the first three, over TLS between separate hosts.
               escape_coverage_pct: 95, escape_feerate_floor: 1, policy_version: 1, max_msg_bytes: 1048576,
               hold_secs: 15, max_commitment_age_secs: 600},
      guardians: $guardians[0]}' > desk/ceremony.json
-   btc-policy-operator ceremony assemble --spec desk/ceremony.json --out desk/assembly
+   printf 'yes\n' | btc-policy-operator ceremony assemble --spec desk/ceremony.json --out desk/assembly
    ```
 
-   It prints `manifest_hash`, `wallet_id` and `assembled 5 unsigned templates in desk/assembly`.
+   It warns that the lock is below the default, and prints `manifest_hash`, `wallet_id` and `assembled 5 unsigned templates in desk/assembly`.
 
 6. Each guardian finds its node id in the assembled manifest and endorses its template. The
    coordinator seals, and the verifier accepts the set.

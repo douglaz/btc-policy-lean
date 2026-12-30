@@ -639,9 +639,9 @@ checks = ["node-hardware"]
 [[entry]]
 patterns = ["Verifier/WalletPolicy.lean", "Verifier/ManifestIndependence.lean", "Main.lean", "Operator/Ceremony.lean",
             "tests/node/hardware.py"]
-controls = ["option-half-given", "option-hot-fingerprint-admitted", "option-ancestors-uncompared",
+controls = ["assembly-before-confirmation", "short-lock-takes-fixed-word", "option-half-given", "option-hot-fingerprint-admitted", "option-ancestors-uncompared",
             "policy-keys-uncompared", "policy-text-uncompared", "policy-unread-offline"]
-full = "The option's controls rebuild the operator and the verifier in isolation."
+full = "The controls of the confirmation and the option rebuild the operator and the verifier in isolation."
 
 [[entry]]
 patterns = ["Operator/Psbt.lean", "Operator/Vault.lean", "tests/node/hardware.py"]

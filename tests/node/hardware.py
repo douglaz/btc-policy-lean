@@ -4,7 +4,8 @@ constant. No guardian process and no backend runs.
 `WIR-44`: the two published inputs seal the published wallet policy file, descriptor and `wallet_id`.
 `CNF-186`: without the option the ceremony writes the bytes that the program published before it wrote
 (`tests/vectors/ceremony/without-option.json`), and a half-given option is refused. `CNF-187`: the offline
-verifier, `backup verify` and `backup challenge` refuse every other text of the file. `CNF-188`: the option's
+verifier, `backup verify` and `backup challenge` refuse every other text of the file.
+`CNF-114`: `ceremony assemble` writes nothing before the recovery timelock is confirmed. `CNF-188`: the option's
 comparisons. `CNF-189`: the challenge's derivation fields. `CNF-190`, `CNF-191`: the pairs and outputs that a
 device cannot refuse, given to the offline validator and to `spend submit`."""
 
@@ -18,6 +19,7 @@ import shutil
 import struct
 import subprocess
 import sys
+import time
 from types import SimpleNamespace
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
@@ -126,18 +128,18 @@ class Desk:
         return spec | {"user_pubkey": c.public(self.user.definite).hex(),
                        "recovery_pubkeys": [c.public(account.definite).hex() for account in self.recovery]}
 
-    def run(self, *args):
-        return subprocess.run([str(part) for part in args], cwd=self.root, env={}, stdin=subprocess.DEVNULL,
+    def run(self, *args, typed=""):
+        return subprocess.run([str(part) for part in args], cwd=self.root, env={}, input=typed,
                               capture_output=True, text=True, timeout=60)
 
     def fresh(self):
         self.count += 1
         return self.root / f"case-{self.count}"
 
-    def assemble(self, spec):
+    def assemble(self, spec, typed="yes\n"):
         given, out = self.root / "ceremony.json", self.fresh()
         given.write_text(c.dump(spec))
-        return out, self.run(self.operator, "ceremony", "assemble", "--spec", given, "--out", out)
+        return out, self.run(self.operator, "ceremony", "assemble", "--spec", given, "--out", out, typed=typed)
 
     def seal(self, spec):
         """The endorsed and sealed assembly of `spec`, and what both steps said."""
@@ -214,6 +216,33 @@ def published(desk):
 def says(result, code, needle, what):
     insist(result.returncode == code and needle in (result.stderr if code == 1 else result.stdout),
            f"{what}: exit {result.returncode}, {(result.stdout + result.stderr)[-400:]!r}")
+
+
+def confirmed(desk):
+    """CNF-114, OPR-78 and OPR-79: the one question, the only line that confirms it, and the record of a short
+    lock on mainnet."""
+    mainnet, record = desk.network == "bitcoin", "timelock-confirmation.txt"
+    for units, days, value in ((30375, "180.00 days", None), (30374, "179.99 days", "179.99 days"),
+                               (169, "1.00 days", "1.00 days"), (168, "0.99 days", "86016 seconds")):
+        spec, lock = desk.spec(option=False) | {"recovery_timelock": 1 << 22 | units}, f"{days} ({units} units of 512 seconds)"
+        answer = value if mainnet and value else "yes"
+        fixed = [] if answer == "yes" else ["yes\n", f"{units}\n", f"{1 << 22 | units}\n"]
+        for typed in ("", answer, "\n", f"{answer} \n", f"{answer.upper()}\n", *fixed):
+            out, made = desk.assemble(spec, typed)
+            insist(made.returncode == 1 and not out.exists(), f"the assembly of a lock of {days} was written after {typed!r}")
+            says(made, 1, "was not confirmed: nothing was written", f"a lock of {days} answered {typed!r}")
+        before = int(time.time())
+        out, made = desk.assemble(spec, f"{answer}\n")
+        says(made, 0, f"recovery timelock: {lock}", f"a lock of {days} confirmed with {answer!r}")
+        due = [time.strftime("%Y-%m-%d %H:%M UTC", time.gmtime(at + units * 512)) for at in (before, int(time.time()))]
+        shown = [f"recovery timelock: {lock}, raw value {1 << 22 | units}\nearliest maturity for coins confirmed now: {at}\n"
+                 for at in due]
+        insist(any(text in made.stderr for text in shown) and f"Type {answer} to confirm:\n" in made.stderr and
+               ("below the default of 180.00 days" in made.stderr) == (value is not None),
+               f"the question about a lock of {days} lacks a form, its maturity or its warning: {made.stderr!r}")
+        kept = (out / record).read_text() if (out / record).exists() else None
+        insist(kept is None if answer == "yes" else f"typed: {answer}\n" in kept and any(text in kept for text in shown),
+               f"the assembly folder's record of a lock of {days}: {kept!r}")
 
 
 def refused(desk):
@@ -541,9 +570,11 @@ def run(root, bin, vault, write_before):
     if write_before:
         return table(*desk.seal(desk.spec(option=False)))
     published(desk)
+    confirmed(desk)
     counts = refused(desk), corpus(desk), independence(desk), unshown(desk)
     challenged(desk)
-    print(f"{vault['network']}: the published file, the bytes of the ceremony without the option, {counts[0]} refused "
+    print(f"{vault['network']}: the published file, the bytes of the ceremony without the option, the confirmed "
+          f"timelock, {counts[0]} refused "
           f"inputs, {counts[1]} refused files and {counts[2]} shared keys or fingerprints, "
           f"the challenge's fields and {counts[3]} files that a device could sign: PASS")
 

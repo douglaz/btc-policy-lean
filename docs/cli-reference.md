@@ -416,6 +416,7 @@ Usage: btc-policy-operator --help
        btc-policy-operator balance (--sealed DIR | --backup FILE) --core HOST:PORT --core-auth FILE
        SUBMITTING is --core HOST:PORT --core-auth FILE --journal FILE --watch-grace-secs N [--node N].
        Give --watch-grace-secs at least the guardians' longest combine_slack_secs and 60 more.
+       ceremony assemble shows the recovery timelock and writes nothing before you type the line that it names.
        spend submit and freeze show the spend, take the word SPEND and then the PIN from standard input.
        A submitting command exits 0 only when your own Bitcoin Core showed the transaction. One guardian
        endpoint that answers slowly can use up the time of the ones after it. A pending id cannot say which
@@ -436,7 +437,7 @@ Usage: btc-policy-operator --help
 
 | Command | What it does |
 | --- | --- |
-| `ceremony assemble`, `ceremony seal` | Build the five public artifacts and one secret-free template per guardian from public values only, and `wallet-policy.json` when the input has `"wallet_policy": true`. [For hardware signers](operator-guide.md#3-assemble-endorse-and-seal) |
+| `ceremony assemble`, `ceremony seal` | Build the five public artifacts and one secret-free template per guardian from public values only, and `wallet-policy.json` when the input has `"wallet_policy": true`. `assemble` first takes your [confirmation of the recovery timelock](operator-guide.md#3-assemble-endorse-and-seal) on standard input. [For hardware signers](operator-guide.md#3-assemble-endorse-and-seal) |
 | `key new` | Make the coordinator's request key, or a throwaway key for the test signer |
 | `spend plan`, `spend submit` | Choose the coins, the change, the Escape and the fees of a Hot spend, and write the pair as PSBTs and as a request `btc-policy-verify validate` displays; then display, confirm, record and send the signed pair under a PIN, and watch for the transaction |
 | `refresh plan`, `refresh submit` | Move every coin that is old enough back into the vault, in batches of up to 24 in order. A batch that no guardian could release is reported and set aside |

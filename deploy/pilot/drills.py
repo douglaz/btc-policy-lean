@@ -843,7 +843,7 @@ class Vault:
         desk = self.folder / "ceremony"
         desk.mkdir(mode=0o700)
         (desk / "ceremony.json").write_text(c.dump(spec))
-        pilot.op("ceremony", "assemble", "--spec", desk / "ceremony.json", "--out", desk / "assembly")
+        pilot.op("ceremony", "assemble", "--spec", desk / "ceremony.json", "--out", desk / "assembly", stdin=b"yes\n")
         for node, member in enumerate(self.members):
             template = (desk / "assembly" / f"node-{node}.unsigned.toml").read_bytes()
             pilot.ssh(member.vm, f"cat > {self.remote}/unsigned.toml", template)
