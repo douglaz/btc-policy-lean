@@ -63,7 +63,7 @@ NODE_CONTROLS = {
     "envelope-sender-unbound", "health-peers-any-give-up",
     "guardian-clone-accepted", "key-draw-unwiped", "key-load-shared", "key-scalar-reduced", "lifecycle-latch-first", "lifecycle-marker-before-bind",
     "lifecycle-non-loopback", "lifecycle-outer-poison", "lifecycle-replay-file", "lifecycle-shed-pin",
-    "node-handle-inductive", "node-linked-hook", "node-panic-accessor", "node-reached-hook", "node-walk-core-override", "operator-panic-accessor",
+    "node-handle-alias", "node-handle-inductive", "node-linked-hook", "node-panic-accessor", "node-reached-hook", "node-walk-core-override", "operator-panic-accessor",
     "node-mainnet-without-pilot", "operator-test-signer-signs-mainnet", "escape-wallet-admits-unbound",
     "escape-child-fee-unbounded", "escape-package-floor-unread", "escape-package-feerate-bounded",
     "escape-package-weight-unbounded", "escape-child-kept-too-cheap", "escape-child-size-fixed",
@@ -85,6 +85,7 @@ NODE_CONTROLS = {
     "record-missing-reads-empty", "status-age-unbounded", "pending-names-unbounded", "submit-node-wraps",
     "receive-chunk-unwiped",
     "read-member-certificate", "read-unauthenticated",
+    "live-relay-unsent", "live-spend-refused",
     "receive-head-unwiped", "receive-moved-unwiped", "relay-un-stretched-identity",
     "revision-five-relay-compared-after-wipe",
     "s25-canonical-relay-boxed", "s25-carrier-ignores-ruling-owner", "s25-channel-envelope-unwiped",
@@ -2020,6 +2021,16 @@ def node_controls(plant):
         expect_failure(WALK, scratch, "which is not opaque, to native code",
                        extra_env={"BTC_POLICY_WALK_ROOT": "node"})
 
+    @plant("node-handle-alias")
+    def run(scratch):
+        replace_once(scratch / "Node/Poison.lean", "private def Cell : Type := CellType.type\n\n"
+                     "private instance : Nonempty Cell := CellType.property\n",
+                     "private def Cell : Type := UInt64\n\n"
+                     "private instance : Nonempty Cell := ⟨(0 : UInt64)⟩\n")
+        command(("lake", "build", "Node.Main"), scratch)
+        expect_failure(WALK, scratch, "Cell, which is not opaque, to native code",
+                       extra_env={"BTC_POLICY_WALK_ROOT": "node"})
+
     @plant("operator-panic-accessor")
     def run(scratch):
         replace_once(scratch / "Operator/Main.lean", 'def usage : String := "Usage: btc-policy-operator --help"',
@@ -2533,6 +2544,24 @@ def node_controls(plant):
         expect_failure((sys.executable, "-IB", "tests/s25_ingress.py", "--live"), scratch,
                        "channel digest input")
 
+
+    @plant("live-spend-refused")
+    def run(scratch):
+        # A heap scan after a refused Spend says nothing about an accepted one.
+        replace_once(scratch / "Tests/NodeTest/S25Ingress.lean",
+                     "fixture (System.FilePath.mk directory) (sendRelay := sent.modify (· + 1))",
+                     "fixture (System.FilePath.mk directory) (fail := true) (sendRelay := sent.modify (· + 1))")
+        command(("lake", "build", "node-test"), scratch)
+        expect_failure((sys.executable, "-IB", "tests/s25_ingress.py", "--live"), scratch,
+                       "AssertionError: S25 live answer to normal.json: ")
+
+    @plant("live-relay-unsent")
+    def run(scratch):
+        replace_once(scratch / "Node/S25/Ingress.lean", "  if row.recipients.isEmpty then\n",
+                     "  if !row.recipients.isEmpty then\n    started.set true\n")
+        command(("lake", "build", "node-test"), scratch)
+        expect_failure((sys.executable, "-IB", "tests/s25_ingress.py", "--live"), scratch,
+                       "AssertionError: S25 live ingress queued no relay for both peers: ")
 
     @plant("receive-moved-unwiped")
     def run(scratch):

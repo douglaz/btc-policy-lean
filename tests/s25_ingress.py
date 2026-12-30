@@ -275,10 +275,12 @@ def heap(executable, root, markers, command="s25-ingress-heap", label="S25 ingre
 
 def live(executable, root, markers):
     def cleared():
-        # A relay owns its payload for a while after the reply, so the node says when its relays have ended.
+        # A relay owns its payload for a while after the reply, so the node says when its relays have ended,
+        # and how many it sent. The one Spend it accepts goes to its two peers; the scan is void without that.
         node.stdin.write(b"\n")
-        assert select.select([node.stdout], [], [], 30)[0] and node.stdout.readline() == b"IDLE\n", \
-            "S25 live ingress relay did not end"
+        assert select.select([node.stdout], [], [], 30)[0], "S25 live ingress relay did not end"
+        sent = node.stdout.readline()
+        assert sent == b"IDLE 2\n", f"S25 live ingress queued no relay for both peers: {sent}"
         found, count = scan(node.pid, markers)
         assert not found, "S25 live ingress heap retained " + ", ".join(sorted(found))
         return count
@@ -308,8 +310,9 @@ def live(executable, root, markers):
                     reply = connection.getresponse()
                     assert reply.status == expected, f"S25 {path} {file} returned {reply.status}"
                     answer = reply.read()
-                    reason = {"unauth-wallet.channel": b"WRONG_WALLET", "unauth-digest.channel": b"BAD_CHANNEL_SIG"}
-                    assert reason.get(file, b"") in answer, f"S25 {file} refusal reason"
+                    reason = {"normal.json": b'{"accepted":{"commitment_id":', "unauth-wallet.channel": b"WRONG_WALLET",
+                              "unauth-digest.channel": b"BAD_CHANNEL_SIG"}
+                    assert reason.get(file, b"") in answer, f"S25 live answer to {file}: {answer}"
                 finally:
                     connection.close()
             with socket.create_connection(("127.0.0.1", port), timeout=2) as peer:
@@ -373,7 +376,7 @@ def partial_dispatch(executable, root, mode, heap_labels=()):
         listener.settimeout(12)
         endpoint = f"127.0.0.1:{listener.getsockname()[1]}"
         with subprocess.Popen([executable, "s25-partial-dispatch", root, endpoint, mode], stdin=subprocess.PIPE,
-                              stdout=subprocess.PIPE, env={}) as node:
+                              stdout=subprocess.PIPE, env=KEEP_FREED) as node:
             def receive(response):
                 conn, _ = listener.accept()
                 with conn:

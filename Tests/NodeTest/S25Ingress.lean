@@ -910,10 +910,12 @@ def run (directory : String) (hold := false) : IO UInt32 := do
   if hold then heldBody dir else IO.println "S25 ingress fixtures passed"
   return 0
 
-/-- Serves until it is killed, and answers each line on its input once no relay is left. A connection wipes
+/-- Serves until it is killed, and answers each line on its input with the number of relays sent, once
+    none is left. A connection wipes
     its copies before its reply, and the last sending worker ends after it has wiped the payload. -/
 def listen (directory endpoint : String) : IO UInt32 := do
-  let service ← fixture (System.FilePath.mk directory)
+  let sent ← IO.mkRef 0
+  let service ← fixture (System.FilePath.mk directory) (sendRelay := sent.modify (· + 1))
   let socket ← Server.bind endpoint
   socket.listen 32
   let _ ← IO.asTask (prio := .dedicated) do
@@ -921,7 +923,7 @@ def listen (directory endpoint : String) : IO UInt32 := do
     let output ← IO.getStdout
     while !(← input.getLine).isEmpty do
       while !(← service.resends.atomically get).workers.isEmpty do IO.sleep 10
-      output.putStrLn "IDLE"
+      output.putStrLn s!"IDLE {← sent.get}"
       output.flush
   let reads ← S25Http.create service.shared
   Server.serveWith socket (service.handlers reads)

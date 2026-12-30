@@ -168,7 +168,7 @@ controls = ["s25-sign-pin-unwiped", "s25-channel-envelope-unwiped", "s25-channel
             "s25-relay-resend-unwiped", "s25-relay-drops-unreachable", "s25-relay-retry-skips-expiry",
             "s25-relay-delays-unreached-peer", "s25-relay-ignores-reply-deadline", "s25-relay-ignores-retry-interval",
             "s25-relay-worker-per-carrier", "s25-carrier-answers-during-ruling", "s25-carrier-holds-every-copy", "ruling-looked-up-again",
-            "ruling-lookup-at-finish-only", "receipt-lost-in-lockdown"]
+            "ruling-lookup-at-finish-only", "receipt-lost-in-lockdown", "live-relay-unsent"]
 full = "The ingress memory and route controls rebuild the fixture executable in isolation."
 
 [[entry]]
@@ -422,7 +422,7 @@ checks = ["node-lifecycle"]
 
 [[entry]]
 patterns = ["Node/Envelope.lean", "Tests/NodeTest/S25Ingress.lean", "tests/s25_ingress.py", "tools/gate.py"]
-controls = ["envelope-fields-unwiped", "envelope-digest-joined", "signature-hex-boxed"]
+controls = ["envelope-fields-unwiped", "envelope-digest-joined", "live-spend-refused", "signature-hex-boxed"]
 full = "The envelope custody controls rebuild the node in isolation."
 
 [[entry]]
@@ -455,7 +455,7 @@ full = "Lifecycle controls rebuild and run isolated socket and inode fixtures."
 
 [[entry]]
 patterns = ["Node/Poison.lean"]
-controls = ["lifecycle-latch-first", "node-handle-inductive"]
+controls = ["lifecycle-latch-first", "node-handle-alias", "node-handle-inductive"]
 full = "The crash and walk controls must run on an isolated build."
 
 [[entry]]

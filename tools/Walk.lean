@@ -156,15 +156,19 @@ def endless (moduleName name : Name) : Bool :=
   moduleName == `Node.Guardian && name == `Node.Guardian.answer ||
     moduleName == `Node.Poison && name == `Node.Poison.State.publish
 
-/-- The walked types in the signature of a native function that are not opaque, by the names behind any
-definition. Lean picks the form of an inductive type's values from its constructors: one with a single
-empty constructor is a plain number to it, and an object that C returns in its place is never released. -/
-partial def openHandles (env : Environment) (signature : Expr) : Array Name :=
-  signature.getUsedConstants.flatMap fun name => match env.find? name with
-    | some (.inductInfo _) =>
-      if (env.getModuleIdxFor? name).any fun i => checkedModule env.header.moduleNames[i.toNat]! then #[name] else #[]
-    | some (.defnInfo d) => if d.type.isSort then openHandles env d.value else #[]
-    | _ => #[]
+/-- The walked types in the signature of a native function that are not opaque. Lean picks the form of an
+inductive type's values from its constructors: one with a single empty constructor is a plain number to
+it, and an object that C returns in its place is never released. A name for a built-in type has the form
+of that type, a plain number again for a scalar. So a defined type passes only as the type of an opaque
+constant. -/
+def openHandles (env : Environment) (signature : Expr) : Array Name :=
+  signature.getUsedConstants.filter fun name =>
+    ((env.getModuleIdxFor? name).any fun i => checkedModule env.header.moduleNames[i.toNat]!) &&
+      match env.find? name with
+      | some (.inductInfo _) => true
+      | some (.defnInfo d) => d.type.getForallBody.isSort && !(d.value.isAppOfArity ``NonemptyType.type 1 &&
+        d.value.appArg!.constName?.any fun type => env.find? type matches some (.opaqueInfo _))
+      | _ => false
 
 /-- What the kernel does not unfold in `info`, so a program that runs it does what nothing proved. An
 opaque type, the handle of a native object, is erased and holds no value, also when it comes with the
