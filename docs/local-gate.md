@@ -160,7 +160,8 @@ run four at a time, each with its own Core, in about 40 seconds.
 The `node-hardware` stage runs `tests/node/hardware.py`: the two published vaults for hardware signers are assembled,
 endorsed and sealed, then altered one value at a time. The same vaults without the option must give the bytes
 in `tests/vectors/ceremony/without-option.json`, which `--write-before` wrote with the programs built before the option existed.
-It takes about ten seconds and needs no backend.
+It also gives the validator, the test signer and both submissions files as a device returns them, outputs to addresses
+that a device takes for its own included. It takes about ten seconds and needs no backend.
 
 ## Live regtest suites
 

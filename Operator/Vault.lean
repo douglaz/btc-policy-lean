@@ -64,6 +64,40 @@ def Sealed.descriptorBackup (vault : Sealed) (cold := false) : Run String := do
     throw s!"{name}: its vault_descriptor is not the manifest's. {again}"
   return network
 
+/-- `OPR-94`: the definite keys of a checked wallet policy file with their derivation values. The file has the
+    user key first and the three recovery keys last. -/
+private def signers (accounts : List WalletPolicy.Account) : Psbt.Signers :=
+  accounts.map fun account => (account.child, account.derivation)
+
+private def policyFault (path : String) (refusal : Refusal) : String :=
+  s!"{path}: {refusal.code}: it is not the wallet policy of this vault. {restoreBackup}"
+
+/-- `OPR-94`: what the set's own `wallet-policy.json` names, once it passed `MAN-48`'s check: nothing for a
+    vault without the file. A file that the index lists and the folder lacks is a fault of the file. -/
+private def Sealed.policy (vault : Sealed) : Run Psbt.Signers := do
+  let name := Artifact.walletPolicy.filename
+  let path := s!"{vault.directory}/{name}"
+  if (← (System.FilePath.symlinkMetadata path).toBaseIO) matches .error (.noFileOrDirectory ..) then
+    let index ← (readText s!"{vault.directory}/backup-index.json").run.toBaseIO
+    let listed := match index with
+      | .ok (.ok text) => (StrictJson.parse text).toOption.bind (Json.field · "files") |>.bind (Json.field · name)
+      | _ => none
+    if listed.isSome then throw s!"{name}: missing from the sealed set. {restoreBackup}"
+    return []
+  let accounts ← liftExcept ((vault.vault.checkPolicy (← readArtifactText path name)).mapError (policyFault name))
+  return signers accounts
+
+def Sealed.userSigners (vault : Sealed) : Run Psbt.Signers := return (← vault.policy).take 1
+
+def recoverySigners (signers : Psbt.Signers) : Psbt.Signers := signers.drop (signers.length - 3)
+
+def Sealed.recoverySigners (vault : Sealed) : Run Psbt.Signers := return Operator.recoverySigners (← vault.policy)
+
+/-- The same from a copy of the file beside the descriptor backup, against that descriptor. -/
+def readPolicy (path network : String) (template : VaultTemplate) : Run Psbt.Signers := do
+  let text ← readArtifactText path Artifact.walletPolicy.filename
+  return Operator.recoverySigners (signers (← liftExcept ((template.accounts network text).mapError (policyFault path))))
+
 def Sealed.threshold (s : Sealed) : Nat := s.vault.template.threshold
 
 def Sealed.lock (s : Sealed) : Nat := s.vault.template.recoveryTimelock

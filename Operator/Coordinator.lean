@@ -206,16 +206,15 @@ private structure Approved where
 
 /-- `OPR-45`: the signed transactions checked as a signer checks them, with the user's signature on every
     input. The validator reads no signature, so it is given the packets without them. It checks each full
-    previous transaction that is there, and a guardian takes none (`OPR-46`), so none goes further. -/
+    previous transaction that is there. A guardian takes none and no derivation field (`OPR-46`), so none goes further. -/
 private def approve (vault : Sealed) (primary : Packet × String) (escape : Option (Packet × String)) : Run Approved := do
-  let bare := fun (packet : Packet) => (packet.without 2).text
   let arm := match escape with
-    | some escape => RequestArm.spend (bare primary.1) (bare escape.1)
-    | none => .refresh (bare primary.1)
+    | some escape => RequestArm.spend primary.1.bare.text escape.1.bare.text
+    | none => .refresh primary.1.bare.text
   let group ← match validateRequest vault.vault arm (parents := .optional) with
     | .ok group => pure group
     | .error reason => throw s!"{primary.2}: {reason.code}: {reason.explanation}"
-  let (spend, sweep) := (primary.1.without 0, escape.map (·.1.without 0))
+  let (spend, sweep) := (primary.1.wire, escape.map (·.1.wire))
   userSigned vault spend primary.2
   if let (some sweep, some (_, what)) := (sweep, escape) then userSigned vault sweep what
   let vout := if escape.isSome then 1 else 0

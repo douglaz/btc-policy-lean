@@ -173,7 +173,8 @@ serialization. The display and BIP143 digests use the same transaction and witne
 amounts, and the digests bind the whole sealed witness script. Only the display reaches
 stdout.
 
-The request's wallet ID and PSBT derivation hints carry no authority. Ownership comes
+The request's wallet ID and PSBT derivation hints carry no authority. The four commands that write PSBTs add
+the hints of a checked `wallet-policy.json` for hardware signers (OPR-94), and no check reads them back. Ownership comes
 from the fixed vault descriptor. The first output outside the vault, escape descriptor
 and hot allowlist determines the stage-2 destination refusal. Its own hint selects
 `CHANGE_NOT_DERIVABLE:verified_change` when present or

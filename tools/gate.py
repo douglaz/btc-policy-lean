@@ -71,6 +71,8 @@ NODE_CONTROLS = {
     "ceremony-shared-parent-admitted", "ceremony-read-auth-not-boolean", "ceremony-budget-ignored",
     "option-half-given", "option-hot-fingerprint-admitted", "option-ancestors-uncompared",
     "policy-keys-uncompared", "policy-text-uncompared", "policy-unread-offline",
+    "global-key-taken", "finalized-input-taken", "challenge-names-other-keys", "derivation-sent-on",
+    "plan-output-unlabelled", "plan-policy-unchecked",
     "freeze-needs-cookie", "cookie-link-followed", "cookie-shared-admitted", "cookie-limit-widened", "cookie-head-unwiped",
     "test-sign-group-unchecked", "watch-hook-inherits-streams", "watch-hook-killed-unchecked", "backup-retired-member-admitted",
     "plan-null-ignored", "plan-close-skipped", "plan-mempool-unread", "plan-network-unchecked", "plan-rows-unbounded",
@@ -2145,7 +2147,13 @@ def node_controls(plant):
              "offline verification of a policy file with guardians exchanged in the template"),
             ("policy-unread-offline", "Main.lean", "    match ← verifyArtifacts (System.FilePath.mk directory) with",
              "    match ← readArtifacts (System.FilePath.mk directory) with",
-             "offline verification of a policy file with guardians exchanged in keys")):
+             "offline verification of a policy file with guardians exchanged in keys"),
+            ("global-key-taken", "Operator/Psbt.lean", "  if global.any (·.type == 1) then", "  if false then",
+             "spend submit took a global extended key"),
+            ("finalized-input-taken", "Operator/Psbt.lean", "entry.type == 7 || entry.type == 8", "entry.type == 7",
+             "spend submit took a finalized input"),
+            ("challenge-names-other-keys", "Operator/Vault.lean", "signers.drop (signers.length - 3)", "signers.take 3",
+             "a challenge has other fields than OPR-94 names: ")):
         @plant(name)
         def run(scratch, source=source, original=original, mutant=mutant, diagnostic=diagnostic):
             replace_once(scratch / source, original, mutant)
@@ -2361,6 +2369,13 @@ def node_controls(plant):
             command(("lake", "build", "btc-policy-node", "btc-policy-operator", "btc-policy-verify"), scratch)
             expect_failure((sys.executable, "-I", "tests/node/kit.py", "--only", "queue"), scratch, "kit: " + diagnostic)
 
+    @plant("derivation-sent-on")
+    def run(scratch):
+        replace_once(scratch / "Operator/Psbt.lean", " && entry.type != 6)", ")")
+        command(("lake", "build", "btc-policy-node", "btc-policy-operator"), scratch)
+        expect_failure((sys.executable, "-I", "tests/node/submit.py", ".lake/build/bin", "--only", "parents"), scratch,
+                       "submit: a field that only a signer needs was sent on: ")
+
     @plant("submit-node-wraps")
     def run(scratch):
         replace_once(scratch / "Operator/Main.lean", "  unless first < vault.nodes.length do throw", "  if false then throw")
@@ -2459,6 +2474,10 @@ def node_controls(plant):
              "balances", "plan: a balance: coins of four ages: "),
             ("balance-lock-from-own-block", "Recovery", "row.since + lockSecs", "row.time + lockSecs",
              "balances", "plan: a balance: coins of four ages: "),
+            ("plan-output-unlabelled", "Plan", "signers (labels := true)", "signers",
+             "devices", "plan: a plan has other fields than OPR-94 names"),
+            ("plan-policy-unchecked", "../Verifier/WalletPolicy", "  unless render shape (accounts.map (·.text)) == text do throw .notCanonical\n", "",
+             "devices", "plan: a plan from a damaged wallet policy: "),
             ("operator-reply-end-awaited", "../Node/Http", "receive · limit cut (beyond := true)", "receive · limit cut (toEnd := true)",
              "replies", "plan: a reply of Bitcoin Core: a whole reply")):
         @plant(name)

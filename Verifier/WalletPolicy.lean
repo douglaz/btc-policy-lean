@@ -39,6 +39,11 @@ structure Account where
 def Account.points (account : Account) : List String :=
   [account.parent, account.middle, account.child].map hexEncode
 
+/-- `OPR-94`: the value of the definite key's derivation field: the fingerprint, then each step of the origin's
+    path and the two steps to the child, little-endian. -/
+def Account.derivation (account : Account) : ByteArray :=
+  (account.path.map (fun step : Child => step.number.toNat) ++ [0, 0]).foldl (· ++ Encoding.le 4 ·) account.fingerprint
+
 private def Account.make (text : String) (fingerprint : ByteArray) (path : List Child) (key : ExtendedPublicKey) :
     Except Fault Account := do
   let middle ← (key.deriveChild 0).mapError fun _ => .children

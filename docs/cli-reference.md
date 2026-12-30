@@ -394,8 +394,8 @@ Usage: btc-policy-operator --help
        btc-policy-operator refresh submit --sealed DIR --key FILE --psbt FILE... SUBMITTING --valid-secs N
        btc-policy-operator freeze --sealed DIR --key FILE --request FILE SUBMITTING
        btc-policy-operator test-sign --sealed DIR --key FILE --psbt FILE...
-       btc-policy-operator recover plan (--sealed DIR | --backup FILE) --core HOST:PORT --core-auth FILE
-           --to ADDRESS --out NEW_FILE [--coin TXID:VOUT]... [--fee SATS]
+       btc-policy-operator recover plan (--sealed DIR | --backup FILE [--wallet-policy FILE])
+           --core HOST:PORT --core-auth FILE --to ADDRESS --out NEW_FILE [--coin TXID:VOUT]... [--fee SATS]
        btc-policy-operator recover finalize (--sealed DIR | --backup FILE) --core HOST:PORT
            --core-auth FILE --psbt FILE --out NEW_FILE [--broadcast yes]
        btc-policy-operator escape-wallet init --out DIR
@@ -451,6 +451,16 @@ Usage: btc-policy-operator --help
 | `receive` | Print the vault's one deposit address, from the sealed set alone, or mark it as retired. [Deposit address](operator-guide.md#the-deposit-address) |
 | `balance` | List every confirmed coin with its height and the time until Recovery can move it, and their total, from the sealed set or the descriptor backup alone. [Balance](operator-guide.md#balance) |
 | `test-sign` | Sign with a key file on a test network, after validating and displaying the whole group and before rewriting any file. It never signs for `bitcoin` |
+
+With a `wallet-policy.json` in the sealed set, `spend plan`, `refresh plan`, `recover plan` and `backup challenge`
+name in each file the keys that sign it, so that a hardware signer finds its own: BIP-174's derivation field of the
+user key in every input and in every output to the vault, or of the three recovery keys in every input. They add
+nothing else, never a global extended public key, and without the file they add nothing. A file that is not this
+vault's wallet policy refuses these four commands and `backup verify`, and no other. `recover plan --backup` reads it
+from `--wallet-policy`; leave that flag out if the file is damaged, for a signer that needs no such field.
+`spend submit`, `refresh submit` and `recover finalize` compare these fields with nothing, and send none to a guardian.
+No command takes a PSBT with a global extended public key, or one whose input the signer finalized: a signer must
+return its partial signature alone.
 
 **What one window can release.** `hot_max_per_window` is a bound on each guardian's own
 window, not on the vault. A spend needs `t` guardians and each counts it against its own

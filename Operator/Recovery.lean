@@ -17,22 +17,27 @@ structure Cold where
   network : Node.Configuration.Network
   witness : ByteArray
   script : ByteArray
+  /-- The recovery keys with their derivation values, for `recover plan` alone (`OPR-94`). -/
+  signers : Psbt.Signers := []
 
 /-- `OPS-23`: a sealed set, whose descriptor backup must be there and agree with it, or that file alone. A set
     sealed before the current integer, nesting and size limits, or with a channel key that two guardians
-    share, still recovers (`OPR-12`, `OPR-74`). `live` takes a sealed set as every other command does. -/
-def Cold.load (args : Args) (live := false) : Run Cold := do
-  let (template, network) ← match ← args.opt "sealed", ← args.opt "backup" with
-    | some directory, none => do
+    share, still recovers (`OPR-12`, `OPR-74`). `live` takes a sealed set as every other command does.
+    `composing` reads the wallet policy file too, the set's own or the one of `--wallet-policy`. -/
+def Cold.load (args : Args) (live := false) (composing := false) : Run Cold := do
+  let (template, network, signers) ← match ← args.opt "sealed", ← args.opt "backup", ← args.opt "wallet-policy" with
+    | some directory, none, none => do
       let vault ← Sealed.load directory (cold := !live)
-      pure (vault.vault.template, ← if live then pure vault.vault.network else vault.descriptorBackup (cold := true))
-    | none, some path => do
+      let network ← if live then pure vault.vault.network else vault.descriptorBackup (cold := true)
+      pure (vault.vault.template, network, ← if composing then vault.recoverySigners else pure [])
+    | none, some path, policy => do
       let (descriptor, network) ← readDescriptorBackup path (cold := true)
-      pure (← need (coldTemplate descriptor).toOption s!"{path}: its vault_descriptor is no vault of this program", network)
-    | _, _ => throw ""
+      let template ← need (coldTemplate descriptor).toOption s!"{path}: its vault_descriptor is no vault of this program"
+      pure (template, network, (← policy.mapM (readPolicy · network template)).getD [])
+    | _, _, _ => throw ""
   let network ← need (Node.Configuration.readNetwork network).toOption "the descriptor backup names no known network"
   let witness ← need (decodeTemplate template) "the vault template has no witness script"
-  return { template, network, witness, script := p2wsh witness }
+  return { template, network, witness, script := p2wsh witness, signers }
 
 def composed (lock : Nat) (points : List S25.Outpoint) (outputs : List S25.Output) : Run S25.UnsignedTx :=
   need (S25.recoveryTransaction lock points outputs)
@@ -163,7 +168,7 @@ def plan (vault : Cold) (core : Core) (coins : List String) (address : String) (
   let coins := Compose.canonical (← core.parented chosen)
   let tx ← composed vault.template.recoveryTimelock (coins.map fun coin => ⟨CoreTransaction.txidNumber coin.txid, coin.vout⟩)
     [⟨script.data.toList, value chosen - fee⟩]
-  let packet ← need (Packet.build tx coins vault.witness) "the Recovery transaction does not encode"
+  let packet ← need (Packet.build tx coins vault.witness vault.signers) "the Recovery transaction does not encode"
   writeNew out (packet.text ++ "\n")
   return "\n".intercalate [s!"recovery {packet.txid} version {tx.version} sequence {vault.template.recoveryTimelock} on " ++
     s!"{coins.length} input(s), {value chosen - fee} sat to {address}",

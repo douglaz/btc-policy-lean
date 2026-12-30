@@ -1005,7 +1005,8 @@ requirements:
   findings:
   - btc-policy-verify validate is a separate key-less validator of the kind OPR-20 describes, reading the sealed set
     and a request file. It shares the Verifier library with btc-policy-operator, so it is not an independent oracle
-    under OPR-81.
+    under OPR-81. No program here opens a device. That this validator passes over the whole group before a device
+    signs its first member (18cccb7) is a step of docs/operator-guide.md.
 - id: OPR-20/utf8
   status: verified_within_scope
   owning_clause: 17-operator-program.md#OPR-20
@@ -1256,6 +1257,9 @@ requirements:
   findings:
   - Verifier/Psbt.lean:118–129 checks an output witness script against its own P2WSH program. The sealed script
     comparison in Verifier/Validate.lean:154 applies to input maps.
+  - Read against 18cccb7. A global extended public key is refused as key-type, like every global type but the
+    transaction and the version. A derivation field must have a point as its key and a value of whole components,
+    and is compared with nothing. tests/node/hardware.py gives the validator both.
 - id: OPR-25/refresh
   status: verified_within_scope
   owning_clause: 17-operator-program.md#OPR-25

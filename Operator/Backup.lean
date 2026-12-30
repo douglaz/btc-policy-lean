@@ -23,7 +23,7 @@ def challenge (vault : Sealed) (out : String) : Run String := do
   let some nonce ← Node.Secret.randomBytes 32 | throw "no randomness"
   let stamp ← Coordinator.unixNow
   let coin : Coin := { txid := nonce, vout := 0, amount := 1000, height := 0 }
-  let packet ← need (Packet.build (← challengeTx vault nonce stamp) [coin] vault.witness)
+  let packet ← need (Packet.build (← challengeTx vault nonce stamp) [coin] vault.witness (← vault.recoverySigners))
     "the challenge does not encode"
   writeText out (packet.text ++ "\n")
   return s!"challenge {packet.txid} made at {stamp}: two recovery keys sign {out}, then backup verify --cold-proof {out}"

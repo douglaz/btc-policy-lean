@@ -112,12 +112,13 @@ structure Pair where
   preview : String
   charge : Nat
 
-private def pays (vault : Sealed) (coins : List Coin) (outputs : List (ByteArray × Nat)) : Run Packet :=
-  need (Packet.build (Psbt.spending coins Coordinator.escapeSequence outputs) coins vault.witness)
+/-- `signers` is the user key, for a vault with a wallet policy file (`OPR-94`). -/
+private def pays (vault : Sealed) (signers : Psbt.Signers) (coins : List Coin) (outputs : List (ByteArray × Nat)) : Run Packet :=
+  need (Packet.build (Psbt.spending coins Coordinator.escapeSequence outputs) coins vault.witness signers (labels := true))
     "the planned transaction does not encode"
 
 /-- The most inputs of a Spend by `OPR-83`'s count, by `OPR-35`'s size of either member and by `OPR-46`'s
-    request with every user signature at its longest. No sum or script but these changes a size. -/
+    request with every user signature at its longest, which has no derivation field. No sum or script but these changes a size. -/
 private def width (vault : Sealed) (destination escape : ByteArray) : Nat :=
   let blank := fun (inputs : Nat) (outputs : List ByteArray) => show Option Nat from do
     let coins := (List.range inputs).map fun vout => ({ txid := Node.BackendJson.le 32 1, vout, amount := 0 } : Coin)
@@ -145,6 +146,7 @@ private def former (vault : Sealed) (tip : Nat) (row : Row) : Bool :=
 def spend (vault : Sealed) (core : Core) (network : Node.Configuration.Network) (destination : ByteArray)
     (amount : Nat) (budget : Budget := {}) : Run Pair := do
   let escape ← scriptAt vault.vault.escapeDescriptor 0
+  let signers ← vault.userSigners
   let (metered, meter) ← core.metered budget
   -- Whether a coin of the last bracket read null.
   let gone ← IO.mkRef false
@@ -189,8 +191,8 @@ def spend (vault : Sealed) (core : Core) (network : Node.Configuration.Network) 
       throw s!"Hot charge {charge} sat (output {amount} + fee {terms.payFee pick.count}) is above hot_max_per_tx {vault.vault.hotMaxPerTx}"
     -- Six copies of the pair live at once at most: packets, texts, the request file and the check of each.
     unless (← meter.spent.get).parents + 6 * (2 * pick.parents) ≤ budget.live do throw (exhausted "bytes of live memory" budget.live)
-    let primary ← pays vault pick.coins [(destination, amount), (vault.script, terms.change pick)]
-    let sweep ← pays vault pick.coins [(escape, terms.sweep form pick)]
+    let primary ← pays vault signers pick.coins [(destination, amount), (vault.script, terms.change pick)]
+    let sweep ← pays vault signers pick.coins [(escape, terms.sweep form pick)]
     let texts := (primary.text, sweep.text)
     let group ← match validateRequest vault.vault (.spend texts.1 texts.2) with
       | .ok group => pure group
@@ -316,6 +318,7 @@ def Batch.aside (vault : Sealed) (batch : Batch) : Option String :=
 /-- Writes one folder for each batch in sending order: its coins into one vault output. A batch that no guardian
     could release is reported and set aside, and changes no other. -/
 def writeRefresh (vault : Sealed) (core : Core) (network : Node.Configuration.Network) (out : String) : Run String := do
+  let signers ← vault.userSigners
   let (accepted, batches, held) ← refresh vault core network
   if batches.isEmpty then return s!"nothing is eligible for a refresh: {held} coin(s) held back"
   let fees ← fees core
@@ -349,7 +352,7 @@ def writeRefresh (vault : Sealed) (core : Core) (network : Node.Configuration.Ne
     let mut lines := []
     for (batch, coins) in parented do
       let { name, rows, funds, rate, fee } := batch
-      let packet ← pays vault coins [(vault.script, funds - fee)]
+      let packet ← pays vault signers coins [(vault.script, funds - fee)]
       let text := packet.text
       if let .error reason := validateRequest vault.vault (.refresh text) then
         throw s!"{name} is refused: {reason.code}: {reason.explanation}"

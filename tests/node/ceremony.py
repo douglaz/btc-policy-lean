@@ -420,10 +420,11 @@ class Vault:
 
 
 def create(root, inventory, *, backends=(), listen_ports=None, refresh_interval=None,
-           recovery_lock=RECOVERY_LOCK, hosts=("127.0.0.1",) * 5, spawn=None):
+           recovery_lock=RECOVERY_LOCK, hosts=("127.0.0.1",) * 5, spawn=None, people=None):
     """Birth, assemble, endorse and seal one fixture. `spawn(index, pins)` gives each member:
     by default a key the test holds; a test that starts nodes gives guardian processes, which
-    enroll the two PINs and endorse their own entries."""
+    enroll the two PINs and endorse their own entries. `people` is the user's secret and the three
+    recovery ones, which are drawn without it."""
     insist(filesystem(root) in ("tmpfs", "ramfs"), "ceremony requires volatile storage")
     listen_ports = (19000, 19001, 19002, 19003, 19004) if listen_ports is None else listen_ports
     normal, duress = b"1" + secret(inventory, 8).hex().encode(), b"9" + secret(inventory, 8).hex().encode()
@@ -445,9 +446,8 @@ def create(root, inventory, *, backends=(), listen_ports=None, refresh_interval=
         (root / f"node-public-{index}.json").write_text(dump(bundle))
         material.append(bundle)
 
-    user_scalar = secret(inventory)
+    user_scalar, *recovery = people or [secret(inventory) for _ in range(4)]
     user = public(user_scalar)
-    recovery = [secret(inventory) for _ in range(3)]
     recover = [public(s) for s in recovery]
     escape = destination(inventory, FIXTURES["max_derivation_index"])
     hot = destination(inventory, FIXTURES["max_derivation_index"])

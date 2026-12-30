@@ -21,8 +21,8 @@ private def modes : String :=
   "\n       btc-policy-operator refresh submit --sealed DIR --key FILE --psbt FILE... SUBMITTING --valid-secs N" ++
   "\n       btc-policy-operator freeze --sealed DIR --key FILE --request FILE SUBMITTING" ++
   "\n       btc-policy-operator test-sign --sealed DIR --key FILE --psbt FILE..." ++
-  "\n       btc-policy-operator recover plan (--sealed DIR | --backup FILE) --core HOST:PORT --core-auth FILE" ++
-  "\n           --to ADDRESS --out NEW_FILE [--coin TXID:VOUT]... [--fee SATS]" ++
+  "\n       btc-policy-operator recover plan (--sealed DIR | --backup FILE [--wallet-policy FILE])" ++
+  "\n           --core HOST:PORT --core-auth FILE --to ADDRESS --out NEW_FILE [--coin TXID:VOUT]... [--fee SATS]" ++
   "\n       btc-policy-operator recover finalize (--sealed DIR | --backup FILE) --core HOST:PORT" ++
   "\n           --core-auth FILE --psbt FILE --out NEW_FILE [--broadcast yes]" ++
   "\n       btc-policy-operator escape-wallet init --out DIR" ++
@@ -214,8 +214,8 @@ private def dispatch (args : Args) : Run String := do
     args.only 1 ["sealed", "key", "psbt"]
     TestSign.run (← Sealed.load (← args.one "sealed")) (← args.one "key") (args.all "psbt")
   | ["recover", "plan"] =>
-    args.only 2 ["sealed", "backup", "core", "core-auth", "coin", "to", "fee", "out"]
-    let vault ← Recovery.Cold.load args
+    args.only 2 ["sealed", "backup", "wallet-policy", "core", "core-auth", "coin", "to", "fee", "out"]
+    let vault ← Recovery.Cold.load args (composing := true)
     Recovery.plan vault (← Core.open args) (args.all "coin") (← args.one "to") (← args.optNat "fee") (← args.one "out")
   | ["recover", "finalize"] =>
     args.only 2 ["sealed", "backup", "core", "core-auth", "psbt", "out", "broadcast"]

@@ -4,7 +4,9 @@ constant. No guardian process and no backend runs.
 `WIR-44`: the two published inputs seal the published wallet policy file, descriptor and `wallet_id`.
 `CNF-186`: without the option the ceremony writes the bytes that the program published before it wrote
 (`tests/vectors/ceremony/without-option.json`), and a half-given option is refused. `CNF-187`: the offline
-verifier and `backup verify` refuse every other text of the file. `CNF-188`: the option's comparisons."""
+verifier, `backup verify` and `backup challenge` refuse every other text of the file. `CNF-188`: the option's
+comparisons. `CNF-189`: the challenge's derivation fields. `CNF-190`, `CNF-191`: the pairs and outputs that a
+device cannot refuse, given to the offline validator and to `spend submit`."""
 
 import argparse
 from concurrent.futures import ThreadPoolExecutor
@@ -15,10 +17,13 @@ import shutil
 import struct
 import subprocess
 import sys
+from types import SimpleNamespace
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 import ceremony as c
 from ceremony import insist
+import journey as j
+import lifecycle as l
 
 ROOT = Path(__file__).resolve().parents[2]
 VAULTS = json.loads((ROOT / "tests/vectors/protocol-vectors.json").read_text())["wallet_policy"]
@@ -78,15 +83,25 @@ def seed(name):
     return c.sha256(b"hardware fixture " + name.encode())
 
 
+def people(vault):
+    """The user's account, the three recovery accounts and the guardians of a published vault."""
+    make = lambda row: Account(bytes.fromhex(row["seed"]), row["path"], vault["network"])
+    return (make(vault["user"]), [make(row) for row in vault["recovery"]],
+            [c.HeldKey(bytes.fromhex(row["parent_secret"])) for row in vault["guardians"]])
+
+
+def hints(*rows):
+    """`OPR-94`: the published derivation value of each definite key."""
+    return {bytes.fromhex(row["pubkey"]): bytes.fromhex(row["derivation"]) for row in rows}
+
+
 class Desk:
     """The operator and the verifier over folders of one published vault."""
 
     def __init__(self, root, operator, verifier, vault):
         self.root, self.operator, self.verifier, self.vault = root, operator, verifier, vault
         self.network, self.count = vault["network"], 0
-        make = lambda row: Account(bytes.fromhex(row["seed"]), row["path"], self.network)
-        self.user, self.recovery = make(vault["user"]), [make(row) for row in vault["recovery"]]
-        self.guardians = [c.HeldKey(bytes.fromhex(row["parent_secret"])) for row in vault["guardians"]]
+        self.user, self.recovery, self.guardians = people(vault)
         path = f"84'/{0 if self.network == 'bitcoin' else 1}'/0'"
         self.escape, self.hot = (Account(seed(name), path, self.network) for name in ("escape", "hot"))
         self.coordinator = c.public(seed("coordinator")).hex()
@@ -111,8 +126,8 @@ class Desk:
                        "recovery_pubkeys": [c.public(account.definite).hex() for account in self.recovery]}
 
     def run(self, *args):
-        return subprocess.run([str(part) for part in args], cwd=self.root, env={}, capture_output=True, text=True,
-                              timeout=120)
+        return subprocess.run([str(part) for part in args], cwd=self.root, env={}, stdin=subprocess.DEVNULL,
+                              capture_output=True, text=True, timeout=60)
 
     def fresh(self):
         self.count += 1
@@ -307,6 +322,9 @@ def corpus(desk):
         says(desk.run(desk.verifier, "verify", copy), 1, shown, f"offline verification of a policy file with {what}")
         says(desk.run(desk.operator, "backup", "verify", copy), 1, f"wallet-policy.json: {'' if 'larger' in code else 'wallet-policy:'}{code}",
              f"backup verify of a policy file with {what}")
+        says(desk.run(desk.operator, "backup", "challenge", "--sealed", copy, "--out", copy / "challenge"), 1,
+             f"wallet-policy.json: {'' if 'larger' in code else 'wallet-policy:'}{code}", f"a challenge from a policy file with {what}")
+        insist(not (copy / "challenge").exists(), "a refused challenge left its file")
         # OPR-10: no other command reads what is in the file.
         says(desk.run(desk.operator, "receive", "--sealed", copy), 0, vault["address"], "a command that does not read the file")
     # Nothing binds the fingerprint of a person's origin.
@@ -318,6 +336,8 @@ def corpus(desk):
     (gone / POLICY).unlink()
     says(desk.run(desk.operator, "backup", "verify", unlisted), 1, "wallet-policy.json: not part of the sealed set", "a file without an entry")
     says(desk.run(desk.operator, "backup", "verify", gone), 1, "wallet-policy.json: missing from the backup", "an entry without its file")
+    says(desk.run(desk.operator, "backup", "challenge", "--sealed", gone, "--out", gone / "challenge"), 1,
+         "wallet-policy.json: missing from the sealed set", "a challenge from a set that lost its policy file")
     (both / POLICY).unlink()
     desk.reindex(both, {POLICY: None})
     says(desk.run(desk.operator, "backup", "verify", both), 3, "no wallet policy file", "a set that lost the file and its entry")
@@ -372,6 +392,132 @@ def independence(desk):
     return len(cases)
 
 
+def challenged(desk):
+    """`CNF-189` for `backup challenge`: the three recovery keys' fields and no other, and a second holder's
+    signature beside the first."""
+    vault, secrets = desk.vault, [account.definite for account in desk.recovery]
+    plain, proof = desk.fresh(), desk.root / "challenge.psbt"
+    shutil.copytree(desk.sealed, plain)
+    (plain / POLICY).unlink()
+    (plain / "backup-index.json").unlink()
+    for folder, given in ((plain, {}), (desk.sealed, hints(*vault["recovery"]))):
+        says(desk.run(desk.operator, "backup", "challenge", "--sealed", folder, "--out", proof), 0, "challenge ", "a challenge")
+        top, (row,), outputs = j.psbt_maps(proof.read_text())
+        fields = {key[1:]: value for key, value in row.items() if key[:1] == b"\x06"}
+        insist(fields == given and top.keys() == {b"\0"} and outputs == [{}] and row.keys() - {b"\x06" + key for key in given} ==
+               {b"\1", b"\3", b"\5"}, f"a challenge has other fields than OPR-94 names: {row}")
+    if desk.network == "bitcoin":
+        return
+    for index in (0, 2):
+        c.write_private(desk.root / "cold.key", secrets[index].hex() + "\n")
+        says(desk.run(desk.operator, "test-sign", "--sealed", desk.sealed, "--key", desk.root / "cold.key", "--psbt", proof), 0,
+             "signed ", "a holder's signature on a challenge")
+    good = proof.read_text()
+    top, (row,), outputs = j.psbt_maps(good)
+    for what, text, reason in (
+            ("a global extended key", j.psbt_text(top | {b"\1" + bytes(78): bytes(4)}, [row], outputs), "carries a global extended public key"),
+            ("a finalized input", j.psbt_text(top, [row | {b"\x08": b"\0"}], outputs), "has a finalized input")):
+        proof.write_text(text)
+        says(desk.run(desk.operator, "test-sign", "--sealed", desk.sealed, "--key", desk.root / "cold.key", "--psbt", proof), 1,
+             reason, f"the signer took a file with {what}")
+        says(desk.run(desk.operator, "backup", "verify", desk.sealed, "--cold-proof", proof), 1, reason,
+             f"backup verify took a proof with {what}")
+    proof.write_text(good)
+    says(desk.run(desk.operator, "backup", "verify", desk.sealed, "--cold-proof", proof), 3, "ok: recovery keys at positions [0, 2]",
+         "backup verify of a proof with derivation fields")
+
+
+def beyond(desk, branch, index):
+    """The script of the wallet policy at another branch or index, and the user key's true hint for it."""
+    def key(secret, chain):
+        middle, chain = c.child(secret, chain, branch)
+        return c.public(c.child(middle, chain, index)[0])
+
+    user, *cold = (key(account.secret, account.chain) for account in (desk.user, *desk.recovery))
+    nodes = {bytes.fromhex(held.signing_pubkey): key(bytes.fromhex(row["parent_secret"]), c.GUARDIAN_CHAIN)
+             for held, row in zip(desk.guardians, desk.vault["guardians"], strict=True)}
+    # The policy keeps the order of its keys, which is that of the vault's own definite ones.
+    texts = [point.hex() for point in (user, *(nodes[known] for known in sorted(nodes)), *cold)]
+    other = SimpleNamespace(manifest={"vault_descriptor": " ".join(texts), "recovery_timelock": desk.vault["recovery_timelock"]})
+    return j.vault_script(other), {user: desk.user.derivation[:-8] + l.le(branch, 4) + l.le(index, 4)}
+
+
+def unshown(desk):
+    """`CNF-190` and `CNF-191`: what a device's screen leaves out or cannot know, and who refuses it."""
+    vault, own = desk.vault, hints(desk.vault["user"])
+    held = SimpleNamespace(user=desk.user.definite, manifest=json.loads((desk.sealed / "manifest.json").read_text()))
+    ours = j.vault_script(held)
+    wallet = lambda account: b"\0\x14" + c.hash160(c.public(c.child(account.secret, account.chain, 0)[0]))
+    hot, escape = wallet(desk.hot), wallet(desk.escape)
+    parent = l.tx_bytes(bytes(range(36)), b"\xff" * 4, [l.txout(j.COIN, ours), l.txout(j.COIN, ours)])
+    coin, other = ((l.hash256(parent)[::-1].hex(), index, j.COIN) for index in (0, 1))
+    sat = 10_000
+
+    def member(outputs, marked=(), extra=None, spent=coin):
+        """A signed file over one coin, its full parent and OPR-94's fields included, as a device returns it."""
+        text, _ = j.psbt(held, [spent], [l.txout(*output) for output in outputs])
+        top, inputs, rows = j.psbt_maps(j.with_hints(text, own, *marked))
+        for index, hint in (extra or {}).items():
+            rows[index].update({b"\2" + key: value for key, value in hint.items()})
+        return j.psbt_text(top, [{b"\0": parent} | row for row in inputs], rows)
+
+    def unsigned(text):
+        top, inputs, rows = j.psbt_maps(text)
+        return j.psbt_text(top, [{key: value for key, value in row.items() if key[:1] != b"\2"} for row in inputs], rows)
+
+    def request(*members):
+        names = ("spend", "escape") if len(members) == 2 else ("refresh",)
+        body = {"wallet_id": vault["wallet_id"]} | dict(zip(names, map(unsigned, members)))
+        path = desk.root / "request.json"
+        path.write_text(json.dumps({names[0]: body}))
+        return desk.run(desk.verifier, "validate", desk.sealed, path)
+
+    auth = desk.root / "core.auth"
+    c.write_private(auth, "fixture:fixture\n")
+
+    def submit(*members):
+        """No request leaves: each run ends at its refusal or at the confirmation nobody types."""
+        flags = []
+        for name, text in zip(("--hot", "--escape") if len(members) == 2 else ("--psbt",), members):
+            path = desk.root / name[2:]
+            path.write_text(text)
+            flags += [name, path]
+        return desk.run(desk.operator, "spend" if len(members) == 2 else "refresh", "submit", "--sealed", desk.sealed, "--key",
+                        desk.root / "missing", *flags, "--core", "127.0.0.1:1", "--core-auth", auth, "--journal", desk.root / "journal",
+                        "--watch-grace-secs", 240, "--valid-secs", 60)
+
+    pay, sweep = member([(1_000_000, hot), (j.COIN - 1_000_000 - sat, ours)], (1,)), member([(j.COIN - sat, escape)])
+    says(request(pay, sweep), 0, "", "the validator refused a planned Spend with derivation fields")
+    passed = submit(pay, sweep)
+    insist(passed.returncode == 1 and "not confirmed: nothing was sent" in passed.stderr, f"spend submit refused a planned Spend: {passed.stderr}")
+    count = 0
+    for branch, index in ((1, 0), (1, 7), (0, 1)):
+        script, hint = beyond(desk, branch, index)
+        for extra, code in ((hint, "CHANGE_NOT_DERIVABLE"), ({}, "DEST_NOT_ALLOWED")):
+            rest = (sat * 10, script)
+            for files in ((member([(1_000_000, hot), (j.COIN - 1_000_000 - sat * 11, ours), rest], (1,), {2: extra}), sweep),
+                          (pay, member([(j.COIN - sat * 11, escape), rest], (), {1: extra})),
+                          (member([(j.COIN - sat, script)], (), {0: extra}),)):
+                says(request(*files), 1, code, f"the validator took an output to branch {branch} at index {index}")
+                says(submit(*files), 1, code, f"submit took an output to branch {branch} at index {index}")
+                count += 1
+    top, inputs, rows = j.psbt_maps(pay)
+    for what, files, reason in (
+            ("an Escape that nobody signed", (pay, unsigned(sweep)), "input 0 lacks the user's signature"),
+            ("an Escape over another coin", (pay, member([(j.COIN - sat, escape)], spent=other)), "stage-3:group:"),
+            ("the Hot in both places", (pay, pay), "stage-3:group:self-pair"),
+            ("a global extended key", (j.psbt_text(top | {b"\1" + bytes(78): bytes(4)}, inputs, rows), sweep), "carries a global extended public key"),
+            ("a finalized input", (j.psbt_text(top, [row | {b"\x08": b"\0"} for row in inputs], rows), sweep), "has a finalized input")):
+        says(submit(*files), 1, reason, f"spend submit took {what}")
+        if "lacks" not in reason:
+            says(request(*files), 1, "", f"the validator took {what}")
+        count += 1
+    alone = desk.run(desk.operator, "spend", "submit", "--sealed", desk.sealed, "--key", desk.root / "missing", "--hot", desk.root / "hot",
+                     "--core", "127.0.0.1:1", "--core-auth", auth, "--journal", desk.root / "journal", "--watch-grace-secs", 240, "--valid-secs", 60)
+    says(alone, 1, "--escape is required", "spend submit took a Hot without an Escape")
+    return count
+
+
 def run(root, bin, vault, write_before):
     """One published vault's checks. With `write_before`, the table of its ceremony without the option."""
     folder = root / vault["network"]
@@ -380,9 +526,11 @@ def run(root, bin, vault, write_before):
     if write_before:
         return table(*desk.seal(desk.spec(option=False)))
     published(desk)
-    counts = refused(desk), corpus(desk), independence(desk)
+    counts = refused(desk), corpus(desk), independence(desk), unshown(desk)
+    challenged(desk)
     print(f"{vault['network']}: the published file, the bytes of the ceremony without the option, {counts[0]} refused "
-          f"inputs, {counts[1]} refused files and {counts[2]} shared keys or fingerprints: PASS")
+          f"inputs, {counts[1]} refused files and {counts[2]} shared keys or fingerprints, "
+          f"the challenge's fields and {counts[3]} files that a device could sign: PASS")
 
 
 def main():

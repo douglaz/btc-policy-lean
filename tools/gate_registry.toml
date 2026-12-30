@@ -630,8 +630,9 @@ controls = ["independence-shared-origin-admitted"]
 
 [[entry]]
 patterns = ["Verifier/WalletPolicy.lean", "Verifier/ManifestIndependence.lean", "Verifier/Reader.lean", "Verifier/BIP32.lean", "Main.lean",
-            "Operator/Ceremony.lean", "Operator/Backup.lean", "Operator/Common.lean", "tests/node/hardware.py",
-            "tests/node/ceremony.py", "tests/vectors/protocol-vectors.json", "tests/vectors/ceremony/**"]
+            "Operator/Ceremony.lean", "Operator/Backup.lean", "Operator/Common.lean", "Operator/Psbt.lean", "Operator/Vault.lean",
+            "Operator/Coordinator.lean", "Operator/TestSign.lean", "Verifier/Validate.lean", "Verifier/Psbt.lean",
+            "tests/node/hardware.py", "tests/node/ceremony.py", "tests/node/journey.py", "tests/node/lifecycle.py", "tests/vectors/protocol-vectors.json", "tests/vectors/ceremony/**"]
 targets = ["btc-policy-operator", "btc-policy-verify"]
 checks = ["node-hardware"]
 
@@ -641,6 +642,16 @@ patterns = ["Verifier/WalletPolicy.lean", "Verifier/ManifestIndependence.lean", 
 controls = ["option-half-given", "option-hot-fingerprint-admitted", "option-ancestors-uncompared",
             "policy-keys-uncompared", "policy-text-uncompared", "policy-unread-offline"]
 full = "The option's controls rebuild the operator and the verifier in isolation."
+
+[[entry]]
+patterns = ["Operator/Psbt.lean", "Operator/Vault.lean", "tests/node/hardware.py"]
+controls = ["global-key-taken", "finalized-input-taken", "challenge-names-other-keys"]
+full = "The controls of the signing files rebuild the operator and the verifier in isolation."
+
+[[entry]]
+patterns = ["Operator/Psbt.lean", "Operator/Coordinator.lean", "tests/node/submit.py"]
+controls = ["derivation-sent-on"]
+full = "The control rebuilds the operator in isolation and runs it against scripted guardians."
 
 [[entry]]
 patterns = ["Verifier/Request.lean"]
@@ -864,8 +875,8 @@ full = "The submission controls rebuild the operator in isolation and run it aga
 [[entry]]
 patterns = ["Operator/Plan.lean", "Operator/Compose.lean", "Operator/Notice.lean", "Operator/Inventory.lean", "Operator/Funding.lean",
             "Operator/Vault.lean", "Operator/Psbt.lean", "Operator/Main.lean", "Operator/TestSign.lean",
-            "Verifier/Validate.lean", "Verifier/Psbt.lean", "Node/Backend.lean", "Node/BackendJson.lean",
-            "tests/node/plan.py", "tests/node/journey.py", "tests/node/lifecycle.py", "tests/node/ceremony.py",
+            "Verifier/Validate.lean", "Verifier/Psbt.lean", "Verifier/WalletPolicy.lean", "Node/Backend.lean", "Node/BackendJson.lean",
+            "tests/node/hardware.py", "tests/vectors/protocol-vectors.json", "tests/node/plan.py", "tests/node/journey.py", "tests/node/lifecycle.py", "tests/node/ceremony.py",
             "docs/operator-guide.md"]
 targets = ["btc-policy-operator", "btc-policy-verify"]
 checks = ["node-plan"]
@@ -881,8 +892,14 @@ controls = ["plan-null-ignored", "plan-close-skipped", "plan-mempool-unread", "p
             "plan-write-unflushed", "plan-write-left",
             "recovery-immature-composed", "recovery-previous-unread", "recovery-own-transaction-unread",
             "recovery-offer-unchecked", "recovery-parents-unbounded", "recovery-address-unproved",
-            "receive-mark-unread", "receive-network-unread", "balance-young-left-out", "balance-lock-from-own-block"]
+            "receive-mark-unread", "receive-network-unread", "balance-young-left-out", "balance-lock-from-own-block",
+            "plan-output-unlabelled"]
 full = "The composer controls rebuild the operator in isolation and run it against a real Bitcoin Core."
+
+[[entry]]
+patterns = ["Verifier/WalletPolicy.lean", "Operator/Vault.lean", "tests/node/plan.py"]
+controls = ["plan-policy-unchecked"]
+full = "This control rebuilds the operator in isolation and runs it against a real Bitcoin Core."
 
 [[entry]]
 patterns = ["Operator/Main.lean", "tests/node/submit.py"]

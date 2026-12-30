@@ -524,11 +524,12 @@ def VaultTemplate.accounts (template : VaultTemplate) (network text : String) :
   (WalletPolicy.check (WalletPolicy.flavor network) template.shape text).mapError Refusal.walletPolicy
 
 /-- That check, and `MAN-28`'s comparisons for the option. -/
-def LiveVault.checkPolicy (vault : LiveVault) (text : String) : Except Refusal Unit := do
+def LiveVault.checkPolicy (vault : LiveVault) (text : String) : Except Refusal (List WalletPolicy.Account) := do
   let accounts ← vault.template.accounts vault.network text
   -- The allowlist ends with the escape descriptor.
   discard <| independence vault.template vault.coordinatorAuthPubkey vault.escapeDescriptor vault.allowlist.pop
     vault.maxDerivationIndex accounts
+  return accounts
 
 /-- Round two, offline verification and startup verify the same recomputed seal. -/
 def validateEndorsed (m : ArtifactSchema.Manifest) (descriptor wallet coordinator hash : String)
@@ -584,7 +585,7 @@ def verifyArtifacts (directory : System.FilePath) : IO (Except Refusal LiveVault
     match ← (directory / Artifact.walletPolicy.filename).symlinkMetadata.toBaseIO with
     | .error (.noFileOrDirectory ..) => return vault
     | _ => pure ()
-    fromCheck (vault.checkPolicy (← readText directory .walletPolicy (trim := false)))
+    discard <| fromCheck (vault.checkPolicy (← readText directory .walletPolicy (trim := false)))
     return vault : ExceptT Refusal IO LiveVault).run
 
 end Verifier

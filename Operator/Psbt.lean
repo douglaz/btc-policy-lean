@@ -34,9 +34,19 @@ structure Coin where
   height : Nat := 0
   parent : ByteArray := .empty
 
-/-- The packet without one type of input entry: 0 is a full previous transaction, 2 a partial signature. -/
-def Packet.without (packet : Packet) (type : Nat) : Packet :=
-  { packet with inputs := packet.inputs.map (·.filter (·.type != type)) }
+/-- The packet without its partial signatures. -/
+def Packet.bare (packet : Packet) : Packet :=
+  { packet with inputs := packet.inputs.map (·.filter (·.type != 2)) }
+
+/-- `OPR-46`: the packet as a guardian takes it, without the full previous transactions and without the
+    derivation fields of `OPR-94`, which have type 6 in an input and 2 in an output. -/
+def Packet.wire (packet : Packet) : Packet :=
+  { packet with
+    inputs := packet.inputs.map (·.filter fun entry => entry.type != 0 && entry.type != 6)
+    outputs := packet.outputs.map (·.filter (·.type != 2)) }
+
+/-- `OPR-94`: the definite keys that sign a file, each with the value of its derivation field. -/
+abbrev Signers := List (ByteArray × ByteArray)
 
 def reversed (bytes : ByteArray) : ByteArray := ⟨bytes.data.reverse⟩
 
@@ -56,9 +66,11 @@ private def readMap : Binary.Parser Map := do
     | .error _ => Binary.fail
   return entries
 
-def Packet.decode (bytes : ByteArray) : Option Packet := do
-  guard (bytes.extract 0 5 == magic)
-  let parser : Binary.Parser Packet := do
+/-- `OPR-24`: no command takes a global extended public key or a finalized input. -/
+def Packet.decode (bytes : ByteArray) : Except String Packet := do
+  let malformed := "is not a PSBT with one unsigned transaction"
+  unless bytes.extract 0 5 == magic do throw malformed
+  let parser : Binary.Parser (Map × Packet) := do
     let global ← readMap
     let some unsigned := (global.find? (·.type == 0)).map (·.value) | Binary.fail
     let .ok tx := Transaction.parseUnsigned unsigned | Binary.fail
@@ -67,8 +79,12 @@ def Packet.decode (bytes : ByteArray) : Option Packet := do
     let mut outputs := #[]
     for _ in [:tx.outputs.size] do outputs := outputs.push (← readMap)
     unless (← Binary.remaining) == 0 do Binary.fail
-    return ⟨unsigned, tx, inputs, outputs⟩
-  (parser.run { bytes, pos := 5 }).toOption.map (·.1)
+    return (global, ⟨unsigned, tx, inputs, outputs⟩)
+  let .ok ((global, packet), _) := parser.run { bytes, pos := 5 } | throw malformed
+  if global.any (·.type == 1) then throw "carries a global extended public key, which no command here takes"
+  if packet.inputs.any (·.any fun entry => entry.type == 7 || entry.type == 8) then
+    throw "has a finalized input: have the signer return the partial signature alone"
+  return packet
 
 private def writeMap (map : Map) : ByteArray :=
   (map.foldl (fun out entry =>
@@ -97,12 +113,12 @@ def Packet.text (packet : Packet) : String := base64 packet.encode
 
 def Packet.ofText (text what : String) : Run Packet := do
   let bytes ← need (Node.Request.decodeBase64 text.toUTF8) s!"{what} is not base64"
-  need (Packet.decode bytes) s!"{what} is not a PSBT with one unsigned transaction"
+  liftExcept ((Packet.decode bytes).mapError (s!"{what} {·}"))
 
 /-- A PSBT file, as one line of base64 or binary (`OPR-73`). -/
 def Packet.read (path : String) : Run Packet := do
   let bytes ← attempt (IO.FS.readBinFile path) s!"cannot read {path}"
-  if bytes.extract 0 5 == magic then return ← need (Packet.decode bytes) s!"{path} is not a PSBT with one unsigned transaction"
+  if bytes.extract 0 5 == magic then return ← liftExcept ((Packet.decode bytes).mapError (s!"{path} {·}"))
   Packet.ofText (← need (String.fromUTF8? bytes) s!"{path} is not a PSBT").trimAscii.toString path
 
 def Packet.txid (packet : Packet) : String := hexEncode (reversed (doubleSha256 packet.unsigned))
@@ -113,15 +129,19 @@ def spending (coins : List Coin) (sequence : Nat) (outputs : List (ByteArray × 
     outputs := outputs.map fun (script, amount) => ⟨script.data.toList, amount⟩ }
 
 /-- Each input carries its full previous transaction, its witness UTXO, SIGHASH_ALL and the vault's
-    witness script (`CHN-22`). -/
-def Packet.build (tx : S25.UnsignedTx) (coins : List Coin) (witness : ByteArray) : Option Packet := do
+    witness script (`CHN-22`), and the derivation field of each of the `signers`. With `labels`, so does
+    each output to the vault (`OPR-94`). -/
+def Packet.build (tx : S25.UnsignedTx) (coins : List Coin) (witness : ByteArray) (signers : Signers := [])
+    (labels : Bool := false) : Option Packet := do
   let unsigned := CoreTransaction.unsignedBytes tx
   let parsed ← (Transaction.parseUnsigned unsigned).toOption
   let script := p2wsh witness
+  let derivations := fun (type : Nat) => ((signers.map fun (key, value) => ⟨type, key, value⟩).toArray : Map)
   let input := fun (coin : Coin) => ((if coin.parent.isEmpty then #[] else #[⟨0, .empty, coin.parent⟩]) ++ #[
     ⟨1, .empty, Encoding.le 8 coin.amount ++ Encoding.compactSize script.size ++ script⟩,
-    ⟨3, .empty, Encoding.le 4 1⟩, ⟨5, .empty, witness⟩] : Map)
-  return ⟨unsigned, parsed, (coins.map input).toArray, (tx.outputs.map fun _ => (#[] : Map)).toArray⟩
+    ⟨3, .empty, Encoding.le 4 1⟩, ⟨5, .empty, witness⟩] ++ derivations 6 : Map)
+  let output := fun (output : TxOutput) => if labels && output.script == script then derivations 2 else #[]
+  return ⟨unsigned, parsed, (coins.map input).toArray, parsed.outputs.map output⟩
 
 /-- The coin an input says it spends. -/
 def Packet.utxo (packet : Packet) (index : Nat) : Option TxOutput := do

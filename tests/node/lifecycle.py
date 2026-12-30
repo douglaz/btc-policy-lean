@@ -351,9 +351,10 @@ def witness(vault):
         r"[0-9a-f]{66}", vault.manifest["vault_descriptor"])]
     def push(point):
         return b"\x21" + point
-    return (b"\x63" + push(user) + b"\xad\x53" + b"".join(map(push, keys[:5])) + b"\x55\xae"
-            + b"\x67\x03" + le(vault.manifest["recovery_timelock"], 3) + b"\xb2\x69\x52"
-            + b"".join(map(push, keys[5:])) + b"\x53\xae\x68")
+    nodes, recovery = keys[:-3], keys[-3:]
+    return (b"\x63" + push(user) + b"\xad" + bytes([0x50 + (len(nodes) + 1) // 2]) + b"".join(map(push, nodes))
+            + bytes([0x50 + len(nodes)]) + b"\xae\x67\x03" + le(vault.manifest["recovery_timelock"], 3) + b"\xb2\x69\x52"
+            + b"".join(map(push, recovery)) + b"\x53\xae\x68")
 
 
 def capped_refresh(port_number, vault, txid):

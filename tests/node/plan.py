@@ -26,6 +26,7 @@ from types import SimpleNamespace
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 import ceremony as c
+import hardware as h
 import journey as j
 import lifecycle as l
 from ceremony import insist
@@ -92,26 +93,12 @@ class Proxy(http.server.ThreadingHTTPServer):
         return sum(name == method for name, _ in self.calls)
 
 
-def fields(raw):
-    """One PSBT map from the start of `raw`, and what follows it."""
-    found = {}
-    while raw[0]:
-        parts = []
-        for _ in range(2):
-            width = {0xFD: 2, 0xFE: 4}.get(raw[0], 0)
-            length = int.from_bytes(raw[1:1 + width], "little") if width else raw[0]
-            parts.append(raw[1 + width:1 + width + length])
-            raw = raw[1 + width + length:]
-        found[parts[0]] = parts[1]
-    return found, raw[1:]
-
-
 class Packet:
     """A planned file: its coins, outputs and input maps."""
 
     def __init__(self, vault, path):
-        first, raw = fields(base64.b64decode(path.read_text())[5:])
-        self.vault, self.tx = vault, first[b"\0"]
+        self.top, self.maps, self.marks = j.psbt_maps(path.read_text())
+        self.vault, self.tx = vault, self.top[b"\0"]
         count, at, points = self.tx[4], 5, []
         for _ in range(count):
             points.append((self.tx[at:at + 32][::-1].hex(), int.from_bytes(self.tx[at + 32:at + 36], "little")))
@@ -122,10 +109,6 @@ class Packet:
             length = self.tx[at + 8]
             self.outputs.append((int.from_bytes(self.tx[at:at + 8], "little"), self.tx[at + 9:at + 9 + length]))
             at += 9 + length
-        self.maps = []
-        for _ in range(count):
-            row, raw = fields(raw)
-            self.maps.append(row)
         self.coins = [(*point, int.from_bytes(row[b"\x01"][:8], "little")) for point, row in zip(points, self.maps)]
         self.txid = l.hash256(self.tx)[::-1].hex()
         self.funds = sum(coin[2] for coin in self.coins)
@@ -826,6 +809,72 @@ def recovers_long(desk):
         core("setmocktime", 0)
 
 
+def devices(desk):
+    """The plans of a vault with a wallet policy file name the keys that sign, and change nothing else.
+    The vault has the keys and the lock of a published one, so its fields are the published values (OPR-94)."""
+    core, row = desk.core, next(vault for vault in h.VAULTS if vault["network"] == "signet")
+    user, cold, guardians = h.people(row)
+    vault, coins = desk.vault(40_000_000, 30_000_000, spawn=lambda index, _: guardians[index], recovery_lock=row["recovery_timelock"],
+                              people=[account.definite for account in (user, *cold)])
+    insist(vault.manifest["vault_descriptor"] == row["vault_descriptor"], "the vault is not the published one")
+    policy, own, theirs = vault.sealed / h.POLICY, h.hints(row["user"]), h.hints(*row["recovery"])
+    spend = lambda **options: desk.spend(vault, 20_000_000, **options)
+    refresh = lambda **options: desk.refresh(vault, **options)
+    recover = lambda *words, **options: desk.recover(vault, "plan", *words, **options)
+    sealed = lambda **options: desk.plan(vault, "recover", "plan", "--to", core.address, **options)
+    named = lambda **options: recover("--wallet-policy", policy, **options)
+
+    def files(run):
+        insist(run.returncode == 0, f"a plan of a vault with a wallet policy was refused: {run.err}")
+        paths = sorted(run.folder.rglob("*.psbt")) if run.folder.is_dir() else [run.folder]
+        return [path.read_text() for path in paths]
+
+    try:
+        core("setmocktime", int(time.time()) + (row["recovery_timelock"] & 0xFFFF) * 512 + 100_000)
+        core.mine(11)
+        plain = [files(plan()) for plan in (spend, refresh, recover)]
+        insist(not any(key[:1] == b"\x06" for texts in plain for text in texts for key in j.psbt_maps(text)[1][0]),
+               "a plan of a vault without a wallet policy has a derivation field")
+        policy.write_text(row["wallet_policy_json"])
+        # An Escape pays no vault output. A Spend's change is its second output and a Refresh has one.
+        marks = {"escape": (), "hot": (1,), "refresh": (0,)}
+        for plan, texts, wanted in ((spend, plain[0], [(own, marks["escape"]), (own, marks["hot"])]), (refresh, plain[1], [(own, marks["refresh"])]),
+                                    (sealed, plain[2], [(theirs, ())]), (named, plain[2], [(theirs, ())]), (recover, plain[2], [({}, ())])):
+            for text, before, (hints, marked) in zip(files(plan()), texts, wanted, strict=True):
+                insist(j.psbt_maps(text) == j.psbt_maps(j.with_hints(before, hints, *marked)), "a plan has other fields than OPR-94 names")
+        run = spend()
+        desk.takes(*desk.pair(vault, run, 20_000_000))
+
+        # A file goes from holder to holder, and comes back with its fields as they were, altered or gone.
+        packet = desk.cold(vault, named(), 2, 0)
+        top, inputs, outputs = j.psbt_maps(packet.read_text())
+        other = [{key: value[::-1] if key[:1] == b"\x06" else value for key, value in found.items()} for found in inputs]
+        none = [{key: value for key, value in found.items() if key[:1] != b"\x06"} for found in inputs]
+        for what, kept in (("its", inputs), ("altered", other), ("no", none)):
+            packet.write_text(j.psbt_text(top, kept, outputs))
+            run = desk.recover(vault, "finalize", "--psbt", packet)
+            insist(run.returncode == 0 and "accepted by Bitcoin Core's mempool test" in run.out,
+                   f"finalize refused a Recovery with {what} derivation fields: {run.err}")
+        for what, head, found in (("carries a global extended public key", top | {b"\1" + bytes(78): bytes(4)}, inputs),
+                                  ("has a finalized input", top, [inputs[0] | {b"\x08": b"\0"}, *inputs[1:]])):
+            packet.write_text(j.psbt_text(head, found, outputs))
+            run = desk.recover(vault, "finalize", "--psbt", packet)
+            insist(run.returncode == 1 and what in run.err and not run.folder.exists(), f"finalize took a file that {what}: {run.err}")
+
+        # A file that fails refuses each plan that reads it, before any call, and takes no exit away.
+        run = desk.plan(vault, "recover", "plan", "--wallet-policy", policy, "--to", core.address)
+        insist(run.returncode == 2 and run.err.startswith("Usage: "), f"--wallet-policy beside --sealed: {run.err}")
+        policy.write_text(row["wallet_policy_json"] + "\n")
+        for what, plan in (("spend", spend), ("refresh", refresh), ("sealed", sealed), ("named", named)):
+            with Proxy(core, lambda *_: None) as proxy:
+                run = plan(core=proxy)
+            insist(run.returncode == 1 and "wallet-policy.json: wallet-policy:not-canonical" in run.err and not proxy.calls and not run.folder.exists(),
+                   f"a plan from a damaged wallet policy: {what}: {proxy.calls} {run.err}")
+        insist(files(recover()) == plain[2], "a Recovery without --wallet-policy changed with the file")
+    finally:
+        core("setmocktime", 0)
+
+
 def recovered(desk):
     """A Recovery in the mempool has the vault's witness script and no authority to spend its change."""
     vault, coins = desk.vault(40_000_000, 30_000_000)
@@ -952,7 +1001,7 @@ def balances(desk):
            [name for name, _ in proxy.calls] == ["getblockchaininfo"], f"a balance on another network: {proxy.calls} {run}")
 
 
-CASES = (recovers_some, set_aside, recovers_long, recovers, confirms, unsupported, altered, parents, replies, coverage, early,
+CASES = (recovers_some, set_aside, recovers_long, recovers, devices, confirms, unsupported, altered, parents, replies, coverage, early,
          refreshes, recovered, balances, receives)
 
 

@@ -324,16 +324,20 @@ def with_parent(text, parent):
 
 
 def parents(desk):
-    """A signer's own full parent is checked and goes no further."""
+    """A signer's own full parent is checked and goes no further, and neither do OPR-94's fields, which are
+    not compared with anything: the request is the one the same signatures give without them."""
     parent = l.tx_bytes(secrets.token_bytes(32) + l.le(0, 4), b"\xff" * 4, [l.txout(j.COIN, desk.script)])
     coin = (l.hash256(parent)[::-1].hex(), 0, j.COIN)
     pair, _, _ = j.pair(desk.vault, coin, 1_000_000, 10_000)
     run = Run(desk, "parents", pair["primary"], [(j.COIN - 1_005_000, desk.script)])
-    for part, text in (("hot", pair["primary"]), ("escape", pair["escape"])):
-        (run.folder / part).write_text(with_parent(text, parent))
+    hints = {c.public(desk.vault.user): bytes(12), c.public(desk.vault.recovery[0]): b"\7" * 8}
+    for part, text, marked in (("hot", pair["primary"], (0, 1)), ("escape", pair["escape"], ())):
+        (run.folder / part).write_text(j.with_hints(with_parent(text, parent), hints, *marked))
     run.start("spend", "submit", "--hot", run.folder / "hot", "--escape", run.folder / "escape", "--valid-secs", TTL,
               "--watch-grace-secs", GRACE).end(desk.typed())
-    c.insist(run.status == 0 and run.posts[0]["body"]["escape"] == pair["escape"], f"a signer's parent was sent on: {run}")
+    sent = run.posts and run.posts[0]["body"]
+    c.insist(run.status == 0 and (sent["spend"], sent["escape"]) == (pair["primary"], pair["escape"]),
+             f"a field that only a signer needs was sent on: {run}")
 
 
 def frozen(desk):
@@ -372,7 +376,7 @@ def batches(desk):
         packets = [j.psbt(desk.vault, [coin], [l.txout(coin[2] - 5000, desk.script)])[0] for coin in coins]
         run = Run(desk, name, packets, [polls[0], (69_995_000, desk.script)])
         for index, packet in enumerate(packets):
-            (run.folder / str(index)).write_text(packet)
+            (run.folder / str(index)).write_text(j.with_hints(packet, {c.public(desk.vault.user): bytes(12)}, 0))
         return run.start("refresh", "submit", "--psbt", run.folder / "0", "--psbt", run.folder / "1", "--valid-secs", TTL,
                          "--watch-grace-secs", GRACE).end()
 
@@ -472,6 +476,8 @@ def check(bindir, only):
         with vault:
             spawned = [guardian.spawn_index for guardian in vault.guardians]
         desk = Desk(root, operator, vault, [ports[index] for index in spawned], spare, inventory)
+        # `OPR-10`: a damaged wallet policy file stops no submission and no freeze.
+        (vault.sealed / "wallet-policy.json").write_text("{}")
         chosen = [case for case in CASES if only in (None, case.__name__)]
         with ExitStack() as stack, ThreadPoolExecutor(max_workers=6) as pool:
             desk.serving(stack, [*desk.ports, spare])
