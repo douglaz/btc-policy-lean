@@ -112,4 +112,91 @@ theorem matchingHead (s : NodeState) (i : HolderIntent) : i ∈ s.matchingIntent
   unfold NodeState.matchingIntents
   split <;> simp
 
+/-- A backend answer rewrites the effect journal and at most marks one candidate id broadcast. -/
+theorem recordBackendResultShape (s : NodeState) (effectId : Nat) (result : BackendResult) :
+    ∃ journal : EffectJournal,
+      s.recordBackendResult effectId result = { s with effectJournal := journal } ∨
+      ∃ member, s.recordBackendResult effectId result =
+        ({ s with effectJournal := journal } : NodeState).updateCandidate member
+          (fun c => { c with wasBroadcast := true }) := by
+  have shape : ∀ t : NodeState, t = s.recordBackendResult effectId result →
+      ∃ journal : EffectJournal, t = { s with effectJournal := journal } ∨
+        ∃ member, t = ({ s with effectJournal := journal } : NodeState).updateCandidate member
+          (fun c => { c with wasBroadcast := true }) := by
+    intro t eq
+    unfold NodeState.recordBackendResult at eq
+    simp only [Id.run] at eq
+    repeat' split at eq
+    all_goals
+      subst eq
+      first
+        | exact ⟨s.effectJournal, .inl rfl⟩
+        | exact ⟨_, .inl rfl⟩
+        | exact ⟨_, .inr ⟨_, rfl⟩⟩
+  exact shape _ rfl
+
+/-- What every direct write leaves alone: the ledger, the latch that arms Lockdown, the three
+clocks, the generation counter and the retained history. A resident candidate changes at most
+by its broadcast mark. -/
+theorem writeFrame (s : NodeState) (write : NodeWrite) :
+    (write.apply s).ledger = s.ledger ∧ (write.apply s).armed = s.armed ∧
+      (write.apply s).overlayDeadline = s.overlayDeadline ∧ (write.apply s).ratchet = s.ratchet ∧
+      (write.apply s).coordHighWater = s.coordHighWater ∧ (write.apply s).chanHighWater = s.chanHighWater ∧
+      (write.apply s).generation = s.generation ∧ (write.apply s).retainedHistory = s.retainedHistory ∧
+      ∀ c' ∈ (write.apply s).candidates, ∃ c ∈ s.candidates, c' = c ∨ c' = { c with wasBroadcast := true } := by
+  have same : ∀ t : NodeState, t.candidates = s.candidates →
+      ∀ c' ∈ t.candidates, ∃ c ∈ s.candidates, c' = c ∨ c' = { c with wasBroadcast := true } :=
+    fun _ eq c' mem => ⟨c', eq ▸ mem, .inl rfl⟩
+  cases write with
+  | bindIntent intent carrier duress pair => exact ⟨rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, same _ rfl⟩
+  | partialDispatch entry outcome => exact ⟨rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, same _ rfl⟩
+  | latches lockedDown poisoned tick => exact ⟨rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, same _ rfl⟩
+  | backendResult effectId result =>
+    obtain ⟨journal, kept | ⟨member, marked⟩⟩ := recordBackendResultShape s effectId result
+    · have eq : NodeWrite.apply s (.backendResult effectId result) = { s with effectJournal := journal } := kept
+      rw [eq]
+      exact ⟨rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, same _ rfl⟩
+    · have eq : NodeWrite.apply s (.backendResult effectId result) = _ := marked
+      rw [eq]
+      refine ⟨rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, ?_⟩
+      intro c' mem
+      obtain ⟨c, cMem, rfl⟩ := List.mem_map.mp mem
+      refine ⟨c, cMem, ?_⟩
+      split
+      · exact .inr rfl
+      · exact .inl rfl
+
+/-- A direct write keeps both latches, and the guard's own write never lowers one. -/
+theorem writeLatches (s : NodeState) (write : NodeWrite) (admissible : write.admissible s) :
+    (s.lockedDown = true → (write.apply s).lockedDown = true) ∧
+      (s.poisoned = true → (write.apply s).poisoned = true) := by
+  cases write with
+  | bindIntent intent carrier duress pair => exact ⟨id, id⟩
+  | partialDispatch entry outcome => exact ⟨id, id⟩
+  | latches lockedDown poisoned tick => exact admissible
+  | backendResult effectId result =>
+    obtain ⟨journal, kept | ⟨member, marked⟩⟩ := recordBackendResultShape s effectId result
+    · have eq : NodeWrite.apply s (.backendResult effectId result) = { s with effectJournal := journal } := kept
+      rw [eq]
+      exact ⟨id, id⟩
+    · have eq : NodeWrite.apply s (.backendResult effectId result) = _ := marked
+      rw [eq]
+      exact ⟨id, id⟩
+
+/-- A write of the store copies both latches. Only the guard's own write moves one. -/
+theorem writeLatchFrame (s : NodeState) (write : NodeWrite) (store : write.store) :
+    (write.apply s).lockedDown = s.lockedDown ∧ (write.apply s).poisoned = s.poisoned := by
+  cases write with
+  | bindIntent intent carrier duress pair => exact ⟨rfl, rfl⟩
+  | partialDispatch entry outcome => exact ⟨rfl, rfl⟩
+  | latches lockedDown poisoned tick => exact False.elim store
+  | backendResult effectId result =>
+    obtain ⟨journal, kept | ⟨member, marked⟩⟩ := recordBackendResultShape s effectId result
+    · have eq : NodeWrite.apply s (.backendResult effectId result) = { s with effectJournal := journal } := kept
+      rw [eq]
+      exact ⟨rfl, rfl⟩
+    · have eq : NodeWrite.apply s (.backendResult effectId result) = _ := marked
+      rw [eq]
+      exact ⟨rfl, rfl⟩
+
 end S25

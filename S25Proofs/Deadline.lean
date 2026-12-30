@@ -797,11 +797,99 @@ theorem dueTickLocks (cfg : Config) (s : NodeState) (steps : List (StepEnv × Ac
     Nat.le_trans stillDue (Nat.le_max_left _ _)
   simp [NodeState.cutoff, stillArmed, reached]
 
+/-- The schedule facts name the sealed member only, so a call's evidence leaves them as they are. -/
+theorem Tightens.ofEvidence {cfg : Config} {a b : ScheduleView} (evidence : Evidence)
+    (step : Tightens (cfg.withEvidence evidence) a b) : Tightens cfg a b :=
+  ⟨step.ratchet, step.coord, step.chan, step.armed, step.deadline, step.generation, step.residents,
+    step.inv⟩
+
+/-- A commit only tightens the schedule when the work it commits does. -/
+theorem stepWithTightens (cfg : Config) (s : NodeState) (env : StepEnv) (action : Action)
+    (advance : StepEnv → Transition Effect)
+    (work : Tightens cfg s.sched (advance (env.effective s)).state.sched) :
+    Tightens cfg s.sched (Node.stepWith cfg s env action advance).state.sched := by
+  unfold Node.stepWith
+  simp only
+  apply finishTightens
+  split
+  · exact (Tightens.refl cfg _).same (by split <;> rfl)
+  · exact work
+
+theorem beginRefreshTightens (cfg : Config) (s : NodeState) (env : StepEnv) (owner : SpendToken)
+    (req : RefreshRequest) : Tightens cfg s.sched (s.beginRefresh cfg env owner req).state.sched := by
+  unfold NodeState.beginRefresh
+  try dsimp only
+  split
+  · exact Tightens.refl cfg _
+  · rename_i admitted nonce ok
+    refine (admitNonceTightens cfg s env _ admitted nonce ok).trans ?_
+    repeat' split
+    all_goals exact (Tightens.refl cfg _).same rfl
+
+theorem endRefreshTightens (cfg : Config) (s : NodeState) (env : StepEnv) (owner : SpendToken)
+    (req : RefreshRequest) (subordinated unwind : Bool) :
+    Tightens cfg s.sched (s.endRefresh cfg env owner req subordinated unwind).state.sched := by
+  unfold NodeState.endRefresh
+  simp only [Id.run]
+  repeat' (split <;> try simp only [idPure])
+  all_goals first
+    | (refine Tightens.rebase ?_ ((pruneTightens cfg _ _).trans (registerRefreshTightens cfg _ _ _))
+       rfl)
+    | exact (Tightens.refl cfg _).same rfl
+
+theorem markRelayedSched (s : NodeState) (row : RelayReservation) : (s.markRelayed row).sched = s.sched := by
+  unfold NodeState.markRelayed
+  split <;> rfl
+
+/-- The work of every call only tightens the schedule: the full step, and each of the seven
+split steps. -/
+theorem advanceTightens (cfg : Config) (s : NodeState) (env : StepEnv) (call : NodeCall) :
+    Tightens cfg s.sched (call.advance cfg s env).state.sched := by
+  cases call with
+  | step _ action => exact runTightens cfg s env action
+  | channelGuard _ header _ _ =>
+    simp only [NodeCall.advance]
+    split
+    · exact checkChannelTightens cfg s env header _ ‹_›
+    · exact checkChannelErrorTightens cfg s env header _ ‹_›
+  | admittedRelay _ header req token stale =>
+    cases stale
+    · exact receiveRelayTightens cfg s env header.peer req token
+    · exact staleRelayTightens cfg s env header req token
+  | admittedPartial _ header msg => exact storePartialTightens cfg s env header.peer msg
+  | beginRefresh _ req owner => exact beginRefreshTightens cfg s env owner req
+  | endRefresh _ req owner subordinated unwind =>
+    exact endRefreshTightens cfg s env owner req subordinated unwind
+  | releaseRelay _ row handedOff => exact (Tightens.refl cfg _).same rfl
+  | markRelayed _ row => exact (Tightens.refl cfg _).same (markRelayedSched s row)
+
+/-- Every call of the running node only tightens its schedule, whatever evidence it runs under. -/
+theorem callTightens (cfg : Config) (s : NodeState) (evidence : Evidence) (call : NodeCall) :
+    Tightens cfg s.sched (call.result (cfg.withEvidence evidence) s).state.sched := by
+  rw [NodeCall.result_eq]
+  exact (stepWithTightens (cfg.withEvidence evidence) s call.env call.action
+    (call.advance (cfg.withEvidence evidence) s)
+    (advanceTightens (cfg.withEvidence evidence) s _ call)).ofEvidence evidence
+
+/-- Every direct write keeps the schedule: the clocks and the arming latch are untouched and a
+resident keeps its stamp. -/
+theorem writeTightens (cfg : Config) (s : NodeState) (write : NodeWrite) :
+    Tightens cfg s.sched (write.apply s).sched := by
+  obtain ⟨_, armed, deadline, ratchet, coord, chan, generation, _, residents⟩ := writeFrame s write
+  refine Tightens.keeps ⟨armed, deadline, ratchet, coord, chan, generation⟩ ?_
+  intro c' mem
+  obtain ⟨c, cMem, same | marked⟩ := residents c' mem
+  · subst same
+    exact ⟨_, cMem, rfl⟩
+  · subst marked
+    exact ⟨c, cMem, rfl⟩
+
 theorem reachableGenInv (cfg : Config) {s : NodeState} (reach : Reachable cfg s) : GenInv cfg s.sched := by
   induction reach with
   | initial =>
     refine ⟨?_, ?_, ?_⟩ <;> intro c mem <;> simp [NodeState.sched, Node.initial] at mem
-  | step _ env action ih => exact (stepTightens cfg _ env action).inv ih
+  | call _ evidence call ih => exact (callTightens cfg _ evidence call).inv ih
+  | write _ write _ ih => exact (writeTightens cfg _ write).inv ih
 
 /-- Every share a reachable node withholds was signed with its own key. -/
 theorem reachableOwnShares (cfg : Config) {s : NodeState} (reach : Reachable cfg s) :

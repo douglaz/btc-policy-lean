@@ -10,7 +10,7 @@
 # OPR-82 to OPR-86, with CNF-126, CNF-151 and CNF-185, were built against the later
 # commit 5e128de of the specification, and OPR-60, OPR-66, OPR-87 and CNF-179 against 9616de5.
 # L3, CHN-30, DUR-37, WTC-15, OPR-86 and OPR-87, with CNF-159, CNF-166 and CNF-179, were read again
-# against 68e97d8. OPR-86, SPN-23, CNF-158 and CNF-166
+# against 68e97d8. L2, L4, L6, OPR-86, SPN-23, CNF-158 and CNF-166
 # were read against 253942b.
 schema_version: 2
 specification: "Protocol v2 clean architecture specification, numeric schema revision 5"
@@ -572,11 +572,11 @@ evidence:
 requirements:
   # The six system laws.
   L1: {status: pass, evidence: [duress-prefix, duress-pending, duress-events, duress-no-egress, shed-uniform], theorems: [S25.law1, S25.markRelayedTwin, S25.Exhibits.silentPrefixPasses]}
-  L2: {status: pass, evidence: [lockdown-every-node, lockdown-refuses, duress-decision, armed-hot, heartbeat-frozen, relay-poison-silent, partial-poison-race, poison-severs, handoff-race, staged-intent, staged-refusal, staged-arms-before-fire, frozen-stays-home], theorems: [S25.law2, S25.ratchetMonotone, S25.armedDeadlineNeverLater, S25.dueStaysDue, S25.dueTickLocks, S25.residentScheduleImmutable, S25.holdNeverShortened, S25.holderDecisionArmsOnDuress, S25.duressFreezeBlocksQuorum, S25.duressFreezeBlocksHandoff, S25.holderQuorumBlocks, S25.Exhibits.partitionFreezePasses, S25.Exhibits.exposedShareFinalizesPasses, S25.Exhibits.holderDecisionArmsOnDuressPasses, S25.Exhibits.refusedDecisionPasses, S25.Exhibits.armedDeadlineNeverLaterPasses, Node.S25Agreement.poisoned_heartbeat_frozen, Node.S25Agreement.poisoned_egress_halted, Node.S25Agreement.hot_handoff_needs_unarmed_live_node]}
+  L2: {status: pass, evidence: [lockdown-every-node, lockdown-refuses, duress-decision, armed-hot, heartbeat-frozen, relay-poison-silent, partial-poison-race, poison-severs, handoff-race, staged-intent, staged-refusal, staged-arms-before-fire, frozen-stays-home], theorems: [S25.law2, S25.ratchetMonotone, S25.armedDeadlineNeverLater, S25.dueStaysDue, S25.dueTickLocks, S25.residentScheduleImmutable, S25.holdNeverShortened, S25.holderDecisionArmsOnDuress, S25.duressFreezeBlocksQuorum, S25.duressFreezeBlocksHandoff, S25.holderQuorumBlocks, S25.Exhibits.partitionFreezePasses, S25.Exhibits.exposedShareFinalizesPasses, S25.Exhibits.holderDecisionArmsOnDuressPasses, S25.Exhibits.refusedDecisionPasses, S25.Exhibits.armedDeadlineNeverLaterPasses, Node.S25Agreement.poisoned_heartbeat_frozen, Node.S25Agreement.poisoned_egress_halted, Node.S25Agreement.hot_handoff_needs_unarmed_live_node, S25.callLaw2, Node.S25Agreement.runtime_call_safe]}
   L3: {status: pass, evidence: [quorum-witness, closed-hot, carrier-after-handoff, carrier-held-during-ruling, carrier-counted-at-first-write], theorems: [S25.law3]}
-  L4: {status: pass, evidence: [escape-window, escape-mined, escape-coverage, standalone-escape, export-session], theorems: [S25.law4, S25.lockdownOnlyEscape, S25.lockdownEscapePaysSealed, S25.peerCannotCloseEscapeWindow, S25.Exhibits.lockdownOnlyEscapePasses, S25.Exhibits.closedWindowSlidesPasses, S25.Exhibits.standaloneEscapePasses, S25.Exhibits.cpfpExportPasses, Node.S25Agreement.export_guards]}
+  L4: {status: pass, evidence: [escape-window, escape-mined, escape-coverage, standalone-escape, export-session], theorems: [S25.law4, S25.lockdownOnlyEscape, S25.lockdownEscapePaysSealed, S25.peerCannotCloseEscapeWindow, S25.Exhibits.lockdownOnlyEscapePasses, S25.Exhibits.closedWindowSlidesPasses, S25.Exhibits.standaloneEscapePasses, S25.Exhibits.cpfpExportPasses, Node.S25Agreement.export_guards, S25.callLaw4]}
   L5: {status: pass, evidence: [hot-silent-in-hold, hot-after-hold, hot-pending-clears, hold-early, remote-only-exposed, raw-wall-refund, pin-budget-correct, pin-budget-lockout], theorems: [S25.law5, S25.law5HotCharge, S25.hotEffectsMature, S25.federationSpendBound, S25.threeOfFiveSpendBound, S25.twoExtractedSpendBound, S25.Exhibits.normalHotPasses, S25.Exhibits.hotFeeBurnRefusedPasses, S25.Exhibits.hotFeeBurnWindowPasses, Node.S25Agreement.remote_only_hot_handoff_exposes, S25.hotCoefficient, S25.hotCoefficientC0]}
-  L6: {status: pass, evidence: [handoff-exact-bytes, quorum-witness], theorems: [S25.law6, Node.S25Agreement.authorized_partial_has_eligible_origin, Node.S25Agreement.handoff_check_has_eligible_origin]}
+  L6: {status: pass, evidence: [handoff-exact-bytes, quorum-witness], theorems: [S25.law6, Node.S25Agreement.authorized_partial_has_eligible_origin, Node.S25Agreement.handoff_check_has_eligible_origin, S25.callLaw6]}
 
   # On-chain contract.
   CHN-2: {status: pass, evidence: [config-cases, manifest-refusals, quorum-witness], theorems: []}

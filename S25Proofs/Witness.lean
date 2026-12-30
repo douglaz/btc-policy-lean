@@ -387,11 +387,107 @@ theorem stepVerifiedHistory (cfg : Config) (s : NodeState) (env : StepEnv) (acti
   · split <;> exact prior
   · exact runVerifiedHistory cfg s _ action prior
 
+/-- A commit keeps the accepted history verified when the work it commits does. -/
+theorem stepWithVerifiedHistory (cfg : Config) (s : NodeState) (env : StepEnv) (action : Action)
+    (advance : StepEnv → Transition Effect) (prior : VerifiedHistory cfg s)
+    (work : VerifiedHistory cfg (advance (env.effective s)).state) :
+    VerifiedHistory cfg (Node.stepWith cfg s env action advance).state := by
+  unfold Node.stepWith
+  simp only [VerifiedHistory, commitLatchesHistory, retainFailedRelayHistory]
+  have commit : ∀ t : Transition Effect, VerifiedHistory cfg t.state →
+      VerifiedHistory cfg (Node.commitLedger cfg s t).state := by
+    intro t verified
+    unfold Node.commitLedger
+    split
+    · exact verified
+    · exact prior
+  apply commit
+  split
+  · split <;> exact prior
+  · exact work
+
+theorem beginRefreshVerified (cfg : Config) (s : NodeState) (env : StepEnv) (owner : SpendToken)
+    (req : RefreshRequest) (prior : VerifiedHistory cfg s) :
+    VerifiedHistory cfg (s.beginRefresh cfg env owner req).state := by
+  unfold NodeState.beginRefresh
+  try dsimp only
+  split
+  · exact prior
+  · rename_i t n ok
+    have prev : VerifiedHistory cfg t := by
+      unfold VerifiedHistory
+      rw [admitNonceHistory cfg s env _ t n ok]
+      exact prior
+    repeat' split
+    all_goals exact prev
+
+theorem endRefreshVerified (cfg : Config) (s : NodeState) (env : StepEnv) (owner : SpendToken)
+    (req : RefreshRequest) (subordinated unwind : Bool) (prior : VerifiedHistory cfg s) :
+    VerifiedHistory cfg (s.endRefresh cfg env owner req subordinated unwind).state := by
+  unfold NodeState.endRefresh
+  simp only [Id.run]
+  repeat' split
+  all_goals first | exact prior | exact registerRefreshVerified cfg _ _ _ prior
+
+theorem markRelayedHistory (s : NodeState) (row : RelayReservation) :
+    (s.markRelayed row).retainedHistory.accepted = s.retainedHistory.accepted := by
+  unfold NodeState.markRelayed
+  split <;> rfl
+
+/-- The work of every call keeps the accepted history verified: the full step, and each of the
+seven split steps. -/
+theorem advanceVerifiedHistory (cfg : Config) (s : NodeState) (env : StepEnv) (call : NodeCall)
+    (prior : VerifiedHistory cfg s) : VerifiedHistory cfg (call.advance cfg s env).state := by
+  cases call with
+  | step _ action => exact runVerifiedHistory cfg s env action prior
+  | channelGuard _ header _ _ =>
+    simp only [NodeCall.advance]
+    split
+    · rename_i next ok
+      exact prior.ofEqual (checkChannelAcceptedHistory cfg s env header next ok)
+    · rename_i denied failed
+      exact prior.ofEqual (checkChannelDeniedHistory cfg s env header denied failed)
+  | admittedRelay _ header req token stale =>
+    cases stale
+    · exact receiveRelayVerified cfg s env header.peer req token prior
+    · exact staleRelayVerified cfg s env header req token prior
+  | admittedPartial _ header msg => exact storedPartialKeepsHistory cfg s env header.peer msg prior
+  | beginRefresh _ req owner => exact beginRefreshVerified cfg s env owner req prior
+  | endRefresh _ req owner subordinated unwind =>
+    exact endRefreshVerified cfg s env owner req subordinated unwind prior
+  | releaseRelay _ row handedOff => exact prior
+  | markRelayed _ row => exact prior.ofEqual (markRelayedHistory s row)
+
+/-- User signatures are checked with the sealed keys, so a call's evidence does not change which
+history counts as verified. -/
+theorem VerifiedHistory.evidence {cfg : Config} {s : NodeState} (evidence : Evidence) :
+    VerifiedHistory (cfg.withEvidence evidence) s ↔ VerifiedHistory cfg s :=
+  Iff.rfl
+
+/-- Every call of the running node keeps the accepted history verified, whatever evidence it
+runs under. -/
+theorem callVerifiedHistory (cfg : Config) (s : NodeState) (evidence : Evidence) (call : NodeCall)
+    (prior : VerifiedHistory cfg s) :
+    VerifiedHistory cfg (call.result (cfg.withEvidence evidence) s).state := by
+  rw [NodeCall.result_eq]
+  have lifted := (VerifiedHistory.evidence evidence).mpr prior
+  exact (VerifiedHistory.evidence evidence).mp
+    (stepWithVerifiedHistory (cfg.withEvidence evidence) s call.env call.action
+      (call.advance (cfg.withEvidence evidence) s) lifted
+      (advanceVerifiedHistory (cfg.withEvidence evidence) s _ call lifted))
+
+/-- A direct write never touches the retained history. -/
+theorem writeVerifiedHistory (cfg : Config) (s : NodeState) (write : NodeWrite)
+    (prior : VerifiedHistory cfg s) : VerifiedHistory cfg (write.apply s) := by
+  obtain ⟨_, _, _, _, _, _, _, history, _⟩ := writeFrame s write
+  exact prior.ofEqual (congrArg RetainedHistory.accepted history)
+
 theorem reachableVerifiedHistory (cfg : Config) {s : NodeState} (reach : Reachable cfg s) :
     VerifiedHistory cfg s := by
   induction reach with
   | initial => intro _ mem; contradiction
-  | step _ env action ih => exact stepVerifiedHistory cfg _ env action ih
+  | call _ evidence call ih => exact callVerifiedHistory cfg _ evidence call ih
+  | write _ write _ ih => exact writeVerifiedHistory cfg _ write ih
 
 theorem law6 (cfg : Config) : Law6 cfg := by
   intro entry reach e emitted tx authority

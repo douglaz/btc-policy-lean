@@ -65,6 +65,34 @@ Normal decision bound to a pair containing the newly opened Hot candidate, at a 
 node unarmed. A step that arms on the pair's Duress bit opens nothing. The Lean statements
 give the full premises for all six laws.
 
+## The running node's transitions
+
+The installed node does not run `Node.step` under one fixed configuration. It splits a request
+into the seven steps of `S25Core.Node`, hands each call its own evidence in place of the four
+oracles a worker answers (coordinator check, signature tag, Carrier hash and PIN verdict),
+writes three results directly, and reads Lockdown and poison from its guard. `Reachable`
+covers all of these: the full step and each split step under the sealed configuration with any
+evidence (`NodeCall`), and each direct write (`NodeWrite`).
+
+- Every call and every write keeps the ledger limit and the charge bound, only tightens the
+  schedule and keeps the accepted history verified (`NodeInv`, `reachableMoveSafe`).
+- `Law2`, `Law4` and `Law6` hold for every call under any evidence (`callLaw2`, `callLaw4`,
+  `callLaw6`). So do the Lockdown and Escape-window guarantees (`callLockdownOnlyEscape`,
+  `peerCallCannotCloseEscapeWindow`, `writeKeepsEscapeHeld`), and no run of calls and writes
+  shortens a Hold (`holdNeverShortenedByMoves`).
+- `Node.S25Agreement` shows that each step the runtime commits is one such call, that its
+  direct writes are admissible, and that the state a transaction reads under the guard is
+  reachable and keeps the invariants (`store_steps_are_calls`, `fence_writes_are_calls`,
+  `runtime_reachable`, `runtime_invariants`, `runtime_call_safe`).
+
+The set is wider than what the node does: a call takes any action, environment and evidence, and
+the write that binds a ruling's intent takes any pair, Carrier hash and duress bit. That the node
+writes its store through these adapters alone, each under its store locks, is read from
+`Node/S25State.lean`, where the write is private. The guard's word is an atomic cell outside Lean.
+The proofs take as a premise that it never lowers a latch, which its two Lean publications satisfy
+(`guard_publications_grow`). `Law1`, `Law3`, `Law5` and the federation freeze are stated over
+schedules of whole steps.
+
 ## Federation and Bitcoin signing
 
 [`S25Proofs.Federation`](../S25Proofs/Federation.lean) specializes the threshold

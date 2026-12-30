@@ -29,11 +29,33 @@ theorem admittedLinkPinned (p : Policy) (self sender : NodeId) (link : Link)
         beq_iff_eq] at bound
       exact ⟨endpoint, key, pins, rfl, rfl, pinned.1, bound⟩
 
+/-- Every commit keeps the ledger's limit at the sealed window, whatever work it commits. -/
+theorem stepWithLimit (cfg : Config) (s : NodeState) (env : StepEnv) (action : Action)
+    (advance : StepEnv → Transition Effect) (limit : s.ledger.limit = cfg.policy.hotMaxWindow) :
+    (Node.stepWith cfg s env action advance).state.ledger.limit = cfg.policy.hotMaxWindow := by
+  have keep : ∀ t : Transition Effect, (Node.commitLedger cfg s t).state.ledger.limit = cfg.policy.hotMaxWindow := by
+    intro t
+    unfold Node.commitLedger
+    split
+    · assumption
+    · exact limit
+  change (Node.commitLatches s ((Node.commitLedger cfg s _).state.retainFailedRelay _ _) _ action).ledger.limit = _
+  rw [show ∀ (n : NodeState) e, (Node.commitLatches s n e action).ledger = n.ledger from fun _ _ => rfl,
+    (retainFailedRelayPin _ _ _).limit]
+  exact keep _
+
+theorem callLimit (cfg : Config) (s : NodeState) (evidence : Evidence) (call : NodeCall)
+    (limit : s.ledger.limit = cfg.policy.hotMaxWindow) :
+    (call.result (cfg.withEvidence evidence) s).state.ledger.limit = cfg.policy.hotMaxWindow := by
+  rw [NodeCall.result_eq]
+  exact stepWithLimit (cfg.withEvidence evidence) s _ _ _ limit
+
 theorem reachableLimit (cfg : Config) {s : NodeState} (reach : Reachable cfg s) :
     s.ledger.limit = cfg.policy.hotMaxWindow := by
   induction reach with
   | initial => rfl
-  | step _ env action ih => exact stepLimit cfg _ env action ih
+  | call _ evidence call ih => exact callLimit cfg _ evidence call ih
+  | write _ write _ ih => exact (congrArg HotLedger.limit (writeFrame _ write).1).trans ih
 
 /-- A channel message on a connection whose handshake the manifest does not pin is dropped
 whole. The state keeps everything but the channel permit the request held, which is returned. No

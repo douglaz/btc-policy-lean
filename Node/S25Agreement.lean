@@ -4,6 +4,7 @@ import Node.S25.Assembly
 import S25Proofs.Authority
 import S25Proofs.LedgerBound
 import S25Proofs.Steps
+import S25Proofs.Calls
 
 namespace Node.S25Agreement
 
@@ -622,5 +623,223 @@ theorem broadcast_hands_exact_bytes (cfg : S25.Config) (port : S25Assembly.Port)
     (operator : Option S25Assembly.Operator) (tx : Finalized) (fence : Http.WriteFence) :
     S25Assembly.deliver cfg port operator .broadcast tx fence =
       Secret.withBytes (S25Assembly.witnessed tx) (fun bytes => port.submit bytes fence) := rfl
+
+/-! ## Every write of the store is a proved transition (`F-1`)
+
+The runtime never runs `Node.step` under one fixed configuration. It splits a request into the
+seven steps of `S25Core.Node`, hands each call its own evidence in place of the four oracles,
+makes three direct writes, and reads both latches from the guard and never from the store.
+The theorems below place each of these inside `Reachable`. -/
+
+/-- The evidence one worker hands the core for one call. -/
+def callEvidence (auth : S25Ingress.Authentication) (carrier : Digest) (pin : PinVerdict) : Evidence :=
+  ⟨fun _ _ => auth.valid, fun _ => auth.signatureTag, fun _ => carrier, fun _ => pin⟩
+
+/-- A worker's configuration is the sealed one with that call's evidence, whatever evidence
+    the configuration it started from carried. -/
+theorem evidence_is_sealed_config (cfg : S25.Config) (base : Evidence) (auth : S25Ingress.Authentication)
+    (carrier : Digest) (pin : PinVerdict) :
+    S25Ingress.evidence cfg auth carrier pin = cfg.withEvidence (callEvidence auth carrier pin) ∧
+      S25Ingress.evidence (cfg.withEvidence base) auth carrier pin =
+        cfg.withEvidence (callEvidence auth carrier pin) :=
+  ⟨rfl, rfl⟩
+
+/-- `result` is one call of the core on `state` under the sealed configuration with some
+    evidence, and the call leaves both latches to the guard. -/
+def CoreCall (cfg : S25.Config) (state : NodeState) (result : StepResult) : Prop :=
+  ∃ (evidence : Evidence) (call : NodeCall),
+    call.latchFree ∧ result = call.result (cfg.withEvidence evidence) state
+
+theorem CoreCall.of (cfg : S25.Config) (evidence : Evidence) (state : NodeState) (call : NodeCall)
+    (free : call.latchFree) : CoreCall cfg state (call.result (cfg.withEvidence evidence) state) :=
+  ⟨evidence, call, free, rfl⟩
+
+local macro "latch_free" : term => `(by simp [NodeCall.latchFree, NodeCall.action])
+
+/-- Every step the runtime commits to the store is one latch-free call of the core, whichever
+    evidence its worker's configuration carries: the store's own steps, the request steps of
+    ingress, and the two halves of a channel message. `S25Partial.onLink` only names the link in
+    the environment, which is any environment here. -/
+theorem store_steps_are_calls (cfg : S25.Config) (evidence : Evidence) (state : NodeState) (env : StepEnv) :
+    let worker := cfg.withEvidence evidence
+    CoreCall cfg state (S25State.pruneStep worker state env) ∧
+    (∀ observed point script, CoreCall cfg state (S25State.alertStep worker state env observed point script)) ∧
+    (∀ tx, CoreCall cfg state (S25State.settleStep worker tx state env)) ∧
+    (∀ member mode, CoreCall cfg state (S25State.authorizeStep worker member mode state env)) ∧
+    (∀ id, CoreCall cfg state (S25State.dispatchStep worker id state env)) ∧
+    (∀ member, CoreCall cfg state (S25State.proposeStep worker member state env)) ∧
+    (∀ id, CoreCall cfg state (S25State.handoffStep worker id state env)) ∧
+    (∀ token, CoreCall cfg state (S25State.acquireSpendStep worker state token)) ∧
+    (∀ token, CoreCall cfg state (S25State.releaseSpendStep worker state token)) ∧
+    (∀ row, CoreCall cfg state (S25State.markRelayedStep worker row state)) ∧
+    (∀ row handedOff, CoreCall cfg state (S25.Node.stepReleaseRelay worker state env row handedOff)) ∧
+    (∀ token request phase, CoreCall cfg state (S25Ingress.rulingStep worker token request phase state env)) ∧
+    (∀ token request, CoreCall cfg state (S25Ingress.beginSpend worker token request state env)) ∧
+    (∀ token request auth, CoreCall cfg state (S25Ingress.unwindSpend worker token request auth state)) ∧
+    (∀ claim unwind, CoreCall cfg state (S25Ingress.alternateStep worker claim unwind state env)) ∧
+    (∀ token request, CoreCall cfg state (S25Ingress.beginRefresh worker token request state env)) ∧
+    (∀ token request subordinated unwind,
+      CoreCall cfg state (S25Ingress.finishRefresh worker token request subordinated unwind state env)) ∧
+    (∀ token header, CoreCall cfg state (S25Ingress.channelAdmissionStep worker token header state env)) ∧
+    (∀ token header admission request,
+      CoreCall cfg state (S25Ingress.resumeRelay worker token header admission request state env)) ∧
+    (∀ header msg, CoreCall cfg state (S25Partial.admittedStep worker header msg state env)) :=
+  ⟨.of cfg evidence state (.step env .prunePass) latch_free,
+    fun observed point script => .of cfg evidence state (.step env (.recordAlert observed point script)) latch_free,
+    fun tx => .of cfg evidence state (.step env (.observeSettlement tx)) latch_free,
+    fun member mode => .of cfg evidence state (.step env (.authorizePartial member mode)) latch_free,
+    fun id => .of cfg evidence state (.step env (.dispatchPartial id)) latch_free,
+    fun member => .of cfg evidence state (.step env (.proposeAssemble member)) latch_free,
+    fun id => .of cfg evidence state (.step env (.handoffEffect id)) latch_free,
+    fun token => .of cfg evidence state (.step S25Clock.noInput (.acquireSpendToken token)) latch_free,
+    fun token => .of cfg evidence state (.step S25Clock.noInput (.releaseSpendToken token)) latch_free,
+    fun row => .of cfg evidence state (.markRelayed S25Clock.noInput row) latch_free,
+    fun row handedOff => .of cfg evidence state (.releaseRelay env row handedOff) latch_free,
+    fun token request phase => .of cfg evidence state (.step env (.rulingSpend token request phase)) latch_free,
+    fun token request => .of cfg evidence state (.step env (.rulingSpend token request .begin)) latch_free,
+    fun token request auth => .of cfg (callEvidence auth _ .invalid) state
+      (.step S25Clock.noInput (.rulingSpend token request .unwind)) latch_free,
+    fun claim unwind => .of cfg evidence state (.step env (.completeAlternate claim unwind)) latch_free,
+    fun token request => .of cfg evidence state (.beginRefresh env request token) latch_free,
+    fun token request subordinated unwind =>
+      .of cfg evidence state (.endRefresh env request token subordinated unwind) latch_free,
+    fun token header => .of cfg evidence state (.channelGuard env header _ token) latch_free,
+    fun token header admission request =>
+      .of cfg evidence state (.admittedRelay env header request token (admission == .stale)) latch_free,
+    fun header msg => .of cfg evidence state (.admittedPartial env header msg) latch_free⟩
+
+/-- The state a write fence commits is the state of one latch-free call of the core: the
+    partial fence's refused dispatch, and the handoff fence's handoff. -/
+theorem fence_writes_are_calls (cfg : S25.Config) (evidence : Evidence) (state : NodeState) (env : StepEnv)
+    (next : NodeState) :
+    let worker := cfg.withEvidence evidence
+    (∀ entry, (S25State.partialWriteCheck worker entry state env).2 = some next →
+      ∃ result, CoreCall cfg state result ∧ next = result.state) ∧
+    (∀ id view kind tx, S25State.handoffCheck worker id view kind state env = some (next, tx) →
+      ∃ result, CoreCall cfg state result ∧ next = result.state) := by
+  refine ⟨fun entry refused => ?_, fun id view kind tx checked => ?_⟩
+  · unfold S25State.partialWriteCheck at refused
+    dsimp only at refused
+    repeat' split at refused
+    all_goals first
+      | exact ⟨_, .of cfg evidence state (.step { env with transport := .retry } (.dispatchPartial entry.id))
+          latch_free, (Option.some.inj refused).symm⟩
+      | cases refused
+  · exact ⟨_, .of cfg evidence state
+        (.step { env with preflight := { view with result := .unknown } } (.handoffEffect id)) latch_free,
+      (handoff_check_is_core_step _ id view kind state env next tx checked).1.symm⟩
+
+/-- `next` is one write of the store on `state`, and an admissible one. -/
+def CoreWrite (state next : NodeState) : Prop :=
+  ∃ write : NodeWrite, write.store ∧ write.admissible state ∧ next = write.apply state
+
+/-- A ruling's worker leaves the store alone or rebinds one unretired ruling intent it holds. -/
+theorem bind_ruling_is_store_write (cfg : S25.Config) (state : NodeState) (token : SpendToken) (request : SpendRequest)
+    (tag carrier : Digest) (pin : PinVerdict) :
+    S25Ingress.bindRuling cfg state token request tag carrier pin = state ∨
+      CoreWrite state (S25Ingress.bindRuling cfg state token request tag carrier pin) := by
+  have shape : ∀ next, next = S25Ingress.bindRuling cfg state token request tag carrier pin →
+      next = state ∨ CoreWrite state next := by
+    intro next eq
+    unfold S25Ingress.bindRuling at eq
+    split at eq
+    · exact .inl eq
+    · split at eq
+      · exact .inl eq
+      · rename_i intent found
+        have holds := List.find?_some found
+        simp only [Bool.and_eq_true, Bool.not_eq_true'] at holds
+        exact .inr ⟨.bindIntent intent carrier (pin == .duress) _, trivial,
+          ⟨List.mem_of_find?_eq_some found, holds.1.1.2, holds.1.2⟩, eq⟩
+  exact shape _ rfl
+
+/-- The outcome of a partial and the answer of the backend are writes of the store. -/
+theorem recorded_outcomes_are_store_writes (state : NodeState) :
+    (∀ entry outcome, CoreWrite state (state.recordPartialDispatch entry outcome)) ∧
+    (∀ id result, CoreWrite state (state.recordBackendResult id result)) :=
+  ⟨fun entry outcome => ⟨.partialDispatch entry outcome, trivial, trivial, rfl⟩,
+    fun id result => ⟨.backendResult id result, trivial, trivial, rfl⟩⟩
+
+/-- Reading the store under the guard is the guard's own write of both latches and the heartbeat. -/
+theorem overlay_is_guard_write (view : Poison.Snapshot) (state : NodeState) :
+    view.applyTo state = NodeWrite.apply state (.latches view.locked view.poisoned view.heartbeat) := rfl
+
+/-- The guard raises a latch and never lowers one. -/
+def GuardGrows (before after : Poison.Snapshot) : Prop :=
+  (before.locked = true → after.locked = true) ∧ (before.poisoned = true → after.poisoned = true)
+
+/-- Both publications the runtime makes through `Poison.State.publish` only raise latches. -/
+theorem guard_publications_grow (view : Poison.Snapshot) (due : Bool) (raw : UInt64) :
+    GuardGrows view (view.deadline due raw) ∧ GuardGrows view view.close :=
+  ⟨⟨fun locked => by simp [Poison.Snapshot.deadline, locked], id⟩, fun _ => rfl, fun _ => rfl⟩
+
+/-- The running node: the word its guard has published beside its store. The guard starts from
+    the persisted latches and only raises them. Every store transaction reads the store under
+    the guard's word and writes back one latch-free call or one write of the store. -/
+inductive Runtime (cfg : S25.Config) : Poison.Snapshot → NodeState → Prop where
+  | start (view : Poison.Snapshot) : Runtime cfg view (S25Config.initial cfg)
+  | publish {view store} (next : Poison.Snapshot) : Runtime cfg view store → GuardGrows view next →
+      Runtime cfg next store
+  | call {view store} (evidence : Evidence) (call : NodeCall) : Runtime cfg view store → call.latchFree →
+      Runtime cfg view (call.result (cfg.withEvidence evidence) (view.applyTo store)).state
+  | write {view store} (write : NodeWrite) : Runtime cfg view store → write.store →
+      write.admissible (view.applyTo store) → Runtime cfg view (write.apply (view.applyTo store))
+
+/-- `F-1`: whatever the guard and the store hold together, the state a transaction reads is one
+    the core proofs reach. -/
+theorem runtime_reachable {cfg : S25.Config} {view : Poison.Snapshot} {store : NodeState}
+    (run : Runtime cfg view store) : Reachable cfg (view.applyTo store) := by
+  induction run with
+  | start view =>
+    have closed : NodeWrite.admissible (S25.Node.initial cfg) (.latches view.locked view.poisoned view.heartbeat) :=
+      And.intro (fun locked => by cases locked) (fun poisoned => by cases poisoned)
+    exact Reachable.write .initial _ closed
+  | @publish view store next _ grows reach =>
+    exact reach.write (.latches next.locked next.poisoned next.heartbeat) grows
+  | @call view store evidence c _ free reach =>
+    obtain ⟨locked, poisoned⟩ := callLatchFrame (cfg.withEvidence evidence) (view.applyTo store) c free
+    have kept : NodeWrite.admissible (c.result (cfg.withEvidence evidence) (view.applyTo store)).state
+        (.latches view.locked view.poisoned view.heartbeat) :=
+      And.intro (fun after => locked.symm.trans after) (fun after => poisoned.symm.trans after)
+    exact (reach.call evidence c).write _ kept
+  | @write view store w _ isStore admissible reach =>
+    obtain ⟨locked, poisoned⟩ := writeLatchFrame (view.applyTo store) w isStore
+    have kept : NodeWrite.admissible (w.apply (view.applyTo store))
+        (.latches view.locked view.poisoned view.heartbeat) :=
+      And.intro (fun after => locked.symm.trans after) (fun after => poisoned.symm.trans after)
+    exact (reach.write w admissible).write _ kept
+
+/-- `F-1`: the state a transaction reads keeps the ledger limit, the charge bound, the schedule
+    and the verified history. -/
+theorem runtime_invariants {cfg : S25.Config} {view : Poison.Snapshot} {store : NodeState}
+    (run : Runtime cfg view store) : NodeInv cfg (view.applyTo store) :=
+  reachableInv cfg (runtime_reachable run)
+
+/-- `F-1`: one more call from the state a transaction reads, under any evidence, keeps the
+    invariants, never reopens a latch, emits nothing once poisoned, authorizes only an Escape
+    once locked down and nothing Hot once armed, and authorizes only an accepted, user-signed
+    member with an eligible resident candidate behind it. -/
+theorem runtime_call_safe {cfg : S25.Config} {view : Poison.Snapshot} {store : NodeState}
+    (run : Runtime cfg view store) (evidence : Evidence) (call : NodeCall) :
+    let state := view.applyTo store
+    let result := call.result (cfg.withEvidence evidence) state
+    NodeInv cfg result.state ∧
+    (view.locked = true → result.state.lockedDown = true) ∧
+    (view.poisoned = true → result.state.poisoned = true ∧ result.effects = []) ∧
+    (state.armed = true → result.state.armed = true) ∧
+    ∀ e ∈ result.effects, ∀ tx ∈ e.authorizedMember,
+      EligibleOrigin cfg state (call.env.effective state) e tx ∧
+      tx ∈ state.retainedHistory.accepted ∧ tx.userSigOk cfg = true ∧
+      (view.locked = true → tx.txClass = .escape) ∧ (state.armed = true → tx.txClass ≠ .hot) := by
+  intro state result
+  have reach := runtime_reachable run
+  obtain ⟨locked, poisoned, armed, quiet⟩ := callLaw2 cfg state evidence call
+  refine ⟨reachableInv cfg (reach.call evidence call), locked,
+    fun poison => ⟨poisoned poison, quiet poison⟩, fun previous => (armed previous).1, ?_⟩
+  intro e emitted tx authority
+  obtain ⟨accepted, signed, _⟩ := callLaw6 cfg reach evidence call e emitted tx authority
+  exact ⟨callAuthorityHasOrigin cfg state evidence call e tx emitted authority, accepted, signed,
+    fun lock => callLockdownOnlyEscape cfg state evidence call lock e emitted tx authority,
+    fun previous => (armed previous).2 e emitted tx authority⟩
 
 end Node.S25Agreement
