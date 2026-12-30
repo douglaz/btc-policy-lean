@@ -17,7 +17,8 @@ compromised guardian in the federation.
   `holderQuorumBlocks`). No other node hands it off either, given that every share a node
   stores was really signed (`duressFreezeBlocksHandoff`). A holder decision arms on the
   Duress PIN whether or not the request was accepted, and opens a pair only for an accepted
-  one (`holderDecisionArmsOnDuress`).
+  one (`holderDecisionArmsOnDuress`). A receipt of a Carrier staged before Lockdown still
+  counts after it (`S25.Exhibits.countsInLockdown`).
 - **After Lockdown only the Escape leaves.** A locked-down node authorizes nothing but an
   Escape (`lockdownOnlyEscape`), and no relay or partial from a peer makes it drop a selected
   Escape while the step's clocks are inside the window of the deadline the node held

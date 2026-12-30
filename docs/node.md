@@ -147,7 +147,8 @@ itself, and a Duress PIN arms it.
 - **Duress.** An armed node releases no new Hot authority. `T` is the earliest Duress
   first-seen time plus `duress_delay_secs`, capped at `fire time − epsilon_secs` for every
   unbroadcast Hot still inside its window, and never before now. At `T` the deadline thread
-  latches Lockdown and new `/sign` requests answer `FRAUD_SUSPECTED`. A selected Escape may be
+  latches Lockdown and new `/sign` requests answer `FRAUD_SUSPECTED`. A Carrier staged before
+  Lockdown still counts its holders after it, so its Escape can open then. A selected Escape may be
   released inside `[T, T + combine_slack_secs]` under fire-time coverage of the whole vault.
   Core's standalone acceptance authorizes a broadcast; a fee shortfall alone can authorize an
   export to the escape operator.

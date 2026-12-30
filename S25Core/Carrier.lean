@@ -27,11 +27,13 @@ inductive CarrierLookup where
   | derive (key : CarrierKey)
   deriving DecidableEq, BEq, Repr
 
+-- Lockdown refuses new authority at `acquire`. An ordinary receipt of a Carrier staged before it still
+-- counts (NCH-29); only the outer-stale path stops there (NCH-37).
 def NodeState.lookupCarrier (cfg : Config) (s : NodeState) (env : StepEnv)
     (receipt : CarrierReceipt) (outerStale : Bool) : CarrierLookup := Id.run do
-  if s.refusesSigning || receipt.peer == cfg.member.node ||
+  if s.poisoned || receipt.peer == cfg.member.node ||
       !cfg.policy.members.any (fun m => m.node == receipt.peer) ||
-      (outerStale && s.coordHighWater ≥ receipt.expiry) then return .quiet
+      (outerStale && s.lockedDown) || (outerStale && s.coordHighWater ≥ receipt.expiry) then return .quiet
   let some nonce := s.carrierNonce receipt env | return .quiet
   let some i := s.intents.find? (fun i =>
     i.nonceKey == nonce.key && i.expiryWall == nonce.expiry && some i.deadlineMono == nonce.monoDeadline)

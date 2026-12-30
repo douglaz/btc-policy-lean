@@ -222,9 +222,11 @@ def Service.fromConfig (shared : S25State.Shared) (config : Configuration.Loaded
     (min responseMs (UInt64.size - 1)).toUInt64, prepared.channel.perPeerQuotaPerMin,
     ← Std.Mutex.new {}, ← Std.Mutex.new {}, holdWindow prepared.channel.perSendDeadline⟩
 
-private def Service.authenticate (service : Service) (body : Wire.Body) : IO Authentication := do
+/-- Lockdown spares a request its signature check. A `receipt`, a relayed copy of a Spend whose nonce this
+    node holds, is still checked there, because it may count a holder (`NCH-29`). -/
+private def Service.authenticate (service : Service) (body : Wire.Body) (receipt : Bool) : IO Authentication := do
   let latch ← service.shared.latches
-  if latch.locked || latch.poisoned then return { valid := false }
+  if latch.poisoned || (latch.locked && !receipt) then return { valid := false }
   let (result, tag) ← Node.Request.authenticateTagged service.localConfig.wallet service.localConfig.coordinator
     body (body.kind == .spend)
   return match result with
@@ -234,11 +236,13 @@ private def Service.authenticate (service : Service) (body : Wire.Body) : IO Aut
     | .invalidSignature => { valid := false, detail := some "coordinator signature did not verify" }
 
 private def Service.admit (service : Service) (owner : S25State.Owner) (body : Wire.Body)
-    (step : Authentication → Nat → NodeState → StepEnv → StepResult) : IO (Authentication × StepResult) :=
+    (step : Authentication → Nat → NodeState → StepEnv → StepResult) (relayed := false) :
+    IO (Authentication × StepResult) :=
   let clock := service.shared.clock
   owner.transactWith fun before => do
     let mono := (S25Clock.nowMono ⟨clock.origin⟩ (← clock.nanos)).seconds
     let auth ← service.authenticate body
+      (relayed && before.nonceLog.any (·.key == (spendShape body).auth.nonce))
     let state := (← service.shared.latches).applyTo before
     let env ← S25Clock.sample clock state S25Clock.noInput
     return (auth, step auth mono state env)
@@ -581,7 +585,7 @@ private def Service.relaySpend (service : Service) (owner : S25State.Owner) (lin
   let claim ← service.joinRuling body.nonce header.peer holdBy
   let queued ← IO.mkRef false
   try
-    let (auth, started) ← service.admit owner body fun auth mono state env =>
+    let (auth, started) ← service.admit owner body (relayed := admission == .fresh) fun auth mono state env =>
       let cfg := evidence service.shared.config auth
       if admission == .stale || state.poisoned || state.nonceLog.any (fun n => n.key == shape.auth.nonce && n.live env) then
         S25Partial.onLink link (resumeRelay cfg owner.token header admission (.spend shape)) state env

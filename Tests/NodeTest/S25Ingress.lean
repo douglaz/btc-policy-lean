@@ -606,12 +606,24 @@ private def authorization (dir : System.FilePath) : IO Unit := do
 
   let duress ← fixture dir (source := some (fixtureClock clock))
   sent duress dir "duress.json"
-  check ((← send duress dir "alternate.channel" true).status == 200) "S25 Escape Carrier did not open"
-  let escape ← candidate duress .escape
+  -- A Carrier refused at gate 14 arms and the cutoff latches Lockdown. The first Carrier's last holder comes
+  -- after both.
+  refusal (← send duress dir "bad-pin.json") "BAD_PIN" "pin"
+  let _ ← send duress dir "locking.json"
+  check ((← send duress dir "locking.channel" true).status == 200) "S25 arming Carrier was refused"
   let armed ← snapshot duress
   clock.set (armed.overlayDeadline, 70)
   let tick ← Locks.spawn duress.shared.deadlineTick
   IO.ofExcept (← IO.wait tick)
+  let locked ← snapshot duress
+  check (locked.lockedDown && locked.candidates.all (!·.opened)) "S25 arming Carrier opened another pair"
+  refusal (← send duress dir "replay.json") "FRAUD_SUSPECTED" "lockdown"
+  check ((← send duress dir "exact.channel" true).status == 200 &&
+    (← snapshot duress).nonceLog == locked.nonceLog) "S25 Lockdown admitted a relayed Spend"
+  let counted := (← send duress dir "alternate.channel" true).status
+  let opened := (← snapshot duress).candidates.map (·.opened)
+  check ((counted, opened) == (200, [true, true])) s!"S25 Lockdown lost a holder: HTTP {counted}, opened {opened}"
+  let escape ← candidate duress .escape
   let hot ← candidate duress .hot
   check ((← authorize duress hot .localWitness (← directView duress hot)) == .error .eligibility)
     "S25 armed Lockdown authorized Hot"

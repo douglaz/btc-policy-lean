@@ -305,6 +305,42 @@ def refusedBeforeLockdown : Bool :=
     finish spend commit .lockdown false && finish spend commit .lockdown false (water := 147) &&
     finish wrongPin (timeEnv 100 5) .lockdown false
 
+/-- `NCH-29`, `DUR-5`: Lockdown admits nothing new, and the receipts of a Carrier staged before it still
+count. A refused Carrier of the other PIN arms the node without opening the pair, the cutoff latches, and
+the third holder of the first Carrier then opens it, also through an alternate signature. The Escape
+becomes eligible and Hot does not, the replies are the same under either PIN, and the outer-stale path
+stays closed (`NCH-37`). -/
+def countsInLockdown : Bool :=
+  let run := fun (swapped : Bool) =>
+    let cfg := config swapped
+    let late := { sameBytesNewNonce spend 52 with pin := [8] }
+    let first := relayAt cfg (directSpend cfg (timeEnv 100 5) spend).state (timeEnv 103 8) 2 46 103 spend
+    let refused := relayAt cfg first.state { timeEnv 104 9 with pinBudgetOk := false } 2 47 104 late
+    let armed := relayAt cfg refused.state (timeEnv 105 10) 3 48 105 late
+    let cutoff := timeEnv armed.state.overlayDeadline (armed.state.overlayDeadline - 95)
+    let locked := (Node.step cfg armed.state cutoff .deadlineTick).state
+    let receive := fun (s : NodeState) (nonce : UInt8) (req : SpendRequest) =>
+      relayAt cfg s cutoff 3 nonce cutoff.rawWall req
+    let last := receive locked 49 spend
+    let claimed := receive locked 50 (signedAgain spend 32)
+    let resolved := claimed.state.alternateWork.map (fun work =>
+      Node.step cfg claimed.state cutoff (.completeAlternate work.claim false))
+    let stale := relayAt cfg locked { cutoff with chanHighWater := 450 } 3 51 100 spend
+    let fresh := receive locked 53 (sameBytesNewNonce spend 54)
+    let poisoned := receive { locked with poisoned := true } 55 spend
+    let opens := fun (r : StepResult) =>
+      replyIs r 200 .ok && r.state.lockedDown && r.state.candidates.all (fun c =>
+        c.opened && c.eligible cfg r.state cutoff == (c.role == .escape)) &&
+      r.state.intents.any (fun i => i.committed && i.holders == [1, 2, 3] && i.nonceKey == spend.auth.nonce)
+    let held := locked.lockedDown && locked.armed && locked.candidates.length == 2 &&
+      locked.candidates.all (!·.opened)
+    let closed := replyIs stale 400 (.rejected .STALE_TIMESTAMP) && stale.state.candidates.all (!·.opened) &&
+      fresh.state.nonceLog == locked.nonceLog && fresh.state.intents == locked.intents && fresh.effects.isEmpty &&
+      poisoned.state.intents == locked.intents && poisoned.effects.isEmpty
+    (held && opens last && replyIs claimed 429 (.rateLimited 1) && resolved.any opens && closed,
+      [last.obs, claimed.obs, stale.obs, fresh.obs] ++ (resolved.map (·.obs)).toList)
+  (run false).1 && (run true).1 && (run false).2 == (run true).2
+
 /-- `SPN-23`: the pair of a Spend whose refusal gate 20 would replay is bound at gate 12, also when the
 refusal was recorded with another Escape. -/
 def bindsRefusedSpend : Bool :=

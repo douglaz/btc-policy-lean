@@ -159,6 +159,8 @@ theorem bindsAtCommitPasses : bindsAtCommit = true := by decide +kernel
 
 theorem refusedBeforeLockdownPasses : refusedBeforeLockdown = true := by decide +kernel
 
+theorem countsInLockdownPasses : countsInLockdown = true := by decide +kernel
+
 theorem bindsRefusedSpendPasses : bindsRefusedSpend = true := by decide +kernel
 
 theorem refreshReplacementPasses : refreshReplacement = true := by decide +kernel

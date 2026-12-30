@@ -510,10 +510,11 @@ theorem lookupCarrierTwin {cfg : Config} {l r : NodeState} (twin : Twin cfg l r)
     l.lookupCarrier cfg env receipt outer = r.lookupCarrier cfg env receipt outer := by
   have owner : l.carrierNonce receipt env = r.carrierNonce receipt env :=
     twin.field (fun s => s.carrierNonce receipt env) (fun _ => rfl)
-  have refuses := twin.field NodeState.refusesSigning (fun _ => rfl)
+  have poisoned := twin.field NodeState.poisoned (fun _ => rfl)
+  have locked := twin.field NodeState.lockedDown (fun _ => rfl)
   have water := twin.field NodeState.coordHighWater (fun _ => rfl)
   unfold NodeState.lookupCarrier
-  simp only [Id.run, idPure, refuses, water, owner]
+  simp only [Id.run, idPure, poisoned, locked, water, owner]
   split
   · rfl
   · cases foundNonce : r.carrierNonce receipt env with

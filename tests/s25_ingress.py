@@ -177,6 +177,7 @@ def fixtures(root):
     wrong = psbt([(0x54, 8000), (0x51, 1500)])
     normal, normal_pad, normal_sig, normal_digest = request(hot, "normal", escape)
     duress, duress_pad, duress_sig, duress_digest = request(hot, "duress", escape, PIN_DURESS)
+    locking, locking_pad, *_ = request(hot, "locking", escape, PIN_DURESS)
     _, alternate_pad, alternate_sig, _ = request(hot, "duress", escape, PIN_DURESS, alternate=True)
     assert alternate_sig != duress_sig
     # Unauthenticated envelope fields and the channel digest's inputs.
@@ -187,6 +188,7 @@ def fixtures(root):
         "unauth-wallet.channel": envelope(duress_pad, nonce, wallet=wallet, manifest=manifest),
         "unauth-digest.channel": envelope(b"", other, kind=kind, key=3),
         "normal.json": normal, "duress.json": duress,
+        "locking.json": locking, "locking.channel": envelope(locking_pad, 9),
         "replay.json": request(hot, "replay", escape)[0],
         "bad-pin.json": request(hot, "bad-pin", escape, PIN_INVALID)[0],
         "refresh.json": request(psbt([(0x51, 9500)]), "refresh")[0],
