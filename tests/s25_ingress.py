@@ -6,6 +6,7 @@ import http.client
 import json
 import os
 from pathlib import Path
+import select
 import selectors
 import socket
 import struct
@@ -270,19 +271,19 @@ def heap(executable, root, markers, command="s25-ingress-heap", label="S25 ingre
 
 def live(executable, root, markers):
     def cleared():
-        # A relay owns its payload for a while after the reply, and each scan stops the node. What no wipe reached
-        # stays in the freed pages.
-        for pause in (0, 1, 5):
-            time.sleep(pause)
-            found, count = scan(node.pid, markers)
-            if not found:
-                return count
-        raise AssertionError("S25 live ingress heap retained " + ", ".join(sorted(found)))
+        # A relay owns its payload for a while after the reply, so the node says when its relays have ended.
+        node.stdin.write(b"\n")
+        assert select.select([node.stdout], [], [], 30)[0] and node.stdout.readline() == b"IDLE\n", \
+            "S25 live ingress relay did not end"
+        found, count = scan(node.pid, markers)
+        assert not found, "S25 live ingress heap retained " + ", ".join(sorted(found))
+        return count
 
     with socket.socket() as probe:
         probe.bind(("127.0.0.1", 0))
         port = probe.getsockname()[1]
-    with subprocess.Popen([executable, "s25-ingress-listen", root, f"127.0.0.1:{port}"], env=KEEP_FREED) as node:
+    with subprocess.Popen([executable, "s25-ingress-listen", root, f"127.0.0.1:{port}"], env=KEEP_FREED,
+                          stdin=subprocess.PIPE, stdout=subprocess.PIPE, bufsize=0) as node:
         try:
             deadline = time.monotonic() + 5
             while True:
