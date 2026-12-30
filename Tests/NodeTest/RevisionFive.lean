@@ -1,6 +1,7 @@
 import Node.Config
 import Node.Envelope
 import Node.PartialStore
+import Tests.NodeTest.S25Ingress
 import Tests.NodeTest.S25State
 
 namespace Tests.NodeTest.RevisionFive
@@ -59,9 +60,7 @@ private def envelope (root : System.FilePath) : IO Unit := do
   let manifest ← read root "manifest.bin"
   let signer ← read root "channel.bin"
   let identity : Envelope.Identity := ⟨1, wallet, manifest, [⟨⟨0, "", "", "", []⟩, .empty, signer⟩], false⟩
-  let key ← Secret.withBytes (ByteArray.mk (Array.replicate 31 0 |>.push 13)) fun scalar => do
-    let .ok key ← Secret.loadKey scalar | throw (IO.userError "revision-5 envelope fixture key")
-    pure key
+  let key ← S25Ingress.scalar 13
   let expected ← read root "partial.padded"
   check (expected.size == 562) "revision-5 partial fixture size"
   let matched ← PartialStore.withMessage expected (fun message => pure (message.signer == 0)) 5
