@@ -89,6 +89,8 @@ def NodeState.startAlternate (cfg : Config) (s : NodeState) (receipt : CarrierRe
   return ⟨{ marked with alternateWork := some ⟨claim, req⟩, alternateInvocation := invocation },
     .rateLimited 1, []⟩
 
+/-- A finished derivation records its result, also when its receipt can no longer count: a pending mark left
+behind would refuse this sender until `D` (`NCH-39`, `NCH-42`). At `D` nothing changes (`NCH-35`). -/
 def NodeState.completeAlternate (cfg : Config) (s : NodeState) (env : StepEnv)
     (claim : AlternateClaim) (unwind : Bool) : Transition Empty := Id.run do
   let some work := s.alternateWork | return ⟨s, .ok, []⟩
@@ -100,7 +102,7 @@ def NodeState.completeAlternate (cfg : Config) (s : NodeState) (env : StepEnv)
   if i.alternate r.peer != some (.pending r.signatureTag claim.marker) then return quiet
   if unwind then
     return ⟨released.putIntent (i.recordAlternate r.peer none), .rateLimited 1, []⟩
-  if released.lookupCarrier cfg env r claim.outerStale != .busy then return quiet
+  if (released.carrierNonce r env).isNone then return quiet
   let result := if cfg.crypto.carrierHash work.request == i.carrierHash then Alternate.resolved r.signatureTag else .spent
   let next := released.putIntent (i.recordAlternate r.peer (some result))
   return next.finishCarrierReceipt cfg env r claim.outerStale (next.lookupCarrier cfg env r claim.outerStale)

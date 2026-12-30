@@ -632,10 +632,10 @@ theorem completeAlternateTwin {cfg : Config} {l r : NodeState} (twin : Twin cfg 
           rw [HolderIntent.eraseEq same]
           rfl
         have hash : il.carrierHash = ir.carrierHash := by rw [HolderIntent.eraseEq same]
-        have look : ({ l with alternateWork := none } : NodeState).lookupCarrier cfg env claim.receipt claim.outerStale =
-            ({ r with alternateWork := none } : NodeState).lookupCarrier cfg env claim.receipt claim.outerStale :=
-          lookupCarrierTwin released env claim.receipt claim.outerStale
-        simp only [alt, hash, look]
+        have nonce : ({ l with alternateWork := none } : NodeState).carrierNonce claim.receipt env =
+            ({ r with alternateWork := none } : NodeState).carrierNonce claim.receipt env :=
+          released.field (fun s => s.carrierNonce claim.receipt env) (fun _ => rfl)
+        simp only [alt, hash, nonce]
         split
         · exact ⟨released, rfl, rfl⟩
         · split

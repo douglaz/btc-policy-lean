@@ -309,7 +309,8 @@ def refusedBeforeLockdown : Bool :=
 count. A refused Carrier of the other PIN arms the node without opening the pair, the cutoff latches, and
 the third holder of the first Carrier then opens it, also through an alternate signature. The Escape
 becomes eligible and Hot does not, the replies are the same under either PIN, and the outer-stale path
-stays closed (`NCH-37`). -/
+stays closed (`NCH-37`). A derivation which that path claimed before the latch counts nothing when it ends
+after it, but keeps its result, so the same signature then counts in a fresh receipt (`NCH-39`, `NCH-42`). -/
 def countsInLockdown : Bool :=
   let run := fun (swapped : Bool) =>
     let cfg := config swapped
@@ -328,6 +329,11 @@ def countsInLockdown : Bool :=
     let stale := relayAt cfg locked { cutoff with chanHighWater := 450 } 3 51 100 spend
     let fresh := receive locked 53 (sameBytesNewNonce spend 54)
     let poisoned := receive { locked with poisoned := true } 55 spend
+    let outer := relayAt cfg armed.state { timeEnv 105 10 with chanHighWater := 450 } 3 56 100 (signedAgain spend 32)
+    let latched := (Node.step cfg outer.state cutoff .deadlineTick).state
+    let ended := latched.alternateWork.map (fun work =>
+      Node.step cfg latched cutoff (.completeAlternate work.claim false))
+    let retried := ended.map (fun r => relayAt cfg r.state cutoff 3 57 150 (signedAgain spend 32))
     let opens := fun (r : StepResult) =>
       replyIs r 200 .ok && r.state.lockedDown && r.state.candidates.all (fun c =>
         c.opened && c.eligible cfg r.state cutoff == (c.role == .escape)) &&
@@ -337,8 +343,12 @@ def countsInLockdown : Bool :=
     let closed := replyIs stale 400 (.rejected .STALE_TIMESTAMP) && stale.state.candidates.all (!·.opened) &&
       fresh.state.nonceLog == locked.nonceLog && fresh.state.intents == locked.intents && fresh.effects.isEmpty &&
       poisoned.state.intents == locked.intents && poisoned.effects.isEmpty
-    (held && opens last && replyIs claimed 429 (.rateLimited 1) && resolved.any opens && closed,
-      [last.obs, claimed.obs, stale.obs, fresh.obs] ++ (resolved.map (·.obs)).toList)
+    let kept := replyIs outer 429 (.rateLimited 1) && latched.lockedDown && retried.any opens &&
+      ended.any (fun r => replyIs r 400 (.rejected .STALE_TIMESTAMP) && r.state.candidates.all (!·.opened) &&
+        r.state.intents.any (fun i => i.nonceKey == spend.auth.nonce && i.holders == [1, 2]))
+    (held && opens last && replyIs claimed 429 (.rateLimited 1) && resolved.any opens && closed && kept,
+      [last.obs, claimed.obs, stale.obs, fresh.obs, outer.obs] ++
+        ([resolved, ended, retried].filterMap id).map (·.obs))
   (run false).1 && (run true).1 && (run false).2 == (run true).2
 
 /-- `SPN-23`: the pair of a Spend whose refusal gate 20 would replay is bound at gate 12, also when the
