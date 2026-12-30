@@ -196,9 +196,9 @@ class Core:
         insist(sorted(coin[2] for coin in coins) == sorted(amounts), "the vault was not funded as asked")
         return coins
 
-    def verdicts(self):
-        """How often `testmempoolaccept` was answered: its RPC log names each method it ran."""
-        return (self.path / "regtest" / "debug.log").read_text(errors="replace").count("method=testmempoolaccept ")
+    def asked(self, method):
+        """How often `method` was called: the daemon's RPC log names each one, also when it refuses the call."""
+        return (self.path / "regtest" / "debug.log").read_text(errors="replace").count(f"method={method} ")
 
     def confirmed(self, txid):
         return self("getrawtransaction", txid, True).get("confirmations", 0) > 0
@@ -567,18 +567,20 @@ def wait_lockdown(ports, deadline):
 def lockdown_escape(vault, core, coin, deadline, hot_txid, escape_txid, held=False):
     """Lockdown and FRAUD_SUSPECTED on every node at T, then the standalone Escape inside the window.
     With `held`, Bitcoin Core refuses it for its fee at first, by a `prioritisetransaction` delta,
-    though the signed fee meets the requirement: until the delta is gone nothing leaves (`DUR-37`)."""
+    though the signed fee meets the requirement: until the delta is gone no node sends it (`DUR-37`)."""
     ports = vault.ports
     if held:
         core("prioritisetransaction", escape_txid, 0, -3900)
+        asked, sent = core.asked("testmempoolaccept"), core.asked("sendrawtransaction")
     wait_lockdown(ports, deadline)
     fresh, _, _ = pair(vault.v, coin, 1_000_000, 4000)
     for port in ports:
         refused(port, vault.request("spend", **fresh), "FRAUD_SUSPECTED", "lockdown")
     if held:
-        asked = core.verdicts()
-        until(lambda: core.verdicts() >= asked + 3, 15, "the nodes to ask for the held Escape's verdict")
-        insist(escape_txid not in core.pool(), "an Escape left against Bitcoin Core's verdict")
+        # Nothing else is due now, so any send is this Escape's. Bitcoin Core would refuse that one too, so the
+        # mempool shows nothing.
+        until(lambda: core.asked("testmempoolaccept") >= asked + 3, 15, "the nodes to ask for the held Escape's verdict")
+        insist(core.asked("sendrawtransaction") == sent, "an Escape was sent against Bitcoin Core's verdict")
         core("prioritisetransaction", escape_txid, 0, 3900)
     until(lambda: escape_txid in core.pool(), vault.timing["combine_slack_secs"], "the standalone Escape")
     insist(deadline <= core.entered(escape_txid) <= deadline + vault.timing["combine_slack_secs"],

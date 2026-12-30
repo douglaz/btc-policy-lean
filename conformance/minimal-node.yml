@@ -10,7 +10,8 @@
 # OPR-82 to OPR-86, with CNF-126, CNF-151 and CNF-185, were built against the later
 # commit 5e128de of the specification, and OPR-60, OPR-66, OPR-87 and CNF-179 against 9616de5.
 # L3, CHN-30, DUR-37, WTC-15, OPR-86 and OPR-87, with CNF-159, CNF-166 and CNF-179, were read again
-# against 68e97d8. OPR-86, SPN-23 and CNF-158 were read against 253942b.
+# against 68e97d8. OPR-86, SPN-23, CNF-158 and CNF-166
+# were read against 253942b.
 schema_version: 2
 specification: "Protocol v2 clean architecture specification, numeric schema revision 5"
 specification_commit: 74e9401eb9e15f7e09813ee3c0c1e9b455536a4e
@@ -42,7 +43,7 @@ evidence:
   export-past-horizon: {run: journey, source: tests/node/journey.py, assertion: "the escape wallet took the parent outside its delivery window", plants: []}
   export-below-relay: {run: journey, source: tests/node/journey.py, assertion: "the packaged parent was not below standalone relay", plants: []}
   export-dear-child: {run: journey, source: tests/node/journey.py, assertion: "a child of ", plants: []}
-  verdict-held: {run: journey, source: tests/node/journey.py, assertion: "an Escape left against Bitcoin Core's verdict", plants: []}
+  verdict-held: {run: journey, source: tests/node/journey.py, assertion: "an Escape was sent against Bitcoin Core's verdict", plants: []}
   verdict-raised: {run: journey, source: tests/node/journey.py, assertion: "the Escape that only a delta lifts above the floor", plants: []}
   export-package: {run: journey, source: tests/node/journey.py, assertion: "the escape wallet's package was not accepted per transaction", plants: []}
   staged-refusal: {run: journey, source: tests/node/journey.py, assertion: "HOT_BUDGET_EXCEEDED", plants: []}
