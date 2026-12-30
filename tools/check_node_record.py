@@ -15,7 +15,7 @@ REQUIRED = ({f"L{i}" for i in range(1, 7)} | {"routes", "bounds"} |
             {f"{area}-{number}" for area, numbers in {
                 "CHN": (2, 4, 9, 11, 12, 24, 29, 30, 31),
                 "SPN": (7, 8, 16, 18, 23, 25, 33, 39, 45, 47, 48),
-                "DUR": (9, 22, 24, 29, 31, 37, 38),
+                "DUR": (5, 9, 13, 22, 24, 29, 31, 37, 38),
                 "NCH": (7, 8, 21, 22, 29, 32, 41, 43),
                 "API": (2, 4, 5, 6, 17, 18, 19, 21),
                 "WIR": (4, 7, 14, 15, 21, 33, 34, 37, *range(38, 44)),
@@ -35,6 +35,7 @@ RUNS = {
     "node-lifecycle": {"tests/node/lifecycle.py", "Tests/NodeTest/Lifecycle.lean"},
     "node-connection-limits": {"tests/node/lifecycle.py"},
     "node-backend": {"Tests/NodeTest/Backend.lean", "Tests/NodeTest/Chain.lean"},
+    "s25": {"tools/s25_gate.py"},
     "s25-state": {"Tests/NodeTest/S25State.lean"},
     "s25-ingress": {"tests/s25_ingress.py", "Tests/NodeTest/S25Ingress.lean", "Tests/NodeTest/S25Assembly.lean"},
     "revision-five": {"tests/revision_five.py", "Tests/NodeTest/RevisionFive.lean"},
@@ -53,7 +54,7 @@ RUNS = {
 DRIVERS = {
     "node-backend": "tests/node/backend.py",
     "node-lifecycle": "tests/node/lifecycle.py", "node-connection-limits": "tests/node/lifecycle.py",
-    "s25-state": "s25-state", "s25-ingress": "tests/s25_ingress.py", "revision-five": "tests/revision_five.py",
+    "s25": "tools/s25_gate.py", "s25-state": "s25-state", "s25-ingress": "tests/s25_ingress.py", "revision-five": "tests/revision_five.py",
     "node-config": "node_config", "node-kdf-vectors": "node_kdf_vectors", "node-kit": "tests/node/kit.py",
     "node-plan": "tests/node/plan.py",
     "node-key-heap": "key_heap_command", "node-walk": "node_walk", "node-tls": "tests/node/tls_checks.py",
@@ -210,7 +211,7 @@ def registered_runs(root, tree):
         require(re.search(rf'^\s*(?:exec )?sh tests/node/live-ram\.sh {flags}python3 -I {re.escape(script)}\.py(?:\s|$)',
                           launcher, re.M), f"{run} does not execute {script}.py")
     for node in tree.body:
-        if isinstance(node, ast.Assign) and any(call_name(target) == "NODE_CHECKS" for target in node.targets):
+        if isinstance(node, ast.Assign) and any(call_name(target) in ("CHECKS", "NODE_CHECKS") for target in node.targets):
             for name, driver in (entry.elts for entry in node.value.elts):
                 expected = DRIVERS.get(name.value)
                 if expected and any(expected in (getattr(part, "value", None), call_name(part))

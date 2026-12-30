@@ -89,7 +89,7 @@ theorem holderDecisionCandidates (cfg : Config) (s : NodeState) (now : Nat) (i :
     (c' : Candidate) (mem : c' ∈ (s.holderDecision cfg now i).candidates) :
     ∃ c ∈ s.candidates, c' = c ∨ (c' = { c with opened := true } ∧ i.localAccepted = true ∧
       i.boundPair.any (fun pair => pair.1 == c.id || pair.2 == c.id) = true) := by
-  simp only [NodeState.holderDecision, NodeState.putIntent, NodeState.refreshWindows] at mem
+  simp only [holderDecisionEq, NodeState.putIntent, NodeState.refreshWindows] at mem
   split at mem
   · rename_i hot escape bound
     split at mem

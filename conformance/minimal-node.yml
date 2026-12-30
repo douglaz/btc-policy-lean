@@ -10,7 +10,7 @@
 # OPR-82 to OPR-86, with CNF-126, CNF-151 and CNF-185, were built against the later
 # commit 5e128de of the specification, and OPR-60, OPR-66, OPR-87 and CNF-179 against 9616de5.
 # L3, CHN-30, OPR-86 and OPR-87, with CNF-159, CNF-166 and CNF-179, were read again
-# against 68e97d8. L2, L4, L6, DUR-37, NCH-29, OPR-86, SPN-18, SPN-23, WTC-15, CNF-158
+# against 68e97d8. L2, L4, L6, DUR-5, DUR-13, DUR-37, NCH-29, OPR-86, SPN-18, SPN-23, WTC-15, CNF-158
 # and CNF-166 were read against 253942b.
 schema_version: 2
 specification: "Protocol v2 clean architecture specification, numeric schema revision 5"
@@ -259,6 +259,7 @@ evidence:
   remote-only-exposed: {run: s25-ingress, source: Tests/NodeTest/S25Assembly.lean, assertion: "S25 remote-only Hot handoff left the charge unexposed or marked a refusal broadcast", plants: []}
   settlement-checked: {run: s25-ingress, source: Tests/NodeTest/S25Assembly.lean, assertion: "S25 unverified presence settled a Hold", plants: []}
   settlement-mempool: {run: s25-ingress, source: Tests/NodeTest/S25Assembly.lean, assertion: "S25 release pass missed a checked mempool conflict without a proposal", plants: [s25-settlement-needs-proposal]}
+  equal-decision: {run: s25, source: tools/s25_gate.py, assertion: "S25 holder decision: ", plants: [holder-decision-stops-at-mark, holder-start-reads-marked-only, holder-deadline-branches-on-arm]}
   receipt-in-lockdown: {run: s25-ingress, source: Tests/NodeTest/S25Ingress.lean, assertion: "S25 Lockdown lost a holder: HTTP ", plants: [receipt-lost-in-lockdown]}
   terminal-kept: {run: s25-ingress, source: Tests/NodeTest/S25Assembly.lean, assertion: "S25 terminal Hot or its Hold revived after eviction", plants: [s25-settlement-unmarks-terminal]}
   watch-stepback: {run: s25-ingress, source: Tests/NodeTest/S25Assembly.lean, assertion: "S25 watch did not resume above the last block still active", plants: [watch-anchors-forgotten]}
@@ -609,7 +610,9 @@ requirements:
   SPN-48: {status: partial, evidence: [refresh-mined, refresh-no-hold], theorems: [S25.Exhibits.checkedSettlementRefreshPasses], limit: "The journey shows an accepted Refresh confirmed with no Hold and never in /pending. The candidate_identity refusal and the Carrier identity of a Refresh are not exercised here."}
 
   # Duress and Lockdown.
+  DUR-5: {status: partial, evidence: [equal-decision, receipt-in-lockdown], theorems: [S25.holderDecisionArmsOnDuress, S25.refusedDuressDecisionArms, S25.pairDuressEq, S25.Exhibits.countsInLockdownPasses], limit: "The pair duress bit reads every matching record, also after a marked one, and is combined without a branch in the compiled C. The limits of that reading are in DUR-13."}
   DUR-9: {status: partial, evidence: [volatile-latch-first, fault-latch, outer-failure-unpoisoned, heartbeat-frozen, relay-poison-silent, poison-severs, panic-free], theorems: [Node.S25Agreement.volatile_before_persistence, Node.S25Agreement.poison_agrees, Node.S25Agreement.poisoned_egress_halted], limit: "The fixtures poison the same guard the installed node uses. No outside input poisons the installed node, so the installed binary itself is never poisoned (see live-faults)."}
+  DUR-13: {status: partial, evidence: [equal-decision], theorems: [S25.computeDeadlineEq, S25.holderDecisionEq], limit: "The check reads the C that Lean writes for the holder decision: each selection is arithmetic on the flag's byte, the passes over the records branch only on the end of the list, and nothing branches on the arm or a Duress bit. Not measured: running time, the instructions the C compiler chooses, the division in Lean's checked multiplication, and the allocation of numbers of 63 bits and more, which no time in seconds reaches."}
   DUR-22: {status: partial, evidence: [escape-coverage, escape-lineage, escape-walk-stops], theorems: [S25.countableIsSweep, Node.S25Agreement.retirement_latches, S25.Exhibits.retirementAndFaultPasses, S25.Exhibits.exactAncestryCoveragePasses, S25.Exhibits.protectedValueBoundaryPasses, S25.countableIncomplete], limit: "The fixtures compute the protected value over watched coins, mempool spends, authorized outputs and the bounded lineage walk. Retirement certificates and the fault on a removed certificate block are model evidence."}
   DUR-24: {status: pass, evidence: [escape-coverage, escape-mined], theorems: [S25.law4]}
   DUR-29: {status: partial, evidence: [view-before-proposal, view-before-handoff, view-ledger-generation, journal-fault, partial-retry-kept, watched-only-hot, handoff-race, remote-only-exposed], theorems: [Node.S25Agreement.dispatch_partial_retry_agrees, Node.S25Agreement.backend_result_scope, Node.S25Agreement.stale_handoff_writes_nothing], limit: "The fixtures show the journal row before egress, the journal fault, the exact-row retry, current prevout evidence for Hot and the final re-check. For the Escape each named reply changes before the proposal and before the handoff. No fresh bracket is taken between the view of a pass and the partials that the same pass authorizes first. Other generation changes between the check and the authorization are model evidence except for the Escape's pre-witness evidence (DUR-37)."}

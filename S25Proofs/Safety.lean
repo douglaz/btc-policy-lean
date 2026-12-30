@@ -1,11 +1,12 @@
 prelude
 import S25Proofs.Laws
+import S25Proofs.Select
 
 namespace S25
 
 theorem capDeadlineLe (cfg : Config) (now deadline : Nat) (c : Candidate) :
     Candidate.capDeadline cfg now deadline c ≤ deadline := by
-  simp only [Candidate.capDeadline]
+  simp only [capDeadlineEq]
   split <;> omega
 
 theorem foldCapLe (cfg : Config) (now : Nat) (candidates : List Candidate) (start : Nat) :
@@ -24,7 +25,7 @@ theorem foldCapDominates (cfg : Config) (now : Nat) (candidates : List Candidate
     simp only [List.mem_cons] at resident
     simp only [List.foldl_cons]
     rcases resident with rfl | restMem
-    · exact Nat.le_trans (foldCapLe cfg now rest _) (by simp [Candidate.capDeadline, domain, Nat.min_le_right])
+    · exact Nat.le_trans (foldCapLe cfg now rest _) (by simp [capDeadlineEq, domain, Nat.min_le_right])
     · exact ih _ restMem
 
 theorem authorizeIneligible (cfg : Config) (s : NodeState) (env : StepEnv) (c : Candidate)

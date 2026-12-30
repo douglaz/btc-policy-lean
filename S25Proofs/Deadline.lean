@@ -253,10 +253,10 @@ theorem holderDecisionTightens (cfg : Config) (s : NodeState) (now : Nat) (i : H
     fun c mem => .inl (kept c mem), fun inv => inv.tracks (Nat.le_refl _) kept⟩
   · intro armed
     simp only [NodeState.sched] at armed
-    simp [NodeState.sched, NodeState.holderDecision, NodeState.putIntent, NodeState.refreshWindows, armed]
+    simp [NodeState.sched, holderDecisionEq, NodeState.putIntent, NodeState.refreshWindows, armed]
   · intro armed
     simp only [NodeState.sched] at armed
-    simp only [NodeState.sched, NodeState.holderDecision, NodeState.putIntent, NodeState.refreshWindows,
+    simp only [NodeState.sched, holderDecisionEq, NodeState.putIntent, NodeState.refreshWindows,
       armed, ite_true]
     omega
 

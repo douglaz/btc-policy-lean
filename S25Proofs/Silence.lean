@@ -297,15 +297,16 @@ theorem scheduleSteady (cfg : Config) (s : NodeState) (now : Nat) (hot : Option 
 
 theorem holderDecisionSteady (cfg : Config) (s : NodeState) (now : Nat) (i : HolderIntent) :
     Steady cfg s (s.holderDecision cfg now i) := by
-  have armed : (s.holderDecision cfg now i).armed = (s.armed || (s.matchingIntents i).any HolderIntent.localDuress) := rfl
+  have armed : (s.holderDecision cfg now i).armed = (s.armed || (s.matchingIntents i).any HolderIntent.localDuress) := by
+    rw [holderDecisionEq]; rfl
   have ratchet : (s.holderDecision cfg now i).ratchet = max s.ratchet now := rfl
   have deadline : (s.holderDecision cfg now i).overlayDeadline =
       if s.armed = true then max (min s.overlayDeadline (s.computeDeadline cfg now (s.matchingIntents i))) now
-      else s.computeDeadline cfg now (s.matchingIntents i) := rfl
+      else s.computeDeadline cfg now (s.matchingIntents i) := by rw [holderDecisionEq]; rfl
   have computed : s.computeDeadline cfg now (s.matchingIntents i) =
       max ((s.candidates).foldl (Candidate.capDeadline cfg (max s.ratchet now))
         ((s.matchingIntents i).foldl (fun t i => if i.localDuress then min t i.firstSeen else t)
-          (max s.ratchet now) + cfg.policy.duressDelay)) now := rfl
+          (max s.ratchet now) + cfg.policy.duressDelay)) now := computeDeadlineEq cfg s now _
   refine ⟨fun h => by rw [armed, h, Bool.true_or], by rw [ratchet]; exact Nat.le_max_left _ _, ?_, ?_, .inl rfl⟩
   · intro wasArmed
     unfold Latched

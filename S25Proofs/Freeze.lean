@@ -11,8 +11,8 @@ theorem holderDecisionArmsOnDuress (cfg : Config) (s : NodeState) (now : Nat) (i
     (s.holderDecision cfg now i).armed =
         (s.armed || (s.matchingIntents i).any HolderIntent.localDuress) ∧
       (i.localAccepted = false → (s.holderDecision cfg now i).candidates = s.candidates) := by
-  refine ⟨rfl, fun refused => ?_⟩
-  simp only [NodeState.holderDecision, NodeState.putIntent, NodeState.refreshWindows]
+  refine ⟨by rw [holderDecisionEq]; rfl, fun refused => ?_⟩
+  simp only [holderDecisionEq, NodeState.putIntent, NodeState.refreshWindows]
   split
   · simp [refused]
   · rfl
@@ -181,8 +181,8 @@ theorem holderDecisionGuard {cfg : Config} {s : NodeState} {now : Nat} {i : Hold
     {c : Candidate} (guard : EscapeHeld s c) : EscapeHeld (s.holderDecision cfg now i) c := by
   obtain ⟨armed, ⟨c', mem, gen, checked, opened⟩, marked⟩ := guard
   refine ⟨?_, ?_, ?_⟩
-  · simp [NodeState.holderDecision, NodeState.putIntent, NodeState.refreshWindows, armed]
-  · simp only [NodeState.holderDecision, NodeState.putIntent, NodeState.refreshWindows]
+  · simp [holderDecisionEq, NodeState.putIntent, NodeState.refreshWindows, armed]
+  · simp only [holderDecisionEq, NodeState.putIntent, NodeState.refreshWindows]
     split
     · split
       · refine ⟨_, List.mem_map.mpr ⟨c', mem, rfl⟩, ?_⟩
@@ -191,7 +191,7 @@ theorem holderDecisionGuard {cfg : Config} {s : NodeState} {now : Nat} {i : Hold
         · exact ⟨gen, checked, opened⟩
       · exact ⟨c', mem, gen, checked, opened⟩
     · exact ⟨c', mem, gen, checked, opened⟩
-  · simp only [NodeState.holderDecision, NodeState.putIntent, NodeState.refreshWindows]
+  · simp only [holderDecisionEq, NodeState.putIntent, NodeState.refreshWindows]
     refine slotMapKeeps _ _ _ (fun _ => rfl) (fun _ h => h) (slotMapKeeps _ _ _ ?_ ?_ marked)
     · intro slot
       split <;> rfl

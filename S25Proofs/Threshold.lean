@@ -351,13 +351,13 @@ theorem holderDecisionCand {bounded : Bool} (cfg : Config) (s : NodeState) (now 
   · refine ⟨.inl ⟨c, cMem, ⟨rfl, rfl⟩, rfl⟩, fun _ _ => .inr ?_⟩
     cases duress : i.localDuress
     · refine .inr ?_
-      simp only [NodeState.holderDecision, NodeState.putIntent, NodeState.refreshWindows,
+      simp only [holderDecisionEq, NodeState.putIntent, NodeState.refreshWindows,
         List.any_cons, Bool.or_eq_true]
       refine .inl ?_
       simp [HolderIntent.opensNormally, HolderIntent.retire, accepted, duress, Candidate.id]
       simpa [Candidate.id] using bound
     · refine .inl ?_
-      simp only [NodeState.holderDecision, NodeState.putIntent, NodeState.refreshWindows, Bool.or_eq_true]
+      simp only [holderDecisionEq, NodeState.putIntent, NodeState.refreshWindows, Bool.or_eq_true]
       refine .inr (List.any_eq_true.mpr ⟨i, matchingHead s i, duress⟩)
 
 theorem CandStep.free {bounded : Bool} {cfg : Config} {s t : NodeState} (step : CandStep (bounded := bounded) cfg s t NoOpen)

@@ -115,8 +115,9 @@ full = "The export controls rebuild the test executable in isolation."
 
 [[entry]]
 patterns = ["S25Core/Lifecycle.lean"]
-controls = ["s25-settlement-unmarks-terminal", "s25-settlement-unbounded"]
-full = "The settlement control rebuilds the test executable in isolation."
+controls = ["s25-settlement-unmarks-terminal", "s25-settlement-unbounded", "holder-decision-stops-at-mark",
+            "holder-start-reads-marked-only", "holder-deadline-branches-on-arm"]
+full = "The settlement and holder decision controls rebuild the test executable in isolation."
 
 [[entry]]
 patterns = ["S25Core/Escape.lean"]

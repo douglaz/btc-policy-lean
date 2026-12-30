@@ -397,7 +397,7 @@ theorem capMono (cfg : Config) (now : Nat) (cands : List Candidate) (a b : Nat) 
   | cons c rest ih =>
     simp only [List.foldl_cons]
     apply ih
-    simp only [Candidate.capDeadline]
+    simp only [capDeadlineEq]
     split <;> omega
 
 theorem holderDecisionTwin {cfg : Config} {l r : NodeState} (twin : Twin cfg l r) (now : Nat)
@@ -405,18 +405,20 @@ theorem holderDecisionTwin {cfg : Config} {l r : NodeState} (twin : Twin cfg l r
     Twin cfg (l.holderDecision cfg now il) (r.holderDecision cfg now ir) := by
   have cands := twin.candidates
   have ratchetEq := twin.ratchet
-  have armedL : (l.holderDecision cfg now il).armed = (l.armed || (l.matchingIntents il).any HolderIntent.localDuress) := rfl
-  have armedR : (r.holderDecision cfg now ir).armed = (r.armed || (r.matchingIntents ir).any HolderIntent.localDuress) := rfl
+  have armedL : (l.holderDecision cfg now il).armed = (l.armed || (l.matchingIntents il).any HolderIntent.localDuress) := by
+    rw [holderDecisionEq]; rfl
+  have armedR : (r.holderDecision cfg now ir).armed = (r.armed || (r.matchingIntents ir).any HolderIntent.localDuress) := by
+    rw [holderDecisionEq]; rfl
   have deadlineL : (l.holderDecision cfg now il).overlayDeadline =
       if l.armed = true then max (min l.overlayDeadline (l.computeDeadline cfg now (l.matchingIntents il))) now
-      else l.computeDeadline cfg now (l.matchingIntents il) := rfl
+      else l.computeDeadline cfg now (l.matchingIntents il) := by rw [holderDecisionEq]; rfl
   have deadlineR : (r.holderDecision cfg now ir).overlayDeadline =
       if r.armed = true then max (min r.overlayDeadline (r.computeDeadline cfg now (r.matchingIntents ir))) now
-      else r.computeDeadline cfg now (r.matchingIntents ir) := rfl
+      else r.computeDeadline cfg now (r.matchingIntents ir) := by rw [holderDecisionEq]; rfl
   have computed : ∀ (s : NodeState) (m : List HolderIntent), s.computeDeadline cfg now m =
       max (s.candidates.foldl (Candidate.capDeadline cfg (max s.ratchet now))
         (m.foldl (fun t i => if i.localDuress then min t i.firstSeen else t) (max s.ratchet now) +
-          cfg.policy.duressDelay)) now := fun _ _ => rfl
+          cfg.policy.duressDelay)) now := fun s m => computeDeadlineEq cfg s now m
   have order : ∀ (x y : NodeState) (ix iy : HolderIntent), x.candidates = y.candidates → x.ratchet = y.ratchet →
       (y.matchingIntents iy).any HolderIntent.localDuress = false →
       x.computeDeadline cfg now (x.matchingIntents ix) ≤ y.computeDeadline cfg now (y.matchingIntents iy) := by

@@ -1603,6 +1603,7 @@ def node_controls(plant):
     replacement = lambda _: (sys.executable, "-IB", "tests/s25_ingress.py", "--handoff-unit=replacement")
     delivery = lambda _: (sys.executable, "-IB", "tests/s25_ingress.py", "--handoff-unit=delivery")
     release = lambda _: (sys.executable, "-IB", "tests/s25_ingress.py", "--handoff-unit=release")
+    decision = lambda _: (sys.executable, "-I", "tools/s25_gate.py", "--equal-work")
     for name, path, before, after, test, diagnostic in (
         ("config-mode-unchecked", "c/node.c", "if ((info.st_mode & 077) != 0 || info.st_uid != geteuid())",
          "if (info.st_uid != geteuid())", config, "a configuration file with mode 640 was not refused"),
@@ -1712,6 +1713,16 @@ def node_controls(plant):
          "      let env := finishEnv committed reg preflight\n",
          lambda _: (sys.executable, "-IB", "tests/s25_ingress.py", "--unit"),
          "node-test: S25 pair registered after gate 12 was named: [true]"),
+        ("holder-decision-stops-at-mark", "S25Core/Lifecycle.lean",
+         "matching.foldl (fun bit i => either bit i.localDuress) false", "matching.any HolderIntent.localDuress",
+         decision, "S25 holder decision: S25_pairDuress_spec does not visit every record alike"),
+        ("holder-start-reads-marked-only", "S25Core/Lifecycle.lean", "select i.localDuress (least t i.firstSeen) t",
+         "if i.localDuress then least t i.firstSeen else t",
+         decision, "S25 holder decision: S25_NodeState_computeDeadline_spec__0 does not visit every record alike"),
+        ("holder-deadline-branches-on-arm", "S25Core/Lifecycle.lean",
+         "select s.armed (greatest (least s.overlayDeadline computed) now) computed",
+         "if s.armed then greatest (least s.overlayDeadline computed) now else computed",
+         decision, "S25 holder decision: S25_NodeState_holderDecision branches on armed"),
         ("receipt-lost-in-lockdown", "Node/S25/Ingress.lean", "(latch.locked && !receipt)", "latch.locked",
          lambda _: (sys.executable, "-IB", "tests/s25_ingress.py", "--partial-unit"),
          "node-test: S25 Lockdown lost a holder: HTTP 200, opened [false, false]"),

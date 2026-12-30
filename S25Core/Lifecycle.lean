@@ -89,23 +89,39 @@ def NodeState.matchingIntents (s : NodeState) (i : HolderIntent) : List HolderIn
   | some id => i :: s.intents.filter (fun other =>
       other.nonceKey != i.nonceKey && other.spendCommitId == some id)
 
+-- `DUR-13` selects in constant time. These compile to arithmetic on the flag's byte, with no branch on it.
+-- They are not inlined, so that `tools/s25_gate.py` can read their compiled bodies.
+
+@[noinline] def select (flag : Bool) (x y : Nat) : Nat :=
+  x * flag.toUInt8.toNat + y * (flag.toUInt8 ^^^ 1).toNat
+
+@[noinline] def least (x y : Nat) : Nat := select (decide (x ≤ y)) x y
+
+@[noinline] def greatest (x y : Nat) : Nat := select (decide (x ≤ y)) y x
+
+@[noinline] def either (a b : Bool) : Bool := decide (0 < a.toUInt8 ||| b.toUInt8)
+
+/-- The pair duress bit (`DUR-5`). It reads every record, also after the first marked one. -/
+def pairDuress (matching : List HolderIntent) : Bool :=
+  matching.foldl (fun bit i => either bit i.localDuress) false
+
 def Candidate.capDeadline (cfg : Config) (now deadline : Nat) (c : Candidate) : Nat :=
-  if c.inHotDomain cfg now then min deadline (c.fireAt - cfg.policy.epsilon) else deadline
+  if c.inHotDomain cfg now then least deadline (c.fireAt - cfg.policy.epsilon) else deadline
 
 def NodeState.computeDeadline (cfg : Config) (s : NodeState) (now : Nat)
     (matching : List HolderIntent) : Nat :=
   let seed := max s.ratchet now
-  let start := matching.foldl (fun t i => if i.localDuress then min t i.firstSeen else t) seed
+  let start := matching.foldl (fun t i => select i.localDuress (least t i.firstSeen) t) seed
   let ceiling := start + cfg.policy.duressDelay
   let capped := s.candidates.foldl (Candidate.capDeadline cfg seed) ceiling
-  max capped now
+  greatest capped now
 
 def NodeState.holderDecision (cfg : Config) (s : NodeState) (now : Nat)
     (i : HolderIntent) : NodeState :=
   let matching := s.matchingIntents i
-  let duress := matching.any HolderIntent.localDuress
+  let duress := pairDuress matching
   let computed := s.computeDeadline cfg now matching
-  let deadline := if s.armed then max (min s.overlayDeadline computed) now else computed
+  let deadline := select s.armed (greatest (least s.overlayDeadline computed) now) computed
   let candidates :=
     match i.boundPair with
     | some (hot, escape) =>
@@ -115,10 +131,10 @@ def NodeState.holderDecision (cfg : Config) (s : NodeState) (now : Nat)
     | none => s.candidates
   let slots := s.selectedSlots.map (fun slot =>
     if i.boundPair.any (fun pair => pair.2 == slot.escapeId) then
-      { slot with duress := slot.duress || duress }
+      { slot with duress := either slot.duress duress }
     else slot)
   let next := { s with
-    armed := s.armed || duress
+    armed := either s.armed duress
     ratchet := max s.ratchet now
     overlayDeadline := deadline
     selectedSlots := slots

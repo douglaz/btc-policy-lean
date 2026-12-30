@@ -40,6 +40,12 @@ reached the deadline is a clock fault the theorems do not cover. The theorems ar
 executable core under the premises they state, and `Node.S25Agreement` ties the installed
 node to that core. Timing and resource side channels stay empirical.
 
+The holder decision selects by arithmetic, so that both PINs cost the same work: it reads every
+record of the spend, evaluates both sides of each choice, and has no branch on a Duress bit or
+on the arm (`select`, `least`, `greatest`, `either`; `S25Proofs/Select.lean` shows that each is
+the plain expression). `tools/s25_gate.py` reads this in the C that Lean writes. Nobody measured
+the running time, the machine code of that C, or the multiplication's division.
+
 The Hot caps count a spend's destination outputs plus its miner fee, per transaction and in
 the rolling window. Each node keeps its own window, so the federation-wide bound is `h / q`
 windows for `h` honest nodes and `q` honest signatures per spend: 5/3 of `hot_max_per_window`
