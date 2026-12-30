@@ -56,7 +56,7 @@ private def modes : String :=
   "\n       receive prints the vault's one deposit address. It has no index: every deposit reuses this address." ++
   "\n       Before the first mainnet deposit compare it with deriveaddresses of an offline Bitcoin Core." ++
   "\n       receive --retire marks the address as no longer to be used, in the file" ++
-  "\n       DIR.<16 characters of the wallet id>.retired beside DIR. After that receive refuses to print it." ++
+  "\n       DIR.<16 characters of the wallet id>.retired beside the folder itself. After that receive refuses to print it." ++
   "\n       balance lists the confirmed coins. Its total is a confirmed-chain total, never available-to-spend" ++
   "\n       value: a confirmed coin whose vault spend is in the mempool keeps counting until that spend confirms."
 
@@ -242,7 +242,7 @@ private def dispatch (args : Args) : Run String := do
   | ["receive"] =>
     let directory ← grammar do
       args.only 1 ["sealed", "retire"]
-      let _ ← args.opt "retire"
+      unless ((← args.opt "retire").getD "").isEmpty do throw "--retire takes no value"
       args.one "sealed"
     Funding.receive (← Sealed.load directory) (args.flags.any (·.1 == "retire"))
   | ["balance"] =>
@@ -257,6 +257,10 @@ private def dispatch (args : Args) : Run String := do
   | _ => throw ""
 
 def run (arguments : List String) : IO UInt32 := do
+  -- Lean puts U+FFFD where an argument is not UTF-8, and a path with it can name another vault's folder.
+  if arguments.any (·.contains '�') then
+    IO.eprintln usage
+    return 2
   if arguments.getLast? == some "--help" then
     IO.println (if arguments.head? == some "spend" then usage ++ "\n\nWhat a Spend's display does not show:\n" ++ Notice.help
       else usage)

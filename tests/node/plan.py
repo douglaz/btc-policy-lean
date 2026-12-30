@@ -208,7 +208,7 @@ class Desk:
         return done
 
     def ask(self, *words, stdout=subprocess.PIPE):
-        """A command that writes no file."""
+        """A command that takes no output folder."""
         return subprocess.run([self.operator, *words], env={}, cwd=self.root, stdin=subprocess.DEVNULL, stdout=stdout,
                               stderr=subprocess.PIPE, text=True, timeout=90)
 
@@ -860,9 +860,12 @@ def receives(desk):
     run = desk.ask("receive", "--sealed", damaged)
     insist(run.returncode == 1 and "is refused: " in run.stderr and not run.stdout, f"a damaged set gave an address: {run}")
     for words in ((), ("--sealed", sealed, "more"), ("--sealed", sealed, "--sealed", sealed),
-                  ("--sealed", sealed, "--retire", "--retire"), ("--sealed", sealed, "--core", "127.0.0.1:1")):
+                  ("--sealed", sealed, "--retire", "--retire"), ("--sealed", sealed, "--core", "127.0.0.1:1"),
+                  ("--sealed", os.fsencode(sealed) + b"\xff")):
         run = desk.ask("receive", *words)
         insist(run.returncode == 2 and "Usage: " in run.stderr and not run.stdout, f"the grammar of receive: {words}: {run}")
+    run = desk.ask("--sealed", sealed, "receive", "--retire", "more")
+    insist(run.returncode == 2 and not list(sealed.parent.glob("*.retired")), f"the grammar of receive: {run}")
     for command, text in (("receive", "every deposit reuses this address"), ("balance", "never available-to-spend"),
                           ("balance", "keeps counting until that spend confirms")):
         insist(text in desk.ask(command, "--help").stdout, f"the help of {command} lacks: {text}")

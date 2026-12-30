@@ -321,13 +321,15 @@ D=$(mktemp -d)
 bitcoind -datadir="$D" -chain=main -connect=0 -listen=0 -rpcport=18555 -daemonwait
 check() { bitcoin-cli -datadir="$D" -chain=main -rpcport=18555 "$@"; }
 check getdescriptorinfo "$(cat desk/assembly/sealed/descriptor.txt)"
-check deriveaddresses "$(cat desk/assembly/sealed/descriptor.txt)"
+address=$(btc-policy-operator receive --sealed desk/assembly/sealed); echo "$address"
+core_address=$(check deriveaddresses "$(cat desk/assembly/sealed/descriptor.txt)" | tr -d '[]" \n'); echo "$core_address"
+[ -n "$address" ] && [ "$address" = "$core_address" ] && echo same
 check stop
 ```
 
 `descriptor` in the first answer is the text of `descriptor.txt`, and its `older(N)` is the vault's Recovery
-timelock. The one address of the second answer is the line that `receive` printed. If either differs, do not
-fund the vault. Use the Bitcoin Core version of the [library table](libraries.md), and `-chain=signet` or
+timelock. Then come the address that `receive` prints, Bitcoin Core's address and `same`. If the descriptor
+differs or `same` is missing, do not fund the vault. Use the Bitcoin Core version of the [library table](libraries.md), and `-chain=signet` or
 `-chain=regtest` for a vault of that network. This finds a mistake of the program. It does not find a descriptor
 that a hostile ceremony made.
 
@@ -348,7 +350,7 @@ confirmed-chain total, not available-to-spend value: 2 coin(s), 150000000 sat
 ```
 
 The seconds are what is left, at the tip's median time past, until two cold keys can move that coin
-(section 8). The total is a confirmed-chain total, never available-to-spend value: a coin whose vault spend is in
+(section 8). A new coinbase output also waits for the height on its line. The total is a confirmed-chain total, never available-to-spend value: a coin whose vault spend is in
 the mempool keeps counting until that spend confirms, and a new coinbase output counts too. An empty vault has
 0 coins and exits 0. `--backup` with the `descriptor-backup.json` in place of `--sealed` needs nothing else of the
 vault, so the time can be read when the desk is gone.
@@ -1159,7 +1161,7 @@ btc-policy-operator receive --sealed desk/assembly/sealed --retire
 ```
 
 It writes `desk/assembly/sealed.<first 16 characters of the wallet id>.retired` beside the sealed folder, and `receive`
-on that folder then refuses. The mark does not travel with a copy of the folder, and it cannot stop a payment: tell
+on that folder then refuses. The mark does not travel with the folder when you copy, move or rename it, and it cannot stop a payment: tell
 everyone who has the address. Keep the sealed folder and the cold keys, and run `balance` from time to time: a late
 deposit raises no alert, and Recovery moves it once its lock has matured.
 

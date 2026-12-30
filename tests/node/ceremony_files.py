@@ -296,3 +296,5 @@ def older_sets(desk):
             says(desk.run("recover", command[0], "--sealed", folder, *command[1:]), 1, "--core-auth is required",
                  f"recover refused an older set: {command[0]} on {name}")
         says(desk.run("status", "--sealed", folder), 1, needle, f"status took the older set {name}")
+        says(desk.run("balance", "--sealed", folder, "--core", "127.0.0.1:1", "--core-auth", packet), 1, needle,
+             f"balance took the older set {name}")

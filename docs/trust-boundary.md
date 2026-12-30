@@ -42,7 +42,8 @@ The schema requires the WIR-12 member names and types at both object levels.
 backup limits existed, or before a channel key that two guardians share was refused. It retains the
 earlier 64-bit integer and descriptor parsers, reads `descriptor-backup.json` without the new byte
 limit and does not compare the guardians' channel keys. `balance --backup` reads that file the same way. Every
-other command, `balance --sealed` included, refuses such a set.
+other command, `balance --sealed` included, refuses such integers, descriptors and channel keys, and refuses the
+larger backup file where it reads it. `balance --sealed` does not read it.
 
 The byte conversion checks bounds before narrowing and has a preservation proof.
 The manifest and endorsement preimages use local revision-5 encoders, checked against an
