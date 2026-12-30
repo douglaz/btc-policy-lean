@@ -460,7 +460,7 @@ vault's wallet policy refuses these four commands and `backup verify`, and no ot
 from `--wallet-policy`; leave that flag out if the file is damaged, for a signer that needs no such field.
 `spend submit`, `refresh submit` and `recover finalize` compare these fields with nothing, and send none to a guardian.
 No command takes a PSBT with a global extended public key, or one whose input the signer finalized: a signer must
-return its partial signature alone.
+return its partial signature alone. [Signing with a device](operator-guide.md#signing-with-a-device)
 
 **What one window can release.** `hot_max_per_window` is a bound on each guardian's own
 window, not on the vault. A spend needs `t` guardians and each counts it against its own
