@@ -157,9 +157,9 @@ fails the audit.
 value the kernel does not have: an `unsafe`, `partial` or `opaque` declaration, `implemented_by`, `extern`,
 an `init` attribute, a `csimp` lemma, and a body that takes the name under which Lean compiles another
 one. It refuses a handle of a native object whose type is not `opaque`, because Lean would choose the
-form of its value and not count its references. The exceptions are the native functions it lists, the bodies Lean itself writes, and two loops of
-the node that no theorem speaks of. The word `csimp` may not stand in a walked source at all, because a
-local lemma leaves no record.
+form of its value and not count its references. The exceptions are the native functions it lists, the
+bodies Lean itself writes, and two loops of the node that no theorem speaks of. The word `csimp` may
+not stand in a walked source at all, because a local lemma leaves no record.
 
 `tools/s25_controls.py` also plants faults in the core that the exhibits must catch. The
 [full gate](local-gate.md#full-gate) runs the replays, the audit and the planted faults.
