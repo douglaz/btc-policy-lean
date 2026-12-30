@@ -324,6 +324,7 @@ struct link {
     lean_object *tls;
     uint32_t expect;
     uint32_t peer;
+    char source[INET6_ADDRSTRLEN];
     size_t certificate_size;
     unsigned char pin[32];
 };
@@ -1770,16 +1771,22 @@ static bool address_text(const struct sockaddr *address, char text[INET6_ADDRSTR
         inet_ntop(AF_INET6, &((const struct sockaddr_in6 *)address)->sin6_addr, text, INET6_ADDRSTRLEN) != NULL;
 }
 
-/* The addresses a host name stands for, as text, in resolver order. */
-LEAN_EXPORT lean_obj_res btc_policy_node_resolve(b_lean_obj_arg host)
+static lean_object *address_texts(const struct addrinfo *found)
 {
     lean_object *texts = lean_mk_empty_array();
-    struct addrinfo *found = resolve_host(host, 1);
     for (const struct addrinfo *at = found; at != NULL; at = at->ai_next) {
         char text[INET6_ADDRSTRLEN];
         if (address_text(at->ai_addr, text))
             texts = lean_array_push(texts, lean_mk_string(text));
     }
+    return texts;
+}
+
+/* The addresses a host name stands for, as text, in resolver order. */
+LEAN_EXPORT lean_obj_res btc_policy_node_resolve(b_lean_obj_arg host)
+{
+    struct addrinfo *found = resolve_host(host, 1);
+    lean_object *texts = address_texts(found);
     if (found != NULL)
         freeaddrinfo(found);
     return texts;
@@ -1822,10 +1829,11 @@ static bool link_reach(struct link *link, struct guard *guard, const struct addr
  * covers waiting for the resolver, every connect and the handshakes. The link enters the
  * guard's table before its first packet, so poison aborts it
  * during the handshake too. `expect` names the one identity the endpoint must prove, with
- * `pin` as its Ed25519 key when that is TLS_PINNED. */
+ * `pin` as its Ed25519 key when that is TLS_PINNED. The addresses found go to the reference
+ * `heard` before the first connect. */
 LEAN_EXPORT lean_obj_res btc_policy_node_link_dial(b_lean_obj_arg state, b_lean_obj_arg context,
                                                   b_lean_obj_arg host, uint16_t port, uint32_t expect,
-                                                  b_lean_obj_arg pin, uint64_t millis)
+                                                  b_lean_obj_arg pin, uint64_t millis, b_lean_obj_arg heard)
 {
     if (expect <= TLS_ANONYMOUS || (expect == TLS_PINNED) != (lean_sarray_size(pin) == 32))
         return lean_box(0);
@@ -1840,6 +1848,8 @@ LEAN_EXPORT lean_obj_res btc_policy_node_link_dial(b_lean_obj_arg state, b_lean_
     lean_object *handle = lean_alloc_external(&link_class, link);
     struct guard *guard = lean_get_external_data(state);
     struct addrinfo *found = resolve_dial(link, host, port);
+    if (found != NULL)
+        lean_dec(lean_st_ref_swap(heard, address_texts(found)));
     bool reached = false;
     for (const struct addrinfo *at = found; at != NULL && !reached; at = at->ai_next) {
         if (monotonic_ms() >= link->deadline || link_poisoned(link))
@@ -1898,8 +1908,12 @@ LEAN_EXPORT lean_obj_res btc_policy_node_tls_listen(b_lean_obj_arg host, uint16_
 LEAN_EXPORT lean_obj_res btc_policy_node_tls_accept(b_lean_obj_arg listener)
 {
     int fd;
+    struct sockaddr_storage source;
+    socklen_t size;
     do {
-        fd = accept4(*(int *)lean_get_external_data(listener), NULL, NULL, SOCK_NONBLOCK | SOCK_CLOEXEC);
+        size = sizeof(source);
+        fd = accept4(*(int *)lean_get_external_data(listener), (struct sockaddr *)&source, &size,
+                     SOCK_NONBLOCK | SOCK_CLOEXEC);
     } while (fd < 0 && errno == EINTR);
     if (fd < 0)
         return lean_box(0);
@@ -1908,8 +1922,15 @@ LEAN_EXPORT lean_obj_res btc_policy_node_tls_accept(b_lean_obj_arg listener)
     if (link == NULL)
         abort();
     *link = (struct link){.fd = fd, .slot = -1, .deadline = UINT64_MAX};
+    if (!address_text((const struct sockaddr *)&source, link->source))
+        link->source[0] = '\0';
     RESULT(some, 1, lean_alloc_external(&link_class, link));
     return some;
+}
+
+LEAN_EXPORT lean_obj_res btc_policy_node_link_source(b_lean_obj_arg handle)
+{
+    return lean_mk_string(((const struct link *)lean_get_external_data(handle))->source);
 }
 
 /* The local address a connection arrived at: `a.b.c.d:port`, or `[address]:port` on an IPv6

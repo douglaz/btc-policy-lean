@@ -229,12 +229,13 @@ Startup binds the listener, claims the generation with a create-only write, star
 deadline thread and the release and watch drivers, and only then accepts. A second start on
 the inode exits 123, including through a hard link. Lockdown publishes the volatile
 latch before it writes and syncs the attribute; a failed write still keeps the latch closed.
-The listener admits at most 128 connections, reads at most 16 KiB of headers and closes a
-header read after five seconds.
+The listener admits at most 128 connections and reads at most 16 KiB of headers, which must be
+complete five seconds after the connection arrived.
 
 A loopback manifest gets a plaintext listener on `127.0.0.1`, with unauthenticated reads. A
 routable manifest gets a TLS 1.3 listener and no plaintext one. It serves a connection only
-if the connection arrived at one of the node's own pinned endpoints. It drops a `/channel`
+if the connection arrived at one of the node's own pinned endpoints. It keeps 32 of the 128 places
+for connections from the other members' pinned addresses ([Places](node.md#places)). It drops a `/channel`
 caller whose certificate is not bound to a member's channel key, and a `/sign` caller whose
 certificate is not bound to the coordinator auth key, without a response and before reading
 a body. It answers `/pending`, `/events` and `/healthz` with an empty HTTP 401 unless the

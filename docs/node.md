@@ -42,9 +42,9 @@ generation claim, the claim included, leaves the guardian waiting for a correcte
 
 All five routes share one HTTP listener. The coordinator signs `/sign` requests, and the
 peer envelope authenticates `/channel`. Bodies use `application/json`. An unknown path gives
-an empty 404 and a wrong method an empty 405. The listener admits 128 connections, reads at
-most 16 KiB of headers and closes a header read or a `/sign` or `/channel` body read after
-five seconds. Each connection carries one request. Only `/events` takes a query: on another path any
+an empty 404 and a wrong method an empty 405. The listener admits 128 connections and reads at
+most 16 KiB of headers. The header must be complete five seconds after the connection arrived, and a
+`/sign` or `/channel` body five seconds after its read starts. Each connection carries one request. Only `/events` takes a query: on another path any
 `?` answers 404. A `GET` ignores a request body, whatever its size, and the connection closes after
 the response.
 
@@ -75,7 +75,9 @@ authority, trust store or name is involved: a certificate counts for what a seal
 and for nothing else. The parameters, the certificate fields and the vectors are in the wire
 profiles. [F74 wire profiles](f74-wire-profiles.md)
 
-The handshake has five seconds. After it the node knows the caller as one member, as the
+A connection has five seconds from its arrival for the handshake and the request header together. One
+that has not finished its handshake by then is closed with no response, and one whose header is late
+gets HTTP 408. After the handshake the node knows the caller as one member, as the
 coordinator, or as neither.
 
 - **`/channel`** serves a caller whose certificate is bound to a member's channel key. The
@@ -101,6 +103,22 @@ When the node dials a peer, the handshake completes only if the peer's certifica
 to the channel key the manifest seals for that peer, so a Carrier or a partial is written to
 no one else. Every outbound TLS link is registered with the poison guard before its first
 packet.
+
+### Places
+
+The node gives each connection a place when it arrives, before the handshake, and the connection keeps
+it until it closes. Anyone may take one of 96 common places. When they are full, a connection from
+another member's address takes one of the 32 places kept for the members: each has `⌊32 / (n − 1)⌋`, 16
+in a 2-of-3 vault and 8 in a 3-of-5 one. Any other arrival is closed at once.
+
+A member's addresses are the IP literals the manifest pins for it, and what each pinned host name gave
+the last time this node looked it up with success. The node looks each name up once at startup, beside
+its other work, and again whenever it dials. It never looks one up for an arrival. A name that gives
+nothing leaves its member with the common places until a lookup succeeds.
+
+The address gives a place and no authority. A member behind address translation, or one that dials from
+a second interface, has the common places only, and so has the coordinator. A loopback manifest keeps no
+share: all callers have one address.
 
 ### Peer-delivery report
 

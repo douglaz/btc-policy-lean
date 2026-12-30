@@ -7,10 +7,12 @@ import argparse
 import json
 import os
 from pathlib import Path
+import select
 import ssl
 import socket
 import subprocess
 import sys
+import time
 
 from cryptography import x509
 from cryptography.hazmat.primitives.asymmetric import ed25519
@@ -274,7 +276,6 @@ def forms(root, data):
     which the test binary's worker takes and an installed node refuses to pin."""
     folder = root / "forms"
     folder.mkdir()
-    t.static_hosts(folder, {"node0.vault.test": "127.0.0.1", "node1.vault.test": "::1"})
     made = t.Identity(folder, "coordinator", data["manifest_hash"], t.COORDINATOR,
                       bytes.fromhex(data["coordinator"]["scalar"])).context()
 
@@ -307,6 +308,136 @@ def forms(root, data):
           "an unresolved name stops the start")
 
 
+class Crowd:
+    """Silent connections from `source`, `size` of them: each is replaced when the node closes it."""
+
+    def __init__(self, address, source, size):
+        self.address, self.source, self.size = address, source, size
+        self.open, self.lives, self.peak = {}, [], 0
+
+    def __enter__(self):
+        return self
+
+    def __exit__(self, *_):
+        for client in self.open:
+            client.close()
+
+    def turn(self, wait=0.02):
+        """Replace what the node closed within `wait` seconds. The peak counts what outlived its first second."""
+        time.sleep(0.05)
+        closed = select.select(list(self.open), [], [], wait)[0] if self.open else []
+        now = time.monotonic()
+        for client in closed:
+            try:
+                answer = client.recv(1)
+            except ConnectionError:
+                answer = b""
+            insist(answer == b"", "a connection that stayed silent got an answer")
+            self.lives.append(now - self.open.pop(client))
+            client.close()
+        self.peak = max(self.peak, sum(now - began > 1 for began in self.open.values()))
+        fresh = self.size - len(self.open)
+        for _ in range(fresh):
+            began = time.monotonic()
+            self.open[socket.create_connection(self.address, timeout=5, source_address=(self.source, 0))] = began
+        return not fresh
+
+    def full(self):
+        """Turn until the node has kept every one of them for a moment."""
+        while not self.turn(0.3):
+            pass
+
+
+def relayed(made, address, source):
+    """Whether the node answers a member's request on /channel from `source`: the worker's own answer."""
+    try:
+        with socket.create_connection(address, timeout=5, source_address=(source, 0)) as plain, \
+             made.wrap_socket(plain) as secure:
+            secure.sendall(b"POST /channel HTTP/1.1\r\nContent-Length: 2\r\n\r\n{}")
+            return secure.recv(4096).startswith(b"HTTP/1.1 ")
+    except (ssl.SSLError, ConnectionError, TimeoutError):
+        return False
+
+
+def share(root, data):
+    """API-26: 32 of the 128 places are for the other members, 16 for each of two, given on arrival by the
+    source address. Member 1 is pinned by a literal, member 2 by a name; another name of its own has no
+    address."""
+    folder = root / "share"
+    folder.mkdir()
+    scalars = [bytes.fromhex(member["scalar"]) for member in data["members"]]
+    contexts = t.callers(folder, data["manifest_hash"], bytes.fromhex(data["coordinator"]["scalar"]), scalars[1])
+    path, port, first, second, stranger = folder / "node", l.port(), "127.0.0.2", "127.0.0.3", "127.0.0.9"
+    c.write_private(path, "test fixture\n")
+    address = (l.HOST, port)
+    command = [l.BIN / "node-test", "lifecycle", path, f"{l.HOST}:{port}", "sign", VECTORS, f"[::]:{port}",
+               f"{first}:{port}", f"gone.vault.test:{port},node2.vault.test:{port}"]
+    with l.Node(command, root) as child:
+        insist(child.line() == b"adopted clear\n" and child.line() == b"ready\n", "TLS fault worker readiness")
+        slow_handshake(contexts[None], address)
+        with Crowd(address, stranger, 128) as crowd:
+            started = time.monotonic()
+            for turn in range(5):
+                while time.monotonic() < started + 1.4 * (turn + 1):
+                    crowd.turn()
+                for source in (first, second):
+                    insist(relayed(contexts["member"], address, source),
+                           f"a relay was not served while a stranger took every place it could: {source}")
+            insist(t.dropped(contexts["unbound"], address, t.POST.format("/channel", "").encode(), source=first),
+                   "a member's address authorized a caller")
+        insist(crowd.peak == 96, f"one stranger's arrivals kept another number of places than 96: {crowd.peak}")
+        lives = [life for life in crowd.lives if life > 1]
+        insist(len(lives) >= 96 and 4.5 < min(lives) and max(lives) < 6.5,
+               f"a silent connection was not closed 5 seconds after it arrived: {min(lives)} to {max(lives)}")
+        part(address, contexts["member"], stranger, first, second)
+    names(root)
+    print("API-26: 96 common places, 16 more for each other member's address, all given on arrival; one "
+          "five-second deadline holds the handshake and the headers")
+
+
+def part(address, made, stranger, first, second):
+    """With the common places full, member 1 holds its part and no more, and member 2 keeps its own. A
+    try counts only if no place was given back meanwhile."""
+    for _ in range(5):
+        with Crowd(address, stranger, 96) as crowd, Crowd(address, first, 16) as member:
+            crowd.full()
+            member.full()
+            more, other = relayed(made, address, first), relayed(made, address, second)
+            if crowd.turn(0) and member.turn(0):
+                insist(not more, "a member had more than its part of the share")
+                insist(other, "one member's connections took another's part")
+                return
+    raise ValueError("the places were never held long enough to count them")
+
+
+def slow_handshake(made, address):
+    """The handshake ends 3 seconds after the arrival and the headers do not end: 5 seconds from the
+    arrival the answer is 408."""
+    with socket.create_connection(address, timeout=15) as plain:
+        arrived = time.monotonic()
+        time.sleep(3)
+        with made.wrap_socket(plain) as secure:
+            secure.sendall(b"GET /healthz HTTP/1.1\r\n")
+            head, _, body = b"".join(iter(lambda: secure.recv(4096), b"")).partition(b"\r\n\r\n")
+            took = time.monotonic() - arrived
+    insist(head.startswith(b"HTTP/1.1 408 ") and json.loads(body) == {"error": "request header timeout"},
+           f"headers that outlast the deadline were not answered 408: {head[:80]!r}")
+    insist(4.5 < took < 7, f"the header deadline did not run from the arrival: {took:.1f} seconds")
+
+
+def names(root):
+    """A dial's lookup moves the member's part to the addresses it found. One that finds nothing leaves them."""
+    with l.Node([l.BIN / "node-test", "tls-names", VECTORS, "node2.vault.test:9"], root) as child:
+        def known(address, dial=b""):
+            child.process.stdin.write(dial + address.encode() + b"\n")
+            return child.line() == b"[3]\n"
+
+        insist(known("::ffff:127.0.0.3"), "the lookup at startup gave its member no address")
+        for table in ("127.0.0.4 node2.vault.test\n", ""):
+            (root / "hosts").write_text(table)
+            insist(known("127.0.0.4", b"dial\n"), f"a dial did not leave the last address found: {table!r}")
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--write", action="store_true", help="regenerate the vector file")
@@ -317,13 +448,17 @@ def main():
         return
     if not args.ram_worker:
         script = Path(__file__).resolve()
-        os.execvp("sh", ["sh", script.with_name("live-ram.sh"), sys.executable, "-I", script, "--ram-worker"])
+        os.execvp("sh", ["sh", script.with_name("live-ram.sh"), "--net", sys.executable, "-I", script, "--ram-worker"])
     insist(os.getpid() == 1, "TLS checks require their own PID namespace")
+    l.loopback_up()
     with c.ram_folder("policy-tls-") as root:
         data = vectors()
         listener(root, data)
         dialer(root, data)
+        t.static_hosts(root, {"node0.vault.test": "127.0.0.1", "node1.vault.test": "::1",
+                              "node2.vault.test": "127.0.0.3"})
         forms(root, data)
+        share(root, data)
     print("TLS: PASS")
 
 

@@ -300,10 +300,13 @@ ownership of an incomplete local request for at most five seconds.
 Under a routable manifest every connection to a node runs TLS 1.3. The node relies on
 OpenSSL for the handshake, the record protection, its Ed25519 TLS key and the parsing of a
 caller's certificate. Any host that can reach a pinned endpoint can make the node run a
-handshake and parse a certificate before the node knows who it is. Until its deadline, five
-seconds for the handshake and five for the request header, such a connection holds one of the
-listener's 128 slots. No slot is reserved for a peer that holds a sealed key, so a host that
-keeps the slots full keeps members and the coordinator out.
+handshake and parse a certificate before the node knows who it is. Such a connection holds one of
+the listener's 128 places until its deadline, five seconds from its arrival for the handshake and the
+request header together. Of the 128, 32 are kept for the addresses the manifest pins for the other
+members, an equal part for each, so a stranger can fill 96. It then keeps out the coordinator and any
+member that dials from an address the manifest does not pin for it. A host that can connect from a
+member's address can fill that member's part, and a false DNS answer for a member's host name moves that
+part elsewhere. Neither gives any authority: the handshake alone names the caller.
 
 OpenSSL does not decide who a peer is. Its chain validation is replaced by one check: the
 certificate's Ed25519 key must be signed, in the certificate's one extension, by a secp256k1

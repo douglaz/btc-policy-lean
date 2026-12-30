@@ -111,6 +111,10 @@ opaque Link.localAddress (link : @& Link) : BaseIO String := pure ""
 @[extern "btc_policy_node_resolve"]
 opaque resolveHost (host : @& String) : BaseIO (Array String) := pure #[]
 
+/-- The address an accepted connection came from, as the accept gave it. Empty when it has none. -/
+@[extern "btc_policy_node_link_source"]
+opaque Link.source (link : @& Link) : BaseIO String := pure ""
+
 private def literalOf (text : String) : Option String := do
   let (host, digits) ← if text.toList.head? == some '[' then
       match (text.drop 1).toString.splitOn "]:" with

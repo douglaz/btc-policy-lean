@@ -233,7 +233,7 @@ controls = ["surfaces-health-arm", "health-peers-any-give-up"]
 full = "The health controls rebuild the node in isolation."
 
 [[entry]]
-patterns = ["c/node.c", "Node/Http.lean", "Node/Server.lean", "Node/Routes.lean", "Tests/NodeTest/Tls.lean",
+patterns = ["c/node.c", "Node/Http.lean", "Node/Server.lean", "Node/Share.lean", "Node/Routes.lean", "Tests/NodeTest/Tls.lean",
             "Tests/NodeTest/Lifecycle.lean", "tests/node/tls.py", "tests/node/tls_checks.py",
             "tests/node/raw_tls.py", "tests/vectors/f74_tls.json"]
 targets = ["node-test"]
@@ -241,7 +241,8 @@ checks = ["node-tls"]
 controls = ["tls-binding-unverified", "tls-shared-binding-tag", "tls-ber-header-admitted",
             "tls-ber-default-admitted", "tls-drop-skipped", "tls-arrival-unpinned",
             "read-unauthenticated", "read-member-certificate", "tls-second-certificate-admitted",
-            "tls-date-day-unchecked", "query-ignored-everywhere"]
+            "tls-date-day-unchecked", "query-ignored-everywhere", "share-after-handshake",
+            "header-deadline-after-handshake", "share-name-kept-from-startup"]
 full = "The TLS controls rebuild the test binary in isolation. tests/regtest/multihost.sh runs the routable form on five hosts separately against the exact candidate."
 
 [[entry]]

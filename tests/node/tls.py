@@ -179,12 +179,12 @@ def exchange(connection, method, path, body=None, headers=None):
         connection.close()
 
 
-def dropped(made, address, request, within=2.0):
+def dropped(made, address, request, within=2.0, source=None):
     """Send `request` over TLS and report whether the node closed the connection with no
     response byte inside `within` seconds. A request without its body shows the node did not
     wait for one."""
     start = time.monotonic()
-    with socket.create_connection(address, timeout=within) as plain:
+    with socket.create_connection(address, timeout=within, source_address=source and (source, 0)) as plain:
         try:
             with made.wrap_socket(plain) as secure:
                 secure.sendall(request)

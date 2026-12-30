@@ -24,30 +24,31 @@ structure Shared where
   serving : Bool
   generationClaimed : Bool
   tls : Option Http.Tls := none
+  book : Share.Book := {}
 
 private def Shared.guard (shared : Shared) : Poison.State := shared.gates.guard
 
 /-- Fresh process state. The retained lifecycle contributes only its latch and
     its persistence action. -/
 def create (config : S25.Config) (clock : Clock.Source) (persist : BaseIO Bool)
-    (locked := false) (serving := true) (generationClaimed := false) (tls : Option Http.Tls := none) :
-    BaseIO Shared := do
+    (locked := false) (serving := true) (generationClaimed := false) (tls : Option Http.Tls := none)
+    (book : Share.Book := {}) : BaseIO Shared := do
   let gates ← Locks.Gates.create (← Poison.create locked false persist)
   let initial := S25Config.initial config
   return ⟨gates, ← IO.mkRef initial, ← Std.Mutex.new (initial.alerts, initial.alertCursor), ← Std.Mutex.new (0, []), ← IO.mkRef {}, ← IO.mkRef [], ← IO.mkRef [], ← IO.mkRef [],
-    clock, config, serving, generationClaimed, tls⟩
+    clock, config, serving, generationClaimed, tls, book⟩
 
 def start (config : S25.Config) (clock : Clock.Source) (lifecycle : Lifecycle.Loaded)
-    (tls : Option Http.Tls := none) : IO Shared := do
+    (tls : Option Http.Tls := none) (book : Share.Book := {}) : IO Shared := do
   unless ← lifecycle.generationClaimed do throw (IO.userError "generation claim required")
-  create config clock lifecycle.persistLatch lifecycle.locked true true tls
+  create config clock lifecycle.persistLatch lifecycle.locked true true tls book
 
 def Shared.latches (shared : Shared) : BaseIO Poison.Snapshot := shared.guard.snapshot
 
 def Shared.poisonLatch (shared : Shared) : BaseIO Unit := shared.guard.latchPoison
 
 /-- Every S25 outbound write goes through this guard's links, over TLS off loopback. -/
-def Shared.link (shared : Shared) : Http.Linker := shared.guard.linker shared.tls
+def Shared.link (shared : Shared) : Http.Linker := shared.guard.linker shared.tls shared.book
 
 def Shared.setWalletServing (shared : Shared) (serving : Bool) : BaseIO Unit :=
   shared.guard.walletServing serving

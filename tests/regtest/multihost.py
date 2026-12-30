@@ -172,10 +172,27 @@ def access(vault):
     insist(vault.hosts[vault.wild].call(t.dropped, vault.contexts["coordinator"], ("127.0.0.1", port),
                                b"GET /healthz HTTP/1.1\r\n\r\n"),
            "a connection to an address the manifest does not pin was served")
+    crowded(vault, vault.wild, range(4))
     log("access: /channel serves member certificates only and /sign the coordinator's only; every other "
         "caller, the read credential included, is dropped before its body")
     log("access: unauthenticated reads get one empty 401 on 5 signers; the read credential reads all three routes")
     return idle
+
+
+def crowded(vault, target, spawned):
+    """API-26 on installed guardians: beside a stranger that takes every place it can, signer `target`
+    still answers a member from the addresses pinned for the signers on the hosts `spawned`."""
+    address = vault.address(target)
+    with checks.Crowd(address, h.HARNESS, 128) as crowd:
+        until(lambda: crowd.turn() or crowd.peak == 96, 30, "a crowd in the common places")
+        for index in spawned:
+            host = vault.net.hosts[index]
+            insist(host.call(checks.relayed, vault.contexts["member"], address, host.address),
+                   "a relay from another signer's host was not served beside a crowd")
+        crowd.turn()
+    insist(crowd.peak == 96, f"{crowd.peak} connections from the harness kept a place, not 96")
+    log(f"share: beside 96 silent connections from one address, signer {target} answered a member from "
+        f"{len(spawned)} other signers' addresses")
 
 
 def wrong_sender(vault):
@@ -339,6 +356,7 @@ def scenario_m(m, chain, binary, cwd, coin, idle):
             insist(m.hosts[wild].call(t.dropped, m.contexts["coordinator"], (address, m.ports[wild]),
                                    b"GET /healthz HTTP/1.1\r\n\r\n"),
                    f"served at an address no endpoint form pins: {address}")
+        crowded(m, wild, (2,))
         row, hot_txid, _ = f.accept_hot(m, coin)
         until(lambda: f.pending(m.ports, [row["commitment_id"]]), 10, "the Spend on the signers of every endpoint form")
         probe, _ = j.psbt(m.v, [coin], [l.txout(coin[2] - 5000, j.vault_script(m.v))])

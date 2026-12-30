@@ -20,14 +20,12 @@ can cut. Five fresh vaults:
 """
 import argparse
 from contextlib import ExitStack, contextmanager
-import fcntl
 import json
 import os
 from pathlib import Path
 import shutil
 import signal
 import socket
-import struct
 import subprocess
 import sys
 import threading
@@ -39,6 +37,7 @@ import ceremony as c
 import journey as j
 import lifecycle as l
 from ceremony import insist
+from lifecycle import loopback_up
 from journey import COIN, HOST, TIMING, log, until
 from s25_ingress import envelope
 
@@ -49,12 +48,6 @@ LOCK = 0x00400000 | 4
 NET = os.CLONE_NEWNET
 # The run owns its network namespace, so ports below the ephemeral range never collide.
 l.port = iter(range(20000, 32000)).__next__
-
-
-def loopback_up():
-    with socket.socket(socket.AF_INET, socket.SOCK_DGRAM) as probe:
-        flags = struct.unpack("16sH14x", fcntl.ioctl(probe, 0x8913, struct.pack("16sH14x", b"lo", 0)))[1]
-        fcntl.ioctl(probe, 0x8914, struct.pack("16sH14x", b"lo", flags | 1))
 
 
 def in_thread(work):

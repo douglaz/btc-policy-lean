@@ -5,6 +5,7 @@ import base64
 from concurrent.futures import ThreadPoolExecutor
 from contextlib import ExitStack, contextmanager, suppress
 import errno
+import fcntl
 import http.client
 import http.server
 import json
@@ -16,6 +17,7 @@ import select
 import shutil
 import socket
 import stat
+import struct
 import subprocess
 import sys
 import threading
@@ -65,6 +67,13 @@ def available_ports(count):
             listener.bind((HOST, 0))
             ports.append(listener.getsockname()[1])
         return ports
+
+
+def loopback_up():
+    """Bring up the loopback device of a private network namespace."""
+    with socket.socket(socket.AF_INET, socket.SOCK_DGRAM) as probe:
+        flags = struct.unpack("16sH14x", fcntl.ioctl(probe, 0x8913, struct.pack("16sH14x", b"lo", 0)))[1]
+        fcntl.ioctl(probe, 0x8914, struct.pack("16sH14x", b"lo", flags | 1))
 
 
 def port():

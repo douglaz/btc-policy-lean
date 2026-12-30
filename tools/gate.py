@@ -114,7 +114,7 @@ NODE_CONTROLS = {
     "s25-watched-omits-authorized-outputs", "sign-body-unbounded", "signature-hex-boxed", "surfaces-health-arm",
     "surfaces-pending-queue", "tls-arrival-unpinned", "tls-ber-default-admitted",
     "tls-ber-header-admitted", "tls-binding-unverified", "tls-drop-skipped",
-    "tls-shared-binding-tag",
+    "tls-shared-binding-tag", "share-after-handshake", "header-deadline-after-handshake", "share-name-kept-from-startup",
     "artifact-limit-widened", "backup-index-any-name", "backup-index-open", "ceremony-file-mode-from-umask",
     "config-backend-host-name", "config-size-unbounded", "independence-record-unwritten", "query-ignored-everywhere",
     "read-body-bounded", "recovery-reads-live-limits", "recovery-refuses-repeated-channel", "request-finalized-input-admitted",
@@ -1282,8 +1282,7 @@ def node_controls(plant):
 
     @plant("connection-cap-exceeded")
     def run(scratch):
-        replace_once(scratch / "Node/Server.lean", "if count ≥ maxConnections then",
-                     "if count > maxConnections then")
+        replace_once(scratch / "Node/Server.lean", "{ common := maxConnections }", "{ common := maxConnections + 1 }")
         command(("lake", "build", "btc-policy-node"), scratch)
         expect_failure((sys.executable, "-I", "tests/node/lifecycle.py", "--only", "connection-limits"),
                        scratch, "connection 129 was admitted")
@@ -1983,6 +1982,17 @@ def node_controls(plant):
             ("tls-arrival-unpinned", "Node/Server.lean",
              "pins.find? (some ·.1 == arrival)", "pins.head?",
              "served at an address its endpoint does not pin: 127.0.0.1 at ::1"),
+            # Every arrival is let in to its handshake, so strangers hold the share before any is known.
+            ("share-after-handshake", "Node/Server.lean",
+             "common := maxConnections - keptConnections, each := keptConnections / book.members.length",
+             "common := maxConnections",
+             "a relay was not served while a stranger took every place it could: 127.0.0.2"),
+            ("header-deadline-after-handshake", "Node/Server.lean",
+             "    let alarm ← timer.next\n    let mut count", "    let alarm ← timer.next\n    socket.arm\n    let mut count",
+             "the header deadline did not run from the arrival: "),
+            ("share-name-kept-from-startup", "c/node.c",
+             "    if (found != NULL)\n        lean_dec(lean_st_ref_swap(heard, address_texts(found)));\n", "",
+             "a dial did not leave the last address found: "),
             ("tls-binding-unverified", "c/node.c",
              "        if (tls_binding_valid(tls->keys[i], digest, &proof))", "        if (i == 0)",
              "F74 vector member-2: class 4, expected 6"),

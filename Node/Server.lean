@@ -1,5 +1,6 @@
 import Std.Sync.Mutex
 import Node.Http
+import Node.Share
 import Node.Lifecycle
 import Node.Channel
 
@@ -8,6 +9,8 @@ namespace Node.Server
 open Std.Internal.UV
 
 private def maxConnections : Nat := 128
+/-- `API-26`: how many of them the routable form keeps for the other members. -/
+private def keptConnections : Nat := 32
 private def requestHeaderLimit : Nat := 16 * 1024
 
 private def await (promise : IO.Promise (Except IO.Error α)) : IO α := do
@@ -49,7 +52,7 @@ inductive Stream where
   | plain (socket : TCP.Socket)
   | tls (link : Http.Link)
 
-/-- A TLS link keeps its own five-second deadline. A libuv socket is timed by an alarm. -/
+/-- A TLS link keeps its own deadline, five seconds here. A libuv socket is timed by an alarm. -/
 private def Stream.arm : Stream → BaseIO Unit
   | .tls link => discard (link.arm 5000)
   | .plain _ => pure ()
@@ -79,7 +82,9 @@ private structure Frame where
   tail : ByteArray
   start : Nat
 
-/-- Malformed framing can put PIN-bearing body bytes before the blank line. Each
+/-- The request head within five seconds of the connection's arrival. A plaintext connection starts them
+    here, as soon as it is taken. A TLS link had its deadline set when it arrived, and its handshake has
+    used a part. Malformed framing can put PIN-bearing body bytes before the blank line. Each
     receive allocation stays owned until it is wiped. The head is copied once into
     a final-size array, parsed and wiped. The frame owns the last receive allocation,
     which can hold body bytes. -/
@@ -89,7 +94,6 @@ private def readFrame (socket : Stream) (limit : Nat) (caller : Routes.Caller)
   let timer ← Timer.mk 5000 false
   try
     let alarm ← timer.next
-    socket.arm
     let mut count := 0
     let mut tail : UInt32 := 0
     let mut resolved := false
@@ -245,16 +249,19 @@ private def exchange (handlers : Handlers) (socket : Stream) (arrival : Routes.A
     responded.resolve ()
     socket.close
 
-/-- Serves until the process ends, each connection on a thread of its own and at most
-    `maxConnections` at once; one more is closed unserved. A guardian starts only once, so an accept
-    that failed is tried again after a moment, with a warning at most once a minute. -/
-def serveEach (accept : IO α) (serve : α → IO Unit) : IO Unit := do
-  let active ← Std.Mutex.new (α := Nat × Bool) (0, false)
+/-- Serves until the process ends, each connection on a thread of its own, in a place it takes on
+    arrival and keeps until it closes. One without a place is closed unserved. `claims` names the
+    members an arrival's address belongs to. A guardian starts only once, so an accept that failed is
+    tried again after a moment, with a warning at most once a minute. -/
+def serveEach (accept : IO α) (serve : α → IO Unit) (limits : Share.Limits := { common := maxConnections })
+    (claims : α → BaseIO (List Nat) := fun _ => pure []) : IO Unit := do
+  let active ← Std.Mutex.new (α := List Share.Place × Bool) ([], false)
   let drained ← IO.Promise.new (α := Unit)
-  let release : BaseIO Unit := active.atomically do
-    let (count, closing) ← get
-    set (count - 1, closing)
-    if closing && count == 1 then drained.resolve ()
+  let release : Share.Place → BaseIO Unit := fun place => active.atomically do
+    let (held, closing) ← get
+    let held := held.erase place
+    set (held, closing)
+    if closing && held.isEmpty then drained.resolve ()
   let loop : IO Unit := do
     let mut warnAt := 0
     repeat
@@ -265,23 +272,24 @@ def serveEach (accept : IO α) (serve : α → IO Unit) : IO Unit := do
           discard (IO.eprintln s!"WARNING: a connection could not be accepted, trying again: {e}").toBaseIO
         IO.sleep 10
         continue
-      let admitted ← active.atomically do
-        let (count, _) ← get
-        if count ≥ maxConnections then return false
-        set (count + 1, false)
-        return true
-      if admitted then
+      let members ← claims peer
+      let place ← active.atomically do
+        let (held, _) ← get
+        let place := limits.assign held members
+        if let some place := place then set (place :: held, false)
+        return place
+      if let some place := place then
         let _ ← IO.asTask (prio := .dedicated) do
           try serve peer
-          finally release
+          finally release place
   try loop
   finally
     -- The guardian wipes its credentials when the listener returns. Let any admitted
     -- connections finish using them first, including when accepting a connection raises.
     let pending : Bool ← active.atomically do
-      let (count, _) ← get
-      set (count, true)
-      return count > 0
+      let (held, _) ← get
+      set (held, true)
+      return !held.isEmpty
     if pending then discard <| IO.wait drained.result?
 
 def serveWith (socket : TCP.Socket) (handlers : Handlers) : IO Unit :=
@@ -289,14 +297,19 @@ def serveWith (socket : TCP.Socket) (handlers : Handlers) : IO Unit :=
 
 /-- The routable listener serves TLS 1.3 only. `pins` holds each address a pinned endpoint of
     this node can be reached at, with that endpoint (`Http.arrivalPins`). A connection that
-    arrived anywhere else is closed unserved. Every other one finishes its handshake within
-    five seconds, and the request is read as what the handshake proved of its caller, at the
-    endpoint as the manifest writes it. -/
-def serveTls (listener : Http.Listener) (tls : Http.Tls) (pins : List (String × String)) (handlers : Handlers) :
-    IO Unit :=
-  serveEach (do (← listener.accept).getDM (throw (IO.userError "accept failed"))) fun link => do
+    arrived anywhere else is closed unserved. Every other one has five seconds from its arrival for
+    its handshake and its request head together, and the request is read as what the handshake proved
+    of its caller, at the endpoint as the manifest writes it. `book` holds the other members'
+    addresses, which share the kept places equally. -/
+def serveTls (listener : Http.Listener) (tls : Http.Tls) (pins : List (String × String)) (book : Share.Book)
+    (handlers : Handlers) : IO Unit := do
+  let accept := do
+    let link ← (← listener.accept).getDM (throw (IO.userError "accept failed"))
+    let _ ← link.arm 5000
+    return link
+  let limits := { common := maxConnections - keptConnections, each := keptConnections / book.members.length }
+  serveEach accept (limits := limits) (claims := fun link => do book.claims (← link.source)) fun link => do
     try
-      let _ ← link.arm 5000
       let arrival ← link.arrivedAt
       if let some (_, endpoint) := pins.find? (some ·.1 == arrival) then
         if let some caller := Routes.Caller.ofCode (← link.admit tls) then

@@ -125,9 +125,9 @@ def validate (held : Held) (path : String) (pilot : Bool) : ExceptT StartupError
       return { lifecycle, config, prepared, s25, witness, tls }
 
 /-- The routable form serves TLS 1.3 only, at the node-local listen address, for connections
-    that arrive at `pins`. The loopback form serves plaintext on `127.0.0.1` only. Either binds
+    that arrive at `pins`, with a share of its places for the members of `book`. The loopback form serves plaintext on `127.0.0.1` only. Either binds
     before the inode is claimed. -/
-private def openListener (ready : Ready) (pins : List (String × String)) :
+private def openListener (ready : Ready) (pins : List (String × String)) (book : Share.Book) :
     IO (Except Lifecycle.Error (Server.Handlers → IO Unit)) := do
   let port := ready.config.listenPort
   match ready.prepared.routable, ready.tls with
@@ -135,14 +135,14 @@ private def openListener (ready : Ready) (pins : List (String × String)) :
     return (← Server.openListener ready.lifecycle ("127.0.0.1:" ++ toString port)).map Server.serveWith
   | true, some tls =>
     let listener ← Server.openTlsListener ready.lifecycle ready.prepared.listenHost port.toUInt16
-    return listener.map fun listener => Server.serveTls listener tls pins
+    return listener.map fun listener => Server.serveTls listener tls pins book
   | true, none => throw (IO.userError "TLS identity required")
 
 /-- Startup after the listener claims the generation: the S25 holder, ingress,
     reads and drivers, all over the node's one poison guard. -/
 private def runtime (held : Held) (ready : Ready) (client : Rpc.Client)
-    (backend : Configuration.ChainBackend) (tip : Backend.Anchor) : IO (S25Runtime.Runtime × S25Runtime.Running) := do
-  let shared ← S25State.start ready.s25 (← Clock.system) ready.lifecycle ready.tls
+    (backend : Configuration.ChainBackend) (tip : Backend.Anchor) (book : Share.Book) : IO (S25Runtime.Runtime × S25Runtime.Running) := do
+  let shared ← S25State.start ready.s25 (← Clock.system) ready.lifecycle ready.tls book
   let identity := Envelope.Identity.ofConfig ready.config ready.prepared
   let limits := ready.prepared.channel
   let keys : Request.Keys := ⟨ready.config.coordinator, ready.config.vault.user, ready.witness⟩
@@ -172,7 +172,7 @@ private def runtime (held : Held) (ready : Ready) (client : Rpc.Client)
     the guardian waiting for a corrected start: the configuration, the chain backend, and the
     host names its pinned endpoints resolve to. -/
 private def prepareStart (held : Held) (path : String) (pilot : Bool) :
-    ExceptT StartupError IO (Ready × Configuration.ChainBackend × Rpc.Client × Backend.Anchor ×
+    ExceptT StartupError IO (Ready × Configuration.ChainBackend × Rpc.Client × Backend.Anchor × Share.Book ×
       (Server.Handlers → IO Unit)) := do
   let ready ← validate held path pilot
   onFailure (do
@@ -192,9 +192,12 @@ private def prepareStart (held : Held) (path : String) (pilot : Bool) :
     let pins ← if ready.prepared.routable then Http.arrivalPins ready.prepared.own.peer.endpoints
       else pure (.ok [])
     let .ok pins := pins | throw (130, "local endpoint host name does not resolve")
-    let .ok opened ← (openListener ready pins).toBaseIO | throw (124, "listener bind failed")
+    let others := if ready.prepared.routable then
+        ready.prepared.members.filter (·.peer.id != ready.prepared.channel.id) else []
+    let book ← Share.Book.create (others.map fun member => (member.peer.id, member.peer.endpoints))
+    let .ok opened ← (openListener ready pins book).toBaseIO | throw (124, "listener bind failed")
     let serve ← liftExcept (opened.mapError Lifecycle.Error.diagnostic)
-    return (ready, backend, client, tip, serve)
+    return (ready, backend, client, tip, book, serve)
 
 /-- A fault raised during a start's checks, refused like any other step before the claim. -/
 def startFault (fault : IO.Error) : StartupError := (143, s!"start failed before the generation claim: {fault}")
@@ -209,9 +212,10 @@ private def refuse (connection : Secret.CeremonyConnection) (failure : StartupEr
     serving requests on the network. The client that asked for the start hears the outcome. -/
 private def start (held : Held) (listener : Secret.CeremonyListener)
     (connection : Secret.CeremonyConnection) (ready : Ready) (backend : Configuration.ChainBackend)
-    (client : Rpc.Client) (tip : Backend.Anchor) (serve : Server.Handlers → IO Unit) : IO UInt32 := do
+    (client : Rpc.Client) (tip : Backend.Anchor) (book : Share.Book) (serve : Server.Handlers → IO Unit) : IO UInt32 := do
   Secret.ceremonyClose listener
-  let started ← try some <$> runtime held ready client backend tip catch _ => pure none
+  book.lookup
+  let started ← try some <$> runtime held ready client backend tip book catch _ => pure none
   let some (rt, running) := started
     | wipeCredentials ready.config
       refuse connection (121, "driver startup failed")
@@ -251,8 +255,8 @@ private partial def answer (held : Held) (listener : Secret.CeremonyListener) : 
     match ← (prepareStart held path pilot).run.toBaseIO with
     | .error fault => refuse connection (startFault fault)
     | .ok (.error failure) => refuse connection failure
-    | .ok (.ok (ready, backend, client, tip, serve)) =>
-      return ← start held listener connection ready backend client tip serve
+    | .ok (.ok (ready, backend, client, tip, book, serve)) =>
+      return ← start held listener connection ready backend client tip book serve
   answer held listener
 
 /-- The public bundle the coordinator assembles. It names no secret. -/

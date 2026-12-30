@@ -16,8 +16,11 @@ def run : List String → IO UInt32
   | ["lifecycle", path, endpoint, mode] => Lifecycle.run path endpoint mode
   | ["lifecycle", path, endpoint, mode, vectors] => Lifecycle.run path endpoint mode (some vectors)
   | ["lifecycle", path, endpoint, mode, vectors, listen] => Lifecycle.run path endpoint mode (some vectors) (some listen)
+  | "lifecycle" :: path :: endpoint :: mode :: vectors :: listen :: others =>
+    Lifecycle.run path endpoint mode (some vectors) (some listen) others
   | ["tls-vectors", file] => Tls.vectors file
   | ["tls-dial", file, endpoint] => Tls.dial file endpoint
+  | ["tls-names", file, endpoint] => Tls.names file endpoint
   | ["escape-vectors", file] => Tls.escapeVectors file
   | ["revision-five", directory] => RevisionFive.run directory
   | ["s25-state"] => S25State.run

@@ -135,8 +135,9 @@ private def crash (lifecycle : Lifecycle.Loaded) (after : Bool) : IO UInt32 := d
 
 /-- With `vectors`, the fault worker serves TLS 1.3 as member 0 of the F74 vector file, at its
     one pinned `endpoint`. It binds that endpoint's host, or `listen` as a node binds
-    `listen_addr`. -/
-def run (path endpoint mode : String) (vectors listen : Option String := none) : IO UInt32 := do
+    `listen_addr`. Each of `others` holds the endpoints another member pins, with commas between. -/
+def run (path endpoint mode : String) (vectors listen : Option String := none) (others : List String := []) :
+    IO UInt32 := do
   let .ok (file, _, _) ← Secret.openConfigFile path false
     | throw (IO.userError "fixture config unavailable")
   let .ok lifecycle ← Lifecycle.load file
@@ -162,7 +163,9 @@ def run (path endpoint mode : String) (vectors listen : Option String := none) :
       | IO.eprintln "fixture endpoint does not resolve"; return 130
     let .ok listener ← Server.openTlsListener lifecycle bind.host bind.port.toUInt16 | return 124
     let bearer ← IO.ofExcept (json.getObjValAs? String "bearer")
-    return ← fault lifecycle (Server.serveTls listener tls pins) mode ("Bearer " ++ bearer).toUTF8
+    let book ← Share.Book.create (others.zipIdx.map fun (endpoints, i) => (i + 1, endpoints.splitOn ","))
+    book.lookup
+    return ← fault lifecycle (Server.serveTls listener tls pins book) mode ("Bearer " ++ bearer).toUTF8
   let listener ← try some <$> Server.openListener lifecycle endpoint catch _ => pure none
   let some (.ok socket) := listener | return 124
   if mode == "after-marker" then

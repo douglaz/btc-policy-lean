@@ -124,13 +124,17 @@ def isLiteral (text : String) : Bool := (parse text).any (·.kind != .name)
 def Endpoint.wildcard (endpoint : Endpoint) : Bool :=
   endpoint.kind != .name && (endpoint.host == "0.0.0.0" || endpoint.host == "::")
 
-/-- The endpoint a resolver's or the kernel's address text stands for, in the form `parse`
-    takes. An IPv4-mapped IPv6 address is its IPv4 address. -/
-def literal (host : String) (port : Nat) : Option String :=
-  if ipv4 host then some s!"{host}:{port}" else
+/-- The one text of the IP address a resolver's or the kernel's address text stands for. An
+    IPv4-mapped IPv6 address is its IPv4 address. -/
+def address (host : String) : Option String :=
+  if ipv4 host then some host else
     (ipv6Groups host).map fun
-      | [0, 0, 0, 0, 0, 0xffff, high, low] => s!"{dotted high low}:{port}"
-      | values => s!"[{renderIPv6 values}]:{port}"
+      | [0, 0, 0, 0, 0, 0xffff, high, low] => dotted high low
+      | values => renderIPv6 values
+
+/-- The endpoint of that address and a port, in the form `parse` takes. -/
+def literal (host : String) (port : Nat) : Option String :=
+  (address host).map fun host => if ipv4 host then s!"{host}:{port}" else s!"[{host}]:{port}"
 
 /-- The endpoint forms a manifest may pin: `127.0.0.1`, or a routable host. A routable host
     is an IP literal that is neither a loopback nor an unspecified address, or a host name

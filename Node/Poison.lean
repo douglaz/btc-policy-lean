@@ -1,5 +1,6 @@
 import S25Core.Lifecycle
 import Node.Http
+import Node.Share
 
 namespace Node.Poison
 
@@ -39,7 +40,8 @@ private opaque openLink (state : @& Cell) (port : UInt16) (millis : UInt64) : Ba
 
 @[extern "btc_policy_node_link_dial"]
 private opaque dialLink (state : @& Cell) (tls : @& Http.Tls) (host : @& String) (port : UInt16)
-    (expect : UInt32) (pin : @& ByteArray) (millis : UInt64) : BaseIO (Option Http.Link) := pure none
+    (expect : UInt32) (pin : @& ByteArray) (millis : UInt64) (found : @& IO.Ref (Array String)) :
+    BaseIO (Option Http.Link) := pure none
 
 structure State where
   private mk ::
@@ -124,12 +126,15 @@ def State.persistPublication (guard : State) (publication : Publication) : BaseI
     let _ ← guard.persist
 
 /-- Outbound links whose writes this guard orders against its poison bit. Without a TLS
-    identity only plaintext loopback links open. -/
-def State.linker (state : State) (tls : Option Http.Tls := none) : Http.Linker := fun dial millis =>
+    identity only plaintext loopback links open. A dial that resolves a name of `book` leaves the
+    addresses there before it connects. -/
+def State.linker (state : State) (tls : Option Http.Tls := none) (book : Share.Book := {}) : Http.Linker :=
+  fun dial millis => do
   match dial.proof, tls with
   | .plain, _ => openLink state.cell dial.port millis
-  | .member index, some tls => dialLink state.cell tls dial.host dial.port (4 + index.toUInt32) .empty millis
-  | .key pin, some tls => dialLink state.cell tls dial.host dial.port 3 pin millis
+  | .member index, some tls =>
+    dialLink state.cell tls dial.host dial.port (4 + index.toUInt32) .empty millis (← book.cell dial.host)
+  | .key pin, some tls => dialLink state.cell tls dial.host dial.port 3 pin millis (← book.cell dial.host)
   | _, none => pure none
 
 /-- Aborts every link that has started a write once poison is published. Takes no lock. -/
