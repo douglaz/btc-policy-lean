@@ -19,6 +19,9 @@ instance : ToString DerivationError where
     | .depthOverflow => "depth-overflow"
     | .shim error => toString error
 
+/-- `MAN-16`: the guardian chain code, one public constant for every guardian. -/
+def guardianChainCode : ByteArray := sha256 "btc-policy/guardian-chain-code/v0".toUTF8
+
 /-- BIP32 CKDpub. Hardened indices and unusable tweaks yield `notDerivable`. -/
 def deriveChild (parent : ExtendedPublicKey) (index : UInt32) :
     Except DerivationError ExtendedPublicKey := do

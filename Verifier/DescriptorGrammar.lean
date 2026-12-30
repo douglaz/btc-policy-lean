@@ -150,7 +150,8 @@ private def originPrefix (spelling : String) : Option (Option Origin × String) 
   guard (bytes.size == 4)
   return (some ⟨bytes.data, ← path.mapM component⟩, rest)
 
-private def parseKey (spelling : String) : Option Key := do
+/-- One key expression, with `MAN-39`'s rendering of it. -/
+def parseKey (spelling : String) : Option Key := do
   let (origin, rest) ← originPrefix spelling
   let originText := (origin.map Origin.render).getD ""
   let material :: path := rest.splitOn "/" | none

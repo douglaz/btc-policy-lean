@@ -40,7 +40,7 @@ def runCli (args : List String) : IO UInt32 := do
   | ["validate", "--help"] => finish 0 validateSynopsis ""
   | ["verify", directory] =>
     if directory.isEmpty || directory.startsWith "-" then return ← finish 2 "" usage
-    match ← readArtifacts (System.FilePath.mk directory) with
+    match ← verifyArtifacts (System.FilePath.mk directory) with
     | .ok vault => finish 0 (vault.report ++ "\n") ""
     | .error refusal =>
       finish 1 "" (refusal.code ++ "\nThe public ceremony artifacts could not be verified.\n")

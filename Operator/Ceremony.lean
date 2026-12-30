@@ -18,6 +18,8 @@ private def placeholder (key : String) : String := (Node.Toml.placeholders.looku
 
 structure Guardian where
   signing : String
+  /-- The extended key `MAN-47` makes from `parent_pubkey`, under the option alone. -/
+  account : Option WalletPolicy.Account
   channel : String
   endpoints : List String
   backend : String
@@ -39,6 +41,8 @@ structure Spec where
   network : String
   user : String
   recovery : List String
+  /-- Under the option of `MAN-47`, the user's extended key and the three of the recovery keys. -/
+  people : List WalletPolicy.Account
   lock : Nat
   coordinator : String
   escape : String
@@ -81,13 +85,35 @@ private def checkListenAddr (endpoints : List String) (addr : String) : Run Unit
   unless (port.bind (Verifier.SocketAddress.bindable addr)).isSome do
     throw s!"listen_addr {addr} must be 0.0.0.0, [::] or a routable IP literal, with the first endpoint's port"
 
-private def guardian (value : Value) : Run Guardian := do
-  members value ["signing_pubkey", "channel_pubkey", "endpoints", "chain_backend", "listen_addr"] "guardian"
+/-- `MAN-47`: the option is all or nothing, so a member of the other form is refused by name. A missing
+    one is refused where it is read. -/
+private def optional (value : Value) (taken : Bool) (added replaced : List String) : Run Unit := do
+  for name in if taken then replaced else added do
+    if (Json.field value name).isSome then
+      throw (if taken then s!"{name} is refused beside wallet_policy true, which takes {" and ".intercalate added}"
+        else s!"{name} is refused without wallet_policy true")
+
+private def account (made : Except WalletPolicy.Fault WalletPolicy.Account) (what : String) :
+    Run WalletPolicy.Account :=
+  match made with
+  | .ok account => pure account
+  | .error fault => throw s!"{what}: {fault.reason}"
+
+private def guardian (network : Option String) (value : Value) : Run Guardian := do
+  optional value network.isSome ["parent_pubkey"] []
+  members value ["signing_pubkey", "parent_pubkey", "channel_pubkey", "endpoints", "chain_backend", "listen_addr"] "guardian"
   let endpoints ← Json.strings value "endpoints"
   let listenAddr ← Json.optStr value "listen_addr"
   if let some addr := listenAddr then checkListenAddr endpoints addr
+  let signing ← Json.str value "signing_pubkey"
+  let account ← network.mapM fun network => do
+    let what := s!"parent_pubkey of the guardian {signing}"
+    let parent ← hexBytes (← Json.str value "parent_pubkey") 33 what
+    let made ← account (WalletPolicy.guardian (WalletPolicy.flavor network) parent) what
+    unless hexEncode made.child == signing do throw s!"{what}: its /0/0 child is another key"
+    return made
   return {
-    signing := ← Json.str value "signing_pubkey"
+    signing, account
     channel := ← Json.str value "channel_pubkey"
     endpoints
     backend := ← Json.str value "chain_backend"
@@ -122,7 +148,14 @@ private def readPinBudget (value : Option Value) : Run PinBudget := do
 
 def Spec.read (text : String) : Run Spec := do
   let value ← Json.parse text "ceremony spec"
-  members value ["network", "user_pubkey", "recovery_pubkeys", "recovery_timelock", "coordinator_auth_pubkey",
+  -- `WIR-14`: `wallet_policy` and `read_auth` are booleans; omission is false.
+  let flag := fun (name : String) => match Json.field value name with
+    | none => pure false
+    | some (.bool flag) => pure flag
+    | some _ => throw s!"{name} must be true or false"
+  let hardware ← flag "wallet_policy"
+  optional value hardware ["user_xpub", "recovery_xpubs"] ["user_pubkey", "recovery_pubkeys"]
+  members value ["network", "wallet_policy", "user_pubkey", "recovery_pubkeys", "user_xpub", "recovery_xpubs", "recovery_timelock", "coordinator_auth_pubkey",
     "escape_descriptor", "hot_allowlist", "policy", "guardians", "escape_operator", "read_auth",
     "pin_attempt_budget"] "ceremony spec"
   let policy ← need (Json.field value "policy") "missing member policy"
@@ -134,16 +167,19 @@ def Spec.read (text : String) : Run Spec := do
     unless recipient < 2 ^ 32 do throw "escape_operator recipient must be 0 to 4294967295"
     return { endpoint := ← Json.str entry "endpoint", recipient
              tlsKey := ← Json.optStr entry "tls_pubkey_hex" : EscapeOperator }
-  let guardians ← (← Json.list value "guardians").mapM guardian
-  -- `WIR-14`: `read_auth` is a boolean; omission is false.
-  let readAuth ← match Json.field value "read_auth" with
-    | none => pure false
-    | some (.bool flag) => pure flag
-    | some _ => throw "read_auth must be true or false"
+  let network ← Json.str value "network"
+  let guardians ← (← Json.list value "guardians").mapM (guardian (if hardware then some network else none))
+  let readAuth ← flag "read_auth"
+  let people ← if hardware then do
+      let texts := ("user_xpub", ← Json.str value "user_xpub") ::
+        (← Json.strings value "recovery_xpubs").map ("recovery_xpubs", ·)
+      texts.mapM fun (name, text) => account (WalletPolicy.admit (WalletPolicy.flavor network) text) s!"{name} {text}"
+    else pure []
+  let definite := people.map (hexEncode ·.child)
   return {
-    network := ← Json.str value "network"
-    user := ← Json.str value "user_pubkey"
-    recovery := ← Json.strings value "recovery_pubkeys"
+    network, people
+    user := ← if hardware then pure (definite.headD "") else Json.str value "user_pubkey"
+    recovery := ← if hardware then pure (definite.drop 1) else Json.strings value "recovery_pubkeys"
     lock := ← Json.num value "recovery_timelock"
     coordinator := ← Json.str value "coordinator_auth_pubkey"
     escape := ← canonical (← Json.str value "escape_descriptor")
@@ -154,6 +190,20 @@ def Spec.read (text : String) : Run Spec := do
     escapeOperator
     readAuth
     pinBudget := ← readPinBudget (Json.field value "pin_attempt_budget") }
+
+/-- Under the option of `MAN-47`, the extended keys in the descriptor's order. Empty without it. -/
+def Spec.accounts (spec : Spec) : List WalletPolicy.Account :=
+  spec.people.take 1 ++ spec.guardians.filterMap (·.account) ++ spec.people.drop 1
+
+/-- `MAN-48`'s file for this input, which passed its own check, or none without the option. -/
+def Spec.walletPolicy (spec : Spec) (template : VaultTemplate) : Run (Option (String × String)) := do
+  if spec.accounts.isEmpty then return none
+  let name := Artifact.walletPolicy.filename
+  let text := WalletPolicy.render template.shape (spec.accounts.map (·.text))
+  discard <| withinLimit name (some text.toUTF8)
+  match template.accounts spec.network text with
+  | .ok _ => return some (name, text)
+  | .error refusal => throw s!"refusing to write {name}: {refusal.code}"
 
 def Spec.descriptor (spec : Spec) : Run String := do
   let threshold := (spec.guardians.length + 1) / 2
@@ -436,7 +486,8 @@ def assemble (specPath : String) (folder : System.FilePath) (allowShared : Bool 
   let specText ← readArtifactText specPath "ceremony.json"
   let spec ← Spec.read specText
   let (m, checked) ← spec.manifest (spec.guardians.map fun _ => "")
-  let independence ← match checked.independence m with
+  discard <| spec.walletPolicy checked.template
+  let independence ← match checked.independence m spec.accounts with
     | .ok report => pure (report.render m.manifestHash)
     | .error refusal => throw s!"the shared validator refuses the assembly: {refusal.code}"
   let files := artifacts m false ++ (← spec.templates m ".unsigned.toml") ++
@@ -460,10 +511,11 @@ def sealSet (assembly : System.FilePath) (allowShared : Bool := false) : Run Str
   let endorsements ← (List.range spec.guardians.length).mapM fun id => do
     let name := s!"endorsement-{id}.txt"
     return (← readArtifactText (assembly / name) name).trimAscii.toString
-  let (m, _) ← spec.manifest endorsements
+  let (m, checked) ← spec.manifest endorsements
+  let policy ← spec.walletPolicy checked.template
   -- `OPS-23` and `WIR-43`: exactly `vault_descriptor` and `network`.
   let backup := Json.object [("vault_descriptor", Json.quote m.vaultDescriptor), ("network", Json.quote m.network)] ++ "\n"
-  let listed := artifacts m true ++ (← spec.templates m ".toml") ++ [("descriptor-backup.json", backup)]
+  let listed := artifacts m true ++ (← spec.templates m ".toml") ++ [("descriptor-backup.json", backup)] ++ policy.toList
   let files := listed ++ [("backup-index.json", backupIndex m.manifestHash listed)]
   checkLimits files
   let final := assembly / "sealed"
@@ -475,7 +527,7 @@ def sealSet (assembly : System.FilePath) (allowShared : Bool := false) : Run Str
   let stage := assembly / s!".sealed-staging-{hexEncode draw}"
   inNewFolder stage do
     publish stage files
-    match ← Verifier.readArtifacts stage with
+    match ← Verifier.verifyArtifacts stage with
     | .error refusal => throw s!"the verifier refuses the sealed set: {refusal.code}"
     | .ok _ =>
       unless ← publishSeal stage.toString final.toString do throw s!"cannot publish {final}"

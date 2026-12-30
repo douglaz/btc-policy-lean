@@ -6,6 +6,13 @@ endorsement under every node signing key in the supplied descriptor. To establis
 these files belong to the intended ceremony, the operator needs the trusted descriptor
 or wallet ID from that ceremony.
 
+`Verifier.verifyArtifacts`, which `btc-policy-verify verify` and the seal run, also checks `wallet-policy.json` when
+the folder holds one. Each key in it must be admitted under MAN-47 and derive, through `/0/0`, the
+descriptor's key at the same place, and the whole text must be the one the ceremony writes for those keys. The independence
+comparisons then cover the parents, their `/0` children and the master fingerprints. The file's own origin of a
+person's key proves nothing about the device: only its fingerprint's repetition is judged. A folder without
+the file passes. The guardians never receive the file, and no command that sends a request depends on it.
+
 ## LiveVault
 
 The returned `LiveVault` contains the OPR-15 values reported by the executable, including
@@ -22,7 +29,7 @@ directory enumeration or network access.
 | File | Reader limit in bytes |
 |---|---:|
 | `manifest.json` | 131,072 |
-| `descriptor.txt` | 16,384 |
+| `descriptor.txt`, and `wallet-policy.json` when `verify` finds it | 16,384 each |
 | `wallet-id.txt`, `manifest-hash.txt`, `coordinator-auth.pubkey` | 256 each |
 
 These limits apply to the file bytes before UTF-8 decoding and trimming ASCII space, tab,

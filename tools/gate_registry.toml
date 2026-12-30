@@ -629,6 +629,20 @@ patterns = ["Verifier/ManifestIndependence.lean"]
 controls = ["independence-shared-origin-admitted"]
 
 [[entry]]
+patterns = ["Verifier/WalletPolicy.lean", "Verifier/ManifestIndependence.lean", "Verifier/Reader.lean", "Verifier/BIP32.lean", "Main.lean",
+            "Operator/Ceremony.lean", "Operator/Backup.lean", "Operator/Common.lean", "tests/node/hardware.py",
+            "tests/node/ceremony.py", "tests/vectors/protocol-vectors.json", "tests/vectors/ceremony/**"]
+targets = ["btc-policy-operator", "btc-policy-verify"]
+checks = ["node-hardware"]
+
+[[entry]]
+patterns = ["Verifier/WalletPolicy.lean", "Verifier/ManifestIndependence.lean", "Main.lean", "Operator/Ceremony.lean",
+            "tests/node/hardware.py"]
+controls = ["option-half-given", "option-hot-fingerprint-admitted", "option-ancestors-uncompared",
+            "policy-keys-uncompared", "policy-text-uncompared", "policy-unread-offline"]
+full = "The option's controls rebuild the operator and the verifier in isolation."
+
+[[entry]]
 patterns = ["Verifier/Request.lean"]
 controls = ["wallet-hint-ignored", "base64-trailing-bits-accepted"]
 

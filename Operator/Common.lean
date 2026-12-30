@@ -80,7 +80,7 @@ def readText (path : String) : Run String :=
 
 /-- `MAN-33`: the most bytes a listed artifact may hold, by its name in the set. -/
 def artifactLimit (name : String) : Option Nat :=
-  let shared : List Verifier.Artifact := [.manifest, .descriptor, .walletId, .manifestHash, .coordinatorKey]
+  let shared : List Verifier.Artifact := [.manifest, .descriptor, .walletId, .manifestHash, .coordinatorKey, .walletPolicy]
   match shared.find? (·.filename == name) with
   | some file => some file.limit
   | none =>

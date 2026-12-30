@@ -40,9 +40,6 @@ def generateFrom (draw : BaseIO (Option ByteArray)) : ExceptT Error IO Secret.Ke
     | .error _ => throw .keyLock
   throw .keyLock
 
-/-- `MAN-16`'s guardian chain code: one public constant for every guardian. -/
-def chainCode : ByteArray := Verifier.sha256 "btc-policy/guardian-chain-code/v0".toUTF8
-
 /-- What the parent secret leaves behind: its public key, and the signing key. -/
 structure Made where
   parentPublic : ByteArray
@@ -68,7 +65,7 @@ def make (draw : ExceptT Error IO Secret.Key) (mac : ByteArray → ByteArray →
   for _ in [:64] do
     let key ← draw
     let parentPublic ← publicOf key
-    let some chain ← step mac key parentPublic chainCode | continue
+    let some chain ← step mac key parentPublic Verifier.ExtendedPublicKey.guardianChainCode | continue
     let some _ ← step mac key (← publicOf key) chain | continue
     return { parentPublic, signing := key }
   throw .keyLock

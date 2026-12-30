@@ -8,7 +8,7 @@ import Verifier.SocketAddress
 namespace Verifier
 
 inductive Artifact where
-  | manifest | descriptor | walletId | manifestHash | coordinatorKey
+  | manifest | descriptor | walletId | manifestHash | coordinatorKey | walletPolicy
   deriving Repr
 
 def Artifact.filename : Artifact → String
@@ -17,11 +17,12 @@ def Artifact.filename : Artifact → String
   | .walletId => "wallet-id.txt"
   | .manifestHash => "manifest-hash.txt"
   | .coordinatorKey => "coordinator-auth.pubkey"
+  | .walletPolicy => "wallet-policy.json"
 
 /-- `MAN-33`: the most bytes each file may hold, a final newline included. -/
 def Artifact.limit : Artifact → Nat
   | .manifest => 128 * 1024
-  | .descriptor => 16 * 1024
+  | .descriptor | .walletPolicy => 16 * 1024
   | .walletId | .manifestHash | .coordinatorKey => 256
 
 inductive ReadError where
@@ -74,6 +75,7 @@ inductive Refusal where
   | channelRepeated (index : Nat)
   | policyRange (field : String)
   | independence (reason : ManifestIndependence.Error)
+  | walletPolicy (reason : WalletPolicy.Error)
   | manifestWidths
   | manifestHashMismatch
   | endorsement (index : Nat) (reason : EndorsementError)
@@ -190,6 +192,7 @@ def Refusal.code : Refusal → String
     | .fingerprint => "fingerprint"
     | .derivation => "derivation"
     | .intersection => "key-intersection"
+  | .walletPolicy reason => "wallet-policy:" ++ reason.code
   | .manifestWidths => "manifest-widths"
   | .manifestHashMismatch => "manifest-hash-mismatch"
   | .endorsement index reason => s!"endorsement:{endorsementReason reason}:{index}"
@@ -498,11 +501,34 @@ def validateAssembly (m : ArtifactSchema.Manifest) (descriptor wallet coordinato
     Refusal.independence
   return ⟨template, walletId, manifestHash⟩
 
-/-- `MAN-28`'s evidence for an assembly this validator accepted. -/
-def Assembly.independence (checked : Assembly) (m : ArtifactSchema.Manifest) :
-    Except Refusal ManifestIndependence.Report :=
-  (ManifestIndependence.report m.escapeDescriptor m.hotAllowlist
-    (namedRoles checked.template m.coordinatorAuthPubkey) m.maxDerivationIndex.toNat).mapError Refusal.independence
+/-- `MAN-28`'s evidence for public values this validator accepted. `accounts` are the vault's keys under
+    the option of `MAN-47`, in the descriptor's order. -/
+private def independence (template : VaultTemplate) (coordinator escape : String) (hot : Array String)
+    (maxIndex : Nat) (accounts : List WalletPolicy.Account) : Except Refusal ManifestIndependence.Report :=
+  let roles := namedRoles template coordinator
+  let owners := (roles.map (·.1)).filter (· != "coordinator")
+  (ManifestIndependence.report escape hot roles maxIndex (owners.zip accounts)).mapError Refusal.independence
+
+def Assembly.independence (checked : Assembly) (m : ArtifactSchema.Manifest)
+    (accounts : List WalletPolicy.Account := []) : Except Refusal ManifestIndependence.Report :=
+  Verifier.independence checked.template m.coordinatorAuthPubkey m.escapeDescriptor m.hotAllowlist
+    m.maxDerivationIndex.toNat accounts
+
+def VaultTemplate.shape (template : VaultTemplate) : WalletPolicy.Shape :=
+  { threshold := template.threshold, timelock := template.recoveryTimelock, user := template.userKey
+    nodes := template.nodeKeys, recovery := template.recoveryKeys }
+
+/-- `MAN-48`'s check of a wallet policy file against the descriptor it belongs to. -/
+def VaultTemplate.accounts (template : VaultTemplate) (network text : String) :
+    Except Refusal (List WalletPolicy.Account) :=
+  (WalletPolicy.check (WalletPolicy.flavor network) template.shape text).mapError Refusal.walletPolicy
+
+/-- That check, and `MAN-28`'s comparisons for the option. -/
+def LiveVault.checkPolicy (vault : LiveVault) (text : String) : Except Refusal Unit := do
+  let accounts ← vault.template.accounts vault.network text
+  -- The allowlist ends with the escape descriptor.
+  discard <| independence vault.template vault.coordinatorAuthPubkey vault.escapeDescriptor vault.allowlist.pop
+    vault.maxDerivationIndex accounts
 
 /-- Round two, offline verification and startup verify the same recomputed seal. -/
 def validateEndorsed (m : ArtifactSchema.Manifest) (descriptor wallet coordinator hash : String)
@@ -549,5 +575,16 @@ def readArtifacts (directory : System.FilePath) (cold := false) : IO (Except Ref
   | .error refusal => return .error refusal
   | .ok text =>
     readRevisionFive directory text cold
+
+/-- Offline verification: the shared checks, then the wallet policy file if the set has one. No other
+    reader takes a fault of that file for a fault of the set. -/
+def verifyArtifacts (directory : System.FilePath) : IO (Except Refusal LiveVault) :=
+  (do
+    let vault ← ExceptT.mk (readArtifacts directory)
+    match ← (directory / Artifact.walletPolicy.filename).symlinkMetadata.toBaseIO with
+    | .error (.noFileOrDirectory ..) => return vault
+    | _ => pure ()
+    fromCheck (vault.checkPolicy (← readText directory .walletPolicy (trim := false)))
+    return vault : ExceptT Refusal IO LiveVault).run
 
 end Verifier

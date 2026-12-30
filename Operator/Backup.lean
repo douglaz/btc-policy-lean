@@ -82,11 +82,12 @@ private def publicSet (directory : String) (expected : Option String) : Run (Sea
   let again := s!"Fix: restore it from another copy of generation {generation}"
   for name in Ceremony.artifactNames ++ ["descriptor-backup.json"] do
     unless listed.any (·.1 == name) do throw s!"{indexName}: does not list {name}. {again}"
+  let policyName := Artifact.walletPolicy.filename
   let mut templates := []
   for (name, digest) in listed.toList do
     if name.contains '/' || begins name "." then throw s!"{indexName}: lists the unsafe name {name}. {again}"
     let member := (List.range Ceremony.maxGuardians).find? (s!"node-{·}.toml" == name)
-    unless member.isSome || (Ceremony.artifactNames ++ ["descriptor-backup.json"]).contains name do
+    unless member.isSome || (Ceremony.artifactNames ++ ["descriptor-backup.json", policyName]).contains name do
       throw s!"{indexName}: lists {name}, which is no other file of the sealed set. {again}"
     let bytes ← readRegular s!"{directory}/{name}" name s!"{name}: missing from the backup. {again}"
       s!"{name}: not a regular file. {again}"
@@ -114,13 +115,20 @@ private def publicSet (directory : String) (expected : Option String) : Run (Sea
     tryCatch (Ceremony.checkTemplate vault.manifest id bytes) fun reason =>
       throw (s!"{name}: {reason}. {again}. If it held a secret or a retired key-derivation or PIN slot field, " ++
         "remove it from the backup and replace the secret it exposed")
+  let policy := listed.any (·.1 == policyName)
+  if policy then
+    if let .error refusal := vault.vault.checkPolicy (← readArtifactText s!"{directory}/{policyName}" policyName) then
+      throw s!"{policyName}: {refusal.code}: it is not the wallet policy of this vault. {again}"
   let _ ← scriptAt vault.vault.escapeDescriptor 0
   for destination in vault.vault.allowlist do
     let _ ← scriptAt destination 0
   return (vault, [s!"ok: {listed.size} files match {indexName}, generation {hash}",
     s!"ok: the public artifacts verify as one {vault.threshold}-of-{count} vault on network {network}",
     s!"ok: descriptor-backup.json names the vault_descriptor and network {network}",
-    s!"ok: {count} guardian templates hold no secret and match the manifest; the escape and Hot descriptors derive"])
+    s!"ok: {count} guardian templates hold no secret and match the manifest; the escape and Hot descriptors derive",
+    if policy then s!"ok: {policyName} is this vault's wallet policy, for the devices that sign with it"
+    else s!"no wallet policy file: this set has no {policyName}. If the ceremony took wallet_policy, this copy lost the file and " ++
+      "its index entry: restore both from another copy"])
 
 def verify (directory : String) (expected proof : Option String) (maxAge : Nat)
     (escape : Option (Core × String)) : Run (String × Bool) := do

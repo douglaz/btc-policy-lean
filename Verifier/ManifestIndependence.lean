@@ -1,4 +1,5 @@
 import Verifier.DestinationScript
+import Verifier.WalletPolicy
 import Std.Data.HashSet
 
 namespace Verifier.ManifestIndependence
@@ -28,6 +29,8 @@ structure Report where
   roles : List (String × String)
   /-- The Hot keys, each with the position of its descriptor in the sealed allowlist. -/
   hot : List (Nat × Scan)
+  /-- Under the option of `MAN-47`, each vault key with its role. -/
+  accounts : List (String × WalletPolicy.Account)
 
 /-- The descriptors reaching this check passed `checkDestination`, which owns `MAN-39`'s depth. -/
 private def parse (text : String) : Except Error Output :=
@@ -70,9 +73,11 @@ private def distinctKeys (output : Output) : List Key :=
   output.keys.foldl (fun keys key => if keys.any (·.spelling == key.spelling) then keys else keys ++ [key]) []
 
 /-- `MAN-28` compares available public points over every branch and the entire sealed range.
-    A shared origin fingerprint is sufficient for refusal. -/
-def report (escape : String) (hot : Array String) (roles : List (String × String)) (maxIndex : Nat) :
-    Except Error Report := do
+    A shared origin fingerprint is sufficient for refusal. `accounts` are the vault keys under the
+    option of `MAN-47`: the user's, the guardians', then the three recovery keys. Their ancestors are
+    compared as well, and their fingerprints. The user key alone may share one with a Hot key. -/
+def report (escape : String) (hot : Array String) (roles : List (String × String)) (maxIndex : Nat)
+    (accounts : List (String × WalletPolicy.Account) := []) : Except Error Report := do
   let escape ← parse escape
   let hot ← hot.toList.mapM parse
   let cosigners := distinctKeys escape
@@ -84,16 +89,23 @@ def report (escape : String) (hot : Array String) (roles : List (String × Strin
     output.keys.filterMap (fun key => key.origin.map (·.fingerprint)))
   if fingerprints.eraseDups != fingerprints || fingerprints.any hotOrigins.contains then
     throw .fingerprint
+  let owned := accounts.map (·.2.fingerprint.data)
+  let recovery := owned.drop (owned.length - 3)
+  if owned.eraseDups != owned || owned.any fingerprints.contains || recovery.any hotOrigins.contains then
+    throw .fingerprint
+  let points := accounts.flatMap (·.2.points)
+  if points.eraseDups != points || roles.any (fun (role, key) => role == "coordinator" && points.contains key) then
+    throw .intersection
   let cosigners ← cosigners.mapM (scan escape · maxIndex)
   let held := fun (point : String) => cosigners.any (·.points.contains point)
-  if roles.any (held ·.2) then throw .intersection
+  if roles.any (held ·.2) || points.any held then throw .intersection
   let mut scanned := []
   for (output, index) in hot.zipIdx do
     for key in distinctKeys output do
       let found ← scan output key maxIndex
-      if found.points.toList.any held then throw .intersection
+      if found.points.toList.any held || points.any found.points.contains then throw .intersection
       scanned := scanned ++ [(index, found)]
-  return { maxIndex, cosigners, roles, hot := scanned }
+  return { maxIndex, cosigners, roles, hot := scanned, accounts }
 
 def check (escape : String) (hot : Array String) (roles : List (String × String)) (maxIndex : Nat) :
     Except Error Unit :=
@@ -119,6 +131,15 @@ private def limits : List String :=
    "Whether two keys are held on separate devices cannot be verified.",
    "The fingerprint comparison is defence in depth, not proof of independent custody."]
 
+/-- A vault key's ancestors and fingerprint, and whether a Hot descriptor names that fingerprint too. -/
+private def Report.account (report : Report) (role : String) (account : WalletPolicy.Account) : List String :=
+  let fingerprint := hexEncode account.fingerprint
+  let shared := report.hot.filterMap fun (index, scan) =>
+    if scan.fingerprint == some fingerprint then some index else none
+  [s!"{role} master_fingerprint {fingerprint}", s!"{role} ancestor_key {hexEncode account.parent}",
+   s!"{role} ancestor_key {hexEncode account.middle}"] ++
+  shared.eraseDups.map (s!"{role} shares its master fingerprint with hot_allowlist[{·}]: recorded, not refused")
+
 /-- The text of `independence.txt`. -/
 def Report.render (report : Report) (generation : String) : String :=
   let cosigners := report.cosigners.zipIdx.flatMap fun (scan, index) =>
@@ -129,6 +150,7 @@ def Report.render (report : Report) (generation : String) : String :=
   let body := ["Escape wallet independence check", s!"manifest_hash {generation}",
       s!"scanned_range 0 to {report.maxIndex} inclusive, on every branch", "", "Escape cosigners"] ++ cosigners ++
     ["", "Keys compared with every cosigner"] ++ report.roles.map (fun (role, key) => s!"{role} {key}") ++
+    report.accounts.flatMap (fun (role, account) => report.account role account) ++
     (if hot.isEmpty then ["hot_key none"] else hot) ++
     ["", s!"overall_verdict pass: {report.cosigners.length} cosigners checked", "", "Residual limits"] ++
     limits.map ("- " ++ ·)

@@ -80,14 +80,15 @@ private def encodeBase58 (bytes : ByteArray) : String := Id.run do
   -- The byte count bounds the number of Base58 digits by two per byte.
   for _ in [:bytes.size * 2] do
     if value == 0 then break
-    digits := base58Alphabet[value % 58]! :: digits
+    digits := (base58Alphabet.drop (value % 58)).headD '1' :: digits
     value := value / 58
   return String.ofList (List.replicate zeroes '1' ++ digits)
 
 /-- Serialize BIP32 public metadata and key bytes, with the same framing checks as the decoder. -/
 def encodeExtendedPublicKey (key : ExtendedPublicKey) : Option String := do
   guard (key.key.size == 33 && key.chainCode.size == 32 && key.parentFingerprint.size == 4)
-  guard (key.key[0]! == 2 || key.key[0]! == 3)
+  let tag := key.key.data.getD 0 0
+  guard (tag == 2 || tag == 3)
   if key.depth == 0 then
     guard (key.parentFingerprint.data.all (· == 0) && key.childNumber == 0)
   let version : UInt32 := match key.flavor with

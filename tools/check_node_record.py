@@ -18,13 +18,13 @@ REQUIRED = ({f"L{i}" for i in range(1, 7)} | {"routes", "bounds"} |
                 "DUR": (5, 9, 13, 22, 24, 29, 31, 37, 38),
                 "NCH": (7, 8, 21, 22, 29, 32, 41, 43),
                 "API": (2, 4, 5, 6, 17, 18, 19, 21, 26),
-                "WIR": (4, 7, 13, 14, 15, 21, 33, 34, 37, *range(38, 44)),
-                "MAN": (2, 3, 7, 8, 9, 11, *range(14, 24), 28, 29, 30, 32, 33, 35, 36, 38, 40, 41, 42, 43, 44, 45, 46),
+                "WIR": (4, 7, 13, 14, 15, 21, 33, 34, 37, *range(38, 45)),
+                "MAN": (2, 3, 7, 8, 9, 11, *range(14, 24), 28, 29, 30, 32, 33, 35, 36, 38, 40, 41, 42, 43, 44, 45, 46, 47, 48),
                 "WTC": (2, 4, 5, 6, 7, 8, 9, 10, 13, 14, 15, 24),
                 "OPR": (12, 16, 17, 30, *range(32, 40), *range(42, 55), *range(56, 61), 62, 65, 66, *range(72, 76), *range(82, 93)),
                 "OPS": (2,),
                 "STO": (3, 4, 9, 10, 11, 13, 14, 15, 16),
-                "CNF": (18, 30, 42, 48, 84, 85, 89, 91, 92, 102, 109, 116, *range(119, 125), 126, 151, 158, 159, 162, 166, *range(169, 178), 179, 180, 181, 183, 185),
+                "CNF": (18, 30, 42, 48, 84, 85, 89, 91, 92, 102, 109, 116, *range(119, 125), 126, 151, 158, 159, 162, 166, *range(169, 178), 179, 180, 181, 183, 185, 186, 187, 188),
             }.items() for number in numbers})
 UNSUPPORTED = {"F22", "live-recovery", "live-faults", "separate-backends", "public-networks"}
 # The files each run executes. journey is tests/node/journey.sh, chain-sync is
@@ -46,6 +46,7 @@ RUNS = {
                  "tests/node/watch_queue.py",
                  "tests/node/submit.py", "tests/node/escape_wallet.py"},
     "node-plan": {"tests/node/plan.py"},
+    "node-hardware": {"tests/node/hardware.py"},
     "run": {"tests/regtest/federation.py"},
     "node-walk": {"tools/Walk.lean"},
     "node-tls": {"tests/node/tls.py", "tests/node/tls_checks.py", "tests/node/lifecycle.py", "Tests/NodeTest/Tls.lean"},
@@ -57,10 +58,11 @@ DRIVERS = {
     "s25": "tools/s25_gate.py", "s25-state": "s25-state", "s25-ingress": "tests/s25_ingress.py", "revision-five": "tests/revision_five.py",
     "node-config": "node_config", "node-kdf-vectors": "node_kdf_vectors", "node-kit": "tests/node/kit.py",
     "node-plan": "tests/node/plan.py",
+    "node-hardware": "tests/node/hardware.py",
     "node-key-heap": "key_heap_command", "node-walk": "node_walk", "node-tls": "tests/node/tls_checks.py",
 }
 # The prefix each program puts before the failure message it prints.
-PROGRAM = re.compile(r"^(?:node-test|lifecycle|kit|submit|plan): ")
+PROGRAM = re.compile(r"^(?:node-test|lifecycle|kit|submit|plan|hardware): ")
 FAILURE = re.compile(r'\b(?:check|throw|logError)\b')
 LEAN_TOKEN = re.compile(r'"(?:\\.|[^"\\])*"|--|/-|-/')
 

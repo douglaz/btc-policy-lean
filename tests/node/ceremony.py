@@ -270,7 +270,9 @@ def slot_case(slot):
 
 
 def sign_endorsement(manifest, node, scalar):
-    sig = key(scalar).sign(endorsement_digest(manifest, node), ec.ECDSA(utils.Prehashed(hashes.SHA256())))
+    # Deterministic, so that one input always gives one sealed set.
+    sig = key(scalar).sign(endorsement_digest(manifest, node),
+                           ec.ECDSA(utils.Prehashed(hashes.SHA256()), deterministic_signing=True))
     r, s = utils.decode_dss_signature(sig)
     return utils.encode_dss_signature(r, min(s, ORDER - s)).hex()
 

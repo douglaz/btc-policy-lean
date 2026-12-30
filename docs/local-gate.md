@@ -157,6 +157,11 @@ throwaway vaults against a real Bitcoin Core on regtest, with no guardian. It si
 Core judge and mine them, and puts a proxy in front of Core for the replies that must refuse a plan. Its cases
 run four at a time, each with its own Core, in about 40 seconds.
 
+The `node-hardware` stage runs `tests/node/hardware.py`: the two published vaults for hardware signers are assembled,
+endorsed and sealed, then altered one value at a time. The same vaults without the option must give the bytes
+in `tests/vectors/ceremony/without-option.json`, which `--write-before` wrote with the programs built before the option existed.
+It takes about ten seconds and needs no backend.
+
 ## Live regtest suites
 
 `tests/node/journey.sh` runs the cumulative 3-of-5 regtest journey against the installed

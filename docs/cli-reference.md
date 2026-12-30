@@ -36,7 +36,7 @@ The build uses no external Lean package. The local `secp-shim` package under `c/
 pinned libsecp256k1 and holds the node's wiped native buffers. The node and operator kit also
 link the pinned OpenSSL for TLS 1.3. The verifier links libsecp256k1 without OpenSSL.
 
-The verifier checks the five public artifacts of a sealed ceremony for mutual consistency
+The verifier checks the five public artifacts of a sealed ceremony, and its `wallet-policy.json` when it has one, for mutual consistency
 and verifies every channel endorsement under the signing keys in the supplied vault
 descriptor. Use a trusted descriptor or wallet ID to identify the ceremony you intended to
 verify. It also validates Refresh and Spend requests, where a Spend carries one Escape, and
@@ -436,7 +436,7 @@ Usage: btc-policy-operator --help
 
 | Command | What it does |
 | --- | --- |
-| `ceremony assemble`, `ceremony seal` | Build the five public artifacts and one secret-free template per guardian from public values only |
+| `ceremony assemble`, `ceremony seal` | Build the five public artifacts and one secret-free template per guardian from public values only, and `wallet-policy.json` when the input has `"wallet_policy": true`. [For hardware signers](operator-guide.md#3-assemble-endorse-and-seal) |
 | `key new` | Make the coordinator's request key, or a throwaway key for the test signer |
 | `spend plan`, `spend submit` | Choose the coins, the change, the Escape and the fees of a Hot spend, and write the pair as PSBTs and as a request `btc-policy-verify validate` displays; then display, confirm, record and send the signed pair under a PIN, and watch for the transaction |
 | `refresh plan`, `refresh submit` | Move every coin that is old enough back into the vault, in batches of up to 24 in order. A batch that no guardian could release is reported and set aside |

@@ -69,6 +69,8 @@ NODE_CONTROLS = {
     "escape-package-weight-unbounded", "escape-child-kept-too-cheap", "escape-child-size-fixed",
     "sign-pin-bound-widened", "ceremony-seal-fixed-staging",
     "ceremony-shared-parent-admitted", "ceremony-read-auth-not-boolean", "ceremony-budget-ignored",
+    "option-half-given", "option-hot-fingerprint-admitted", "option-ancestors-uncompared",
+    "policy-keys-uncompared", "policy-text-uncompared", "policy-unread-offline",
     "freeze-needs-cookie", "cookie-link-followed", "cookie-shared-admitted", "cookie-limit-widened", "cookie-head-unwiped",
     "test-sign-group-unchecked", "watch-hook-inherits-streams", "watch-hook-killed-unchecked", "backup-retired-member-admitted",
     "plan-null-ignored", "plan-close-skipped", "plan-mempool-unread", "plan-network-unchecked", "plan-rows-unbounded",
@@ -2113,7 +2115,7 @@ def node_controls(plant):
 
     @plant("ceremony-read-auth-not-boolean")
     def run(scratch):
-        replace_once(scratch / "Operator/Ceremony.lean", '    | some _ => throw "read_auth must be true or false"',
+        replace_once(scratch / "Operator/Ceremony.lean", '    | some _ => throw s!"{name} must be true or false"',
                      "    | some _ => pure false")
         command(("lake", "build", "btc-policy-node", "btc-policy-operator", "btc-policy-verify"), scratch)
         expect_failure((sys.executable, "-I", "tests/node/kit.py"), scratch, "kit: a ceremony input whose read_auth is a string was not refused")
@@ -2123,6 +2125,29 @@ def node_controls(plant):
         replace_once(scratch / "Operator/Ceremony.lean", "  let budget := spec.pinBudget", "  let budget : PinBudget := {}")
         command(("lake", "build", "btc-policy-node", "btc-policy-operator", "btc-policy-verify"), scratch)
         expect_failure((sys.executable, "-I", "tests/node/kit.py"), scratch, "kit: the requested budget block")
+
+    for name, source, original, mutant, diagnostic in (
+            ("option-half-given", "Operator/Ceremony.lean", "    if (Json.field value name).isSome then\n", "    if false then\n",
+             "the ceremony took user_pubkey beside it"),
+            ("option-hot-fingerprint-admitted", "Verifier/ManifestIndependence.lean", " || recovery.any hotOrigins.contains then",
+             " then", "the ceremony took this input: a recovery key and the Hot wallet share a fingerprint"),
+            ("option-ancestors-uncompared", "Verifier/ManifestIndependence.lean",
+             "if found.points.toList.any held || points.any found.points.contains then", "if found.points.toList.any held then",
+             "the ceremony took this input: one account for a vault key and the Hot wallet"),
+            ("policy-keys-uncompared", "Verifier/WalletPolicy.lean",
+             "    unless hexEncode account.child == definite do throw (.child index)\n", "    discard <| pure definite\n",
+             "offline verification of a policy file with guardians exchanged in keys"),
+            ("policy-text-uncompared", "Verifier/WalletPolicy.lean",
+             "  unless render shape (accounts.map (·.text)) == text do throw .notCanonical\n", "",
+             "offline verification of a policy file with guardians exchanged in the template"),
+            ("policy-unread-offline", "Main.lean", "    match ← verifyArtifacts (System.FilePath.mk directory) with",
+             "    match ← readArtifacts (System.FilePath.mk directory) with",
+             "offline verification of a policy file with guardians exchanged in keys")):
+        @plant(name)
+        def run(scratch, source=source, original=original, mutant=mutant, diagnostic=diagnostic):
+            replace_once(scratch / source, original, mutant)
+            command(("lake", "build", "btc-policy-operator", "btc-policy-verify"), scratch)
+            expect_failure((sys.executable, "-I", "tests/node/hardware.py"), scratch, "hardware: " + diagnostic)
 
     canonical = "  unless (← template m id values).toUTF8 == bytes do throw differs\n"
     judged = "  if let .error reason := Node.Configuration.checkTemplate doc then throw (fault reason)\n"
@@ -3466,6 +3491,7 @@ NODE_CHECKS = (
     ("node-smoke", node_smoke),
     ("node-kit", command_stage(sys.executable, "-I", "tests/node/kit.py")),
     ("node-plan", command_stage(sys.executable, "-I", "tests/node/plan.py", ".lake/build/bin")),
+    ("node-hardware", command_stage(sys.executable, "-I", "tests/node/hardware.py")),
     ("operator-walk", operator_walk),
     ("operator-replay", command_stage("lake", "env", "leanchecker", "--fresh", "Operator.Main")),
     ("node-elf", command_stage(sys.executable, "-I", "tools/node_elf.py", ".lake/build/bin",

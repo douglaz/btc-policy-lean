@@ -145,7 +145,7 @@ def keyRedraw : IO UInt32 := do
     let data := point ++ ⟨#[0, 0, 0, 0]⟩
     let digest := Verifier.hmacSha512 chain data
     return (data, digest.extract 32 64, (Verifier.Encoding.bigValue (digest.extract 0 32) + secret) % order)
-  let (first, chain, middle) ← real 1 Keys.chainCode
+  let (first, chain, middle) ← real 1 Verifier.ExtendedPublicKey.guardianChainCode
   let (second, _, _) ← real middle chain
   let .ok expected ← (Keys.make (load 2)).run | throw (IO.userError "key redraw reference")
   let expected ← publicKeys expected.signing

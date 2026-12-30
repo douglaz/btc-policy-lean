@@ -1,0 +1,407 @@
+"""The hardware-signer option of the ceremony (`MAN-47`, `MAN-48`), on vaults whose every key is a published
+constant. No guardian process and no backend runs.
+
+`WIR-44`: the two published inputs seal the published wallet policy file, descriptor and `wallet_id`.
+`CNF-186`: without the option the ceremony writes the bytes that the program published before it wrote
+(`tests/vectors/ceremony/without-option.json`), and a half-given option is refused. `CNF-187`: the offline
+verifier and `backup verify` refuse every other text of the file. `CNF-188`: the option's comparisons."""
+
+import argparse
+from concurrent.futures import ThreadPoolExecutor
+import hmac
+import json
+from pathlib import Path
+import shutil
+import struct
+import subprocess
+import sys
+
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+import ceremony as c
+from ceremony import insist
+
+ROOT = Path(__file__).resolve().parents[2]
+VAULTS = json.loads((ROOT / "tests/vectors/protocol-vectors.json").read_text())["wallet_policy"]
+BEFORE = ROOT / "tests/vectors/ceremony/without-option.json"
+POLICY = "wallet-policy.json"
+VERSIONS = {"bitcoin": 0x0488B21E, "signet": 0x043587CF, "regtest": 0x043587CF}
+HARD = 1 << 31
+
+
+class Account:
+    """The extended key at `path` below a seed, computed from the secrets: BIP-32's private side."""
+
+    def __init__(self, seed, path, network="signet", secret=None):
+        digest = hmac.digest(b"Bitcoin seed", seed, "sha512")
+        self.secret, self.chain, self.path = digest[:32], digest[32:], path
+        self.network, self.parent, self.number = network, bytes(4), 0
+        self.fingerprint = c.hash160(c.public(self.secret))[:4].hex()
+        self.steps = [int(part.rstrip("'")) + HARD * part.endswith("'") for part in path.split("/") if part]
+        for step in self.steps:
+            self.descend(step)
+
+    def descend(self, step):
+        self.parent, self.number = c.hash160(c.public(self.secret))[:4], step
+        if step < HARD:
+            self.secret, self.chain = c.child(self.secret, self.chain, step)
+        else:
+            digest = hmac.digest(self.chain, b"\0" + self.secret + step.to_bytes(4, "big"), "sha512")
+            scalar = (int.from_bytes(digest[:32], "big") + int.from_bytes(self.secret, "big")) % c.ORDER
+            self.secret, self.chain = scalar.to_bytes(32, "big"), digest[32:]
+
+    def key(self, version=None, depth=None, number=None):
+        head = struct.pack(">IB", version or VERSIONS[self.network], len(self.steps) if depth is None else depth)
+        return c.base58check(head + self.parent + (self.number if number is None else number).to_bytes(4, "big") +
+                             self.chain + c.public(self.secret))
+
+    def private(self):
+        head = struct.pack(">IB", 0x04358394 if self.network != "bitcoin" else 0x0488ADE4, len(self.steps))
+        return c.base58check(head + self.parent + self.number.to_bytes(4, "big") + self.chain + b"\0" + self.secret)
+
+    def text(self, fingerprint=None, path=None, **changed):
+        """`path` is the origin's text after the fingerprint, with its first slash."""
+        return f"[{fingerprint or self.fingerprint}{'/' + self.path if path is None else path}]{self.key(**changed)}"
+
+    @property
+    def definite(self):
+        """The secret of the `/0/0` child."""
+        middle, chain = c.child(self.secret, self.chain, 0)
+        return c.child(middle, chain, 0)[0]
+
+    @property
+    def derivation(self):
+        """`OPR-94`: the value of this key's derivation field."""
+        return bytes.fromhex(self.fingerprint) + struct.pack(f"<{len(self.steps) + 2}I", *self.steps, 0, 0)
+
+
+def seed(name):
+    return c.sha256(b"hardware fixture " + name.encode())
+
+
+class Desk:
+    """The operator and the verifier over folders of one published vault."""
+
+    def __init__(self, root, operator, verifier, vault):
+        self.root, self.operator, self.verifier, self.vault = root, operator, verifier, vault
+        self.network, self.count = vault["network"], 0
+        make = lambda row: Account(bytes.fromhex(row["seed"]), row["path"], self.network)
+        self.user, self.recovery = make(vault["user"]), [make(row) for row in vault["recovery"]]
+        self.guardians = [c.HeldKey(bytes.fromhex(row["parent_secret"])) for row in vault["guardians"]]
+        path = f"84'/{0 if self.network == 'bitcoin' else 1}'/0'"
+        self.escape, self.hot = (Account(seed(name), path, self.network) for name in ("escape", "hot"))
+        self.coordinator = c.public(seed("coordinator")).hex()
+        self.sealed = None
+
+    def spec(self, option=True):
+        """The ceremony input, with the option or with the same keys in definite form."""
+        single = lambda account: c.checksum(f"wpkh({account.text()}/*)")
+        policy = {name: value for name, value in c.FIXTURES.items() if name != "network" and name != "protocol_version"}
+        spec = {"network": self.network, "recovery_timelock": self.vault["recovery_timelock"],
+                "coordinator_auth_pubkey": self.coordinator, "escape_descriptor": single(self.escape),
+                "hot_allowlist": [single(self.hot)],
+                "policy": policy | {"max_derivation_index": 20, "max_msg_bytes": c.MAX_MSG_BYTES},
+                "guardians": [{"signing_pubkey": held.signing_pubkey, "channel_pubkey": held.channel_pubkey,
+                               "endpoints": [f"10.0.0.{index + 1}:9000"], "chain_backend": "127.0.0.1:8332"} |
+                              ({"parent_pubkey": held.parent_pubkey} if option else {})
+                              for index, held in enumerate(self.guardians)]}
+        if option:
+            return spec | {"wallet_policy": True, "user_xpub": self.user.text(),
+                           "recovery_xpubs": [account.text() for account in self.recovery]}
+        return spec | {"user_pubkey": c.public(self.user.definite).hex(),
+                       "recovery_pubkeys": [c.public(account.definite).hex() for account in self.recovery]}
+
+    def run(self, *args):
+        return subprocess.run([str(part) for part in args], cwd=self.root, env={}, capture_output=True, text=True,
+                              timeout=120)
+
+    def fresh(self):
+        self.count += 1
+        return self.root / f"case-{self.count}"
+
+    def assemble(self, spec):
+        given, out = self.root / "ceremony.json", self.fresh()
+        given.write_text(c.dump(spec))
+        return out, self.run(self.operator, "ceremony", "assemble", "--spec", given, "--out", out)
+
+    def seal(self, spec):
+        """The endorsed and sealed assembly of `spec`, and what both steps said."""
+        folder, made = self.assemble(spec)
+        insist(made.returncode == 0, f"assembly refused: {made.stderr}")
+        manifest = json.loads((folder / "manifest.json").read_text())
+        held = {member.signing_pubkey: member for member in self.guardians}
+        for node in manifest["nodes"]:
+            endorsement = held[node["signing_pubkey"]].endorse(manifest, node, None)
+            (folder / f"endorsement-{node['node_id']}.txt").write_text(endorsement + "\n")
+        done = self.run(self.operator, "ceremony", "seal", "--assembly", folder)
+        insist(done.returncode == 0, f"seal refused: {done.stderr}")
+        return folder, made.stdout.replace(str(folder), "FOLDER") + done.stdout.replace(str(folder), "FOLDER")
+
+    def edited(self, edit):
+        """A copy of the sealed set with `wallet-policy.json` changed and its index entry refreshed."""
+        copy = self.fresh()
+        shutil.copytree(self.sealed, copy)
+        path = copy / POLICY
+        path.write_text(edit(path.read_text()))
+        self.reindex(copy, {POLICY: c.sha256(path.read_bytes()).hex()})
+        return copy
+
+    @staticmethod
+    def reindex(copy, changed):
+        index = json.loads((copy / "backup-index.json").read_text())
+        index["files"] = {name: digest for name, digest in (index["files"] | changed).items() if digest}
+        (copy / "backup-index.json").write_text(json.dumps(index))
+
+
+def name(vault):
+    return f"{vault['threshold']}-of-{len(vault['guardians'])}"
+
+
+def table(folder, said):
+    """What the ceremony left: the SHA-256 of each file of the assembly and the sealed set, and of its words."""
+    hashes = {str(path.relative_to(folder)): c.sha256(path.read_bytes()).hex()
+              for path in sorted(folder.rglob("*")) if path.is_file()}
+    return hashes | {"output": c.sha256(said.encode()).hex()}
+
+
+def published(desk):
+    """WIR-44 and CNF-186: the published file, and nothing else changed by the option."""
+    vault = desk.vault
+    rows = [vault["user"], *vault["recovery"]]
+    for account, row in zip([desk.user, *desk.recovery], rows, strict=True):
+        insist((account.text(), c.public(account.definite).hex(), account.derivation.hex()) ==
+               (row["xpub"], row["pubkey"], row["derivation"]), "the harness derives another published account")
+    folder, _ = desk.seal(desk.spec())
+    desk.sealed = sealed = folder / "sealed"
+    manifest = json.loads((sealed / "manifest.json").read_text())
+    insist((sealed / POLICY).read_bytes() == vault["wallet_policy_json"].encode(),
+           "the ceremony sealed another wallet policy file than the published one")
+    insist((manifest["vault_descriptor"], manifest["wallet_id"]) == (vault["vault_descriptor"], vault["wallet_id"]),
+           "the ceremony sealed another descriptor or wallet_id than the published ones")
+    insist(not (folder / POLICY).exists(), "the assembly wrote a copy of the wallet policy file")
+    plain, said = desk.seal(desk.spec(option=False))
+    before = json.loads(BEFORE.read_text())[name(vault)]
+    now = table(plain, said)
+    changed = sorted(path for path in before.keys() | now.keys() if before.get(path) != now.get(path))
+    insist(not changed, f"without the option the ceremony wrote other bytes than the published program: {changed}")
+    for path in plain.glob("sealed/*"):
+        insist(path.name == "backup-index.json" or path.read_bytes() == (sealed / path.name).read_bytes(),
+               f"the option changed {path.name}")
+    insist({path.name for path in sealed.iterdir()} == {path.name for path in plain.glob("sealed/*")} | {POLICY},
+           "the option added another file than the wallet policy")
+    says(desk.run(desk.verifier, "verify", sealed), 0, vault["wallet_id"], "offline verification")
+    says(desk.run(desk.operator, "backup", "verify", sealed), 3, "ok: wallet-policy.json is this vault's wallet policy",
+         "backup verify with the file")
+    says(desk.run(desk.operator, "backup", "verify", plain / "sealed"), 3, "no wallet policy file: this set has no wallet-policy.json",
+         "backup verify without the file")
+
+
+def says(result, code, needle, what):
+    insist(result.returncode == code and needle in (result.stderr if code == 1 else result.stdout),
+           f"{what}: exit {result.returncode}, {(result.stdout + result.stderr)[-400:]!r}")
+
+
+def refused(desk):
+    """CNF-186: an option that is half given, or a key that MAN-47 does not admit."""
+    spec, plain = desk.spec(), desk.spec(option=False)
+    user, cold = desk.user, desk.recovery[1]
+    without = lambda source, *names: {name: value for name, value in source.items() if name not in names}
+    other = "signet" if desk.network == "bitcoin" else "bitcoin"
+    first = lambda **changed: spec | {"guardians": [spec["guardians"][0] | changed, *spec["guardians"][1:]]}
+    keyed = lambda text: spec | {"user_xpub": text}
+    chilled = lambda text: spec | {"recovery_xpubs": [spec["recovery_xpubs"][0], text, spec["recovery_xpubs"][2]]}
+    soft, last = Account(seed("soft"), "48'/1'/7", desk.network), user.steps[-1]
+    foreign = Account(bytes.fromhex(desk.vault["user"]["seed"]), user.path, other)
+    not_key = "not an extended public key with its origin and nothing after it"
+    cases = [
+        ("another parent", first(parent_pubkey=desk.guardians[1].parent_pubkey), "its /0/0 child is another key"),
+        ("the signing key as parent", first(parent_pubkey=desk.guardians[0].signing_pubkey), "its /0/0 child is another key"),
+        ("a parent off the curve", first(parent_pubkey="02" + "ff" * 32), "not a compressed public key"),
+        ("one guardian without a parent", spec | {"guardians": [without(spec["guardians"][0], "parent_pubkey"),
+                                                              *spec["guardians"][1:]]}, "missing text member parent_pubkey"),
+        ("no user_xpub", without(spec, "user_xpub"), "missing text member user_xpub"),
+        ("no recovery_xpubs", without(spec, "recovery_xpubs"), "missing array member recovery_xpubs"),
+        ("two recovery_xpubs", spec | {"recovery_xpubs": spec["recovery_xpubs"][:2]}, "recovery-multisig"),
+        ("user_pubkey beside it", spec | {"user_pubkey": plain["user_pubkey"]}, "user_pubkey is refused beside wallet_policy true"),
+        ("recovery_pubkeys beside it", spec | {"recovery_pubkeys": plain["recovery_pubkeys"]},
+         "recovery_pubkeys is refused beside wallet_policy true"),
+        ("a flag that is text", spec | {"wallet_policy": "true"}, "wallet_policy must be true or false")]
+    for flag in ({}, {"wallet_policy": False}):
+        cases += [(f"{name} with {flag or 'no wallet_policy'}", plain | flag | {name: spec[name]},
+                   f"{name} is refused without wallet_policy true") for name in ("user_xpub", "recovery_xpubs")]
+        cases.append((f"parent_pubkey with {flag or 'no wallet_policy'}", plain | flag | {"guardians": spec["guardians"]},
+                      "parent_pubkey is refused without wallet_policy true"))
+    for where, name, put in ((user, "user_xpub", keyed), (cold, "recovery_xpubs", chilled)):
+        text = where.text()
+        cases += [(f"{name}: {what}", put(changed), f"{name} {changed}: {reason}") for what, changed, reason in (
+            ("a private key", text.split("]")[0] + "]" + where.private(), not_key),
+            ("another network", foreign.text(), "it is an extended key of another network"),
+            ("neither version", where.text(version=0x045F1CF6), not_key),
+            ("a bad checksum", text[:-1] + ("2" if text[-1] != "2" else "3"), not_key),
+            ("no origin", where.key(), "its origin needs a master fingerprint and at least one path component"),
+            ("no path", where.text(path=""), "its origin needs a master fingerprint and at least one path component"),
+            ("a last step not hardened", soft.text(), "the last component of its origin's path is not hardened"),
+            ("another depth", where.text(depth=len(where.steps) + 1), "its depth or child number is not that of its origin's path"),
+            ("a path too short", where.text(path="/" + where.path.split("/", 1)[1]),
+             "its depth or child number is not that of its origin's path"),
+            ("another child number", where.text(number=last ^ 1), "its depth or child number is not that of its origin's path"),
+            ("a path after it", text + "/0", not_key), ("a wildcard after it", text + "/*", not_key),
+            ("a branch after it", text + "/<0;1>/*", not_key))]
+    for what, given, needle in cases:
+        out, made = desk.assemble(given)
+        says(made, 1, needle, f"the ceremony took {what}")
+        insist(not out.exists(), "a refused assembly left its folder")
+    # An equivalent spelling of the origin gives the same file.
+    spelled = desk.seal(keyed(user.text(fingerprint=user.fingerprint.upper(), path="/" + user.path.replace("'", "h"))))[0]
+    insist((spelled / "sealed" / POLICY).read_bytes() == (desk.sealed / POLICY).read_bytes(),
+           "another spelling of the user's origin gave another file")
+    return len(cases)
+
+
+def corpus(desk):
+    """CNF-187: each other text of the file, with its index entry refreshed so that it reaches the check."""
+    vault, n = desk.vault, len(desk.guardians)
+    policy = json.loads(vault["wallet_policy_json"])
+    keys, template = policy["keys"], policy["descriptor_template"]
+    write = lambda template=template, keys=keys, **more: json.dumps(
+        {"descriptor_template": template, "keys": keys} | more, separators=(",", ":"))
+    put = lambda index, text: write(keys=[*keys[:index], text, *keys[index + 1:]])
+    swapped = [keys[0], keys[2], keys[1], *keys[3:]]
+    exchanged = template.replace("@1/", "@x/").replace("@2/", "@1/").replace("@x/", "@2/")
+    stranger = Account(seed("stranger"), desk.user.path, desk.network)
+    guardian = c.base58check
+    member = next(held for held in desk.guardians if c.hash160(bytes.fromhex(held.parent_pubkey))[:4].hex() == keys[1][1:9])
+    point, label = bytes.fromhex(member.parent_pubkey), keys[1].split("]")[0] + "]"
+    made = lambda chain=c.GUARDIAN_CHAIN, depth=0, parent=bytes(4): label + guardian(
+        struct.pack(">IB", VERSIONS[desk.network], depth) + parent + bytes(4) + chain + point)
+    insist(made() == keys[1], "the harness makes another guardian item")
+    impostor = c.public(seed("impostor"))
+    own = f"[{c.hash160(impostor)[:4].hex()}/0]" + guardian(
+        struct.pack(">IB", VERSIONS[desk.network], 0) + bytes(8) + c.GUARDIAN_CHAIN + impostor)
+    lock = str(vault["recovery_timelock"])
+    cases = {
+        "guardians exchanged in keys": (write(keys=swapped), "child:1"),
+        "another user key": (put(0, stranger.text()), "child:0"), "another guardian": (put(1, own), "child:1"),
+        "another recovery key": (put(n + 2, stranger.text()), f"child:{n + 2}"),
+        "guardians exchanged in the template": (write(template=exchanged), "not-canonical"),
+        "guardians exchanged in both": (write(template=exchanged, keys=swapped), "child:1"),
+        "another threshold": (write(template=template.replace(f"multi({vault['threshold']},@1", "multi(1,@1")), "not-canonical"),
+        "another lock": (write(template=template.replace(lock, str(int(lock) + 1))), "not-canonical"),
+        "the long branch": (write(template=template.replace("/**", "/<0;1>/*")), "not-canonical"),
+        "the branches exchanged": (write(template=template.replace("/**", "/<1;0>/*")), "not-canonical"),
+        "another chain code": (put(1, made(chain=seed("chain"))), "key-text:1"),
+        "another depth": (put(1, made(depth=1, parent=b"\1\2\3\4")), "key-text:1"),
+        "another guardian origin": (put(1, keys[1].replace("/0]", "/1]")), "key-text:1"),
+        "a guardian without origin": (put(1, keys[1].split("]")[1]), "key-text:1"),
+        "one key less": (write(keys=keys[:-1]), "key-count"), "one key more": (write(keys=[*keys, keys[-1]]), "key-count"),
+        "a third member": (write(name="vault"), "members"),
+        "the other order": (json.dumps({"keys": keys, "descriptor_template": template}, separators=(",", ":")), "not-canonical"),
+        "a space": (json.dumps(policy, separators=(", ", ":")), "not-canonical"),
+        "a final newline": (write() + "\n", "not-canonical"),
+        "an escape": (write().replace("wsh(", "\\u0077sh(", 1), "not-canonical"),
+        "another spelling of an origin": (put(0, keys[0].replace("'", "h")), "key-text:0"),
+        "a number for a key": (write().replace(f'"{keys[-1]}"', "1"), "members"), "nothing": ("", "json"),
+        "one byte over the limit": (write().ljust(16385), "larger than the 16384 bytes MAN-33 allows")}
+    for what, (text, code) in cases.items():
+        copy = desk.edited(lambda _: text)
+        shown = "artifact:wallet-policy.json:oversized" if "larger" in code else f"wallet-policy:{code}\n"
+        says(desk.run(desk.verifier, "verify", copy), 1, shown, f"offline verification of a policy file with {what}")
+        says(desk.run(desk.operator, "backup", "verify", copy), 1, f"wallet-policy.json: {'' if 'larger' in code else 'wallet-policy:'}{code}",
+             f"backup verify of a policy file with {what}")
+        # OPR-10: no other command reads what is in the file.
+        says(desk.run(desk.operator, "receive", "--sealed", copy), 0, vault["address"], "a command that does not read the file")
+    # Nothing binds the fingerprint of a person's origin.
+    passed = desk.edited(lambda _: put(0, desk.user.text(fingerprint="0a0b0c0d")))
+    says(desk.run(desk.verifier, "verify", passed), 0, vault["wallet_id"], "another fingerprint of the user key")
+    says(desk.run(desk.operator, "backup", "verify", passed), 3, "ok: wallet-policy.json", "another fingerprint of the user key")
+    unlisted, gone, both = (desk.edited(lambda text: text) for _ in range(3))
+    desk.reindex(unlisted, {POLICY: None})
+    (gone / POLICY).unlink()
+    says(desk.run(desk.operator, "backup", "verify", unlisted), 1, "wallet-policy.json: not part of the sealed set", "a file without an entry")
+    says(desk.run(desk.operator, "backup", "verify", gone), 1, "wallet-policy.json: missing from the backup", "an entry without its file")
+    (both / POLICY).unlink()
+    desk.reindex(both, {POLICY: None})
+    says(desk.run(desk.operator, "backup", "verify", both), 3, "no wallet policy file", "a set that lost the file and its entry")
+    return len(cases)
+
+
+def independence(desk):
+    """CNF-188: one more shared key or fingerprint in an otherwise valid input."""
+    spec, network = desk.spec(), desk.network
+    user, cold = desk.user, desk.recovery
+    single = lambda text, tail="/*": c.checksum(f"wpkh({text}{tail})")
+    colds = lambda *texts: spec | {"recovery_xpubs": list(texts)}
+    named = lambda account, fingerprint: account.text(fingerprint=fingerprint)
+    escape = lambda text: spec | {"escape_descriptor": single(text)}
+    hot = lambda text: spec | {"hot_allowlist": [single(text)]}
+    held = desk.guardians[0]
+    parent = bytes.fromhex(held.parent_pubkey)
+    guardian_print = c.hash160(parent)[:4].hex()
+    middle, chain = c.child(bytes.fromhex(desk.vault["guardians"][0]["parent_secret"]), c.GUARDIAN_CHAIN, 0)
+    # The guardian's /0 key as an extended key of its own, which derives the signing key.
+    below = c.base58check(struct.pack(">IB", VERSIONS[network], 1) + c.hash160(parent)[:4] + bytes(4) + chain + c.public(middle))
+    texts = [account.text() for account in cold]
+    print_, cross = "independence:fingerprint", "independence:key-intersection"
+    cases = {
+        "the user and a recovery key share a fingerprint": (colds(named(cold[0], user.fingerprint), *texts[1:]), print_),
+        "two recovery keys share a fingerprint": (colds(texts[0], named(cold[1], cold[0].fingerprint), texts[2]), print_),
+        "a guardian and the user share a fingerprint": (spec | {"user_xpub": named(user, guardian_print)}, print_),
+        "the user and the escape wallet share a fingerprint": (escape(named(desk.escape, user.fingerprint)), print_),
+        "a recovery key and the escape wallet share a fingerprint": (escape(named(desk.escape, cold[2].fingerprint)), print_),
+        "a guardian and the escape wallet share a fingerprint": (escape(named(desk.escape, guardian_print)), print_),
+        "a recovery key and the Hot wallet share a fingerprint": (hot(named(desk.hot, cold[1].fingerprint)), print_),
+        "one account for the user and a recovery key": (colds(named(user, "0a0b0c0d"), *texts[1:]), "template:duplicate-key"),
+        "one account for a vault key and the escape wallet": (escape(named(user, "0a0b0c0d")), cross),
+        "one account for a vault key and the Hot wallet": (hot(named(user, "0a0b0c0d")), cross),
+        "an escape key that derives a guardian's key": (escape(f"[0a0b0c0d/0/0]{below}"), cross),
+        "a Hot key that derives a guardian's key": (hot(f"[0a0b0c0d/0/0]{below}"), cross),
+        "the coordinator key is a parent key": (spec | {"coordinator_auth_pubkey": c.public(user.secret).hex()}, cross),
+        "the coordinator key is a guardian's parent key": (spec | {"coordinator_auth_pubkey": held.parent_pubkey}, cross)}
+    for what, (given, needle) in cases.items():
+        out, made = desk.assemble(given)
+        says(made, 1, needle, f"the ceremony took this input: {what}")
+        insist(not out.exists(), "a refused assembly left its folder")
+    out, made = desk.assemble(hot(named(desk.hot, user.fingerprint)))
+    says(made, 0, "manifest_hash", "the user key and the Hot wallet on one device")
+    evidence = (out / "independence.txt").read_text().splitlines()
+    insist("user shares its master fingerprint with hot_allowlist[0]: recorded, not refused" in evidence,
+           "independence.txt does not record the fingerprint that the user key shares with the Hot wallet")
+    insist(all(f"{role} ancestor_key {c.public(secret).hex()}" in evidence and f"{role} master_fingerprint {account.fingerprint}" in evidence
+               for role, account in (("user", user), *((f"recovery[{i}]", account) for i, account in enumerate(cold)))
+               for secret in (account.secret, c.child(account.secret, account.chain, 0)[0])),
+           "independence.txt lacks an ancestor or a fingerprint of a vault key")
+    return len(cases)
+
+
+def run(root, bin, vault, write_before):
+    """One published vault's checks. With `write_before`, the table of its ceremony without the option."""
+    folder = root / vault["network"]
+    folder.mkdir(mode=0o700)
+    desk = Desk(folder, (bin / "btc-policy-operator").resolve(), (bin / "btc-policy-verify").resolve(), vault)
+    if write_before:
+        return table(*desk.seal(desk.spec(option=False)))
+    published(desk)
+    counts = refused(desk), corpus(desk), independence(desk)
+    print(f"{vault['network']}: the published file, the bytes of the ceremony without the option, {counts[0]} refused "
+          f"inputs, {counts[1]} refused files and {counts[2]} shared keys or fingerprints: PASS")
+
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--bin", type=Path, default=ROOT / ".lake/build/bin")
+    parser.add_argument("--write-before", action="store_true",
+                        help="write the table of the ceremony without the option, from the programs in --bin")
+    args = parser.parse_args()
+    with c.ram_folder("btc-policy-hardware-") as root, ThreadPoolExecutor(len(VAULTS)) as pool:
+        done = list(pool.map(lambda vault: run(root, args.bin, vault, args.write_before), VAULTS))
+    if args.write_before:
+        BEFORE.write_text(c.dump({name(vault): row for vault, row in zip(VAULTS, done, strict=True)}))
+    else:
+        print("hardware: PASS")
+
+
+if __name__ == "__main__":
+    try:
+        main()
+    except (ValueError, OSError, subprocess.SubprocessError) as error:
+        print(f"hardware: {error}", file=sys.stderr)
+        sys.exit(1)

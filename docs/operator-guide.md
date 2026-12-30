@@ -106,7 +106,8 @@ ceremony needs that wallet's public values.
 
 2. Write `desk/ceremony.json`. List the guardians in ascending order of `signing_pubkey`:
    the position in the list is the guardian's node id. Each entry is the `signing_pubkey`
-   and `channel_pubkey` of the guardian's bundle, without its `parent_pubkey`, plus its `endpoints` and the `chain_backend` address of its own Bitcoin Core.
+   and `channel_pubkey` of the guardian's bundle, plus its `endpoints` and the `chain_backend` address of
+   its own Bitcoin Core. Leave out the bundle's `parent_pubkey`, unless the vault is made for hardware signers.
 
    ```json
    {
@@ -154,6 +155,31 @@ ceremony needs that wallet's public values.
    when the escape wallet's endpoint is not on loopback and refused when it is. No integer
    exceeds 2⁵³ − 1. `hot_allowlist` must not hold the escape descriptor.
    [Configuration keys](cli-reference.md#node-configuration-and-keys)
+
+   **For hardware signers.** A device that signs with a registered BIP-388 wallet policy needs a vault
+   sealed for it, and a sealed vault cannot be changed later. Decide now. Write `"wallet_policy": true`
+   and give the extended public keys the devices export in place of the definite ones, together with each
+   guardian's `parent_pubkey` from its bundle:
+
+   ```json
+   "wallet_policy": true,
+   "user_xpub": "[b26de5c5/48'/1'/0'/2']tpubDE…",
+   "recovery_xpubs": ["[…/48'/1'/0'/2']tpub…", "[…]tpub…", "[…]tpub…"],
+   "guardians": [{"signing_pubkey": "03f0…", "parent_pubkey": "02a7…", "channel_pubkey": "0268…", …}]
+   ```
+
+   - The four people's keys come from four devices with four seeds, each from an account made for this vault
+     alone. The path ends with a hardened step. Take `xpub` for `bitcoin` and `tpub` for a test network,
+     with the origin in brackets and nothing after the key.
+   - It is all or nothing: with the option, `user_pubkey` and `recovery_pubkeys` are refused, and without
+     it any of the added members is.
+   - The descriptor holds the `/0/0` child of each key. The addresses, the `wallet_id` and the guardians'
+     templates are those of a vault with the same definite keys and no option.
+   - Two keys with one master fingerprint are refused, among the vault's keys and with the escape wallet.
+     A recovery key may not share one with a Hot wallet either. The user key may: `independence.txt`
+     records it.
+
+   The sealed set then has one more public file, `wallet-policy.json`: the vault as the devices register it.
 
 3. Assemble.
 
@@ -224,7 +250,8 @@ ceremony needs that wallet's public values.
    The hash is the one `ceremony assemble` printed: an endorsement does not change it. The
    sealed folder holds `manifest.json`, `descriptor.txt`, `wallet-id.txt`,
    `manifest-hash.txt`, `coordinator-auth.pubkey`, `descriptor-backup.json`,
-   `backup-index.json` and `node-0.toml` to `node-4.toml`. None holds a secret. Every command
+   `backup-index.json` and `node-0.toml` to `node-4.toml`, and `wallet-policy.json` for a vault made for
+   hardware signers. None holds a secret. Every command
    below takes it as `--sealed`. `descriptor-backup.json` is one JSON object of exactly two
    members: `vault_descriptor`, the full descriptor, and `network`.
 
@@ -1074,10 +1101,15 @@ and again whenever a copy is moved.
    ok: the public artifacts verify as one 3-of-5 vault on network regtest
    ok: descriptor-backup.json names the vault_descriptor and network regtest
    ok: 5 guardian templates hold no secret and match the manifest; the escape and Hot descriptors derive
+   no wallet policy file: this set has no wallet-policy.json. If the ceremony took wallet_policy, this copy lost the file and its index entry: restore both from another copy
    ok: recovery keys at positions [0, 1] signed a challenge made 0 s ago
    ok: escape wallet escape holds the sealed escape addresses at indexes 0 to 8
    backup: verified
    ```
+
+   A set cannot show that it lost its wallet policy file. If the vault was made for hardware signers, the
+   fifth line must be `ok: wallet-policy.json is this vault's wallet policy, for the devices that sign with it`.
+   If it is not, restore the set from another copy.
 
    Only `backup: verified` with exit 0 is a verified backup. Without `--cold-proof` or
    `--escape-wallet` the unrun checks are listed as `NOT CHECKED`, the last line is
@@ -1106,6 +1138,7 @@ A failed check exits 1 and names the file and the fix:
 | `node-<id>.toml: the endorsement template holds a credential: …` | Remove it from the backup, restore the template from another copy of the same generation, and replace the secret it exposed |
 | `node-<id>.toml: it is not the canonical template of this manifest for this member (WIR-15)` | The template was edited, saved with other line ends or belongs to another vault. Restore it from another copy of the same generation |
 | `<file>: larger than the … bytes MAN-33 allows` | It is not the file the ceremony wrote. Restore it from another copy of the same generation |
+| `wallet-policy.json: wallet-policy:…: it is not the wallet policy of this vault` or `independence:…` | Do not register it on a device. Restore the set from another copy of the same generation |
 | `backup-index.json: it has the member …`, `lists …, which is no other file of the sealed set` or `does not list …` | The index is not the one `ceremony seal` wrote. Copy the sealed folder again |
 
 ## 10. Retire a vault
