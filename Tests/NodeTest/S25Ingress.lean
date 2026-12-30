@@ -623,6 +623,12 @@ private def authorization (dir : System.FilePath) : IO Unit := do
   let counted := (← send duress dir "alternate.channel" true).status
   let opened := (← snapshot duress).candidates.map (·.opened)
   check ((counted, opened) == (200, [true, true])) s!"S25 Lockdown lost a holder: HTTP {counted}, opened {opened}"
+  let done ← snapshot duress
+  let finished := done.intents.filter (fun i => i.committed && S25Ingress.awaitsReceipt locked i.nonceKey)
+  check (finished.length == 1 && finished.all (fun i => done.nonceLog.any (·.key == i.nonceKey) &&
+    !S25Ingress.awaitsReceipt done i.nonceKey)) "S25 a late copy of a finished Carrier costs a signature check in Lockdown"
+  check ((← send duress dir "alternate-late.channel" true).status == 200 && (← snapshot duress).intents == done.intents)
+    "S25 Lockdown answered a late copy of a finished Carrier differently"
   let escape ← candidate duress .escape
   let hot ← candidate duress .hot
   check ((← authorize duress hot .localWitness (← directView duress hot)) == .error .eligibility)

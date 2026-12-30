@@ -222,8 +222,13 @@ def Service.fromConfig (shared : S25State.Shared) (config : Configuration.Loaded
     (min responseMs (UInt64.size - 1)).toUInt64, prepared.channel.perPeerQuotaPerMin,
     ← Std.Mutex.new {}, ← Std.Mutex.new {}, holdWindow prepared.channel.perSendDeadline⟩
 
-/-- Lockdown spares a request its signature check. A `receipt`, a relayed copy of a Spend whose nonce this
-    node holds, is still checked there, because it may count a holder (`NCH-29`). -/
+/-- The node holds a Carrier of this nonce that is neither retired nor committed, so that a copy of it may
+    still count a holder. The core answers a copy of any other one alike, whatever its signature is. -/
+def awaitsReceipt (state : NodeState) (nonce : Nonce) : Bool :=
+  state.intents.any fun i => i.nonceKey == nonce && !i.retired && !i.committed
+
+/-- Lockdown spares a request its signature check. A `receipt`, a relayed copy of a Carrier that still
+    awaits holders, is checked there too, because it may count one (`NCH-29`). -/
 private def Service.authenticate (service : Service) (body : Wire.Body) (receipt : Bool) : IO Authentication := do
   let latch ← service.shared.latches
   if latch.poisoned || (latch.locked && !receipt) then return { valid := false }
@@ -242,7 +247,7 @@ private def Service.admit (service : Service) (owner : S25State.Owner) (body : W
   owner.transactWith fun before => do
     let mono := (S25Clock.nowMono ⟨clock.origin⟩ (← clock.nanos)).seconds
     let auth ← service.authenticate body
-      (relayed && before.nonceLog.any (·.key == (spendShape body).auth.nonce))
+      (relayed && awaitsReceipt before (spendShape body).auth.nonce)
     let state := (← service.shared.latches).applyTo before
     let env ← S25Clock.sample clock state S25Clock.noInput
     return (auth, step auth mono state env)

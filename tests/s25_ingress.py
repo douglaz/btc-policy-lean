@@ -206,7 +206,7 @@ def fixtures(root):
         "exact-retry.channel": envelope(normal_pad, 7),
         "exact-after-handoff.channel": envelope(normal_pad, 8),
         "alternate-stale.channel": envelope(alternate_pad, 2, 699),
-        "alternate.channel": envelope(alternate_pad, 3),
+        "alternate.channel": envelope(alternate_pad, 3), "alternate-late.channel": envelope(alternate_pad, 11),
         "padding.channel": envelope(duress_pad[:-1] + b"\t", 4),
         "version.channel": envelope(duress_pad, 5, revision=4),
         "unknown-kind.channel": envelope(duress_pad, 6, kind=PIN_NORMAL),
