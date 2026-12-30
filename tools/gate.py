@@ -1437,8 +1437,8 @@ def node_controls(plant):
 
     @plant("ceremony-socket-outlives-start")
     def run(scratch):
-        replace_once(scratch / "Node/Guardian.lean", "  Secret.ceremonyClose listener\n  let started",
-                     "  let started")
+        replace_once(scratch / "Node/Guardian.lean", "  Secret.ceremonyClose listener\n  book.lookup\n",
+                     "  book.lookup\n")
         command(("lake", "build", "btc-policy-node", "node-test"), scratch)
         expect_failure((sys.executable, "-I", "tests/node/lifecycle.py", "--only", "installed"), scratch,
                        "lifecycle: the ceremony socket outlived the start", exact=True)
