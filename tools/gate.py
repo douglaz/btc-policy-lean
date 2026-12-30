@@ -1696,12 +1696,16 @@ def node_controls(plant):
          "    missingWitness := (entries.toList.zipIdx.filter (fun (entry, _) => entry.utxo.isNone)).map Prod.snd\n", "",
          lambda _: (sys.executable, "-IB", "tests/s25_ingress.py", "--unit"),
          "node-test: S25 refused against SPN-26's order: [no-value left 0 replay entries and 1 evaluated pairs: "),
-        ("ruling-binding-undecoded", "Node/S25/Ingress.lean", "        else pure (recorded state binding)\n", "        else pure shape\n",
+        ("ruling-binding-undecoded", "S25Core/Ingress.lean", "(s.bindIntent cfg (s.recorded req) {", "(s.bindIntent cfg req {",
          lambda _: (sys.executable, "-IB", "tests/s25_ingress.py", "--unit"),
          "node-test: S25 pair bound at gate 12: unseen false, refused with another Escape false, accepted false"),
-        ("ruling-lookup-at-finish-only", "Node/S25/Ingress.lean", "(state.bindIntent cfg (recorded state req) {", "(state.bindIntent cfg req {",
+        ("ruling-looked-up-again", "Node/S25/Ingress.lean", "      let env := finishEnv committed reg preflight\n",
+         "      let state := state.bindRuling checked owner.token binding auth.signatureTag carrier pin\n"
+         "      let env := finishEnv committed reg preflight\n",
          lambda _: (sys.executable, "-IB", "tests/s25_ingress.py", "--unit"),
-         "node-test: S25 Duress copy in its preflight: bound false, Hot opened true, armed false, released at its Hold true"),
+         "node-test: S25 pair registered after gate 12 was named: [true]"),
+        ("ruling-refusal-after-lockdown", "Node/S25/Ingress.lean", "    committed := committed.isSome\n", "",
+         lambda _: (sys.executable, "-IB", "tests/s25_ingress.py", "--unit"), "node-test: S25 expected refusal BAD_PIN/pin: "),
         ("fee-requirement-in-whole-vbytes", "Node/S25/Runtime.lean", "  return max pool relay\n",
          "  return (max pool relay + 999) / 1000 * 1000\n",
          delivery, "node-test: S25 Escape was delivered wrongly: refused for its fee at the requirement"),
@@ -1771,6 +1775,17 @@ def node_controls(plant):
             replace_once(scratch / path, before, after)
             command(("lake", "build", "btc-policy-node", "node-test"), scratch)
             expect_failure(test(scratch), scratch, diagnostic)
+
+    @plant("ruling-lookup-at-finish-only")
+    def run(scratch):
+        bind = "state.bindRuling checked owner.token {} auth.signatureTag carrier pin"
+        replace_once(scratch / "Node/S25/Ingress.lean", bind.format("binding"), bind.format("shape"))
+        replace_once(scratch / "Node/S25/Ingress.lean", "      let env := finishEnv committed reg preflight\n",
+                     f"      let state := {bind.format('binding')}\n      let env := finishEnv committed reg preflight\n")
+        command(("lake", "build", "node-test"), scratch)
+        expect_failure((sys.executable, "-IB", "tests/s25_ingress.py", "--unit"), scratch,
+                       "node-test: S25 Duress copy in its preflight: bound false, Hot opened true, armed false, "
+                       "released at its Hold true")
 
     @plant("long-operation-deadline")
     def run(scratch):

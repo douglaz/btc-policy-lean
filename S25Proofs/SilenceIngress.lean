@@ -190,6 +190,11 @@ theorem effectivePins (env : StepEnv) (y : NodeState) (a : Bool) (d : Nat) (sl :
 theorem pairPins (y : NodeState) (a : Bool) (d : Nat) (sl : List SelectedSlot) (it : List HolderIntent) :
     ({ y with armed := a, overlayDeadline := d, selectedSlots := sl, intents := it } : NodeState).pair = y.pair := rfl
 
+theorem bindIntentTwin {cfg : Config} {l r : NodeState} (twin : Twin cfg l r) (req : SpendRequest)
+    {il ir : HolderIntent} (iEq : il.erase = ir.erase) :
+    (l.bindIntent cfg req il).erase = (r.bindIntent cfg req ir).erase := by
+  rw [NodeState.eraseEq twin.erase, HolderIntent.eraseEq iEq]; rfl
+
 theorem ruleSpendTwin {cfg : Config} {l r : NodeState} (twin : Twin cfg l r) (env : StepEnv)
     (req : SpendRequest) {il ir : HolderIntent} (iEq : il.erase = ir.erase)
     (pl pr : PinVerdict) (invalid : (pl == .invalid) = (pr == .invalid))
@@ -248,8 +253,8 @@ theorem spendOwnerWithTwin {cfg : Config} {l r : NodeState} (twin : Twin cfg l r
       · exact refuseTwin admitted _ _
       · split
         · exact relayTwin admitted _ _
-        · exact ruleSpendTwin admitted env req (il := NodeState.spendIntent cfg env req n pl)
-            (ir := NodeState.spendIntent cfg env req n pr) rfl pl pr invalid
+        · exact ruleSpendTwin admitted env req (bindIntentTwin admitted req (il := NodeState.spendIntent cfg env req n pl)
+            (ir := NodeState.spendIntent cfg env req n pr) rfl) pl pr invalid
             (by simpa only [*, Bool.false_eq_true, ite_false] using belowL)
             (by simpa only [*, Bool.false_eq_true, ite_false] using belowR)
 
@@ -817,7 +822,7 @@ theorem endRulingWithTwin {cfg : Config} {l r : NodeState} (twin : Twin cfg l r)
       let released := releaseTokenTwin (setNonceOwnerTwin twin n.key none 0) token
       have deadline : il.deadlineMono = ir.deadlineMono := by rw [HolderIntent.eraseEq same]
       simp only [twin.field NodeState.inFlightTokens (fun _ => rfl),
-        twin.field NodeState.refusesSigning (fun _ => rfl),
+        twin.field NodeState.refusesSigning (fun _ => rfl), twin.field NodeState.poisoned (fun _ => rfl),
         twin.field (fun s => env.effective s) (fun _ => rfl),
         twin.field (fun s => env.registrationSample s) (fun _ => by cases env.registration <;> rfl),
         invalid, deadline] at belowL belowR ⊢

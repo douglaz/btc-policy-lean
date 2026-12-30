@@ -58,31 +58,15 @@ def beginSpend (cfg : S25.Config) (token : SpendToken) (request : SpendRequest)
     (state : NodeState) (env : StepEnv) : StepResult :=
   rulingStep cfg token request .begin state env
 
-def rulingOwned (state : NodeState) (token : SpendToken) (req : SpendRequest) : Bool :=
-  state.nonceLog.any (fun n => n.owner == some token && n.key == req.auth.nonce && n.expiry == req.auth.expiry)
-
-/-- The request with the members the node already holds for the same wire bytes and expiry. Gate 12 looks a
-    pair up before its members are decoded, and a request refused at gates 13 to 15 never decodes them. The
-    records the lookup reads are of evaluated pairs, so a pair not found here has no binding. -/
-def recorded (state : NodeState) (req : SpendRequest) : SpendRequest :=
-  let same := fun (key : ReplayKey) => key.expiry == req.auth.expiry && key.principal.bytes == req.hot.bytes &&
-    key.escape.any (·.bytes == req.escape.bytes)
-  match (state.replayKeys.map ReplayRecord.key ++ state.retainedHistory.evaluated).find? same with
-  | some { principal, escape := some escape, .. } => { req with hot := principal, escape }
-  | _ => req
-
-/-- Install the slow result only in the admitted nonce generation of this
-    worker. An unverified body cannot select another worker's ruling. -/
-def bindRuling (cfg : S25.Config) (state : NodeState) (token : SpendToken) (req : SpendRequest) (tag carrier : Digest)
-    (pin : PinVerdict) : NodeState :=
-  if !rulingOwned state token req then state else
-  match state.intents.find? (fun i => i.nonceKey == req.auth.nonce && i.expiryWall == req.auth.expiry &&
-      i.ruling && !i.retired && i.signatureTag == tag) with
-  | none => state
-  | some intent =>
-    state.putIntent (state.bindIntent cfg (recorded state req) { intent with
-      carrierHash := carrier
-      localDuress := pin == .duress })
+/-- What the finish step takes from the commit hold: its clock, its budget's answer, and whether the node was
+    still serving there. -/
+def finishEnv (committed : Option (StepEnv × Option Budget.Charge)) (reg : StepEnv) (preflight : ChainView) : StepEnv :=
+  { (committed.map Prod.fst).getD reg with
+    registration := some reg.sample
+    preflight := preflight
+    transport := .retry
+    committed := committed.isSome
+    pinBudgetOk := !(committed.bind Prod.snd).any (·.decision == .locked) }
 
 def unwindSpend (cfg : S25.Config) (token : SpendToken) (request : SpendRequest) (auth : Authentication)
     (state : NodeState) : StepResult :=
@@ -447,22 +431,17 @@ private def Service.runRuling (service : Service) (owner : S25State.Owner) (body
     let escape := { shape.escape with bytes := ← psbtKey body.escape }
     let binding := { shape with hot, escape }
     let committed ← owner.chargePin service.localConfig.pinBudget pin body.expiry
-      (fun state => bindRuling checked state owner.token binding auth.signatureTag carrier pin)
+      (fun state => state.bindRuling checked owner.token binding auth.signatureTag carrier pin)
     let charge := committed.bind Prod.snd
     let acquired ← if charge.any (·.decision == .pass) then owner.acquireSpend else pure false
     let preflight ← if acquired then service.preflight body else pure {}
     let result ← owner.transactIO fun state reg => do
-      let commit := (committed.map Prod.fst).getD reg
-      let env := { commit with
-        registration := some reg.sample
-        preflight := preflight
-        transport := .retry
-        pinBudgetOk := !charge.any (·.decision == .locked) }
+      let env := finishEnv committed reg preflight
       let request ← if acquired && !state.refusesSigning &&
           (spendClockGate checked (env.effective state) body.expiry).isNone &&
           (spendClockGate checked (env.registrationSample state) body.expiry).isNone then
           service.spendMembers body binding
-        else pure (recorded state binding)
+        else pure binding
       return rulingStep (if committed.isSome then checked else evidence cfg auth)
         owner.token request .finish state env
     if let some charge := charge then delay service.shared.clock charge.delay
@@ -479,7 +458,7 @@ private def Service.signSpend (service : Service) (owner : S25State.Owner) (body
   try
     let (auth, started) ← service.admit owner body fun auth mono state env =>
       beginSpend (evidence cfg auth) owner.token shape state { env with nowMono := mono, transport := .retry }
-    let result ← if rulingOwned started.state owner.token shape then
+    let result ← if started.state.rulingOwned owner.token shape then
         service.runRuling owner body shape auth
       else pure started
     queued.set (← service.propagate owner body result claim.finish responded)
@@ -608,7 +587,7 @@ private def Service.relaySpend (service : Service) (owner : S25State.Owner) (lin
       if admission == .stale || state.poisoned || state.nonceLog.any (fun n => n.key == shape.auth.nonce && n.live env) then
         S25Partial.onLink link (resumeRelay cfg owner.token header admission (.spend shape)) state env
       else channelAck (beginSpend cfg owner.token shape state { env with nowMono := mono, transport := .retry })
-    if rulingOwned started.state owner.token shape then
+    if started.state.rulingOwned owner.token shape then
       let finished ← service.runRuling owner body shape auth
       queued.set (← service.propagate owner body finished claim.finish)
       let _ ← settled claim.done holdBy

@@ -434,6 +434,8 @@ structure StepEnv where
   preflight : ChainView := {}
   registration : Option Clocks := none
   pinBudgetOk : Bool := true
+  /-- Gates 12 to 14 ran: the node was not locked down under the commit hold. -/
+  committed : Bool := false
   transport : Delivery := .sent
   link : Link := .loopback
   relayWorkerOwnsRows : Bool := false

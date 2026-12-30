@@ -230,9 +230,9 @@ theorem alternate_owner_agrees (cfg : S25.Config) (state : NodeState) (env : Ste
       S25.Node.step cfg state env (.completeAlternate claim unwind) := rfl
 
 theorem bind_ruling_requires_owner (cfg : S25.Config) (state : NodeState) (token : SpendToken) (request : SpendRequest)
-    (tag carrier : Digest) (pin : PinVerdict) (unowned : S25Ingress.rulingOwned state token request = false) :
-    S25Ingress.bindRuling cfg state token request tag carrier pin = state := by
-  simp [S25Ingress.bindRuling, unowned]
+    (tag carrier : Digest) (pin : PinVerdict) (unowned : state.rulingOwned token request = false) :
+    state.bindRuling cfg token request tag carrier pin = state := by
+  simp [NodeState.bindRuling, unowned]
 
 theorem decoded_refusal_http_status (cfg : S25.Config) (surface : Surface) (obs : PublicObs)
     (refusal : SignRefusal) (decoded : obs.body = .reply (.refused refusal)) :
@@ -735,12 +735,12 @@ def CoreWrite (state next : NodeState) : Prop :=
 /-- A ruling's worker leaves the store alone or rebinds one unretired ruling intent it holds. -/
 theorem bind_ruling_is_store_write (cfg : S25.Config) (state : NodeState) (token : SpendToken) (request : SpendRequest)
     (tag carrier : Digest) (pin : PinVerdict) :
-    S25Ingress.bindRuling cfg state token request tag carrier pin = state ∨
-      CoreWrite state (S25Ingress.bindRuling cfg state token request tag carrier pin) := by
-  have shape : ∀ next, next = S25Ingress.bindRuling cfg state token request tag carrier pin →
+    state.bindRuling cfg token request tag carrier pin = state ∨
+      CoreWrite state (state.bindRuling cfg token request tag carrier pin) := by
+  have shape : ∀ next, next = state.bindRuling cfg token request tag carrier pin →
       next = state ∨ CoreWrite state next := by
     intro next eq
-    unfold S25Ingress.bindRuling at eq
+    unfold NodeState.bindRuling at eq
     split at eq
     · exact .inl eq
     · split at eq

@@ -96,7 +96,7 @@ def NodeCall.peer : NodeCall → Bool
 
 /-- A store write the runtime makes outside `Node.stepWith`. -/
 inductive NodeWrite where
-  /-- A ruling's worker installs its slow result in its own intent (`S25Ingress.bindRuling`). -/
+  /-- A ruling's worker installs its slow result in its own intent (`NodeState.bindRuling`). -/
   | bindIntent (intent : HolderIntent) (carrier : Digest) (duress : Bool) (pair : Option (Digest × Digest))
   /-- The outcome of a partial whose write started (`NodeState.recordPartialDispatch`). -/
   | partialDispatch (entry : QueueEntry) (outcome : Delivery)

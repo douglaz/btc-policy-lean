@@ -293,6 +293,41 @@ private def boundAtCommit (dir : System.FilePath) : IO Unit := do
   check ((unseen, other, accepted) == (false, true, true))
     s!"S25 pair bound at gate 12: unseen {unseen}, refused with another Escape {other}, accepted {accepted}"
 
+def fixtureClock (time : IO.Ref (Nat × Nat)) : Clock.Source :=
+  ⟨Prod.fst <$> time.get, (fun t => t.2 * Clock.second) <$> time.get, 0⟩
+
+/-- `SPN-23`: a pair that another request registers during this one's own chain preflight is not looked up
+    again, so the refusal at gate 16 names none. -/
+private def unboundAfterCommit (dir : System.FilePath) : IO Unit := do
+  let clock ← IO.mkRef (1000, 10)
+  let second ← IO.mkRef (pure () : IO Unit)
+  let service ← fixture dir (source := some (fixtureClock clock)) (readPreflight := do (← second.modifyGet (·, pure ())))
+  second.set do
+    sent service dir "normal.json"
+    clock.set (1197, 11)
+  refusal (← send service dir "duress.json") "EXPIRY_TOO_SHORT" "delivery_horizon"
+  let bound := (← snapshot service).intents.filterMap fun i =>
+    if i.nonceKey == "duress".toUTF8.data.toList then some i.boundPair.isSome else none
+  check (bound == [false]) s!"S25 pair registered after gate 12 was named: {bound}"
+
+/-- `SPN-18`: the finish step of a request that its PIN refused, in a node that locked down in between. -/
+private def refusedThenLocked (dir : System.FilePath) : IO Unit := do
+  let service ← fixture dir
+  let cfg := S25Ingress.evidence service.shared.config { valid := true }
+  let token : S25.SpendToken := ⟨.sign, 0, 1⟩
+  let auth : S25.AuthFields := { revision := 5, nonce := [1], expiry := 1200, policyVersion := 2, coordSig := [], shapeBytes := 1 }
+  let member : S25.RawMember := { bytes := [], tx := { inputs := [], outputs := [] }, facts := [], userSigs := [], sizeLower := 0, sizeUpper := 0, retainedBytes := 0 }
+  let request : S25.SpendRequest := ⟨auth, member, member, []⟩
+  let env := { S25Clock.noInput with rawWall := 1000, nowMono := 10 }
+  let held := S25.Node.step cfg (← snapshot service) env (.acquireSpendToken token)
+  let admitted := (S25Ingress.beginSpend cfg token request held.state env).state
+  check (admitted.rulingOwned token request) "S25 ruling fixture was not admitted"
+  let answer := fun commit =>
+    (S25Reply.encode cfg.policy .sign (S25Ingress.rulingStep cfg token request .finish { admitted with lockedDown := true }
+      (S25Ingress.finishEnv commit env {})).obs)
+  refusal (answer (some (env, none))) "BAD_PIN" "pin"
+  refusal (answer none) "FRAUD_SUSPECTED" "lockdown"
+
 private def ruling (dir : System.FilePath) : IO Unit := do
   let entered ← IO.Promise.new
   let unblock ← IO.Promise.new
@@ -436,9 +471,6 @@ private def alternateCapacity (dir : System.FilePath) : IO Unit := do
   let cleaned := S25Ingress.alternateStep service.shared.config work.claim true busy.state env
   check (cleaned.state.alternateWork.isNone && cleaned.state.intents.all (fun i => i.alternates.isEmpty))
     "S25 alternate unwind leaked a pending claim"
-
-def fixtureClock (time : IO.Ref (Nat × Nat)) : Clock.Source :=
-  ⟨Prod.fst <$> time.get, (fun t => t.2 * Clock.second) <$> time.get, 0⟩
 
 def candidate (service : S25Ingress.Service) (role : S25.Role) : IO S25.Candidate := do
   let some c := (← snapshot service).candidates.find? (·.role == role)
@@ -857,6 +889,8 @@ def run (directory : String) (hold := false) : IO UInt32 := do
   refusalOrder dir
   boundAtCommit dir
   boundInPreflight dir
+  unboundAfterCommit dir
+  refusedThenLocked dir
   holdStart dir
   resendWorkers dir
   alternateCapacity dir
