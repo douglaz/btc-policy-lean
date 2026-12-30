@@ -62,7 +62,7 @@ NODE_CONTROLS = {
     "envelope-sender-unbound", "health-peers-any-give-up",
     "guardian-clone-accepted", "key-draw-unwiped", "key-scalar-reduced", "lifecycle-latch-first", "lifecycle-marker-before-bind",
     "lifecycle-non-loopback", "lifecycle-outer-poison", "lifecycle-replay-file", "lifecycle-shed-pin",
-    "node-linked-hook", "node-panic-accessor", "node-reached-hook", "operator-panic-accessor",
+    "node-linked-hook", "node-panic-accessor", "node-reached-hook", "node-walk-core-override", "operator-panic-accessor",
     "node-mainnet-without-pilot", "operator-test-signer-signs-mainnet", "escape-wallet-admits-unbound",
     "escape-child-fee-unbounded", "escape-package-floor-unread", "escape-package-feerate-bounded",
     "escape-package-weight-unbounded", "escape-child-kept-too-cheap", "escape-child-size-fixed",
@@ -325,7 +325,7 @@ def walk(root):
 def node_walk(root):
     output = command(WALK, root, capture=True, extra_env={"BTC_POLICY_WALK_ROOT": "node"})
     modules, declarations = walk_report(output)
-    walk_inventory(root, modules, ("Node",))
+    walk_inventory(root, modules, ("Node", "S25Core"))
     require(declarations > 0 and "Node.Main" in modules, "incomplete node declaration walk")
     source_attributes(root, modules)
     print(f"walked {declarations} declarations in {len(modules)} node modules")
@@ -1898,6 +1898,16 @@ def node_controls(plant):
                      'def usage : String := (#["Usage: btc-policy-node --help"] : Array String)[1]!')
         command(("lake", "build", "Node.Main"), scratch)
         expect_failure(WALK, scratch, "panic-free walk: Node.Main.usage reaches GetElem?.getElem!",
+                       extra_env={"BTC_POLICY_WALK_ROOT": "node"})
+
+    @plant("node-walk-core-override")
+    def run(scratch):
+        # The verifier links no `S25Core.Release`, so only the node's walk can name this one.
+        with (scratch / "S25Core/Release.lean").open("a") as module:
+            module.write("\ndef S25.controlFast : Nat := 2\n"
+                         "@[implemented_by S25.controlFast] def S25.controlSlow : Nat := 1\n")
+        command(("lake", "build", "Node.Main"), scratch)
+        expect_failure(WALK, scratch, "error: S25.controlSlow has an implemented_by attribute",
                        extra_env={"BTC_POLICY_WALK_ROOT": "node"})
 
     @plant("operator-panic-accessor")

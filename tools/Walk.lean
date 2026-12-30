@@ -271,17 +271,19 @@ private def nodeCalls (root library : Name) : CommandElabM Unit := do
       todo := todo.push (implementation, name :: callers)
   IO.println s!"node calls {seen.size}"
 
-/-- The operator kit is walked from its own entry point. Its walk inspects the kit's modules
-    alone: the node walk has inspected the node modules it links. -/
+/-- The node walk inspects the state machine too, all of which the node links; the first walk reaches only
+    what the verifier imports. The operator kit is walked from its own entry point. Its walk inspects the
+    kit's modules alone: the node walk has inspected the node modules it links. -/
 private unsafe def walkNode (operator : Bool) : CommandElabM Unit := do
   enableInitializersExecution
   let library := if operator then `Operator else `Node
+  let libraries := if operator then #[library] else #[library, `S25Core]
   let roots := if operator then #[{ module := `Operator.Main : Import }]
     else #[{ module := `Node.Main }, { module := `Node.S25Agreement }]
   let nodeEnv ← importModules roots {} (loadExts := true)
   withEnv nodeEnv do
     nodeCalls (if operator then `Operator.Main else `Node.Main) library
-    let otherModules := nodeEnv.header.moduleNames.filter (!library.isPrefixOf ·)
+    let otherModules := nodeEnv.header.moduleNames.filter fun name => !libraries.any (·.isPrefixOf name)
     let count ← inspect otherModules
     if count == 0 then
       logError "no node declarations inspected"

@@ -63,6 +63,11 @@ checks = ["s25-partials", "s25-partial-schedule"]
 
 [[entry]]
 patterns = ["S25Core/Release.lean"]
+controls = ["node-walk-core-override"]
+full = "The walk control rebuilds the node in isolation."
+
+[[entry]]
+patterns = ["S25Core/Release.lean"]
 controls = ["s25-partial-ignores-journal-fault", "s25-partial-ignores-outbox-cap",
             "s25-escape-pre-witness-ignores-generation", "s25-partial-retry-ignores-deadline",
             "s25-partial-txid-before-expiry"]
