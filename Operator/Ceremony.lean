@@ -171,9 +171,11 @@ def Spec.read (text : String) : Run Spec := do
   let guardians ← (← Json.list value "guardians").mapM (guardian (if hardware then some network else none))
   let readAuth ← flag "read_auth"
   let people ← if hardware then do
+      let recovery ← Json.strings value "recovery_xpubs"
       let texts := ("user_xpub", ← Json.str value "user_xpub") ::
-        (← Json.strings value "recovery_xpubs").map ("recovery_xpubs", ·)
-      texts.mapM fun (name, text) => account (WalletPolicy.admit (WalletPolicy.flavor network) text) s!"{name} {text}"
+        recovery.zipIdx.map fun (text, i) => (s!"recovery_xpubs[{i}]", text)
+      -- A refusal names the member and never its text, which may be a private key given by mistake.
+      texts.mapM fun (name, text) => account (WalletPolicy.admit (WalletPolicy.flavor network) text) name
     else pure []
   let definite := people.map (hexEncode ·.child)
   return {

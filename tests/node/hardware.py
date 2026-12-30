@@ -12,6 +12,7 @@ import argparse
 from concurrent.futures import ThreadPoolExecutor
 import hmac
 import json
+import os
 from pathlib import Path
 import shutil
 import struct
@@ -245,9 +246,9 @@ def refused(desk):
                    f"{name} is refused without wallet_policy true") for name in ("user_xpub", "recovery_xpubs")]
         cases.append((f"parent_pubkey with {flag or 'no wallet_policy'}", plain | flag | {"guardians": spec["guardians"]},
                       "parent_pubkey is refused without wallet_policy true"))
-    for where, name, put in ((user, "user_xpub", keyed), (cold, "recovery_xpubs", chilled)):
+    for where, name, put in ((user, "user_xpub", keyed), (cold, "recovery_xpubs[1]", chilled)):
         text = where.text()
-        cases += [(f"{name}: {what}", put(changed), f"{name} {changed}: {reason}") for what, changed, reason in (
+        cases += [(f"{name}: {what}", put(changed), f"refused: {name}: {reason}\n") for what, changed, reason in (
             ("a private key", text.split("]")[0] + "]" + where.private(), not_key),
             ("another network", foreign.text(), "it is an extended key of another network"),
             ("neither version", where.text(version=0x045F1CF6), not_key),
@@ -265,6 +266,7 @@ def refused(desk):
         out, made = desk.assemble(given)
         says(made, 1, needle, f"the ceremony took {what}")
         insist(not out.exists(), "a refused assembly left its folder")
+        insist("prv" not in made.stdout + made.stderr, "a refusal shows the private key it was given")
     # An equivalent spelling of the origin gives the same file.
     spelled = desk.seal(keyed(user.text(fingerprint=user.fingerprint.upper(), path="/" + user.path.replace("'", "h"))))[0]
     insist((spelled / "sealed" / POLICY).read_bytes() == (desk.sealed / POLICY).read_bytes(),
@@ -338,6 +340,9 @@ def corpus(desk):
     says(desk.run(desk.operator, "backup", "verify", gone), 1, "wallet-policy.json: missing from the backup", "an entry without its file")
     says(desk.run(desk.operator, "backup", "challenge", "--sealed", gone, "--out", gone / "challenge"), 1,
          "wallet-policy.json: missing from the sealed set", "a challenge from a set that lost its policy file")
+    os.mkfifo(gone / POLICY)
+    says(desk.run(desk.operator, "backup", "challenge", "--sealed", gone, "--out", gone / "challenge"), 1,
+         "wallet-policy.json: not a regular file", "a challenge from a set whose policy file is a pipe")
     (both / POLICY).unlink()
     desk.reindex(both, {POLICY: None})
     says(desk.run(desk.operator, "backup", "verify", both), 3, "no wallet policy file", "a set that lost the file and its entry")

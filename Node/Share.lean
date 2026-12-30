@@ -25,12 +25,12 @@ def Book.cell (book : Book) (host : String) : BaseIO (IO.Ref (Array String)) :=
   (book.names.lookup host).getDM (IO.mkRef #[])
 
 /-- Looks each name up once, on a thread of its own. A name that gives nothing leaves its member
-    without an address, and nothing waits for it. -/
+    without an address, and nothing waits for it. What a dial found meanwhile is newer and stays. -/
 def Book.lookup (book : Book) : BaseIO Unit := do
   for (name, cell) in book.names do
     discard <| BaseIO.asTask (prio := .dedicated) do
       let found ← Http.resolveHost name
-      unless found.isEmpty do cell.set found
+      cell.modify fun held => if held.isEmpty then found else held
 
 /-- The members whose address `source` is, in node-id order. It reads what earlier lookups left and
     starts none. -/

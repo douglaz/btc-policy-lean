@@ -78,13 +78,15 @@ private def Sealed.policy (vault : Sealed) : Run Psbt.Signers := do
   let name := Artifact.walletPolicy.filename
   let path := s!"{vault.directory}/{name}"
   if (← (System.FilePath.symlinkMetadata path).toBaseIO) matches .error (.noFileOrDirectory ..) then
-    let index ← (readText s!"{vault.directory}/backup-index.json").run.toBaseIO
+    let index ← (readArtifactText s!"{vault.directory}/backup-index.json" "backup-index.json").run.toBaseIO
     let listed := match index with
       | .ok (.ok text) => (StrictJson.parse text).toOption.bind (Json.field · "files") |>.bind (Json.field · name)
       | _ => none
     if listed.isSome then throw s!"{name}: missing from the sealed set. {restoreBackup}"
     return []
-  let accounts ← liftExcept ((vault.vault.checkPolicy (← readArtifactText path name)).mapError (policyFault name))
+  let bytes ← readRegular path name s!"cannot read {path}" s!"{name}: not a regular file. {restoreBackup}"
+  let text ← need (String.fromUTF8? bytes) s!"{name} is not UTF-8 text"
+  let accounts ← liftExcept ((vault.vault.checkPolicy text).mapError (policyFault name))
   return signers accounts
 
 def Sealed.userSigners (vault : Sealed) : Run Psbt.Signers := return (← vault.policy).take 1
