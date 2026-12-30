@@ -286,8 +286,9 @@ them in place rather than through a boxed copy. The Lean runtime moves a short r
 the buffer it was received in, so the shim wipes that buffer before the runtime frees it.
 A wipe writes the array in place, so every other holder of it sees zeros. The shim cannot tell a
 harmful holder from the frame, promise or write queue that often keeps one, and does not refuse
-them. It refuses to load a key from bytes that something else holds, and it stops the process
-before it wipes a constant of the program.
+them. It refuses to load a key from bytes that something else holds. It writes nothing over a
+constant of the program and reports the first such wipe on standard error; the guardian goes on. The
+gate and the live suites refuse a node that prints that line.
 The runtime tests use generated markers and
 inspect backed writable mappings after selected ends of ownership. A header or body read keeps
 ownership of an incomplete local request for at most five seconds.

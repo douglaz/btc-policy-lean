@@ -54,7 +54,7 @@ NODE_CONTROLS = {
     "operator-reply-end-unread", "start-output-required", "thread-shortage-fatal",
     "deadline-takes-task-lock", "deadline-stop-from-promise",
     "vault-repair-moves-cache", "vault-scan-needs-its-tip", "wallet-checkpoint-unrecorded", "wallet-import-first-tip", "wallet-range-unbounded",
-    "wipe-constant-admitted",
+    "wipe-constant-admitted", "wipe-constant-unseen",
     "config-accepts-revision-four", "config-operator-horizon",
     "config-default-combine-slack", "config-retired-pin-table", "config-pin-first-match-returns",
     "config-pin-role-unchecked", "config-short-combine-slack",
@@ -144,14 +144,44 @@ def command(args, root, capture=False, extra_env=None, *, merge_stderr=True):
         environment.pop(variable, None)
     if extra_env:
         environment.update(extra_env)
-    result = subprocess.run(
-        args, cwd=root, text=True, env=environment,
-        stdout=subprocess.PIPE if capture else None,
-        stderr=subprocess.STDOUT if capture and merge_stderr else None,
-    )
+    if capture:
+        result = subprocess.run(args, cwd=root, text=True, env=environment, stdout=subprocess.PIPE,
+                                stderr=subprocess.STDOUT if merge_stderr else None)
+        wiped = False
+    else:
+        result, wiped = run_watched(args, root, environment)
     print(f"  exit {result.returncode} in {time.monotonic() - start:.3f}s", flush=True)
     result.check_returncode()
+    require(not wiped, CONSTANT_WIPE)
     return result.stdout
+
+
+# What c/node.c prints where it leaves a wipe out. The programs that print it go on, so the gate refuses it.
+CONSTANT_WIPE = "a wipe reached a constant of the program"
+
+
+def run_watched(args, root, environment):
+    """Runs a check with its standard error passed on line by line, and says whether CONSTANT_WIPE was in it."""
+    seen = []
+
+    def forward(stream):
+        for line in stream:
+            sys.stderr.write(line)
+            sys.stderr.flush()
+            if CONSTANT_WIPE in line:
+                seen.append(line)
+
+    child = subprocess.Popen(args, cwd=root, text=True, errors="replace", env=environment, stderr=subprocess.PIPE)
+    reader = Thread(target=forward, args=(child.stderr,), daemon=True)
+    reader.start()
+    try:
+        code = child.wait()
+    except BaseException:
+        child.kill()
+        child.wait()
+        raise
+    reader.join(5)  # A program left behind can hold the stream open.
+    return subprocess.CompletedProcess(args, code), bool(seen)
 
 
 @contextmanager
@@ -1354,9 +1384,17 @@ def node_controls(plant):
 
     @plant("wipe-constant-admitted")
     def run(scratch):
-        replace_once(scratch / "c/node.c", "    refuse_constant(bytes);\n", "")
+        replace_once(scratch / "c/node.c", "    if (program_constant(bytes))\n        return lean_box(0);\n", "")
         command(("lake", "build", "node-test"), scratch)
-        expect_failure(scalar_boundary_command(), scratch, "wiped constant: expected an abort", exact=True)
+        expect_failure(scalar_boundary_command(), scratch, "wiped constant: (0, 'refused true, kept false\\n', "
+                       "'a wipe reached a constant of the program\\n')", exact=True)
+
+    @plant("wipe-constant-unseen")
+    def run(scratch):
+        replace_once(scratch / "Tests/NodeTest/Config.lean", "def wipes : IO UInt32 := do\n",
+                     "def wipes : IO UInt32 := do\n  Node.Secret.wipe \"public constant\".toUTF8\n")
+        command(("lake", "build", "node-test"), scratch)
+        expect_gate_error(lambda: command((".lake/build/bin/node-test", "config-wipes"), scratch), CONSTANT_WIPE)
 
     @plant("key-draw-unwiped")
     def run(scratch):

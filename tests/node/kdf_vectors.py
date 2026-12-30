@@ -7,7 +7,6 @@ import json
 from pathlib import Path
 import random
 import runpy
-import signal
 import subprocess
 import tempfile
 
@@ -76,8 +75,19 @@ def check_scalar_boundaries(binary):
         if result.stdout != expected + "\n" or result.stderr:
             raise ValueError(f"scalar {label}: expected {'acceptance' if valid else 'refusal'}")
     result = subprocess.run([binary, "wipe-constant"], capture_output=True, text=True)
-    if (result.returncode, result.stderr) != (-signal.SIGABRT, "a wipe reached a constant of the program\n"):
-        raise ValueError("wiped constant: expected an abort")
+    said = (result.returncode, result.stdout, result.stderr)
+    if said != (0, "refused true, kept true\n", "a wipe reached a constant of the program\n"):
+        raise ValueError(f"wiped constant: {said}")
+    # Every suite runs its guardians as such a node, and none of them may print that line.
+    wrapper = runpy.run_path(str(Path(__file__).with_name("lifecycle.py")))["Node"]
+    try:
+        with wrapper([binary, "wipe-constant"], None) as node:
+            node.process.wait(timeout=30)
+    except ValueError as error:
+        if str(error) != "the node wiped a constant of the program":
+            raise
+    else:
+        raise ValueError("wiped constant: a suite did not see it")
     print("Scalar boundaries: PASS (0, 1, q - 1, q, 2^256 - 1)", flush=True)
 
 

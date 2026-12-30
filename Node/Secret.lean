@@ -2,7 +2,7 @@ namespace Node.Secret
 
 /-- The caller owns the memory and must finish reading it before this call.
     Any reference to the same array sees the zeros: a caller's frame, a promise and a socket's write
-    queue often hold one more, so the shim cannot refuse it. It stops the process at a constant. -/
+    queue often hold one more, so the shim cannot refuse it. It leaves a constant as it is and says so. -/
 @[extern "btc_policy_node_wipe_bytes"]
 opaque wipe (bytes : @& ByteArray) : BaseIO Unit := pure ()
 

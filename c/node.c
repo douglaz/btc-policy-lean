@@ -627,20 +627,27 @@ LEAN_EXPORT uint8_t btc_policy_node_guard_wallet(b_lean_obj_arg state, uint8_t s
 }
 
 /* The count of an array that the program was built with is 0. Each later use of it would read the
-   zeros of a wipe, in every thread, so the process stops before the write. */
-static void refuse_constant(b_lean_obj_arg bytes)
+   zeros of a wipe, in every thread, so nothing is written there. The first one is reported, and no
+   suite accepts that line from a node. */
+static bool program_constant(b_lean_obj_arg bytes)
 {
-    if (lean_is_persistent(bytes) && lean_sarray_size(bytes) != 0) {
+    static atomic_flag reported = ATOMIC_FLAG_INIT;
+    if (!lean_is_persistent(bytes) || lean_sarray_size(bytes) == 0)
+        return false;
+    if (!atomic_flag_test_and_set(&reported))
         fputs("a wipe reached a constant of the program\n", stderr);
-        abort();
-    }
+    return true;
 }
 
 /* Lean counts the holders of an object upwards, and downwards once threads share it. A second holder
-   of the scalar would read zeros for a secret, so the key is refused and the bytes are wiped still. */
+   of the scalar would read zeros for a secret, so the key is refused and the bytes are wiped still.
+   A constant is refused as it is. */
 LEAN_EXPORT lean_obj_res btc_policy_node_key_load(b_lean_obj_arg source)
 {
-    refuse_constant(source);
+    if (program_constant(source)) {
+        RESULT(constant, 0, lean_box(2));
+        return constant;
+    }
     int holders = atomic_load_explicit(lean_get_rc_mt_addr(source), memory_order_relaxed);
     bool sole = holders == 1 || holders == -1;
     size_t size = lean_sarray_size(source);
@@ -877,7 +884,8 @@ LEAN_EXPORT lean_obj_res btc_policy_node_slots_wipe(b_lean_obj_arg store)
 /* Keep this definition visible to the executable's symbol check. */
 __attribute__((retain)) LEAN_EXPORT lean_obj_res btc_policy_node_wipe_bytes(b_lean_obj_arg bytes)
 {
-    refuse_constant(bytes);
+    if (program_constant(bytes))
+        return lean_box(0);
     volatile unsigned char *data = lean_sarray_cptr(bytes);
     for (size_t i = 0; i < lean_sarray_size(bytes); ++i)
         data[i] = 0;

@@ -141,9 +141,14 @@ private def checkWipe (name : String) (scope : (ByteArray → IO ByteArray) → 
   if ← hasNonzeroByte retained then
     throw (IO.userError s!"buffer was not wiped for {name}")
 
-/-- A wipe of a value that the program was built with, which must stop the process. -/
+/-- A wipe of a value that the program was built with, and a key loaded from one. Both leave it as it was. -/
 def wipeConstant : IO UInt32 := do
   Node.Secret.wipe "public constant".toUTF8
+  let refused := (← Node.Secret.loadKey "a constant of thirty-two bytes..".toUTF8) matches .error 2
+  let kept := "public constant".toUTF8.toList.length == 15 &&
+    !Node.Secret.anyByte "public constant".toUTF8 (· == 0) &&
+    !Node.Secret.anyByte "a constant of thirty-two bytes..".toUTF8 (· == 0)
+  IO.println s!"refused {refused}, kept {kept}"
   return 0
 
 def wipes : IO UInt32 := do

@@ -71,6 +71,10 @@ def port():
     return available_ports(1)[0]
 
 
+# The shim's report of a wipe that it left out. A node that prints it has lost a wipe of its own.
+CONSTANT_WIPE = b"a wipe reached a constant of the program\n"
+
+
 class Node:
     def __init__(self, args, cwd, typed=None, env=None, stderr=subprocess.PIPE):
         self.process = subprocess.Popen(args, cwd=cwd, env=env or {}, bufsize=0,
@@ -109,10 +113,15 @@ class Node:
         if self.process.poll() is None:
             self.process.kill()
         self.process.wait(timeout=15)
+        LIVE_GUARDIANS.discard(self)
+        said = b""
+        if self.process.stderr is not None and not self.process.stderr.closed:
+            os.set_blocking(self.process.stderr.fileno(), False)
+            said = self.process.stderr.read(1 << 20) or b""
         for stream in (self.process.stdin, self.process.stdout, self.process.stderr):
             if stream is not None:
                 stream.close()
-        LIVE_GUARDIANS.discard(self)
+        c.insist(CONSTANT_WIPE not in said, "the node wiped a constant of the program")
 
     def __enter__(self):
         return self

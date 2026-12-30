@@ -274,6 +274,10 @@ patterns = [
 checks = ["node-config"]
 
 [[entry]]
+patterns = ["Tests/NodeTest/Config.lean"]
+controls = ["wipe-constant-unseen"]
+
+[[entry]]
 patterns = ["Node/Config.lean"]
 controls = ["config-short-combine-slack", "config-default-combine-slack",
             "config-retired-pin-table", "config-pin-role-unchecked", "config-pin-first-match-returns",
@@ -350,7 +354,7 @@ controls = ["ceremony-evidence-copy"]
 
 [[entry]]
 patterns = ["c/node.c"]
-functions = ["btc_policy_node_key_load", "btc_policy_node_wipe_bytes", "refuse_constant"]
+functions = ["btc_policy_node_key_load", "btc_policy_node_wipe_bytes", "program_constant"]
 checks = ["node-config"]
 controls = ["key-load-shared", "key-scalar-reduced", "wipe-constant-admitted"]
 
