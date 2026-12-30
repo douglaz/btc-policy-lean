@@ -651,10 +651,9 @@ def CoreCall (cfg : S25.Config) (state : NodeState) (result : StepResult) : Prop
     call.latchFree ∧ result = call.result (cfg.withEvidence evidence) state
 
 theorem CoreCall.of (cfg : S25.Config) (evidence : Evidence) (state : NodeState) (call : NodeCall)
-    (free : call.latchFree) : CoreCall cfg state (call.result (cfg.withEvidence evidence) state) :=
+    (free : call.latchFree := by simp [NodeCall.latchFree, NodeCall.action]) :
+    CoreCall cfg state (call.result (cfg.withEvidence evidence) state) :=
   ⟨evidence, call, free, rfl⟩
-
-local macro "latch_free" : term => `(by simp [NodeCall.latchFree, NodeCall.action])
 
 /-- Every step the runtime commits to the store is one latch-free call of the core, whichever
     evidence its worker's configuration carries: the store's own steps, the request steps of
@@ -684,29 +683,29 @@ theorem store_steps_are_calls (cfg : S25.Config) (evidence : Evidence) (state : 
     (∀ token header admission request,
       CoreCall cfg state (S25Ingress.resumeRelay worker token header admission request state env)) ∧
     (∀ header msg, CoreCall cfg state (S25Partial.admittedStep worker header msg state env)) :=
-  ⟨.of cfg evidence state (.step env .prunePass) latch_free,
-    fun observed point script => .of cfg evidence state (.step env (.recordAlert observed point script)) latch_free,
-    fun tx => .of cfg evidence state (.step env (.observeSettlement tx)) latch_free,
-    fun member mode => .of cfg evidence state (.step env (.authorizePartial member mode)) latch_free,
-    fun id => .of cfg evidence state (.step env (.dispatchPartial id)) latch_free,
-    fun member => .of cfg evidence state (.step env (.proposeAssemble member)) latch_free,
-    fun id => .of cfg evidence state (.step env (.handoffEffect id)) latch_free,
-    fun token => .of cfg evidence state (.step S25Clock.noInput (.acquireSpendToken token)) latch_free,
-    fun token => .of cfg evidence state (.step S25Clock.noInput (.releaseSpendToken token)) latch_free,
-    fun row => .of cfg evidence state (.markRelayed S25Clock.noInput row) latch_free,
-    fun row handedOff => .of cfg evidence state (.releaseRelay env row handedOff) latch_free,
-    fun token request phase => .of cfg evidence state (.step env (.rulingSpend token request phase)) latch_free,
-    fun token request => .of cfg evidence state (.step env (.rulingSpend token request .begin)) latch_free,
+  ⟨.of cfg evidence state (.step env .prunePass),
+    fun observed point script => .of cfg evidence state (.step env (.recordAlert observed point script)),
+    fun tx => .of cfg evidence state (.step env (.observeSettlement tx)),
+    fun member mode => .of cfg evidence state (.step env (.authorizePartial member mode)),
+    fun id => .of cfg evidence state (.step env (.dispatchPartial id)),
+    fun member => .of cfg evidence state (.step env (.proposeAssemble member)),
+    fun id => .of cfg evidence state (.step env (.handoffEffect id)),
+    fun token => .of cfg evidence state (.step S25Clock.noInput (.acquireSpendToken token)),
+    fun token => .of cfg evidence state (.step S25Clock.noInput (.releaseSpendToken token)),
+    fun row => .of cfg evidence state (.markRelayed S25Clock.noInput row),
+    fun row handedOff => .of cfg evidence state (.releaseRelay env row handedOff),
+    fun token request phase => .of cfg evidence state (.step env (.rulingSpend token request phase)),
+    fun token request => .of cfg evidence state (.step env (.rulingSpend token request .begin)),
     fun token request auth => .of cfg (callEvidence auth _ .invalid) state
-      (.step S25Clock.noInput (.rulingSpend token request .unwind)) latch_free,
-    fun claim unwind => .of cfg evidence state (.step env (.completeAlternate claim unwind)) latch_free,
-    fun token request => .of cfg evidence state (.beginRefresh env request token) latch_free,
+      (.step S25Clock.noInput (.rulingSpend token request .unwind)),
+    fun claim unwind => .of cfg evidence state (.step env (.completeAlternate claim unwind)),
+    fun token request => .of cfg evidence state (.beginRefresh env request token),
     fun token request subordinated unwind =>
-      .of cfg evidence state (.endRefresh env request token subordinated unwind) latch_free,
-    fun token header => .of cfg evidence state (.channelGuard env header _ token) latch_free,
+      .of cfg evidence state (.endRefresh env request token subordinated unwind),
+    fun token header => .of cfg evidence state (.channelGuard env header _ token),
     fun token header admission request =>
-      .of cfg evidence state (.admittedRelay env header request token (admission == .stale)) latch_free,
-    fun header msg => .of cfg evidence state (.admittedPartial env header msg) latch_free⟩
+      .of cfg evidence state (.admittedRelay env header request token (admission == .stale)),
+    fun header msg => .of cfg evidence state (.admittedPartial env header msg)⟩
 
 /-- The state a write fence commits is the state of one latch-free call of the core: the
     partial fence's refused dispatch, and the handoff fence's handoff. -/
@@ -722,11 +721,11 @@ theorem fence_writes_are_calls (cfg : S25.Config) (evidence : Evidence) (state :
     dsimp only at refused
     repeat' split at refused
     all_goals first
-      | exact ⟨_, .of cfg evidence state (.step { env with transport := .retry } (.dispatchPartial entry.id))
-          latch_free, (Option.some.inj refused).symm⟩
+      | exact ⟨_, .of cfg evidence state (.step { env with transport := .retry } (.dispatchPartial entry.id)),
+          (Option.some.inj refused).symm⟩
       | cases refused
   · exact ⟨_, .of cfg evidence state
-        (.step { env with preflight := { view with result := .unknown } } (.handoffEffect id)) latch_free,
+        (.step { env with preflight := { view with result := .unknown } } (.handoffEffect id)),
       (handoff_check_is_core_step _ id view kind state env next tx checked).1.symm⟩
 
 /-- `next` is one write of the store on `state`, and an admissible one. -/
