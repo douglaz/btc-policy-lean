@@ -248,6 +248,12 @@ def refused(desk):
                       "parent_pubkey is refused without wallet_policy true"))
     for where, name, put in ((user, "user_xpub", keyed), (cold, "recovery_xpubs[1]", chilled)):
         text = where.text()
+        hidden = where.private()
+        cases += [(f"a private key in {member}", spec | {member: given}, f"refused: {shown}") for member, given, shown in (
+            ("escape_descriptor", f"wpkh({hidden}/0/*)#aaaaaaaa", "escape_descriptor: the descriptor does not parse\n"),
+            ("hot_allowlist", [hidden], "hot_allowlist[0]: the descriptor does not parse\n"),
+            ("guardians", [spec["guardians"][0] | {"signing_pubkey": hidden}, *spec["guardians"][1:]],
+             "guardians[0] parent_pubkey: its /0/0 child is another key\n"))]
         cases += [(f"{name}: {what}", put(changed), f"refused: {name}: {reason}\n") for what, changed, reason in (
             ("a private key", text.split("]")[0] + "]" + where.private(), not_key),
             ("another network", foreign.text(), "it is an extended key of another network"),
@@ -340,6 +346,10 @@ def corpus(desk):
     says(desk.run(desk.operator, "backup", "verify", gone), 1, "wallet-policy.json: missing from the backup", "an entry without its file")
     says(desk.run(desk.operator, "backup", "challenge", "--sealed", gone, "--out", gone / "challenge"), 1,
          "wallet-policy.json: missing from the sealed set", "a challenge from a set that lost its policy file")
+    index = gone / "backup-index.json"
+    index.write_text(index.read_text().ljust(16385))
+    says(desk.run(desk.operator, "backup", "challenge", "--sealed", gone, "--out", gone / "challenge"), 1,
+         "backup-index.json: larger than the 16384 bytes MAN-33 allows", "a challenge over an index beyond its limit")
     os.mkfifo(gone / POLICY)
     says(desk.run(desk.operator, "backup", "challenge", "--sealed", gone, "--out", gone / "challenge"), 1,
          "wallet-policy.json: not a regular file", "a challenge from a set whose policy file is a pipe")

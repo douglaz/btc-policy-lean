@@ -614,8 +614,9 @@ takes for its own change. So two checks around it are yours.
 copy of the sealed set, and hand the device what the verifier passed, taken out of the request itself:
 
 ```sh
-cp desk/spend-1/request.json checked.json   # your own copy: nobody can change it after the check
-btc-policy-verify validate sealed checked.json &&
+# In a new folder of your own, so that nobody changes the copy after the check.
+cp desk/spend-1/request.json checked.json &&
+    btc-policy-verify validate sealed checked.json &&
     jq -r .spend.spend checked.json > hot.psbt && jq -r .spend.escape checked.json > escape.psbt
 ```
 
@@ -634,8 +635,8 @@ A Refresh is one review, of one output to the vault's address.
 
 **If the Escape's review does not come, keep the signed Hot.** Nothing on the screen says that one is missing. Do not let the
 signed file leave your side. If it may have left, that payment can still go out until one of its coins moves, even
-after you gave it up: whoever holds the file can complete it with any Escape that you sign over exactly the same coins,
-before or after. So sign no other Escape over those coins, unless you still accept that payment, or to
+after you gave it up: whoever holds the file can complete it with any Escape that you sign over the same coins,
+before or after. So sign no other Escape over any of them, unless you still accept that payment, or to
 [freeze](#the-freeze). A confirmed Refresh of one of the coins ends it.
 
 The tool that drives the device must give back the partial signature alone and add no global extended public key. It must

@@ -29,7 +29,7 @@ def Cold.load (args : Args) (live := false) (composing := false) : Run Cold := d
     | some directory, none, none => do
       let vault ← Sealed.load directory (cold := !live)
       let network ← if live then pure vault.vault.network else vault.descriptorBackup (cold := true)
-      pure (vault.vault.template, network, ← if composing then vault.recoverySigners else pure [])
+      pure (vault.vault.template, network, ← if composing then vault.recoverySigners (cold := !live) else pure [])
     | none, some path, policy => do
       let (descriptor, network) ← readDescriptorBackup path (cold := true)
       let template ← need (coldTemplate descriptor).toOption s!"{path}: its vault_descriptor is no vault of this program"

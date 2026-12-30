@@ -69,10 +69,12 @@ private def members (value : Value) (known : List String) (what : String) : Run 
   for (name, _) in members do
     unless known.contains name do throw s!"{what} has the unknown member {name}"
 
-private def canonical (descriptor : String) : Run String :=
+/-- The descriptor of the member `name`. No refusal of the input repeats the text of a key or a
+    descriptor, which can hold a private key given by mistake. -/
+private def canonical (name descriptor : String) : Run String :=
   match Verifier.DescriptorGrammar.parse descriptor with
   | .ok parsed => pure parsed.canonical
-  | .error _ => throw s!"descriptor does not parse: {descriptor}"
+  | .error _ => throw s!"{name}: the descriptor does not parse"
 
 private def routable (endpoints : List String) : Bool :=
   endpoints.all (Verifier.SocketAddress.form · == some .routable)
@@ -99,7 +101,7 @@ private def account (made : Except WalletPolicy.Fault WalletPolicy.Account) (wha
   | .ok account => pure account
   | .error fault => throw s!"{what}: {fault.reason}"
 
-private def guardian (network : Option String) (value : Value) : Run Guardian := do
+private def guardian (network : Option String) (value : Value) (position : Nat) : Run Guardian := do
   optional value network.isSome ["parent_pubkey"] []
   members value ["signing_pubkey", "parent_pubkey", "channel_pubkey", "endpoints", "chain_backend", "listen_addr"] "guardian"
   let endpoints ← Json.strings value "endpoints"
@@ -107,7 +109,7 @@ private def guardian (network : Option String) (value : Value) : Run Guardian :=
   if let some addr := listenAddr then checkListenAddr endpoints addr
   let signing ← Json.str value "signing_pubkey"
   let account ← network.mapM fun network => do
-    let what := s!"parent_pubkey of the guardian {signing}"
+    let what := s!"guardians[{position}] parent_pubkey"
     let parent ← hexBytes (← Json.str value "parent_pubkey") 33 what
     let made ← account (WalletPolicy.guardian (WalletPolicy.flavor network) parent) what
     unless hexEncode made.child == signing do throw s!"{what}: its /0/0 child is another key"
@@ -168,13 +170,13 @@ def Spec.read (text : String) : Run Spec := do
     return { endpoint := ← Json.str entry "endpoint", recipient
              tlsKey := ← Json.optStr entry "tls_pubkey_hex" : EscapeOperator }
   let network ← Json.str value "network"
-  let guardians ← (← Json.list value "guardians").mapM (guardian (if hardware then some network else none))
+  let guardians ← (← Json.list value "guardians").zipIdx.mapM fun (entry, position) =>
+    guardian (if hardware then some network else none) entry position
   let readAuth ← flag "read_auth"
   let people ← if hardware then do
       let recovery ← Json.strings value "recovery_xpubs"
       let texts := ("user_xpub", ← Json.str value "user_xpub") ::
         recovery.zipIdx.map fun (text, i) => (s!"recovery_xpubs[{i}]", text)
-      -- A refusal names the member and never its text, which may be a private key given by mistake.
       texts.mapM fun (name, text) => account (WalletPolicy.admit (WalletPolicy.flavor network) text) name
     else pure []
   let definite := people.map (hexEncode ·.child)
@@ -184,8 +186,8 @@ def Spec.read (text : String) : Run Spec := do
     recovery := ← if hardware then pure (definite.drop 1) else Json.strings value "recovery_pubkeys"
     lock := ← Json.num value "recovery_timelock"
     coordinator := ← Json.str value "coordinator_auth_pubkey"
-    escape := ← canonical (← Json.str value "escape_descriptor")
-    allowlist := ← (← Json.strings value "hot_allowlist").mapM canonical
+    escape := ← canonical "escape_descriptor" (← Json.str value "escape_descriptor")
+    allowlist := ← (← Json.strings value "hot_allowlist").zipIdx.mapM fun (text, i) => canonical s!"hot_allowlist[{i}]" text
     policy
     -- MAN-4: node ids follow the signing keys.
     guardians := guardians.mergeSort (·.signing ≤ ·.signing)
