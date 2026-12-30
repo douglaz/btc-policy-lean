@@ -79,15 +79,18 @@ def evidence (cfg : S25.Config) (view : ChainView) (exact : Finalized) (size : N
   return ⟨view.stamp, exact, size, exact.quorumOk cfg, verdict == .accepted, below, spendable⟩
 
 /-- A session is opened only for an eligible Escape that Core refused for its fee, whose fee is below the
-    requirement, and only past the local horizon. Nothing else contacts the escape operator. The
-    requirement is read last: a backend that does not answer then holds up no other delivery. -/
+    requirement, and only past the local horizon. Nothing else contacts the escape operator. The backend
+    can take its time over the requirement, so the candidate is checked again after that reading. -/
 def operatorFor (shared : S25State.Shared) (worker : Locks.Section) (port : Port) (exact : Finalized) (size : Nat) :
     IO (Option Operator) := do
-  let (state, env) ← shared.timedSnapshot worker
-  let some c := Candidate.find state exact.member.commitId | return none
-  unless shared.config.policy.escapeOperator.isSome && c.role == .escape &&
-      c.eligible shared.config state env (checkHold := false) && state.pastHorizon shared.config env.nowEff do return none
+  let due := do
+    let (state, env) ← shared.timedSnapshot worker
+    return shared.config.policy.escapeOperator.isSome && state.pastHorizon shared.config env.nowEff &&
+      (Candidate.find state exact.member.commitId).any fun c =>
+        c.role == .escape && c.eligible shared.config state env (checkHold := false)
+  unless ← due do return none
   unless (← port.requirement).any (fun rate => exact.member.fee < S25.relayFee rate size) do return none
+  unless ← due do return none
   port.openOperator exact.member.txid
 
 private def verdict (port : Port) (stamp : Digest) (exact : Finalized) : IO (Nat × Option Acceptance) :=

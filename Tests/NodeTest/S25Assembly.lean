@@ -232,6 +232,13 @@ private def escape (dir : System.FilePath) : IO Unit := do
   clock.set (deadline + 5, 75)
   check ((← propose service exporter c cpfp).isNone) "S25 Escape exported at the local horizon"
   check ((← probe.opened.get).isEmpty) "S25 escape operator was contacted without a due fee shortfall"
+  -- The window closes while the backend answers the fee question.
+  let closing := { exporter with requirement := do
+    clock.set (deadline + 11, 81)
+    return some 50000 }
+  clock.set (deadline + 6, 76)
+  check ((← propose service closing c cpfp).isNone && (← probe.opened.get).isEmpty)
+    "S25 escape operator was contacted after the window closed"
   clock.set (deadline + 6, 76)
   let some id ← propose service exporter c cpfp | throw (IO.userError "S25 CPFP Escape proposal was refused")
   let refusals : List (String × Option S25.OperatorSession × S25.ChainView) := [
@@ -604,7 +611,7 @@ private def release (dir : System.FilePath) : IO Unit := do
     b.facts.set { base with rate := "0.00050000", verdict := "\"allowed\":false,\"reject-reason\":\"min relay fee not met\"" }
     b.log.set []
     probe.exports.set []
-    b.before.set (at_ 4 (if falls then b.facts.modify ({ · with rate := "0.00001000" }) else pure ()))
+    b.before.set (at_ 5 (if falls then b.facts.modify ({ · with rate := "0.00001000" }) else pure ()))
     job rt.releasePass
     check ((← probe.exports.get).length == (if falls then 0 else 1) && (← b.count "sendrawtransaction") == 0)
       (if falls then "S25 Escape was exported after the fee requirement fell" else "S25 below-floor Escape was not exported")
@@ -656,6 +663,37 @@ private def delivery (dir : System.FilePath) : IO Unit := do
     job rt.releasePass
     check ((← b.count "sendrawtransaction") == sent && (← probe.exports.get).length == exported)
       s!"S25 Escape was delivered wrongly: {name}"
+
+/-- SPN-39: an export asks for the fee requirement, and the backend may leave that open. A second Escape,
+    which Core accepts, leaves before the first one asks. -/
+private def exportsLast (dir : System.FilePath) : IO Unit := do
+  let clock ← IO.mkRef (1000, 10)
+  let service ← fixture dir (source := some (fixtureClock clock))
+  for name in ["duress.json", "second.json"] do sent service dir name
+  for name in ["alternate.channel", "second.channel"] do
+    check ((← send service dir name true).status == 200) "S25 Escape Carrier did not open"
+  let due := (← snapshot service).candidates.filter (·.role == .escape)
+  let [short, ready] := due | throw (IO.userError s!"S25 expected two Escapes, not {due.length}")
+  for c in due do remote service c 2 14
+  clock.set ((← snapshot service).overlayDeadline, 70)
+  job service.shared.deadlineTick
+  clock.set ((← snapshot service).overlayDeadline + 6, 76)
+  let some target := short.checked.inputFacts.head? | throw (IO.userError "S25 target fixture input")
+  let b ← Backed.create { coins := [⟨target.point, target.amount, 1, "51"⟩] }
+  let events ← IO.mkRef []
+  let port := (← Probe.new).port none .broadcast
+  let rt := { ← b.boot service with port := { port with
+    accepts := fun _ bytes => return some <| match Backend.parseRaw bytes (keepStacks := false) with
+      | .ok raw => if raw.id == ready.checked.txid then .accepted else .belowFee
+      | .error _ => .refused
+    requirement := do
+      events.modify (· ++ ["asked"])
+      return none
+    submit := fun bytes fence => do
+      events.modify (· ++ ["sent"])
+      port.submit bytes fence } }
+  job rt.releasePass
+  check ((← events.get) == ["sent", "asked"]) s!"S25 an export's fee question came before another Escape: {← events.get}"
 
 /-- SPN-33: a checked mempool spender of a Hold's inputs settles it, with or
     without a local proposal. -/
@@ -827,7 +865,7 @@ def run (directory : String) (only : Option String := none) : IO UInt32 := do
   let fixtures : List (String × (System.FilePath → IO Unit)) := [
     ("hot", hot), ("stale", stale), ("escape", escape), ("settlement", settlement),
     ("watched-coverage", watchedCoverage), ("ancestry", ancestry), ("replacement", replacement), ("release", release),
-    ("delivery", delivery), ("release-settlement", releaseSettlement), ("watch-start", watchStart), ("watch-passes", watchPasses), ("watch-return", watchReturn)]
+    ("delivery", delivery), ("exports-last", exportsLast), ("release-settlement", releaseSettlement), ("watch-start", watchStart), ("watch-passes", watchPasses), ("watch-return", watchReturn)]
   for (name, fixture) in fixtures do
     if only.all (· == name) then fixture dir
   IO.println "S25 assembly, handoff and settlement fixtures passed"

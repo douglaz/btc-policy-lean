@@ -85,7 +85,7 @@ checks = ["s25-assembly", "s25-handoff", "s25-operator"]
 [[entry]]
 patterns = ["Node/S25/Assembly.lean"]
 controls = ["s25-export-any-rejection", "s25-operator-contacted-early", "view-stale-at-handoff",
-            "fee-requirement-in-whole-vbytes"]
+            "fee-requirement-in-whole-vbytes", "export-window-read-once"]
 full = "The CPFP evidence control rebuilds the test executable in isolation."
 
 [[entry]]
@@ -304,7 +304,7 @@ controls = ["events-wait-on-sign-lock", "reply-unknown-member-refused", "sign-pi
             "watch-range-checked-first", "watch-starts-at-genesis", "watch-without-lookback", "watch-anchors-forgotten",
             "watch-reset-above-short-chain", "view-compares-whole-mempool", "view-ancestor-unproved",
             "view-ledger-generation-ignored", "deadline-stop-from-promise",
-            "view-needs-fee-reading", "view-asks-fee-requirement"]
+            "view-needs-fee-reading", "view-asks-fee-requirement", "export-asks-in-turn"]
 full = "These controls rebuild the node and its test binary in isolation."
 
 [[entry]]

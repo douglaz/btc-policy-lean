@@ -177,6 +177,7 @@ def fixtures(root):
     wrong = psbt([(0x54, 8000), (0x51, 1500)])
     normal, normal_pad, normal_sig, normal_digest = request(hot, "normal", escape)
     duress, duress_pad, duress_sig, duress_digest = request(hot, "duress", escape, PIN_DURESS)
+    second, second_pad, *_ = request(psbt([(0x52, 7000), (0x51, 2500)]), "second", psbt([(0x53, 9400)]), PIN_DURESS)
     locking, locking_pad, *_ = request(hot, "locking", escape, PIN_DURESS)
     _, alternate_pad, alternate_sig, _ = request(hot, "duress", escape, PIN_DURESS, alternate=True)
     assert alternate_sig != duress_sig
@@ -189,6 +190,7 @@ def fixtures(root):
         "unauth-digest.channel": envelope(b"", other, kind=kind, key=3),
         "normal.json": normal, "duress.json": duress,
         "locking.json": locking, "locking.channel": envelope(locking_pad, 9),
+        "second.json": second, "second.channel": envelope(second_pad, 10),
         "replay.json": request(hot, "replay", escape)[0],
         "bad-pin.json": request(hot, "bad-pin", escape, PIN_INVALID)[0],
         "refresh.json": request(psbt([(0x51, 9500)]), "refresh")[0],

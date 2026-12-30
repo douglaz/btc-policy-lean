@@ -260,12 +260,22 @@ private def Runtime.settleMempool (rt : Runtime) (worker : Locks.Section) : IO U
       for tx in seen do
         let _ ← rt.shared.observeSettlement worker view tx
 
+/-- Assembles a quorum this node holds and hands it off. The dispatch and the backend can be slow, so
+    each later step renews the view. -/
+private def Runtime.deliver (rt : Runtime) (worker : Locks.Section) (port : S25Assembly.Port) (held : NodeState)
+    (c : Candidate) (view : ReleaseView) : IO Unit := do
+  let renew := rt.renew held c view
+  if let some id ← S25Assembly.propose rt.shared worker port c.id view.chain view.valid renew then
+    let _ ← S25Assembly.handoff rt.shared worker port id view.chain view.valid renew
+
 /-- One release pass: authorize and queue this node's shares for each peer,
-    dispatch the queue, assemble a quorum it holds, and settle what is present. -/
+    dispatch the queue, assemble a quorum it holds, and settle what is present. An export asks
+    the backend for its fee requirement, so every export comes after all of this. -/
 def Runtime.releasePass (rt : Runtime) (worker : Locks.Section) : IO Unit := do
   let (state, env) ← rt.shared.timedSnapshot worker
   if state.refusesSigning && !state.armed then return
   let cfg := rt.shared.config
+  let exports ← IO.mkRef []
   for c in state.candidates do
     if c.terminal || !c.eligible cfg state env (checkHold := false) then continue
     let held ← rt.shared.snapshot worker
@@ -275,12 +285,15 @@ def Runtime.releasePass (rt : Runtime) (worker : Locks.Section) : IO Unit := do
       if member.node != cfg.member.node then
         let _ ← rt.shared.authorizePartial worker c.id (.publicTransport member.node) view.chain view.valid
     rt.dispatch worker (← rt.shared.snapshot worker)
-    -- The dispatch can wait on slow peers, so each later step renews the view.
-    let renew := rt.renew held c view
-    if let some id ← S25Assembly.propose rt.shared worker rt.port c.id view.chain view.valid renew then
-      let _ ← S25Assembly.handoff rt.shared worker rt.port id view.chain view.valid renew
+    rt.deliver worker { rt.port with requirement := do
+      exports.set (c :: (← exports.get))
+      return none } held c view
   rt.dispatch worker (← rt.shared.snapshot worker)
   rt.settleMempool worker
+  for c in (← exports.get).reverse do
+    let held ← rt.shared.snapshot worker
+    let view ← rt.view held c
+    if view.chain.fresh then rt.deliver worker rt.port held c view
 
 /-- The witness selector of the vault's recovery branch is empty. -/
 def recoveryWitness (stack : List ByteArray) : Bool :=

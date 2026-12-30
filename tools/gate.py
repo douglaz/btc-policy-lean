@@ -1091,8 +1091,7 @@ def node_controls(plant):
 
     @plant("s25-operator-contacted-early")
     def run(scratch):
-        replace_once(scratch / "Node/S25/Assembly.lean",
-                     " && state.pastHorizon shared.config env.nowEff do return none", " do return none")
+        replace_once(scratch / "Node/S25/Assembly.lean", " && state.pastHorizon shared.config env.nowEff &&", " &&")
         s25_partial_failure(scratch, "--handoff-unit",
                             "node-test: S25 escape operator was contacted without a due fee shortfall")
 
@@ -1603,6 +1602,8 @@ def node_controls(plant):
     replacement = lambda _: (sys.executable, "-IB", "tests/s25_ingress.py", "--handoff-unit=replacement")
     delivery = lambda _: (sys.executable, "-IB", "tests/s25_ingress.py", "--handoff-unit=delivery")
     release = lambda _: (sys.executable, "-IB", "tests/s25_ingress.py", "--handoff-unit=release")
+    escape = lambda _: (sys.executable, "-IB", "tests/s25_ingress.py", "--handoff-unit=escape")
+    last = lambda _: (sys.executable, "-IB", "tests/s25_ingress.py", "--handoff-unit=exports-last")
     decision = lambda _: (sys.executable, "-I", "tools/s25_gate.py", "--equal-work")
     for name, path, before, after, test, diagnostic in (
         ("config-mode-unchecked", "c/node.c", "if ((info.st_mode & 077) != 0 || info.st_uid != geteuid())",
@@ -1723,6 +1724,12 @@ def node_controls(plant):
          "select s.armed (greatest (least s.overlayDeadline computed) now) computed",
          "if s.armed then greatest (least s.overlayDeadline computed) now else computed",
          decision, "S25 holder decision: S25_NodeState_holderDecision branches on armed"),
+        ("export-window-read-once", "Node/S25/Assembly.lean",
+         "S25.relayFee rate size) do return none\n  unless ← due do return none\n", "S25.relayFee rate size) do return none\n",
+         escape, "node-test: S25 escape operator was contacted after the window closed"),
+        ("export-asks-in-turn", "Node/S25/Runtime.lean",
+         "{ rt.port with requirement := do\n      exports.set (c :: (← exports.get))\n      return none }", "rt.port",
+         last, "node-test: S25 an export's fee question came before another Escape: [asked, sent]"),
         ("receipt-lost-in-lockdown", "Node/S25/Ingress.lean", "(latch.locked && !receipt)", "latch.locked",
          lambda _: (sys.executable, "-IB", "tests/s25_ingress.py", "--partial-unit"),
          "node-test: S25 Lockdown lost a holder: HTTP 200, opened [false, false]"),

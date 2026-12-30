@@ -194,7 +194,9 @@ the exact size, a node configured with `[escape_operator]` hands it to its escap
 other case nothing leaves on that pass, and the next pass asks again. The requirement is the larger of
 Core's two relay floors, compared in whole sat/kvB (`WTC-15`); without a reading of it nothing is
 exported. The node asks for it only for such an export, before it opens the session and again right
-before it sends, so a Core that does not answer this call holds up no other delivery. The export
+before it sends. After the first answer it checks the Escape and its window again, and only then opens
+the session. A release pass takes its exports last, so a Core that is slow to answer this call holds up
+no other candidate of that pass; it does hold up the exports behind it and the next pass. The export
 happens inside `[T, T + combine_slack_secs]` and strictly after `T + delivery_horizon_secs`, so the
 horizon must sit below the slack. With the defaults the window is `(T + 60, T + 180]`. The federation
 never submits a below-floor parent itself.
