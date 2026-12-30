@@ -444,8 +444,8 @@ full = "Lifecycle controls rebuild and run isolated socket and inode fixtures."
 
 [[entry]]
 patterns = ["Node/Poison.lean"]
-controls = ["lifecycle-latch-first"]
-full = "The crash control must run on an isolated build."
+controls = ["lifecycle-latch-first", "node-handle-inductive"]
+full = "The crash and walk controls must run on an isolated build."
 
 [[entry]]
 patterns = ["Node/Locks.lean"]

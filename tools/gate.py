@@ -62,7 +62,7 @@ NODE_CONTROLS = {
     "envelope-sender-unbound", "health-peers-any-give-up",
     "guardian-clone-accepted", "key-draw-unwiped", "key-scalar-reduced", "lifecycle-latch-first", "lifecycle-marker-before-bind",
     "lifecycle-non-loopback", "lifecycle-outer-poison", "lifecycle-replay-file", "lifecycle-shed-pin",
-    "node-linked-hook", "node-panic-accessor", "node-reached-hook", "node-walk-core-override", "operator-panic-accessor",
+    "node-handle-inductive", "node-linked-hook", "node-panic-accessor", "node-reached-hook", "node-walk-core-override", "operator-panic-accessor",
     "node-mainnet-without-pilot", "operator-test-signer-signs-mainnet", "escape-wallet-admits-unbound",
     "escape-child-fee-unbounded", "escape-package-floor-unread", "escape-package-feerate-bounded",
     "escape-package-weight-unbounded", "escape-child-kept-too-cheap", "escape-child-size-fixed",
@@ -1911,6 +1911,16 @@ def node_controls(plant):
                          "@[implemented_by S25.controlFast] def S25.controlSlow : Nat := 1\n")
         command(("lake", "build", "Node.Main"), scratch)
         expect_failure(WALK, scratch, "error: S25.controlSlow has an implemented_by attribute",
+                       extra_env={"BTC_POLICY_WALK_ROOT": "node"})
+
+    @plant("node-handle-inductive")
+    def run(scratch):
+        replace_once(scratch / "Node/Poison.lean", "private def Cell : Type := CellType.type\n\n"
+                     "private instance : Nonempty Cell := CellType.property\n",
+                     "private inductive Cell where | unavailable\n\n"
+                     "private instance : Nonempty Cell := ⟨.unavailable⟩\n")
+        command(("lake", "build", "Node.Main"), scratch)
+        expect_failure(WALK, scratch, "which is not opaque, to native code",
                        extra_env={"BTC_POLICY_WALK_ROOT": "node"})
 
     @plant("operator-panic-accessor")

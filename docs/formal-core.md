@@ -156,7 +156,8 @@ fails the audit.
 `tools/Walk.lean` reads the same axioms from every declaration that the programs hold, and refuses a
 value the kernel does not have: an `unsafe`, `partial` or `opaque` declaration, `implemented_by`, `extern`,
 an `init` attribute, a `csimp` lemma, and a body that takes the name under which Lean compiles another
-one. The exceptions are the native functions it lists, the bodies Lean itself writes, and two loops of
+one. It refuses a handle of a native object whose type is not `opaque`, because Lean would choose the
+form of its value and not count its references. The exceptions are the native functions it lists, the bodies Lean itself writes, and two loops of
 the node that no theorem speaks of. The word `csimp` may not stand in a walked source at all, because a
 local lemma leaves no record.
 

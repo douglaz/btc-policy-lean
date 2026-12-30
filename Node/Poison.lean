@@ -5,11 +5,15 @@ namespace Node.Poison
 
 abbrev Rank := S25.LockRank
 
-private inductive Cell where
-  | unavailable
+private opaque CellType : NonemptyType
+
+/-- The guard's native word. An opaque type is counted as an object, as C returns one. -/
+private def Cell : Type := CellType.type
+
+private instance : Nonempty Cell := CellType.property
 
 @[extern "btc_policy_node_guard_create"]
-private opaque newCell (locked poisoned : Bool) : BaseIO Cell := pure .unavailable
+private opaque newCell (locked poisoned : Bool) : BaseIO Cell
 
 @[extern "btc_policy_node_guard_read"]
 private opaque readCell (state : @& Cell) : BaseIO UInt64 := pure 3

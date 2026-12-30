@@ -156,11 +156,22 @@ def endless (moduleName name : Name) : Bool :=
   moduleName == `Node.Guardian && name == `Node.Guardian.answer ||
     moduleName == `Node.Poison && name == `Node.Poison.State.publish
 
+/-- The walked types in the signature of a native function that are not opaque, by the names behind any
+definition. Lean picks the form of an inductive type's values from its constructors: one with a single
+empty constructor is a plain number to it, and an object that C returns in its place is never released. -/
+partial def openHandles (env : Environment) (signature : Expr) : Array Name :=
+  signature.getUsedConstants.flatMap fun name => match env.find? name with
+    | some (.inductInfo _) =>
+      if (env.getModuleIdxFor? name).any fun i => checkedModule env.header.moduleNames[i.toNat]! then #[name] else #[]
+    | some (.defnInfo d) => if d.type.isSort then openHandles env d.value else #[]
+    | _ => #[]
+
 /-- What the kernel does not unfold in `info`, so a program that runs it does what nothing proved. An
-opaque type, the handle of a native object, is erased and holds no value. -/
+opaque type, the handle of a native object, is erased and holds no value, also when it comes with the
+proof that it has one. -/
 def unfolds? (info : ConstantInfo) : Option String :=
   match info with
-  | .opaqueInfo o => if o.type.isSort then none else some "opaque"
+  | .opaqueInfo o => if o.type.isSort || o.type.isConstOf ``NonemptyType then none else some "opaque"
   | .defnInfo d => match d.safety with
     | .safe => none
     | .unsafe => some "unsafe"
@@ -192,6 +203,9 @@ private def inspect (alreadyChecked : Array Name) : CommandElabM Nat := do
     let native := (getExternAttrData? env name).map (allowedExtern moduleName name)
     if native == some false then
       logError m!"{name} has an extern attribute"
+    if native.isSome then
+      for handle in openHandles env info.type do
+        logError m!"{name} passes {handle}, which is not opaque, to native code"
     if let some impl := Compiler.implementedByAttr.getParam? env name then
       unless isGeneratedCtorIdx env name impl do
         logError m!"{name} has an implemented_by attribute"
