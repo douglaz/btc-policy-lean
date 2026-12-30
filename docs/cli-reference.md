@@ -363,7 +363,7 @@ Each refusal prints the listed message on standard error and exits with the list
 `btc-policy-operator --help` prints every command, and `btc-policy-operator spend --help` also what a
 Spend's display does not show. An unrecognized command or an argument list the
 parser cannot read prints usage on standard error and exits 2. A recognized command exits 1 with
-`refused: <reason>` on standard error when it refuses an option or operation. `receive` exits 2,
+`refused: <reason>` on standard error when it refuses an option or operation. `receive` and `balance` exit 2,
 with the reason before the usage, on any fault in their options. `status` exits 3 when
 something needs attention, `watch` exits 3 when it raised an alert and 1 when neither standard output nor
 `--log` took a line of it, and `backup verify` exits 3 when a check was not run. `spend submit`,
@@ -371,7 +371,7 @@ something needs attention, `watch` exits 3 when it raised an alert and 1 when ne
 standard output; prompts, warnings and every other report go to standard error.
 [What the end means](operator-guide.md#a-hot-spend)
 
-`spend plan`, `refresh plan`, `recover plan` and `recover finalize` wait for a full UTXO-set scan with
+`spend plan`, `refresh plan`, `recover plan`, `recover finalize` and `balance` wait for a full UTXO-set scan with
 no time limit, print its progress on standard error, and exit 1 on an interrupt during it. The guide gives one flow per section, each step with its command and the output
 to expect. [Operator guide](operator-guide.md)
 
@@ -407,6 +407,7 @@ Usage: btc-policy-operator --help
            [--max-age-secs N] [--core HOST:PORT --core-auth FILE --escape-wallet NAME]
        btc-policy-operator retire plan --sealed DIR [--balance SATS] [--successor DIR] [--record FILE]
        btc-policy-operator receive --sealed DIR [--retire]
+       btc-policy-operator balance (--sealed DIR | --backup FILE) --core HOST:PORT --core-auth FILE
        SUBMITTING is --core HOST:PORT --core-auth FILE --journal FILE --watch-grace-secs N [--node N].
        Give --watch-grace-secs at least the guardians' longest combine_slack_secs and 60 more.
        spend submit and freeze show the spend, take the word SPEND and then the PIN from standard input.
@@ -423,6 +424,8 @@ Usage: btc-policy-operator --help
        Before the first mainnet deposit compare it with deriveaddresses of an offline Bitcoin Core.
        receive --retire marks the address as no longer to be used, in the file
        DIR.<16 characters of the wallet id>.retired beside DIR. After that receive refuses to print it.
+       balance lists the confirmed coins. Its total is a confirmed-chain total, never available-to-spend
+       value: a confirmed coin whose vault spend is in the mempool keeps counting until that spend confirms.
 ```
 
 | Command | What it does |
@@ -440,6 +443,7 @@ Usage: btc-policy-operator --help
 | `backup challenge`, `backup verify` | Check a backup before the vault is funded |
 | `retire plan` | State the routes out of a vault and check a successor |
 | `receive` | Print the vault's one deposit address, from the sealed set alone, or mark it as retired. [Deposit address](operator-guide.md#the-deposit-address) |
+| `balance` | List every confirmed coin with its height and the time until Recovery can move it, and their total, from the sealed set or the descriptor backup alone. [Balance](operator-guide.md#balance) |
 | `test-sign` | Sign with a key file on a test network, after validating and displaying the whole group and before rewriting any file. It never signs for `bitcoin` |
 
 **What one window can release.** `hot_max_per_window` is a bound on each guardian's own

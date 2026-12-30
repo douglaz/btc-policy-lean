@@ -11,7 +11,7 @@ The commands come from three installed programs: `btc-policy-node` (a guardian),
 
 `btc-policy-operator` prints `refused: <reason>` and exits 1 when a command refuses an
 option or operation. An unrecognized command or an argument list the parser cannot read
-prints usage and exits 2, and so does any fault in the options of `receive`. `status` exits 3 when
+prints usage and exits 2, and so does any fault in the options of `receive` and `balance`. `status` exits 3 when
 something needs attention. `watch` exits 3 when it raised an alert, and 1 when nothing took a line of
 it (section 7). `backup verify` exits 3 when a check was not run.
 
@@ -331,6 +331,28 @@ fund the vault. Use the Bitcoin Core version of the [library table](libraries.md
 `-chain=regtest` for a vault of that network. This finds a mistake of the program. It does not find a descriptor
 that a hostile ceremony made.
 
+### Balance
+
+`balance` asks the coordinator's own Bitcoin Core (section 5) for every confirmed coin of the vault:
+
+```sh
+btc-policy-operator balance --sealed desk/assembly/sealed --core 127.0.0.1:8332 --core-auth desk/core.auth
+```
+
+```text
+tip height 114, median time past 1798629811
+coin d9bc0762dce350b9ee479d8eaae05faaffa939f20460493ed2ab933ebd1a33fc:0 50000000 sat: spendable at median time past 1798630322, 511 s after the tip's 1798629811; confirmed at height 114
+coin eb18670fe10fdf4438ed6f326395e9ec346a8056c0423ae8d43169ad5b966f39:0 100000000 sat: spendable at median time past 1798629622, 0 s left, reached at the tip's 1798629811; confirmed at height 102
+earliest maturity at median time past 1798629622
+confirmed-chain total, not available-to-spend value: 2 coin(s), 150000000 sat
+```
+
+The seconds are what is left, at the tip's median time past, until two cold keys can move that coin
+(section 8). The total is a confirmed-chain total, never available-to-spend value: a coin whose vault spend is in
+the mempool keeps counting until that spend confirms, and a new coinbase output counts too. An empty vault has
+0 coins and exits 0. `--backup` with the `descriptor-backup.json` in place of `--sealed` needs nothing else of the
+vault, so the time can be read when the desk is gone.
+
 ## 5. Spend, refresh and freeze
 
 The coordinator plans, the user reads and signs, the coordinator submits. `--core` is the
@@ -339,7 +361,7 @@ coordinator's own Bitcoin Core on `127.0.0.1`, and `--core-auth` a file that hol
 no symbolic link and at most 4096 bytes. It is read again for each call, so a restarted Core needs no
 new command.
 
-`spend plan`, `refresh plan`, `recover plan` and `recover finalize` first scan that Core's whole
+`spend plan`, `refresh plan`, `recover plan`, `recover finalize` and `balance` first scan that Core's whole
 UTXO set for the vault's coins. On mainnet this takes minutes, and hours on a slow disk. The
 command waits for as long as it takes and shows progress on standard error. It then adds the blocks
 that arrived meanwhile and checks each coin against its own block. A command that says
@@ -935,7 +957,7 @@ members, and to the manifest where there is one, before they contact Bitcoin Cor
 
    ```text
    tip height 131, median time past 1798495680
-   coin 651d43459352eafe5202f0f6edba2886acc23dbc37da03bdcc842d31298e8f9d:1 69999719 sat: spendable at median time past 1798495429, reached at the tip's 1798495680
+   coin 651d43459352eafe5202f0f6edba2886acc23dbc37da03bdcc842d31298e8f9d:1 69999719 sat: spendable at median time past 1798495429, 0 s left, reached at the tip's 1798495680; confirmed at height 120
    earliest maturity at median time past 1798495429
    recovery 20c8f977f4de231ff418f2bb1072b33f4514fd5c463266c3d1f2337845b9788e version 2 sequence 4194305 on 1 input(s), 69998714 sat to bcrt1qq969fyga46mr3aefyvsyrd6umfg4zpzpkm65qt
    fee 1005 sat, 5.00 sat/vB over 201 vB, 0.00% of the coins spent, from the backend's estimate
@@ -986,7 +1008,7 @@ members, and to the manifest where there is one, before they contact Bitcoin Cor
 
    ```text
    recovery 20c8f977f4de231ff418f2bb1072b33f4514fd5c463266c3d1f2337845b9788e: two cold signatures on each of 1 input(s)
-   coin 651d43459352eafe5202f0f6edba2886acc23dbc37da03bdcc842d31298e8f9d:1 69999719 sat: spendable at median time past 1798495429, reached at the tip's 1798495680
+   coin 651d43459352eafe5202f0f6edba2886acc23dbc37da03bdcc842d31298e8f9d:1 69999719 sat: spendable at median time past 1798495429, 0 s left, reached at the tip's 1798495680; confirmed at height 120
    fee 1005 sat, 5.00 sat/vB over 201 vB, 0.00% of the coins spent
    accepted by Bitcoin Core's mempool test; not sent without --broadcast yes
    ```
@@ -1138,8 +1160,8 @@ btc-policy-operator receive --sealed desk/assembly/sealed --retire
 
 It writes `desk/assembly/sealed.<first 16 characters of the wallet id>.retired` beside the sealed folder, and `receive`
 on that folder then refuses. The mark does not travel with a copy of the folder, and it cannot stop a payment: tell
-everyone who has the address. Keep the sealed folder and the cold keys, and look at the address from time to time with
-your own Bitcoin Core: a late deposit raises no alert, and Recovery moves it once its lock has matured.
+everyone who has the address. Keep the sealed folder and the cold keys, and run `balance` from time to time: a late
+deposit raises no alert, and Recovery moves it once its lock has matured.
 
 ## 11. Mainnet
 

@@ -1,6 +1,5 @@
 import Operator.Ceremony
 import Operator.Plan
-import Operator.Recovery
 import Operator.Funding
 import Operator.EscapeWallet
 import Operator.Watch
@@ -41,6 +40,7 @@ private def modes : String :=
   "\n           [--max-age-secs N] [--core HOST:PORT --core-auth FILE --escape-wallet NAME]" ++
   "\n       btc-policy-operator retire plan --sealed DIR [--balance SATS] [--successor DIR] [--record FILE]" ++
   "\n       btc-policy-operator receive --sealed DIR [--retire]" ++
+  "\n       btc-policy-operator balance (--sealed DIR | --backup FILE) --core HOST:PORT --core-auth FILE" ++
   "\n       SUBMITTING is --core HOST:PORT --core-auth FILE --journal FILE --watch-grace-secs N [--node N]." ++
   "\n       Give --watch-grace-secs at least the guardians' longest combine_slack_secs and 60 more." ++
   "\n       spend submit and freeze show the spend, take the word SPEND and then the PIN from standard input." ++
@@ -56,7 +56,9 @@ private def modes : String :=
   "\n       receive prints the vault's one deposit address. It has no index: every deposit reuses this address." ++
   "\n       Before the first mainnet deposit compare it with deriveaddresses of an offline Bitcoin Core." ++
   "\n       receive --retire marks the address as no longer to be used, in the file" ++
-  "\n       DIR.<16 characters of the wallet id>.retired beside DIR. After that receive refuses to print it."
+  "\n       DIR.<16 characters of the wallet id>.retired beside DIR. After that receive refuses to print it." ++
+  "\n       balance lists the confirmed coins. Its total is a confirmed-chain total, never available-to-spend" ++
+  "\n       value: a confirmed coin whose vault spend is in the mempool keeps counting until that spend confirms."
 
 def usage : String := "Usage: btc-policy-operator --help" ++ modes
 
@@ -243,6 +245,11 @@ private def dispatch (args : Args) : Run String := do
       let _ ← args.opt "retire"
       args.one "sealed"
     Funding.receive (← Sealed.load directory) (args.flags.any (·.1 == "retire"))
+  | ["balance"] =>
+    grammar do
+      args.only 1 ["sealed", "backup", "core", "core-auth"]
+      let _ := (← args.opt "sealed", ← args.opt "backup", ← Core.named args)
+    Funding.balance (← Recovery.Cold.load args (live := true)) (← Core.open args)
   | ["pending"] =>
     args.only 1 ["sealed", "key", "bearers", "journal"]
     let journal ← args.one "journal"

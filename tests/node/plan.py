@@ -1,4 +1,4 @@
-"""`spend plan`, `refresh plan`, `recover` and `receive` against a real Bitcoin Core.
+"""`spend plan`, `refresh plan`, `recover`, `receive` and `balance` against a real Bitcoin Core.
 
 The test holds every key of its vaults and starts no guardian. It signs each planned file with the
 program's own signer, adds the nodes' signatures, and lets Core judge and mine the transaction. A proxy
@@ -863,7 +863,8 @@ def receives(desk):
                   ("--sealed", sealed, "--retire", "--retire"), ("--sealed", sealed, "--core", "127.0.0.1:1")):
         run = desk.ask("receive", *words)
         insist(run.returncode == 2 and "Usage: " in run.stderr and not run.stdout, f"the grammar of receive: {words}: {run}")
-    for command, text in (("receive", "every deposit reuses this address"),):
+    for command, text in (("receive", "every deposit reuses this address"), ("balance", "never available-to-spend"),
+                          ("balance", "keeps counting until that spend confirms")):
         insist(text in desk.ask(command, "--help").stdout, f"the help of {command} lacks: {text}")
 
     # The mark lies beside the folder, by whatever name the folder is given, and the sealed set stays as it was.
@@ -883,8 +884,71 @@ def receives(desk):
                f"a retired address was given: {run}")
 
 
+def balances(desk):
+    """Every confirmed coin with its height and remaining time, whatever the mempool does, and an empty vault."""
+    core, lock = desk.core, 4194304 + 1  # 512 s
+    vault, _ = desk.vault(recovery_lock=lock)
+    backup = vault.folder / "backup.json"
+    shutil.copyfile(vault.sealed / "descriptor-backup.json", backup)
+    flags = ("--core-auth", desk.auth, "--core")
+
+    def shows(coins, what):
+        """The report as computed here from Bitcoin Core's own headers."""
+        tip = core("getblockheader", core("getbestblockhash"))
+        clock, due, lines = tip["mediantime"], [], []
+        for txid, vout, amount in sorted(coins):
+            tx = core("getrawtransaction", txid, True)
+            height = core("getblockheader", tx["blockhash"])["height"]
+            due.append(core("getblockheader", core("getblockhash", height - 1))["mediantime"] + 512)
+            left = f"{due[-1] - clock} s after the tip's {clock}" if due[-1] > clock else f"0 s left, reached at the tip's {clock}"
+            young = "coinbase" in tx["vin"][0] and tip["height"] < height + 99
+            lines.append(f"coin {txid}:{vout} {amount} sat: spendable at median time past {due[-1]}, {left}; confirmed at height {height}" +
+                         (f"; a coinbase output, not before height {height + 99}" if young else ""))
+        wanted = "\n".join([f"tip height {tip['height']}, median time past {clock}", *lines,
+                            f"earliest maturity at median time past {min(due)}" if due else "the vault holds no confirmed coin",
+                            f"confirmed-chain total, not available-to-spend value: {len(coins)} coin(s), {sum(coin[2] for coin in coins)} sat\n"])
+        for source in (("--sealed", vault.sealed), ("--backup", backup)):
+            with Proxy(core, lambda *_: None) as proxy:
+                run = desk.ask("balance", *source, *flags, f"{j.HOST}:{proxy.server_port}")
+            insist(run.returncode == 0 and run.stdout == wanted, f"a balance: {what}: {run.stdout}{run.stderr} and not {wanted}")
+            called = {name for name, _ in proxy.calls}
+            insist(called <= METHODS - {"gettxout", "gettxspendingprevout", "getmempoolinfo", "estimatesmartfee"},
+                   f"a balance made another call: {called}")
+
+    try:
+        shows([], "an empty vault")
+        # The block of `edge` moves the median time past by 1000 s, so its own time and its predecessor's differ.
+        old = desk.pay(vault, 1_000_000)
+        desk.later(700)
+        core("setmocktime", core("getblockheader", core("getbestblockhash"))["mediantime"] + 1000)
+        core.mine(5)
+        edge = desk.pay(vault, 500_000, 40_000)
+        coins = old + edge + desk.pay(vault, 30_000)
+        block, = core("generatetoaddress", 1, core("deriveaddresses", vault.manifest["vault_descriptor"])[0])
+        reward = core("getblock", block, 2)["tx"][0]
+        coins.append((reward["txid"], 0, int(reward["vout"][0]["value"] * j.COIN)))
+        shows(coins, "coins of four ages")
+        spend = core("sendrawtransaction", finalize(vault, edge[:1], [(100_000, vault.script), (380_000, j.wpkh(vault.destinations[0]))]))
+        shows(coins, "a coin spent in the mempool")
+        core.mine()
+        shows([coin for coin in coins if coin != edge[0]] + [(spend, 0, 100_000)], "a confirmed spend with its change")
+    finally:
+        core("setmocktime", 0)
+
+    here = f"{j.HOST}:{core.rpc}"
+    for words in ((), ("--sealed", vault.sealed, "--backup", backup, *flags, here), ("--sealed", vault.sealed, *flags, "nowhere"),
+                  ("--sealed", vault.sealed, "--core", here), ("--sealed", vault.sealed, "--out", backup, *flags, here)):
+        run = desk.ask("balance", *words)
+        insist(run.returncode == 2 and "Usage: " in run.stderr and not run.stdout, f"the grammar of balance: {words}: {run}")
+    backup.write_text(backup.read_text().replace('"regtest"', '"signet"'))
+    with Proxy(core, lambda *_: None) as proxy:
+        run = desk.ask("balance", "--backup", backup, *flags, f"{j.HOST}:{proxy.server_port}")
+    insist(run.returncode == 1 and "does not serve the network" in run.stderr and not run.stdout and
+           [name for name, _ in proxy.calls] == ["getblockchaininfo"], f"a balance on another network: {proxy.calls} {run}")
+
+
 CASES = (recovers_some, set_aside, recovers_long, recovers, confirms, unsupported, altered, parents, replies, coverage, early,
-         refreshes, recovered, receives)
+         refreshes, recovered, balances, receives)
 
 
 def main():

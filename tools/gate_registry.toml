@@ -856,7 +856,7 @@ controls = ["plan-null-ignored", "plan-close-skipped", "plan-mempool-unread", "p
             "plan-write-unflushed", "plan-write-left",
             "recovery-immature-composed", "recovery-previous-unread", "recovery-own-transaction-unread",
             "recovery-offer-unchecked", "recovery-parents-unbounded", "recovery-address-unproved",
-            "receive-mark-unread", "receive-network-unread"]
+            "receive-mark-unread", "receive-network-unread", "balance-young-left-out", "balance-lock-from-own-block"]
 full = "The composer controls rebuild the operator in isolation and run it against a real Bitcoin Core."
 
 [[entry]]

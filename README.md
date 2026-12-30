@@ -42,7 +42,7 @@ pilot. [SECURITY.md](SECURITY.md) has the scope of the evidence, and the
 | --- | --- |
 | `btc-policy-verify` | Offline verifier: checks the five public files of a sealed ceremony and validates signing requests against them |
 | `btc-policy-node` | One guardian of the federation, from its ceremony to its end |
-| `btc-policy-operator` | The operator's kit: ceremony, deposit address, spends, Refresh, freeze, status, watch, escape wallet, cold Recovery, backup check and retirement plan |
+| `btc-policy-operator` | The operator's kit: ceremony, deposit address, balance, spends, Refresh, freeze, status, watch, escape wallet, cold Recovery, backup check and retirement plan |
 | `S25Core`, `S25Proofs`, `S25Exhibits` | The executable state machine the node runs, the proofs about it, and deterministic examples |
 
 Production code is Lean 4 plus a C shim in `c/` over libsecp256k1 and, for the node and the

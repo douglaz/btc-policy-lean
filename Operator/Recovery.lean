@@ -11,7 +11,7 @@ open Node.BackendJson (field array nat str bool)
 open Psbt (Coin Packet)
 open Compose (Fees)
 
-/-- What Recovery needs of a vault, all of it in the descriptor backup (`OPR-74`). -/
+/-- What Recovery and `balance` need of a vault, all of it in the descriptor backup (`OPR-74`). -/
 structure Cold where
   template : VaultTemplate
   network : Node.Configuration.Network
@@ -20,12 +20,12 @@ structure Cold where
 
 /-- `OPS-23`: a sealed set, whose descriptor backup must be there and agree with it, or that file alone. A set
     sealed before the current integer, nesting and size limits, or with a channel key that two guardians
-    share, still recovers (`OPR-12`, `OPR-74`). -/
-def Cold.load (args : Args) : Run Cold := do
+    share, still recovers (`OPR-12`, `OPR-74`). `live` takes a sealed set as every other command does. -/
+def Cold.load (args : Args) (live := false) : Run Cold := do
   let (template, network) ← match ← args.opt "sealed", ← args.opt "backup" with
     | some directory, none => do
-      let vault ← Sealed.load directory (cold := true)
-      pure (vault.vault.template, ← vault.descriptorBackup (cold := true))
+      let vault ← Sealed.load directory (cold := !live)
+      pure (vault.vault.template, ← if live then pure vault.vault.network else vault.descriptorBackup (cold := true))
     | none, some path => do
       let (descriptor, network) ← readDescriptorBackup path (cold := true)
       pure (← need (coldTemplate descriptor).toOption s!"{path}: its vault_descriptor is no vault of this program", network)
@@ -48,8 +48,15 @@ private def Cold.mature (vault : Cold) (tip : Accepted) (row : Row) : Bool :=
 private def Cold.line (vault : Cold) (tip : Accepted) (row : Row) : String :=
   let due := vault.due row
   s!"coin {row.coin.name} {row.coin.amount} sat: spendable at median time past {due}, " ++
-    (if tip.time < due then s!"{due - tip.time} s after the tip's {tip.time}" else s!"reached at the tip's {tip.time}") ++
+    (if tip.time < due then s!"{due - tip.time} s after the tip's {tip.time}" else s!"0 s left, reached at the tip's {tip.time}") ++
+    s!"; confirmed at height {row.coin.height}" ++
     (if row.immature tip.height then s!"; a coinbase output, not before height {row.coin.height + 99}" else "")
+
+/-- `OPR-62`: the accepted tip, every coin with its maturity, and the earliest one. -/
+def Cold.report (vault : Cold) (tip : Accepted) : String :=
+  let first := tip.rows.foldl (fun first row => min first (vault.due row)) (tip.rows.head?.elim 0 vault.due)
+  "\n".intercalate (s!"tip height {tip.height}, median time past {tip.time}" :: tip.rows.map (vault.line tip) ++
+    [if tip.rows.isEmpty then "the vault holds no confirmed coin" else s!"earliest maturity at median time past {first}"])
 
 /-- `OPR-37`: the destination is parsed here and bound to the vault's network, so no backend can name another. -/
 private def Cold.destination (vault : Cold) (address : String) : Run ByteArray :=
@@ -78,7 +85,7 @@ private def Terms.size (t : Terms) (inputs : Nat) : Nat := t.vault.size inputs [
 
 private def Terms.fee (t : Terms) (inputs : Nat) : Nat := t.fixed.getD (t.fees.rate * t.size inputs)
 
-private def value (rows : List Row) : Nat := Compose.total (rows.map (·.coin))
+def value (rows : List Row) : Nat := Compose.total (rows.map (·.coin))
 
 /-- `OPR-35`'s two bounds. Each input carries its whole creating transaction. -/
 private def Terms.fits (t : Terms) (rows : List Row) : Bool :=
@@ -137,9 +144,7 @@ def plan (vault : Cold) (core : Core) (coins : List String) (address : String) (
   newFile out
   discard <| core.chain vault.network
   let tip ← core.inventory vault.script vault.network
-  let first := tip.rows.foldl (fun first row => min first (vault.due row)) (tip.rows.head?.elim 0 vault.due)
-  told ("\n".intercalate (s!"tip height {tip.height}, median time past {tip.time}" :: tip.rows.map (vault.line tip) ++
-    [if tip.rows.isEmpty then "the vault holds no confirmed coin" else s!"earliest maturity at median time past {first}"]))
+  told (vault.report tip)
   if tip.rows.isEmpty then throw "there is nothing to recover"
   let chosen := tip.rows.filter fun row => named.isEmpty || named.contains (row.coin.txid, row.coin.vout)
   for (txid, vout) in named do

@@ -78,7 +78,7 @@ NODE_CONTROLS = {
     "plan-write-unflushed", "plan-write-left", "operator-reply-end-awaited", "sign-reply-at-length",
     "recovery-immature-composed", "recovery-previous-unread", "recovery-own-transaction-unread", "recovery-offer-unchecked",
     "recovery-parents-unbounded", "recovery-address-unproved",
-    "receive-mark-unread", "receive-network-unread",
+    "receive-mark-unread", "receive-network-unread", "balance-young-left-out", "balance-lock-from-own-block",
     "status-catching-up-accepted", "status-window-per-guardian", "status-recheck-ages-heartbeats", "status-journal-before-answers",
     "status-repeats-peer-text", "watch-repeats-peer-text", "watch-escape-unavailable-omitted",
     "watch-recovery-explained", "watch-last-words-lost", "watch-dropped-reject-read-as-none", "watch-gap-untold", "watch-consumed-before-line", "watch-file-holds-text",
@@ -384,7 +384,7 @@ def node_smoke(root):
                                 "ceremony assemble", "ceremony seal", "spend plan", "spend submit", "refresh plan",
                                 "refresh submit", "freeze", "test-sign", "recover plan", "recover finalize",
                                 "key new", "escape-wallet init", "escape-wallet serve", "status", "pending", "watch",
-                                "backup challenge", "backup verify", "retire plan", "receive"))):
+                                "backup challenge", "backup verify", "retire plan", "receive", "balance"))):
             executable = directory / name
             command(("install", "-m", "0755", root / ".lake/build/bin" / name, executable), root)
             linked = command(("ldd", executable), root, capture=True)
@@ -2112,7 +2112,7 @@ def node_controls(plant):
              "some file => some (2 * file.limit)", "a file over its limit: manifest.json"),
             ("ceremony-file-mode-from-umask", "c/node.c", "fchmod(fd, S_IRUSR | S_IWUSR) == 0 || modeless(fd);", "true;",
              "modes are not 0700 and 0600: "),
-            ("recovery-reads-live-limits", "Operator/Recovery.lean", "Sealed.load directory (cold := true)",
+            ("recovery-reads-live-limits", "Operator/Recovery.lean", "Sealed.load directory (cold := !live)",
              "Sealed.load directory", "recover refused an older set: plan on integer-hot-window-secs"),
             ("recovery-refuses-repeated-channel", "Verifier/Reader.lean", "    if !cold && channels.contains", "    if channels.contains",
              "recover refused an older set: plan on node-channel-repeated"),
@@ -2397,6 +2397,10 @@ def node_controls(plant):
              'match ← (System.FilePath.mk "none").symlinkMetadata.toBaseIO with', "receives", "plan: a retired address was given: "),
             ("receive-network-unread", "Funding", "renderPayee vault.vault.network vault.script", 'renderPayee "regtest" vault.script',
              "receives", "plan: the deposit address: good-bitcoin: "),
+            ("balance-young-left-out", "Funding", "Recovery.value tip.rows", "Recovery.value (tip.rows.filter (!·.immature tip.height))",
+             "balances", "plan: a balance: coins of four ages: "),
+            ("balance-lock-from-own-block", "Recovery", "row.since + lockSecs", "row.time + lockSecs",
+             "balances", "plan: a balance: coins of four ages: "),
             ("operator-reply-end-awaited", "../Node/Http", "receive · limit cut (beyond := true)", "receive · limit cut (toEnd := true)",
              "replies", "plan: a reply of Bitcoin Core: a whole reply")):
         @plant(name)

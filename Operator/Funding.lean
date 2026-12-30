@@ -1,6 +1,6 @@
-import Operator.Coordinator
+import Operator.Recovery
 
-/-! `receive`: the vault's one deposit address. -/
+/-! `receive` and `balance`: the vault's one deposit address, and the coins it holds. -/
 
 namespace Operator.Funding
 
@@ -26,5 +26,11 @@ def receive (vault : Sealed) (retire : Bool) : Run String := do
     ("written_at", toString (← Coordinator.unixNow)), ("wallet_id", Json.quote (hexEncode vault.vault.walletId)),
     ("network", Json.quote vault.vault.network), ("address", Json.quote address)] ++ "\n")
   return s!"retired {address}\nmarked in {path}: receive gives this address no more"
+
+/-- `OPR-58`: every confirmed coin of the vault and their sum, whatever the mempool does with them. -/
+def balance (vault : Recovery.Cold) (core : Core) : Run String := do
+  let tip ← core.inventory vault.script vault.network
+  return vault.report tip ++ s!"\nconfirmed-chain total, not available-to-spend value: {tip.rows.length} coin(s), " ++
+    s!"{Recovery.value tip.rows} sat"
 
 end Operator.Funding
