@@ -628,8 +628,9 @@ LEAN_EXPORT uint8_t btc_policy_node_guard_wallet(b_lean_obj_arg state, uint8_t s
 
 /* The count of an array that the program was built with is 0. Each later use of it would read the
    zeros of a wipe, in every thread, so nothing is written there. The first one is reported, and no
-   suite accepts that line from a node. */
-static bool program_constant(b_lean_obj_arg bytes)
+   suite accepts that line from a node. It is inlined because a call out of the wipe's own section would
+   keep all of this file in every program that links the wipe. */
+__attribute__((always_inline)) static inline bool program_constant(b_lean_obj_arg bytes)
 {
     static atomic_flag reported = ATOMIC_FLAG_INIT;
     if (!lean_is_persistent(bytes) || lean_sarray_size(bytes) == 0)
