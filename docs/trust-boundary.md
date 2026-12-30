@@ -284,6 +284,10 @@ Receive chunks, header and body arrays, parsed PIN bytes, hash state, channel en
 fields and relay payloads are scoped and wiped, and byte checks read
 them in place rather than through a boxed copy. The Lean runtime moves a short read out of
 the buffer it was received in, so the shim wipes that buffer before the runtime frees it.
+A wipe writes the array in place, so every other holder of it sees zeros. The shim cannot tell a
+harmful holder from the frame, promise or write queue that often keeps one, and does not refuse
+them. It refuses to load a key from bytes that something else holds, and it stops the process
+before it wipes a constant of the program.
 The runtime tests use generated markers and
 inspect backed writable mappings after selected ends of ownership. A header or body read keeps
 ownership of an incomplete local request for at most five seconds.

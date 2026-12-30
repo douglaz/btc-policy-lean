@@ -7,6 +7,7 @@ import json
 from pathlib import Path
 import random
 import runpy
+import signal
 import subprocess
 import tempfile
 
@@ -74,6 +75,9 @@ def check_scalar_boundaries(binary):
         result = subprocess.run([binary, "scalar-check", raw.hex()], check=True, capture_output=True, text=True)
         if result.stdout != expected + "\n" or result.stderr:
             raise ValueError(f"scalar {label}: expected {'acceptance' if valid else 'refusal'}")
+    result = subprocess.run([binary, "wipe-constant"], capture_output=True, text=True)
+    if (result.returncode, result.stderr) != (-signal.SIGABRT, "a wipe reached a constant of the program\n"):
+        raise ValueError("wiped constant: expected an abort")
     print("Scalar boundaries: PASS (0, 1, q - 1, q, 2^256 - 1)", flush=True)
 
 

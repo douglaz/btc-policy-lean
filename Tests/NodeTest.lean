@@ -39,6 +39,7 @@ def run : List String → IO UInt32
   | ["chain"] => Chain.run
   | ["config", dir] => Config.run dir
   | ["config-wipes"] => Config.wipes
+  | ["wipe-constant"] => Config.wipeConstant
   | ["pin-check"] => Config.pins
   | ["storage-check", path] => Config.storage path false
   | ["storage-check", path, "--allow-durable-storage"] => Config.storage path true

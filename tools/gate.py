@@ -54,13 +54,14 @@ NODE_CONTROLS = {
     "operator-reply-end-unread", "start-output-required", "thread-shortage-fatal",
     "deadline-takes-task-lock", "deadline-stop-from-promise",
     "vault-repair-moves-cache", "vault-scan-needs-its-tip", "wallet-checkpoint-unrecorded", "wallet-import-first-tip", "wallet-range-unbounded",
+    "wipe-constant-admitted",
     "config-accepts-revision-four", "config-operator-horizon",
     "config-default-combine-slack", "config-retired-pin-table", "config-pin-first-match-returns",
     "config-pin-role-unchecked", "config-short-combine-slack",
     "config-pin-input-unwiped", "config-argon2-output-unwiped", "config-tagged-output-unwiped",
     "connection-cap-exceeded", "decode-wipe-in-verifier", "envelope-digest-joined", "envelope-fields-unwiped",
     "envelope-sender-unbound", "health-peers-any-give-up",
-    "guardian-clone-accepted", "key-draw-unwiped", "key-scalar-reduced", "lifecycle-latch-first", "lifecycle-marker-before-bind",
+    "guardian-clone-accepted", "key-draw-unwiped", "key-load-shared", "key-scalar-reduced", "lifecycle-latch-first", "lifecycle-marker-before-bind",
     "lifecycle-non-loopback", "lifecycle-outer-poison", "lifecycle-replay-file", "lifecycle-shed-pin",
     "node-handle-inductive", "node-linked-hook", "node-panic-accessor", "node-reached-hook", "node-walk-core-override", "operator-panic-accessor",
     "node-mainnet-without-pilot", "operator-test-signer-signs-mainnet", "escape-wallet-admits-unbound",
@@ -1340,6 +1341,19 @@ def node_controls(plant):
         replace_once(scratch / "c/node.c", anchor, reduction + anchor)
         command(("lake", "build", "node-test"), scratch)
         expect_failure(scalar_boundary_command(), scratch, "scalar maximum: expected refusal", exact=True)
+
+    @plant("key-load-shared")
+    def run(scratch):
+        replace_once(scratch / "c/node.c", "bool sole = holders == 1 || holders == -1;", "bool sole = holders != 0;")
+        command(("lake", "build", "node-test"), scratch)
+        expect_failure((".lake/build/bin/node-test", "config-wipes"), scratch,
+                       "node-test: a key was loaded from bytes with another holder", exact=True)
+
+    @plant("wipe-constant-admitted")
+    def run(scratch):
+        replace_once(scratch / "c/node.c", "    refuse_constant(bytes);\n", "")
+        command(("lake", "build", "node-test"), scratch)
+        expect_failure(scalar_boundary_command(), scratch, "wiped constant: expected an abort", exact=True)
 
     @plant("key-draw-unwiped")
     def run(scratch):

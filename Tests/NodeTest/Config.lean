@@ -141,6 +141,11 @@ private def checkWipe (name : String) (scope : (ByteArray → IO ByteArray) → 
   if ← hasNonzeroByte retained then
     throw (IO.userError s!"buffer was not wiped for {name}")
 
+/-- A wipe of a value that the program was built with, which must stop the process. -/
+def wipeConstant : IO UInt32 := do
+  Node.Secret.wipe "public constant".toUTF8
+  return 0
+
 def wipes : IO UInt32 := do
   let pin := "public wipe fixture".toUTF8
   let params : Node.Argon2.Params := { passes := 1, memoryKiB := 8, lanes := 1 }
@@ -149,6 +154,11 @@ def wipes : IO UInt32 := do
   checkWipe "Argon2id output" fun use =>
     Node.Argon2.withDigest params pin salt .empty .empty use
   checkWipe "tagged hash output" (Node.TaggedHash.withTaggedHash "wipe fixture" pin)
+  let some drawn ← Node.Secret.randomBytes 32 | throw (IO.userError "no randomness")
+  let shared ← IO.mkRef drawn
+  unless (← Node.Secret.loadKey (← shared.get)) matches .error 2 do
+    throw (IO.userError "a key was loaded from bytes with another holder")
+  if ← hasNonzeroByte (← shared.get) then throw (IO.userError "a refused scalar was not wiped")
   -- The locked slot store after its explicit wipe, as a guardian that stops leaves it.
   let slots ← PinSlots.load (params, salt, .mk (Array.replicate 32 7), 7) (params, salt, .mk (Array.replicate 32 9), 9)
   let store := slots.first.store
@@ -161,7 +171,7 @@ def wipes : IO UInt32 := do
   if !held || (← Node.Secret.slotsHold store verifier) || (← Node.Secret.slotSalt store 0).size != 0 ||
       (← Node.Secret.readSlot store 1 verifier roleDigest) >>> 8 != 0 then
     throw (IO.userError "the PIN slot store kept a slot after its wipe")
-  IO.println "config wipes: PASS (PIN hash input, Argon2id output, tagged hash output, PIN slot store)"
+  IO.println "config wipes: PASS (PIN hash input, Argon2id output, tagged hash output, shared scalar, PIN slot store)"
   return 0
 
 /-- The ceremony's PIN prompt alone: two different lines with the terminal echo off. -/

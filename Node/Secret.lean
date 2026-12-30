@@ -1,7 +1,8 @@
 namespace Node.Secret
 
 /-- The caller owns the memory and must finish reading it before this call.
-    Any reference to the same array sees the zeros. -/
+    Any reference to the same array sees the zeros: a caller's frame, a promise and a socket's write
+    queue often hold one more, so the shim cannot refuse it. It stops the process at a constant. -/
 @[extern "btc_policy_node_wipe_bytes"]
 opaque wipe (bytes : @& ByteArray) : BaseIO Unit := pure ()
 
@@ -48,7 +49,8 @@ def frameHex (head payload tail : @& ByteArray) : ByteArray := Id.run do
 /-- A native locked allocation, wiped and unlocked by its finalizer. -/
 opaque Key : Type := Unit
 
-/-- Consumes the scalar bytes in place, including on failure. -/
+/-- Consumes the scalar bytes in place, including on failure. Error 1 is a scalar out of range, and
+    error 2 a failed allocation or lock, or bytes that something else still holds. -/
 @[extern "btc_policy_node_key_load"]
 opaque loadKey (scalar : @& ByteArray) : BaseIO (Except Nat Key) := pure (.error 1)
 

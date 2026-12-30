@@ -343,9 +343,9 @@ controls = ["ceremony-evidence-copy"]
 
 [[entry]]
 patterns = ["c/node.c"]
-functions = ["btc_policy_node_key_load"]
+functions = ["btc_policy_node_key_load", "btc_policy_node_wipe_bytes", "refuse_constant"]
 checks = ["node-config"]
-controls = ["key-scalar-reduced"]
+controls = ["key-load-shared", "key-scalar-reduced", "wipe-constant-admitted"]
 
 [[entry]]
 patterns = ["c/node.c"]
