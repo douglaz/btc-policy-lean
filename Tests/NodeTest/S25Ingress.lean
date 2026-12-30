@@ -455,6 +455,39 @@ def authorize (service : S25Ingress.Service) (c : S25.Candidate) (mode : S25.Par
 def directView (service : S25Ingress.Service) (c : S25.Candidate) : IO S25.ChainView :=
   service.localConfig.preflight (c.role == .refresh) [c.checked.inputs]
 
+/-- `CNF-158`: the mark of an exact Duress copy is read from its gate 12 write, while the copy is still in its
+    chain preflight. The holder decision of the pair's first Normal Carrier opens and arms, and the Hot spend
+    is frozen at its Hold. -/
+private def boundInPreflight (dir : System.FilePath) : IO Unit := do
+  let clock ← IO.mkRef (1000, 10)
+  let entered ← IO.Promise.new
+  let unblock ← IO.Promise.new
+  let hold ← IO.mkRef false
+  let service ← fixture dir (source := some (fixtureClock clock)) (readPreflight := do
+    if ← hold.get then
+      entered.resolve ()
+      let _ ← IO.wait unblock.result?)
+  sent service dir "normal.json"
+  let hot ← candidate service .hot
+  let pair := some (hot.id, (← candidate service .escape).id)
+  let view ← directView service hot
+  hold.set true
+  let job ← IO.asTask (prio := .dedicated) (send service dir "duress.json")
+  try
+    check (← within 4000 entered.result?) "S25 Duress copy did not reach its chain preflight"
+    let held ← snapshot service
+    let bound := held.intents.any fun i =>
+      i.nonceKey == "duress".toUTF8.data.toList && i.ruling && i.localDuress && i.boundPair == pair
+    check ((← send service dir "exact.channel" true).status == 200) "S25 first Normal Carrier did not acknowledge"
+    let opened := (← candidate service .hot).opened
+    let armed := !held.armed && (← snapshot service).armed
+    clock.set (1040, 50)
+    let released := (← authorize service hot .localWitness view) == .ok
+    check ((bound, opened, armed, released) == (true, true, true, false))
+      s!"S25 Duress copy in its preflight: bound {bound}, Hot opened {opened}, armed {armed}, released at its Hold {released}"
+  finally unblock.resolve ()
+  let _ ← IO.ofExcept (← IO.wait job)
+
 private def authorization (dir : System.FilePath) : IO Unit := do
   let clock ← IO.mkRef (1000, 10)
   let service ← fixture dir (source := some (fixtureClock clock))
@@ -815,6 +848,7 @@ def run (directory : String) (hold := false) : IO UInt32 := do
   witnessFields dir
   refusalOrder dir
   boundAtCommit dir
+  boundInPreflight dir
   resendWorkers dir
   alternateCapacity dir
   if hold then heldBody dir else IO.println "S25 ingress fixtures passed"

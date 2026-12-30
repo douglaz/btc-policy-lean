@@ -165,7 +165,8 @@ patterns = ["Node/S25/Ingress.lean"]
 controls = ["s25-sign-pin-unwiped", "s25-channel-envelope-unwiped", "s25-channel-poison-precedence",
             "s25-relay-resend-unwiped", "s25-relay-drops-unreachable", "s25-relay-retry-skips-expiry",
             "s25-relay-delays-unreached-peer", "s25-relay-ignores-reply-deadline", "s25-relay-ignores-retry-interval",
-            "s25-relay-worker-per-carrier", "s25-carrier-answers-during-ruling", "s25-carrier-holds-every-copy", "ruling-binding-undecoded"]
+            "s25-relay-worker-per-carrier", "s25-carrier-answers-during-ruling", "s25-carrier-holds-every-copy", "ruling-binding-undecoded",
+            "ruling-lookup-at-finish-only"]
 full = "The ingress memory and route controls rebuild the fixture executable in isolation."
 
 [[entry]]
