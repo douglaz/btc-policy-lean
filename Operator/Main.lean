@@ -242,7 +242,7 @@ private def dispatch (args : Args) : Run String := do
   | ["receive"] =>
     let directory ← grammar do
       args.only 1 ["sealed", "retire"]
-      unless ((← args.opt "retire").getD "").isEmpty do throw "--retire takes no value"
+      let _ ← args.opt "retire"
       args.one "sealed"
     Funding.receive (← Sealed.load directory) (args.flags.any (·.1 == "retire"))
   | ["balance"] =>
@@ -272,7 +272,7 @@ def run (arguments : List String) : IO UInt32 := do
     return 1
   let switches := if arguments.head? == some "watch" then ["once"]
     else if arguments.head? == some "ceremony" then ["allow-shared-parent"]
-    else if arguments.head? == some "receive" then ["retire"] else []
+    else if arguments.contains "receive" then ["retire"] else []
   let some args := Args.parseWith switches arguments
     | IO.eprintln usage; return 2
   if let some submit := submit args then

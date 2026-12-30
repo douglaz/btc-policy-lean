@@ -284,7 +284,8 @@ def local_values(desk):
 def older_sets(desk):
     """OPR-12: the limits of `WIR-1`, `MAN-33` and `MAN-39` and the refusal of a repeated channel key close
     no recovery of a set sealed before them.
-    `recover` reads such a set and stops only for want of a Bitcoin Core. Every other command refuses it."""
+    `recover` reads such a set and stops only for want of a Bitcoin Core. `status` and `balance` stand for the
+    other commands, which refuse it."""
     for name, needle in (("integer-hot-window-secs", "unsafe-integer"), ("integer-max-msg-bytes", "unsafe-integer"),
                          ("destination-nested-33", "too-deep"), ("node-channel-repeated", "channel-repeated:1")):
         folder = desk.fresh(TESTS / "reader_sets" / name)

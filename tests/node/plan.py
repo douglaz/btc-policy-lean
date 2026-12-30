@@ -859,13 +859,15 @@ def receives(desk):
     (damaged / "wallet-id.txt").write_text("00" * 32 + "\n")
     run = desk.ask("receive", "--sealed", damaged)
     insist(run.returncode == 1 and "is refused: " in run.stderr and not run.stdout, f"a damaged set gave an address: {run}")
+    shutil.copytree(sealed, sealed.with_name(f"{sealed.name}\ufffd"))  # What Lean makes of the last case's path.
     for words in ((), ("--sealed", sealed, "more"), ("--sealed", sealed, "--sealed", sealed),
                   ("--sealed", sealed, "--retire", "--retire"), ("--sealed", sealed, "--core", "127.0.0.1:1"),
                   ("--sealed", os.fsencode(sealed) + b"\xff")):
         run = desk.ask("receive", *words)
         insist(run.returncode == 2 and "Usage: " in run.stderr and not run.stdout, f"the grammar of receive: {words}: {run}")
-    run = desk.ask("--sealed", sealed, "receive", "--retire", "more")
-    insist(run.returncode == 2 and not list(sealed.parent.glob("*.retired")), f"the grammar of receive: {run}")
+    for value in ("more", ""):
+        run = desk.ask("--sealed", sealed, "receive", "--retire", value)
+        insist(run.returncode == 2 and not run.stdout and not list(sealed.parent.glob("*.retired")), f"the grammar of receive: {run}")
     for command, text in (("receive", "every deposit reuses this address"), ("balance", "never available-to-spend"),
                           ("balance", "keeps counting until that spend confirms")):
         insist(text in desk.ask(command, "--help").stdout, f"the help of {command} lacks: {text}")
