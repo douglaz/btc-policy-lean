@@ -665,7 +665,7 @@ private def delivery (dir : System.FilePath) : IO Unit := do
       s!"S25 Escape was delivered wrongly: {name}"
 
 /-- SPN-39: an export asks for the fee requirement, and the backend may leave that open. A second Escape,
-    which Core accepts, leaves before the first one asks. -/
+    which Core accepts, leaves before the first one asks. The settlement's reads come after the export. -/
 private def exportsLast (dir : System.FilePath) : IO Unit := do
   let clock ← IO.mkRef (1000, 10)
   let service ← fixture dir (source := some (fixtureClock clock))
@@ -681,6 +681,7 @@ private def exportsLast (dir : System.FilePath) : IO Unit := do
   let some target := short.checked.inputFacts.head? | throw (IO.userError "S25 target fixture input")
   let b ← Backed.create { coins := [⟨target.point, target.amount, 1, "51"⟩] }
   let events ← IO.mkRef []
+  b.before.set fun method => do if method == "gettxspendingprevout" then events.modify (· ++ ["settling"])
   let port := (← Probe.new).port none .broadcast
   let rt := { ← b.boot service with port := { port with
     accepts := fun _ bytes => return some <| match Backend.parseRaw bytes (keepStacks := false) with
@@ -689,11 +690,11 @@ private def exportsLast (dir : System.FilePath) : IO Unit := do
     requirement := do
       events.modify (· ++ ["asked"])
       return none
-    submit := fun bytes fence => do
+    submit := fun bytes fence => port.submit bytes fun write => fence do
       events.modify (· ++ ["sent"])
-      port.submit bytes fence } }
+      write } }
   job rt.releasePass
-  check ((← events.get) == ["sent", "asked"]) s!"S25 an export's fee question came before another Escape: {← events.get}"
+  check ((← events.get) == ["sent", "asked", "settling"]) s!"S25 release pass took an export out of turn: {← events.get}"
 
 /-- SPN-33: a checked mempool spender of a Hold's inputs settles it, with or
     without a local proposal. -/

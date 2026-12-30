@@ -195,8 +195,10 @@ other case nothing leaves on that pass, and the next pass asks again. The requir
 Core's two relay floors, compared in whole sat/kvB (`WTC-15`); without a reading of it nothing is
 exported. The node asks for it only for such an export, before it opens the session and again right
 before it sends. After the first answer it checks the Escape and its window again, and only then opens
-the session. A release pass takes its exports last, so a Core that is slow to answer this call holds up
-no other candidate of that pass; it does hold up the exports behind it and the next pass. The export
+the session. A release pass takes its exports after every candidate's own delivery, so a Core that is
+slow to answer this call holds up no other candidate of that pass. It does hold up the exports behind it,
+the settlement that ends the pass, and the next pass. The settlement comes last because its own reads
+would use up the export's window. The export
 happens inside `[T, T + combine_slack_secs]` and strictly after `T + delivery_horizon_secs`, so the
 horizon must sit below the slack. With the defaults the window is `(T + 60, T + 180]`. The federation
 never submits a below-floor parent itself.

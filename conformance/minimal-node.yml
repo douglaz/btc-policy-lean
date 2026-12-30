@@ -251,7 +251,7 @@ evidence:
   export-impostor: {run: s25-ingress, source: tests/s25_ingress.py, assertion: "S25 unproven escape operator was sent the parent: ", plants: [s25-operator-proof-unchecked]}
   export-receipt: {run: s25-ingress, source: Tests/NodeTest/S25Assembly.lean, assertion: "S25 escape operator reply recorded wrongly: ", plants: [s25-operator-receipt-unchecked]}
   export-late-contact: {run: s25-ingress, source: Tests/NodeTest/S25Assembly.lean, assertion: "S25 escape operator was contacted after the window closed", plants: [export-window-read-once]}
-  export-asks-last: {run: s25-ingress, source: Tests/NodeTest/S25Assembly.lean, assertion: "S25 an export's fee question came before another Escape: ", plants: [export-asks-in-turn]}
+  export-asks-last: {run: s25-ingress, source: Tests/NodeTest/S25Assembly.lean, assertion: "S25 release pass took an export out of turn: ", plants: [export-asks-in-turn, export-after-settlement]}
   export-early-contact: {run: s25-ingress, source: Tests/NodeTest/S25Assembly.lean, assertion: "S25 escape operator was contacted without a due fee shortfall", plants: [s25-operator-contacted-early]}
   export-fee-only: {run: s25-ingress, source: Tests/NodeTest/S25Assembly.lean, assertion: "S25 Escape rejected for another reason became a CPFP export", plants: [s25-export-any-rejection]}
   standalone-escape: {run: s25-ingress, source: Tests/NodeTest/S25Assembly.lean, assertion: "S25 standalone Escape did not broadcast", plants: []}
