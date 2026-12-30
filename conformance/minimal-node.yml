@@ -14,7 +14,7 @@
 # SPN-39, WTC-15, CNF-158 and CNF-166 were read against 253942b, and so were OPR-12, OPR-32,
 # OPR-56 to OPR-59, OPR-62, OPR-74 and CNF-124. MAN-16, MAN-17, WIR-13, WIR-33, STO-11,
 # API-26, CNF-102 and CNF-162 were read against 18cccb7, and so were MAN-28, MAN-33, MAN-47,
-# MAN-48, WIR-14, WIR-44, OPR-92 and CNF-186 to CNF-188.
+# MAN-48, WIR-14, WIR-44, OPR-92, CNF-186 to CNF-188, CNF-191 and CHN-23.
 schema_version: 2
 specification: "Protocol v2 clean architecture specification, numeric schema revision 5"
 specification_commit: 74e9401eb9e15f7e09813ee3c0c1e9b455536a4e
@@ -49,6 +49,9 @@ evidence:
   verdict-held: {run: journey, source: tests/node/journey.py, assertion: "an Escape was sent against Bitcoin Core's verdict", plants: []}
   verdict-raised: {run: journey, source: tests/node/journey.py, assertion: "the Escape that only a delta lifts above the floor", plants: []}
   export-package: {run: journey, source: tests/node/journey.py, assertion: "the escape wallet's package was not accepted per transaction", plants: []}
+  pair-refused: {run: journey, source: tests/node/journey.py, assertion: "a guardian took a request with ", plants: []}
+  pair-escape-required: {run: journey, source: tests/node/journey.py, assertion: "a guardian took a Hot without an Escape: HTTP ", plants: []}
+  pair-refused-unheld: {run: journey, source: tests/node/journey.py, assertion: "a refused pair is pending", plants: []}
   staged-refusal: {run: journey, source: tests/node/journey.py, assertion: "HOT_BUDGET_EXCEEDED", plants: []}
   staged-arms-before-fire: {run: journey, source: tests/node/journey.py, assertion: "Lockdown came after the Hot fire time", plants: []}
   frozen-stays-home: {run: journey, source: tests/node/journey.py, assertion: "left the federation: ", plants: []}
@@ -274,7 +277,7 @@ evidence:
   bound-at-commit: {run: s25-ingress, source: Tests/NodeTest/S25Ingress.lean, assertion: "S25 pair bound at gate 12: unseen ", plants: [ruling-binding-undecoded]}
   bound-in-preflight: {run: s25-ingress, source: Tests/NodeTest/S25Ingress.lean, assertion: "S25 Duress copy in its preflight: bound ", plants: [ruling-lookup-at-finish-only]}
   unbound-after-commit: {run: s25-ingress, source: Tests/NodeTest/S25Ingress.lean, assertion: "S25 pair registered after gate 12 was named: ", plants: [ruling-looked-up-again]}
-  ingress-refusal-order: {run: s25-ingress, source: Tests/NodeTest/S25Ingress.lean, assertion: "S25 refused against SPN-26's order: ", plants: [request-missing-value-unread]}
+  ingress-refusal-order: {run: s25-ingress, source: Tests/NodeTest/S25Ingress.lean, assertion: "S25 refused against SPN-26's order: ", plants: [request-missing-value-unread, pair-coins-uncompared]}
   ingress-refusals: {run: s25-ingress, source: Tests/NodeTest/S25Ingress.lean, assertion: "S25 expected refusal ", plants: []}
   commit-verdict-kept: {run: s25-ingress, source: Tests/NodeTest/S25Ingress.lean, assertion: "S25 commit hold lost gate 13's decision or charged an expired Spend", plants: [ruling-refusal-after-lockdown]}
   partial-accepted: {run: s25-ingress, source: Tests/NodeTest/S25Ingress.lean, assertion: "S25 valid remote partial was refused", plants: []}
@@ -632,6 +635,7 @@ requirements:
   CHN-9: {status: partial, evidence: [quorum-witness], theorems: [], limit: "The journey reads the stack of each mined Normal-path spend: the empty dummy, three distinct signatures, the user signature, the 0x01 selector and the witness script. It does not compare the three with the descriptor order, which the network's own CHECKMULTISIG requires. The empty Recovery selector belongs to the unsupported live-recovery item."}
   CHN-11: {status: pass, evidence: [quorum-witness, hot-after-hold, refresh-mined, escape-mined], theorems: []}
   CHN-12: {status: partial, evidence: [quorum-witness], theorems: [S25.law6, S25.Exhibits.badUserWitnessDeniedPasses, S25.Exhibits.signFramingAndSighashPasses], limit: "The runs send only members whose user signatures verify. Refusing a missing, wrong or non-SIGHASH_ALL user signature is model evidence."}
+  CHN-23: {status: partial, evidence: [ingress-refusal-order, pair-refused, pair-escape-required], theorems: [], limit: "The guardian compares the coins of the Hot with those of the Escape as sets, after both have passed alone, and refuses other coins as PSBT_INCONSISTENT / escape:psbt_consistency. The runs give one other coin of the same value. The offline validator's rows hold a set that overlaps, a longer one and another order."}
   CHN-24: {status: partial, evidence: [partial-accepted, partial-refusals], theorems: [], limit: "The node accepts a partial whose commitment id an independent Python encoder computed, for one-input members at one expiry and one policy version. No published commitment vector, several inputs or field-by-field change is compared here."}
   CHN-29: {status: partial, evidence: [partial-accepted, partial-refusals], theorems: [S25.Exhibits.finalizedWitnessIdentityPasses], limit: "The node accepts a partial whose user-signature hash an independent Python encoder computed and refuses one with another hash. The hash covers one input and no published vector."}
   CHN-30: {status: partial, evidence: [hot-after-hold, refresh-mined, escape-mined, ingress-refusals, ingress-refusal-order], theorems: [S25.Exhibits.refusalFaultPrecedencePasses, S25.Exhibits.fanOutIsClassPasses], limit: "The journey exercises each accepted class, and the fixtures refuse a destination on no list as DEST_NOT_ALLOWED and a Hot spend with more vault outputs than inputs for its class, with no replay entry. The mixed-class refusal is in the core and offline validator suites."}
@@ -851,6 +855,7 @@ requirements:
   CNF-186: {status: partial, evidence: [hardware-policy-file, hardware-identity, hardware-without-option, hardware-option-alone, hardware-input-refused], theorems: [], limit: "The same definite keys without the option give the bytes that the program wrote before it had the option, in every file and in its output. See MAN-47 for the refusals."}
   CNF-187: {status: partial, evidence: [hardware-policy-verified, hardware-policy-backup, hardware-policy-lost, hardware-option-alone], theorems: [], limit: "Each altered file has a refreshed index entry and is refused by offline verification and backup verify. receive reads the same sets, because it does not read the file. The commands that read the file for its keys, and a submission beside a damaged file, are not in this run."}
   CNF-188: {status: partial, evidence: [hardware-shared-refused, hardware-shared-recorded, hardware-ancestors-recorded], theorems: [], limit: "See MAN-28. One account for two vault keys is refused as a repeated descriptor key, before the comparison."}
+  CNF-191: {status: partial, evidence: [ingress-refusal-order, pair-refused, pair-escape-required, pair-refused-unheld], theorems: [], limit: "A live guardian is given each pair of the first sentence with signatures that the user made. No program here opens a device: OPR-20 and OPR-31 are steps of the guide, and the views of each device model are not part of this record."}
 
 # Outside this record. Each needs its own milestone or owner authorization.
 unsupported:

@@ -325,7 +325,9 @@ def NodeState.freshSpend (cfg : Config) (s : NodeState) (env : StepEnv)
       return (s.reserveSlot hotId escapeId).publishSpend cfg req i (.refused .hotVelocity) true true
     match checkedMember cfg req.auth.expiry .escape req.escape env.preflight.prevouts env.preflight.unconfirmedClaims with
     | .error reason => return s.publishSpend cfg req i (.refused reason true) false false
-    | .ok escape => return s.registerSpend cfg env req i hot escape charges
+    | .ok escape =>
+      if !hot.sameCoins escape then return s.publishSpend cfg req i (.refused .txShape true) false false
+      return s.registerSpend cfg env req i hot escape charges
 
 def StepEnv.registrationSample (env : StepEnv) (s : NodeState) : StepEnv :=
   match env.registration with

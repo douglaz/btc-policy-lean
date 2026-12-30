@@ -260,14 +260,50 @@ def psbt(vault, coins, outputs):
     return encoded, l.hash256(tx)[::-1].hex()
 
 
+def psbt_fields(raw):
+    """One PSBT map from the start of `raw`, and what follows it."""
+    found = {}
+    while raw[0]:
+        parts = []
+        for _ in range(2):
+            width = {0xFD: 2, 0xFE: 4}.get(raw[0], 0)
+            length = int.from_bytes(raw[1:1 + width], "little") if width else raw[0]
+            parts.append(raw[1 + width:1 + width + length])
+            raw = raw[1 + width + length:]
+        found[parts[0]] = parts[1]
+    return found, raw[1:]
+
+
+def psbt_maps(text):
+    """The global map, the maps of the inputs and those of the outputs."""
+    top, raw = psbt_fields(base64.b64decode(text)[5:])
+    maps = []
+    while raw:
+        row, raw = psbt_fields(raw)
+        maps.append(row)
+    return top, maps[:top[b"\0"][4]], maps[top[b"\0"][4]:]
+
+
+def psbt_text(top, inputs, outputs):
+    return base64.b64encode(b"psbt\xff" + b"".join(l.psbt_map(row.items()) for row in (top, *inputs, *outputs))).decode()
+
+
+def with_hints(text, hints, *marked):
+    """`OPR-94`: the packet with the derivation field of each key of `hints` in every input, and in the outputs
+    at the positions `marked`."""
+    top, inputs, outputs = psbt_maps(text)
+    for row, kind in [(row, b"\x06") for row in inputs] + [(outputs[index], b"\x02") for index in marked]:
+        row.update({kind + key: value for key, value in hints.items()})
+    return psbt_text(top, inputs, outputs)
+
+
 def pair(vault, coin, hot_amount, escape_fee, hot_fee=5000, rest=()):
-    """A Spend of one vault coin to the Hot allowlist with vault change, and its Escape. The Escape
-    takes the coins of `rest` too."""
-    txid, n, value = coin
-    spend, hot = psbt(vault, [coin], [l.txout(hot_amount, wpkh(vault.destinations[1])),
-                                      l.txout(value - hot_amount - hot_fee, vault_script(vault))])
-    total = value + sum(coin[2] for coin in rest)
-    escape, escape_txid = psbt(vault, [coin, *rest], [l.txout(total - escape_fee, wpkh(vault.destinations[0]))])
+    """A Spend of one vault coin and those of `rest` to the Hot allowlist with vault change, and its Escape."""
+    coins = [coin, *rest]
+    total = sum(coin[2] for coin in coins)
+    spend, hot = psbt(vault, coins, [l.txout(hot_amount, wpkh(vault.destinations[1])),
+                                     l.txout(total - hot_amount - hot_fee, vault_script(vault))])
+    escape, escape_txid = psbt(vault, coins, [l.txout(total - escape_fee, wpkh(vault.destinations[0]))])
     return {"primary": spend, "escape": escape}, hot, escape_txid
 
 
@@ -814,6 +850,36 @@ def crafted_refusals(vault, core, wallet, listener, packaged):
     log(f"escape wallet: {len(cases)} authenticated exports with a malformed parent refused")
 
 
+def unpaired(vault, coin, other):
+    """What a coordinator could send of the user's signed files, straight to one guardian: a Hot without its own
+    Escape, and an output that no device shows. Each is refused, and nothing is held for the coins."""
+    port, sat = vault.ports[1], 10_000
+    good, away = (pair(vault.v, point, 20_000_000, sat)[0] for point in (coin, other))
+    top, inputs, outputs = psbt_maps(good["escape"])
+    blank = psbt_text(top, [{key: value for key, value in row.items() if key[:1] != b"\2"} for row in inputs], outputs)
+    beside = l.txout(sat, b"\0\x20" + c.sha256(b"another branch"))
+    hot, escape = (l.txout(20_000_000, wpkh(vault.v.destinations[1])), l.txout(coin[2] - 2 * sat, wpkh(vault.v.destinations[0])))
+    change, hint = l.txout(coin[2] - 20_000_000 - 2 * sat, vault_script(vault.v)), {c.public(vault.v.user): bytes(12)}
+    cases = [("an unsigned Escape", "USER_SIG_INVALID", "spend", good["primary"], blank),
+             ("an Escape over another coin", "PSBT_INCONSISTENT", "spend", good["primary"], away["escape"]),
+             ("itself as its Escape", "PSBT_INCONSISTENT", "spend", good["primary"], good["primary"])]
+    for code, mark in (("CHANGE_NOT_DERIVABLE", True), ("DEST_NOT_ALLOWED", False)):
+        for name, outs, at in (("Hot", [hot, change, beside], 2), ("Escape", [escape, beside], 1), ("Refresh", [beside], 0)):
+            text = psbt(vault.v, [coin], outs)[0]
+            text = with_hints(text, hint, at) if mark else text
+            files = {"Hot": (text, good["escape"]), "Escape": (good["primary"], text), "Refresh": (text,)}[name]
+            cases.append((f"a hidden output of its {name}", code, "spend" if len(files) == 2 else "refresh", *files))
+    for what, code, kind, primary, *rest in cases:
+        reply = sign(port, vault.request(kind, primary=primary, **({"escape": rest[0]} if rest else {})))
+        insist(reply.get("refusal", {}).get("code") == code, f"a guardian took a request with {what}: {reply}")
+    body = json.loads(vault.request("spend", **good))
+    del body["spend"]["escape"]
+    status, _ = l.request(port, "POST", "/sign", json.dumps(body), {"Content-Type": "text/plain"})
+    insist(status == 400, f"a guardian took a Hot without an Escape: HTTP {status}")
+    insist(l.read_surface(port, "/pending") == {"pending": []}, "a refused pair is pending")
+    log(f"pairs: a guardian refused {len(cases) + 1} requests that a device could have signed")
+
+
 def staged_freeze(vault, core, coin):
     """A Hot-budget refusal under the Duress PIN still stages, arms, and freezes a due Hot."""
     ports, hold = vault.ports, vault.timing["hold_secs"]
@@ -900,9 +966,10 @@ def journey(bindir):
             crafted_refusals(b, core, wallet, listener, packaged)
 
         cv = Vault("c", root, [core.backend] * 5, inventory, binary=binary)
-        coin = core.fund(cv.v, COIN)
+        coin, spare = core.fund(cv.v, COIN), core.fund(cv.v, COIN)
         core.mine()
         with cv.nodes(binary, cwd) as children:
+            unpaired(cv, coin, spare)
             staged_freeze(cv, core, coin)
             terminal(cv, binary, cwd, children)
     log("journey: PASS")

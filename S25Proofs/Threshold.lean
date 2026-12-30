@@ -270,7 +270,7 @@ theorem freshSpendCand {bounded : Bool} (cfg : Config) (s : NodeState) (env : St
     | skip
   all_goals
     simp only [idPure]
-    rename_i hotOk _ _ _ _ _ escapeOk
+    rename_i hotOk _ _ _ _ _ escapeOk _
     refine CandStep.trans ?_ (registerSpendCandWith _ _ _ _ _ _ _ _
       (fun _ => checkedHotBound _ _ _ _ _ _ _ hotOk) (fun _ => checkedHotBound _ _ _ _ _ _ _ escapeOk)
       (checkedMemberClass _ _ _ _ _ _ _ hotOk).1 (checkedMemberClass _ _ _ _ _ _ _ escapeOk).1)

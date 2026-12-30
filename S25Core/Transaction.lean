@@ -363,6 +363,11 @@ inductive Refusal where
   | eligibility | evidence | quorum | operator | queue | integrity | saturated
   deriving DecidableEq, BEq, Repr
 
+/-- `CHN-23`: a Spend and its Escape are over the same coins. No member names a coin twice. -/
+def CheckedTx.sameCoins (hot escape : CheckedTx) : Bool :=
+  let (ours, theirs) := (hot.tx.inputs.map Input.point, escape.tx.inputs.map Input.point)
+  ours == theirs || (ours.length == theirs.length && ours.all theirs.contains)
+
 def RawMember.prevoutMismatch (m : RawMember) (coins : List Coin) (idx : Nat) (f : InputFact) : Bool :=
   !m.missingWitness.contains idx &&
     (coins.find? (fun c => c.fact.point == f.point)).any (fun c => c.fact != f)

@@ -35,9 +35,9 @@ def encode_field(key, value):
     return bytes([len(key)]) + key + bytes([len(value)]) + value
 
 
-def member_bytes(outputs, value=10000):
+def member_bytes(outputs, value=10000, coin=0x11):
     version, locktime = struct.pack("<I", 2), bytes(4)
-    point = bytes([0x11]) * 32 + bytes(4)
+    point = bytes([coin]) * 32 + bytes(4)
     sequence = struct.pack("<I", 0xfffffffd)
     result = b"".join(struct.pack("<QB", amount, 1) + bytes([script]) for script, amount in outputs)
     tx = version + b"\1" + point + b"\0" + sequence + bytes([len(outputs)]) + result + locktime
@@ -53,9 +53,9 @@ WITNESS_FIELDS = {"script-empty": (5, b""), "script-other": (5, b"\x52"), "scrip
                   "scriptwitness-empty": (8, b""), "scriptwitness": (8, b"\1\1\x51")}
 
 
-def psbt(outputs, extra=PSBT_MARKER, field=None, valued=True):
+def psbt(outputs, extra=PSBT_MARKER, field=None, valued=True, coin=0x11):
     """Without `valued` the input states no `witness_utxo`, and its signature is one over no value."""
-    tx, _, _, digest = member_bytes(outputs, 10000 if valued else 0)
+    tx, _, _, digest = member_bytes(outputs, 10000 if valued else 0, coin)
     user = c.public((1).to_bytes(32, "big"))
     sig = bytes.fromhex(low_s_sign((1).to_bytes(32, "big"), digest)) + b"\1"
     return base64.b64encode(b"psbt\xff" + encode_field(b"\0", tx) + encode_field(b"\xfc", extra) + b"\0" +
@@ -201,6 +201,7 @@ def fixtures(root):
         "refuse-malformed.json": request(wrong, "refuse-bad", "cHNidP8=")[0],
         "no-value.json": request(psbt([(0x52, 8000), (0x51, 1500)], valued=False), "no-value", escape)[0],
         "fan-out.json": request(psbt([(0x52, 7000), (0x51, 1400), (0x51, 1400)]), "fan-out", escape)[0],
+        "unpaired.json": request(hot, "unpaired", psbt([(0x53, 9500)], coin=0x12))[0],
         "overspend.json": request(psbt([(0x52, 9000), (0x51, 1500)]), "overspend", escape)[0],
         "exact.channel": envelope(normal_pad, 1),
         "exact-retry.channel": envelope(normal_pad, 7),

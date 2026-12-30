@@ -13,7 +13,7 @@ REFERENCE = "docs/node.md"
 SPECIFICATION_COMMIT = "74e9401eb9e15f7e09813ee3c0c1e9b455536a4e"
 REQUIRED = ({f"L{i}" for i in range(1, 7)} | {"routes", "bounds"} |
             {f"{area}-{number}" for area, numbers in {
-                "CHN": (2, 4, 9, 11, 12, 24, 29, 30, 31),
+                "CHN": (2, 4, 9, 11, 12, 23, 24, 29, 30, 31),
                 "SPN": (7, 8, 16, 18, 23, 25, 33, 39, 45, 47, 48),
                 "DUR": (5, 9, 13, 22, 24, 29, 31, 37, 38),
                 "NCH": (7, 8, 21, 22, 29, 32, 41, 43),
@@ -24,7 +24,7 @@ REQUIRED = ({f"L{i}" for i in range(1, 7)} | {"routes", "bounds"} |
                 "OPR": (12, 16, 17, 30, *range(32, 40), *range(42, 55), *range(56, 61), 62, 65, 66, *range(72, 76), *range(82, 93)),
                 "OPS": (2,),
                 "STO": (3, 4, 9, 10, 11, 13, 14, 15, 16),
-                "CNF": (18, 30, 42, 48, 84, 85, 89, 91, 92, 102, 109, 116, *range(119, 125), 126, 151, 158, 159, 162, 166, *range(169, 178), 179, 180, 181, 183, 185, 186, 187, 188),
+                "CNF": (18, 30, 42, 48, 84, 85, 89, 91, 92, 102, 109, 116, *range(119, 125), 126, 151, 158, 159, 162, 166, *range(169, 178), 179, 180, 181, 183, 185, 186, 187, 188, 191),
             }.items() for number in numbers})
 UNSUPPORTED = {"F22", "live-recovery", "live-faults", "separate-backends", "public-networks"}
 # The files each run executes. journey is tests/node/journey.sh, chain-sync is

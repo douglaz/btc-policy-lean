@@ -513,7 +513,7 @@ theorem freshSpendSteady (cfg : Config) (s : NodeState) (env : StepEnv) (req : S
     | skip
   all_goals
     simp only [idPure]
-    rename_i _ _ _ _ _ _ escapeOk
+    rename_i _ _ _ _ _ _ escapeOk _
     refine Steady.trans ?_ (registerSpendSteady _ _ _ _ _ _ _ _ (by
       rw [(checkedMemberClass _ _ _ _ _ _ _ escapeOk).2]; decide))
     first

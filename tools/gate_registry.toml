@@ -174,8 +174,8 @@ full = "The ingress memory and route controls rebuild the fixture executable in 
 
 [[entry]]
 patterns = ["S25Core/Ingress.lean"]
-controls = ["ruling-binding-undecoded"]
-full = "The binding control rebuilds the fixture executable in isolation."
+controls = ["ruling-binding-undecoded", "pair-coins-uncompared"]
+full = "The binding and pair controls rebuild the fixture executable in isolation."
 
 [[entry]]
 patterns = ["Node/S25State.lean"]
