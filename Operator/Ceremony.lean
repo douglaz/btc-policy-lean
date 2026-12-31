@@ -421,8 +421,9 @@ private def publish (directory : System.FilePath) (files : List (String × Strin
     let path := directory / name
     unless ← Node.Secret.writePrivate path.toString text.toUTF8 do throw s!"cannot write {path}"
 
-/-- `MAN-40`'s reading of a directory: 0 when neither group nor other may write it, 1 when they
-    may, 2 when its filesystem keeps no meaningful mode bits, 3 when it cannot be inspected. -/
+/-- `MAN-40`'s reading of a directory: 0 when it is this user's and neither group nor other may write
+    it, 1 when they may, 2 when its filesystem keeps no meaningful mode bits, 3 when it cannot be
+    inspected, 4 when it belongs to another user. -/
 @[extern "btc_policy_node_directory_namespace"]
 opaque directoryNamespace (path : @& String) : BaseIO UInt8 := pure 3
 
@@ -432,7 +433,7 @@ private opaque publishSeal (stage final : @& String) : BaseIO Bool := pure false
 @[extern "btc_policy_operator_create_ceremony_dir"]
 private opaque createCeremonyDir (path : @& String) : BaseIO Bool := pure false
 
-/-- `MAN-40`: a directory the ceremony writes into must not be writable by group or other. On a
+/-- `MAN-40`: a directory the ceremony writes into must be this user's and not writable by group or other. On a
     filesystem with no meaningful mode bits it goes on only under `--allow-shared-parent`, and the
     lines it returns record the warning and the override for the Operator's audit record. It
     never changes or removes the directory. -/
@@ -448,6 +449,7 @@ def checkNamespace (directory : System.FilePath) (allowShared : Bool) : Run (Lis
       "substitute the ceremony's files"
     IO.eprintln warning
     return ["override: --allow-shared-parent"]
+  | 4 => throw s!"{directory} belongs to another user, who could substitute the ceremony's files"
   | _ => throw s!"cannot inspect the directory {directory}"
 
 /-- Fill the folder this invocation makes at `path`. A refusal on the way removes the folder. -/

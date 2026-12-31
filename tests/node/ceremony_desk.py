@@ -149,6 +149,10 @@ def check(root, node, operator, inventory):
     insist(staging(open_assembly) == [] and not (open_assembly / "sealed").exists(),
            "seal wrote into an other-writable assembly folder")
     insist(open_assembly.stat().st_mode & 0o777 == 0o757, "the ceremony changed an operator-made folder's mode")
+    # Nor is a folder of another user, whose owner can change its mode: `/` is root's and nobody else's to write.
+    for args in (["assemble", "--spec", budget / "ceremony.json", "--out", "/btc-policy-ceremony"], ["seal", "--assembly", "/"]):
+        refused(operator, ["ceremony", *args, "--allow-shared-parent"], f"{args[0]} took a folder of another user",
+                "/ belongs to another user", root)
     refused_inputs(root, operator, spec)
     descriptor_backup(root, operator, vault)
     irregular_backup(root, operator, vault)

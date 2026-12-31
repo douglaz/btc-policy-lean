@@ -2285,9 +2285,10 @@ int main(void)
 }
 #endif
 
-/* MAN-40: the namespace a ceremony writes into. 0 for a directory that neither group nor other
-   may write, 1 for one they may, 2 for a directory on a filesystem that keeps no meaningful mode
-   bits (vfat or exfat), 3 for a path that is not a directory this process can inspect. */
+/* MAN-40: the namespace a ceremony writes into. 0 for a directory of this user that neither group nor
+   other may write, 1 for one they may, 2 for a directory on a filesystem that keeps no meaningful mode
+   bits (vfat or exfat), 3 for a path that is not a directory this process can inspect, 4 for a
+   directory of another user. */
 LEAN_EXPORT uint8_t btc_policy_node_directory_namespace(b_lean_obj_arg path)
 {
     struct stat info;
@@ -2297,12 +2298,14 @@ LEAN_EXPORT uint8_t btc_policy_node_directory_namespace(b_lean_obj_arg path)
         return 3;
     if (fs.f_type == MSDOS_SUPER_MAGIC || fs.f_type == EXFAT_SUPER_MAGIC)
         return 2;
+    if (info.st_uid != geteuid())
+        return 4;
     return (info.st_mode & 022) != 0 ? 1 : 0;
 }
 
 /* MAN-32: a new owner-only directory, whatever the umask. The mode is set through the path because
    a umask that hides the owner's bits also stops an open. Nobody else can replace the name: the
-   parent is not writable by group or other (MAN-40). */
+   parent is this user's and not writable by group or other (MAN-40). */
 LEAN_EXPORT uint8_t btc_policy_operator_create_ceremony_dir(b_lean_obj_arg path)
 {
     const char *name = lean_string_cstr(path);

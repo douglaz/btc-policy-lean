@@ -225,9 +225,9 @@ ceremony needs that wallet's public values.
    know, a secret or a key-derivation or PIN slot member of the earlier format among them
    included, is refused. A refused `assemble` leaves no folder behind.
 
-   The folder that holds `desk/assembly` must be writable by its owner only: `assemble`
-   refuses a parent that group or other can write, and `seal` the same of the assembly folder,
-   before either writes anything. Another local user who could write there could swap
+   The folder that holds `desk/assembly` must be yours and writable by you only: `assemble`
+   refuses a parent that belongs to another user or that group or other can write, and `seal` the
+   same of the assembly folder, before either writes anything. Another local user who could write there could swap
    `ceremony.json` before the seal or the sealed set after it. On removable vfat or exFAT
    media, which keep no such modes, both commands refuse unless given `--allow-shared-parent`;
    with it they print a warning and the override, for the ceremony's record.
