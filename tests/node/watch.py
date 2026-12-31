@@ -39,9 +39,10 @@ def sync(state, percent=None):
     return {"vault_chain_sync": {"state": state, "percent": percent, "automatic_escape_chain_ready": state == "ready"}}
 
 
-def answer(health=True, locked=False, age=1, pending=(), alerts=(), chain=sync("ready"), delay=0, submits=None, cursor=None):
+def answer(health=True, locked=False, age=1, pending=(), alerts=(), chain=sync("ready"), delay=0, submits=None, cursor=None,
+           busy=0):
     return {"health": health, "locked": locked, "age": age, "pending": pending, "alerts": alerts,
-            "chain": chain, "delay": delay, "submits": submits, "cursor": cursor}
+            "chain": chain, "delay": delay, "submits": submits, "cursor": cursor, "busy": busy}
 
 
 def recovery(txid, kind="RECOVERY_PATH_SPEND"):
@@ -86,6 +87,9 @@ class Guardian(http.server.BaseHTTPRequestHandler):
             return self.reply(200, {"serving": True, "locked_down": step["locked"], "last_deadline_tick": tick,
                                     "generation_claimed": True, "vault_wallet_serving": True, **step["chain"]})
         if self.path == "/pending":
+            if len(server.turned_away) < step["busy"]:
+                server.turned_away.append(time.monotonic())
+                return self.reply(429, {"error": "pending query already in progress"})
             if step["submits"]:
                 # A spend of this coordinator is sent while the poll runs.
                 step["submits"].write_text("".join(
@@ -102,16 +106,18 @@ class Guardian(http.server.BaseHTTPRequestHandler):
 
 
 def guardians(stack, ports, scripts, synchronized=False):
-    marker = None
+    marker, servers = None, []
     for port, script in zip(ports, scripts):
         server = http.server.ThreadingHTTPServer((l.HOST, port), Guardian)
-        server.script, server.polls = script, 0
+        server.script, server.polls, server.turned_away = script, 0, []
         server.poll_marker = marker or server
         if synchronized:
             marker = server.poll_marker
         threading.Thread(target=server.serve_forever, kwargs={"poll_interval": 0.05}, daemon=True).start()
         stack.callback(server.server_close)
         stack.callback(server.shutdown)
+        servers.append(server)
+    return servers
 
 
 # Written by every hook to both of its streams. `OPR-87`: none of it reaches the watch's own.
@@ -209,6 +215,19 @@ def chain_readiness(ports, operator, sealed, desk, journal):
              "watch dropped the Automatic Escape alert while its guardian was unreachable")
 
 
+def slow_answers(ports, operator, sealed, desk):
+    """`API-22`: a guardian that serves another reader is asked again each second, within the time of one read."""
+    with ExitStack() as stack:
+        servers = guardians(stack, ports, [[answer(busy=2)], [answer(busy=99)], *([[answer()]] * 3)])
+        result = subprocess.run([operator, "status", "--sealed", sealed], env={}, cwd=desk, capture_output=True, timeout=120)
+        asked = [server.turned_away for server in servers]
+    lines = result.stdout.decode().splitlines()
+    c.insist("pending 0" in lines[0] and "PENDING UNREAD (HTTP 429)" in lines[1] and result.returncode == 3,
+             f"status took a busy guardian for a lost one: {lines}")
+    c.insist(len(asked[1]) <= 10 and all(after - before > 0.9 for times in asked for before, after in zip(times, times[1:])),
+             f"status asked a busy guardian too often: {asked}")
+
+
 def forget(desk):
     """The next run meets other queues, so it starts without what this record's watch consumed."""
     for path in desk.glob("journal.*.watch"):
@@ -274,6 +293,15 @@ def stage(root, node, operator, inventory):
     desk.mkdir()
     (desk / "journal").write_text("aa" * 32 + "\n")
     return vault.sealed, ports, desk
+
+
+def reads(root, node, operator, inventory):
+    """How a poll reads the guardians, which takes as long as its slowest answer."""
+    sealed, ports, desk = stage(root, node, operator, inventory)
+    chain_readiness(ports, operator, sealed, desk, ("--journal", desk / "journal"))
+    slow_answers(ports, operator, sealed, desk)
+    c.scan_evidence(desk, inventory)
+    print("reads: Automatic Escape readiness, repeated health reads and busy guardians: PASS")
 
 
 def check(root, node, operator, inventory):
@@ -430,8 +458,6 @@ def check(root, node, operator, inventory):
                  and "unrecognized 513" not in printed
                  and ("UNRECOGNIZED" in printed) == (record != fresh), f"pending: {result}")
 
-    chain_readiness(ports, operator, sealed, desk, journal)
-
     slow = desk / "slow-hook.sh"
     sleep = shlex.quote(shutil.which("sleep"))
 
@@ -472,4 +498,4 @@ def check(root, node, operator, inventory):
         c.insist(refused.returncode == 1 and reason in refused.stderr.decode() and not refused.stdout,
                  f"watch {args}: {refused}")
     c.scan_evidence(desk, inventory)
-    print("watch: alert transitions, Automatic Escape readiness, hook calls, log lines and refusals: PASS")
+    print("watch: alert transitions, hook calls, log lines and refusals: PASS")

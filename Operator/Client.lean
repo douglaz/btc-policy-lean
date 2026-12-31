@@ -62,11 +62,24 @@ def Net.offer (net : Net) (index : Nat) (endpoint method path : String) (body : 
 def httpFailure (status : Nat) : String :=
   if [400, 401, 404, 405, 408, 413, 429, 500].contains status then s!"HTTP {status}" else "an unexpected HTTP status"
 
+/-- One read over one endpoint. A guardian answers one read of its pending list at a time and turns away another
+    with 429 (`API-22`), so it is asked again one second after the last time, for as long as one read may take. -/
+private def Net.get (net : Net) (index : Nat) (endpoint path : String) : BaseIO (Option (Nat × ByteArray)) := do
+  let last := (← IO.monoMsNow) + 10000
+  repeat
+    let started ← IO.monoMsNow
+    let answer := (← net.offer index endpoint "GET" path (millis := last - started)).2
+    let now ← IO.monoMsNow
+    let next := max (started + 1000) now
+    unless answer.any (·.1 == 429) && next < last do return answer
+    IO.sleep (next - now).toUInt32
+  return none
+
 /-- A read surface of one member as JSON, over its first endpoint that answers, or why it has none. -/
 def Net.read (net : Net) (index : Nat) (path : String) : BaseIO (Except String StrictJson.Value) := do
   let mut answer := none
   for endpoint in net.endpoints index do
-    answer := (← net.offer index endpoint "GET" path).2
+    answer ← net.get index endpoint path
     if answer.isSome then break
   let some (status, body) := answer | return .error "unreachable"
   unless status == 200 do return .error (httpFailure status)

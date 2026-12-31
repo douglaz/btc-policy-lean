@@ -2240,7 +2240,7 @@ def node_controls(plant):
                      '(state, "VAULT COINS STILL CATCHING UP: AUTOMATIC ESCAPE UNAVAILABLE")',
                      '("ready", "vault coins catching up")')
         command(("lake", "build", "btc-policy-node", "btc-policy-operator", "btc-policy-verify"), scratch)
-        expect_failure((sys.executable, "-I", "tests/node/kit.py", "--only", "watch"), scratch,
+        expect_failure((sys.executable, "-I", "tests/node/kit.py", "--only", "reads"), scratch,
                        "kit: status missed the ready health recheck: ")
 
     @plant("status-window-per-guardian")
@@ -2254,7 +2254,7 @@ def node_controls(plant):
                      "  let last ← first.mapM fun reads => do\n"
                      "    recheck net reads ((← IO.monoMsNow) + 15000)\n")
         command(("lake", "build", "btc-policy-node", "btc-policy-operator", "btc-policy-verify"), scratch)
-        expect_failure((sys.executable, "-I", "tests/node/kit.py", "--only", "watch"), scratch,
+        expect_failure((sys.executable, "-I", "tests/node/kit.py", "--only", "reads"), scratch,
                        "kit: status did not use one shared recheck period: ")
 
     @plant("status-recheck-ages-heartbeats")
@@ -2264,8 +2264,15 @@ def node_controls(plant):
                      "  let now ← Coordinator.unixNow\n"
                      "  let rows := last.map fun reads => guardian net { reads with asked := now } stale\n")
         command(("lake", "build", "btc-policy-node", "btc-policy-operator", "btc-policy-verify"), scratch)
-        expect_failure((sys.executable, "-I", "tests/node/kit.py", "--only", "watch"), scratch,
+        expect_failure((sys.executable, "-I", "tests/node/kit.py", "--only", "reads"), scratch,
                        "kit: status aged a heartbeat by the recheck period: ")
+
+    @plant("status-busy-guardian-lost")
+    def run(scratch):
+        replace_once(scratch / "Operator/Client.lean", "answer.any (·.1 == 429) && next < last", "false")
+        command(("lake", "build", "btc-policy-node", "btc-policy-operator", "btc-policy-verify"), scratch)
+        expect_failure((sys.executable, "-I", "tests/node/kit.py", "--only", "reads"), scratch,
+                       "kit: status took a busy guardian for a lost one: ")
 
     @plant("status-journal-before-answers")
     def run(scratch):
@@ -2502,7 +2509,7 @@ def node_controls(plant):
                      "++ locked ++ unavailable ++ failing",
                      "++ locked ++ failing")
         command(("lake", "build", "btc-policy-node", "btc-policy-operator", "btc-policy-verify"), scratch)
-        expect_failure((sys.executable, "-I", "tests/node/kit.py", "--only", "watch"), scratch,
+        expect_failure((sys.executable, "-I", "tests/node/kit.py", "--only", "reads"), scratch,
                        "kit: watch Automatic Escape transitions differ: ")
 
     @plant("escape-wallet-admits-unbound")

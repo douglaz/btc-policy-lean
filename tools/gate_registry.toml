@@ -865,6 +865,11 @@ controls = ["status-catching-up-accepted", "status-window-per-guardian", "status
 full = "The status controls rebuild the operator and run it against scripted guardians."
 
 [[entry]]
+patterns = ["Operator/Client.lean", "Operator/Status.lean", "tests/node/watch.py"]
+controls = ["status-busy-guardian-lost"]
+full = "This control rebuilds the operator and runs it against scripted guardians."
+
+[[entry]]
 patterns = ["Operator/Client.lean", "Operator/Coordinator.lean", "Operator/Record.lean", "tests/node/submit.py"]
 controls = ["submit-takes-another-commitment", "submit-delivery-forgotten", "sign-reply-at-length", "submit-warning-unchecked",
             "submit-lost-report-ignored", "submit-record-after-offer", "submit-watch-takes-any-output",
