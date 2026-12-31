@@ -66,7 +66,7 @@ private def readMap : Binary.Parser Map := do
     | .error _ => Binary.fail
   return entries
 
-/-- `OPR-24`: no command takes a global extended public key or a finalized input. -/
+/-- `OPR-24`: no command takes a global extended public key, a finalized input or a malformed derivation field. -/
 def Packet.decode (bytes : ByteArray) : Except String Packet := do
   let malformed := "is not a PSBT with one unsigned transaction"
   unless bytes.extract 0 5 == magic do throw malformed
@@ -84,6 +84,9 @@ def Packet.decode (bytes : ByteArray) : Except String Packet := do
   if global.any (·.type == 1) then throw "carries a global extended public key, which no command here takes"
   if packet.inputs.any (·.any fun entry => entry.type == 7 || entry.type == 8) then
     throw "has a finalized input: have the signer return the partial signature alone"
+  let derived := fun (type : Nat) (map : Map) => map.all fun entry =>
+    entry.type != type || Psbt.wellFormedDerivation entry.keyData entry.value
+  unless packet.inputs.all (derived 6) && packet.outputs.all (derived 2) do throw "has a malformed derivation field"
   return packet
 
 private def writeMap (map : Map) : ByteArray :=

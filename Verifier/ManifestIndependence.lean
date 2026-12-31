@@ -75,7 +75,7 @@ private def distinctKeys (output : Output) : List Key :=
 /-- `MAN-28` compares available public points over every branch and the entire sealed range.
     A shared origin fingerprint is sufficient for refusal. `accounts` are the vault keys under the
     option of `MAN-47`: the user's, the guardians', then the three recovery keys. Their ancestors are
-    compared as well, and their fingerprints. The user key alone may share one with a Hot key. -/
+    compared as well, and their fingerprints. The user and the guardians may share one with a Hot key. -/
 def report (escape : String) (hot : Array String) (roles : List (String × String)) (maxIndex : Nat)
     (accounts : List (String × WalletPolicy.Account) := []) : Except Error Report := do
   let escape ← parse escape

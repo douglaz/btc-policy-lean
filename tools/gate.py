@@ -2523,6 +2523,8 @@ def node_controls(plant):
              "recovers", "plan: a Recovery with --fee and no fee estimate: "),
             ("recovery-parents-unbounded", "Recovery", " && (rows.map (·.size)).sum ≤ Compose.parentLimit", "",
              "recovers_long", "plan: coins of one long transaction: "),
+            ("malformed-derivation-taken", "Psbt", "entry.type != type || ", "true || ",
+             "devices", "plan: finalize took a file that has a malformed derivation field: "),
             ("recovery-address-unproved", "../Verifier/Payee", "    if renderPayee network script == lowered then return script\n",
              "    return script\n", "recovers", "plan: a Recovery to no address: "),
             ("receive-mark-unread", "Funding", "match ← path.symlinkMetadata.toBaseIO with",

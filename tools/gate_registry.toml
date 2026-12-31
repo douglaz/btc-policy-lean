@@ -928,6 +928,11 @@ controls = ["plan-policy-unchecked"]
 full = "This control rebuilds the operator in isolation and runs it against a real Bitcoin Core."
 
 [[entry]]
+patterns = ["Operator/Psbt.lean", "tests/node/plan.py"]
+controls = ["malformed-derivation-taken"]
+full = "This control rebuilds the operator in isolation and runs it against a real Bitcoin Core."
+
+[[entry]]
 patterns = ["Operator/Main.lean", "tests/node/submit.py"]
 controls = ["freeze-needs-cookie", "submit-node-wraps"]
 full = "These controls rebuild the operator in isolation and run a submission against scripted guardians."

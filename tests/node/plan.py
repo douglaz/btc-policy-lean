@@ -889,9 +889,14 @@ def devices(desk):
             run = desk.recover(vault, "finalize", "--psbt", packet)
             insist(run.returncode == 0 and "accepted by Bitcoin Core's mempool test" in run.out,
                    f"finalize refused a Recovery with {what} derivation fields: {run.err}")
-        for what, head, found in (("carries a global extended public key", top | {b"\1" + bytes(78): bytes(4)}, inputs),
-                                  ("has a finalized input", top, [inputs[0] | {b"\x08": b"\0"}, *inputs[1:]])):
-            packet.write_text(j.psbt_text(head, found, outputs))
+        broken = [("carries a global extended public key", top | {b"\1" + bytes(78): bytes(4)}, inputs, outputs),
+                  ("has a finalized input", top, [inputs[0] | {b"\x08": b"\0"}, *inputs[1:]], outputs)]
+        point = c.public(vault.user)
+        for key, value in ((b"\4" + point[1:] * 2, bytes(4)), (b"\2" + b"\xff" * 32, bytes(4)), (point, bytes(3)), (point, bytes(6))):
+            broken += [("has a malformed derivation field", top, [inputs[0] | {b"\6" + key: value}, *inputs[1:]], outputs),
+                       ("has a malformed derivation field", top, inputs, [outputs[0] | {b"\2" + key: value}])]
+        for what, head, found, paid in broken:
+            packet.write_text(j.psbt_text(head, found, paid))
             run = desk.recover(vault, "finalize", "--psbt", packet)
             insist(run.returncode == 1 and what in run.err and not run.folder.exists(), f"finalize took a file that {what}: {run.err}")
 

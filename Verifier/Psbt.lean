@@ -93,10 +93,12 @@ private def unsignedBytes (entries : Array Entry) : Except Error ByteArray := do
   let some bytes := unsigned | throw .missingTransaction
   return bytes
 
+/-- `SPN-8`: whether a derivation field is well formed. -/
+def wellFormedDerivation (key value : ByteArray) : Bool :=
+  key.size == 33 && (Secp.checkPoint key).isOk && value.size ≥ 4 && value.size % 4 == 0
+
 private def checkDerivation (entry : Entry) : Except Error Unit := do
-  unless entry.keyData.size == 33 && (Secp.checkPoint entry.keyData).isOk &&
-      entry.value.size ≥ 4 && entry.value.size % 4 == 0 do
-    throw .derivation
+  unless wellFormedDerivation entry.keyData entry.value do throw .derivation
 
 private def inputFields (entries : Array Entry) : Except Error InputMap := do
   let mut fields : InputMap := {}
