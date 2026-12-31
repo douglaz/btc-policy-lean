@@ -65,10 +65,6 @@ structure Child where
 /-- The virtual size, rounded up as Bitcoin Core rounds it. -/
 def Child.vsize (child : Child) : Nat := (child.weight + 3) / 4
 
-/-- The least virtual size of a child that spends `inputs` outputs: 10 for its frame, 41 for each input without
-    its witness, 31 for a P2WPKH output, the smallest that a wallet's address has. -/
-def leastChildVsize (inputs : Nat) : Nat := 41 + 41 * inputs
-
 /-- The heaviest package Bitcoin Core takes, in weight units (`MAX_PACKAGE_WEIGHT`). -/
 def maxPackageWeight : Nat := 404000
 
@@ -85,8 +81,6 @@ structure Wallet where
   /-- The latest child of each parent, so a repeated export submits the same package while its child still pays
       enough. -/
   children : IO.Ref (List Child)
-  /-- The address each parent's children pay, so exports that fail take no more than one from the wallet. -/
-  addresses : IO.Ref (List (String × String))
   /-- Held for a whole package, so two guardians that export one parent at once get one child. -/
   packaging : Std.Mutex Unit
 
@@ -149,12 +143,17 @@ private def resident (wallet : Wallet) (child : Child) : Run Bool := do
   let call := Node.Rpc.optional (-5) (Node.Rpc.call wallet.core.client "getmempoolentry" s!"\"{child.id}\"" "" replyLimit)
   return (← wallet.core.lift call "Bitcoin Core getmempoolentry").isSome
 
-/-- A child that spends every output of the parent that pays the escape wallet to an address of the wallet, one
-    for each parent, at a fee that lifts parent and child together to `rate` at the signed child's own size, and
-    never above `maxChildFee`. `paid` is what the parent pays by itself. A child that replaces another one also
-    pays `relay`, in sat/kvB, on top of what that one pays. -/
+/-- A child that spends every output of the parent that pays the escape wallet to the script of the first of them,
+    because a new address of the Bitcoin Core wallet can have other keys. Its fee lifts parent and child together
+    to `rate` at the signed child's own size, and is never above `maxChildFee`. `paid` is what the parent pays by
+    itself. A child that replaces another one also pays `relay`, in sat/kvB, on top of what that one pays. -/
 private def child (wallet : Wallet) (parent : Parent) (paid rate relay : Nat) : Run Child := do
   let total := (parent.coins.map (·.2.1)).sum
+  let some (_, _, back) := parent.coins.head? | throw "the parent exports no spendable output"
+  let id ← hexBytes parent.txid 32 "parent txid"
+  let unsigned := fun (due : Nat) => CoreTransaction.unsignedBytes (Psbt.spending
+    (parent.coins.map fun (index, amount, _) => { txid := Psbt.reversed id, vout := index, amount })
+    Coordinator.escapeSequence [(back, total - due)])
   let childFee := Compose.childFee rate parent.vsize paid
   let allow := fun (due : Nat) => do
     unless due ≤ wallet.maxChildFee do
@@ -162,8 +161,8 @@ private def child (wallet : Wallet) (parent : Parent) (paid rate relay : Nat) : 
     -- 546 sat is the highest standard dust threshold (P2PKH), so the child's output is never dust.
     unless due + 546 ≤ total do throw "the parent's outputs hold too little for the child fee"
   -- `OPR-86` step 2. What no child can go below is refused before the wallet is asked for anything.
-  let least := childFee (leastChildVsize parent.coins.length)
-  allow least
+  let least := (unsigned 0).size
+  allow (childFee least)
   let light := fun (child : Child) => do
     unless parent.weight + child.weight ≤ maxPackageWeight do
       throw s!"parent and child weigh more than the {maxPackageWeight} weight units of a package"
@@ -173,33 +172,24 @@ private def child (wallet : Wallet) (parent : Parent) (paid rate relay : Nat) : 
     if childFee known.vsize ≤ known.fee then return ← light known
   let replaced ← known.filterM (resident wallet)
   let needed := fun (vsize : Nat) => max (childFee vsize) (replaced.elim 0 fun old => old.fee + (relay * vsize + 999) / 1000)
-  let address ← match (← wallet.addresses.get).lookup parent.txid with
-    | some address => pure address
-    | none =>
-      let address ← read (str (← wallet.core.call "getnewaddress" "" wallet.name)) "address"
-      wallet.addresses.modify ((parent.txid, address) :: ·)
-      pure address
-  let inputs := parent.coins.map fun (index, _) => s!"\{\"txid\":\"{parent.txid}\",\"vout\":{index}}"
   let prevouts := parent.coins.map fun (index, amount, script) =>
     s!"\{\"txid\":\"{parent.txid}\",\"vout\":{index},\"scriptPubKey\":\"{hexEncode script}\",\"amount\":{btc amount}}"
   let sign := fun (due : Nat) => show Run Child from do
-    let raw ← read (str (← wallet.core.call "createrawtransaction"
-      s!"[{",".intercalate inputs}],[\{\"{address}\":{btc (total - due)}}]")) "raw child"
-    let signed ← wallet.core.call "signrawtransactionwithwallet" s!"\"{raw}\",[{",".intercalate prevouts}]" wallet.name
+    let signed ← wallet.core.call "signrawtransactionwithwallet"
+      s!"\"{hexEncode (unsigned due)}\",[{",".intercalate prevouts}]" wallet.name
     unless (← read (field signed "complete" >>= bool) "complete") do
       throw "the Core wallet does not hold the keys of the exported outputs"
     let childHex ← read (field signed "hex" >>= str) "signed child"
     let childBytes ← need (hexDecode childHex) "the signed child is not hex"
     let child ← read (Node.Backend.parseRaw childBytes (keepStacks := false)) "signed child"
-    let [payment] := child.tx.outputs.toList | throw "the signed child must have one payment"
     let id ← read (Node.BackendJson.hash (.string parent.txid)) "parent txid"
     unless child.tx.inputs.toList.map Node.Backend.point == parent.coins.map (fun (index, _) => (id, index)) &&
-        payment.amount == total - due do throw "the signed child changes the planned inputs or fee"
+        child.tx.outputs == #[⟨total - due, back⟩] do throw "the signed child changes the planned inputs or payment"
     return { parent := parent.txid, id := Node.BackendJson.display child.id, hex := childHex, fee := due,
              weight := child.weight }
   -- Only the signed child tells its size, and a signature can be a byte longer than the last one: the child
   -- is signed again until it pays for its own size. Each round needs a child larger than all before it.
-  let mut due := needed (leastChildVsize parent.coins.length)
+  let mut due := needed least
   for _ in [0:16] do
     allow due
     let made ← sign due
@@ -395,7 +385,7 @@ def serve (vault : Sealed) (core : Core) (name credentialPath : String) (seedPat
       pure (some (← need made "the TLS identity could not be created"))
   let some listener ← Node.Http.Listener.bind host port 16 | throw s!"cannot listen on {bindEndpoint}"
   let wallet : Wallet := { vault, core, name, recipient, credential, rate, maxChildFee,
-                           children := ← IO.mkRef [], addresses := ← IO.mkRef [], packaging := ← Std.Mutex.new () }
+                           children := ← IO.mkRef [], packaging := ← Std.Mutex.new () }
   let _ ← core.call "getwalletinfo" "" name
   let refused := fun (reason : String) => s!"\{\"event\":\"refused\",\"reason\":{Json.quote reason}}"
   -- The connections served, and those among the open ones that are owed an answer to a proved export.

@@ -2605,22 +2605,23 @@ def node_controls(plant):
         replace_once(scratch / "Operator/EscapeWallet.lean", "    unless due ≤ wallet.maxChildFee do\n",
                      "    unless true do\n")
         command(("lake", "build", "btc-policy-node", "btc-policy-operator", "btc-policy-verify"), scratch)
-        expect_failure((sys.executable, "-I", "tests/node/kit.py", "--only", "escape"), scratch, "kit: ceiling 4639: ")
+        expect_failure((sys.executable, "-I", "tests/node/kit.py", "--only", "escape"), scratch, "kit: ceiling 4879: ")
 
     for name, before, after, diagnostic in (
-        ("escape-package-floor-unread", "max wallet.rate ((floor + 999) / 1000)", "wallet.rate", "kit: ceiling 6215: "),
+        ("escape-package-floor-unread", "max wallet.rate ((floor + 999) / 1000)", "wallet.rate", "kit: ceiling 6467: "),
         ("escape-child-size-fixed", "needed made.vsize", "needed (54 + 68 * parent.coins.length)",
-         "kit: ceiling 5919: HTTP 503, children paid [5440, 5562]"),
+         "kit: ceiling 6159: HTTP 503, children paid [5440, 5562]"),
         ("escape-package-feerate-bounded", '\\"{child.hex}\\"],0"', '\\"{child.hex}\\"]"',
          "kit: the package was submitted under Bitcoin Core's own feerate bound"),
         ("escape-package-weight-unbounded", "unless parent.weight + child.weight ≤ maxPackageWeight do", "unless true do",
-         "kit: a parent of 403417 weight units at a floor of 1000 sat/kvB was answered 200, its children paid [5920]"),
+         "kit: a parent of 403369 weight units at a floor of 1000 sat/kvB was answered 200, its children paid [6160]"),
         ("escape-locked-wallet-served", "| .wsh script | .shWsh script => locked script", "| .wsh script | .shWsh script => false",
          "kit: an escape wallet whose descriptor is locked said "),
         ("escape-open-wallet-refused", "locked left && locked right", "locked left || locked right",
          "kit: an escape wallet whose descriptor is open said "),
-        ("escape-address-each-export", "wallet.addresses.modify ((parent.txid, address) :: ·)", "pure ()",
-         "kit: the exports of one parent took 5 addresses"),
+        ("escape-child-pays-another-script", "  let id ← hexBytes parent.txid 32 \"parent txid\"\n",
+         "  let back := back.extract 0 2 ++ sha256 back\n  let id ← hexBytes parent.txid 32 \"parent txid\"\n",
+         "kit: a child pays another script than the parent's output to the escape wallet: "),
         ("escape-child-of-named-outputs", "coins := coins.reverse }", "coins := coins.reverse.filter fun row => outputs.any (·.1 == row.1) }",
          "kit: the child for exports that name different outputs: "),
         ("escape-stated-fee-trusted", "    paid := (← submit wallet parent made) <|> paid\n", "    let _ ← submit wallet parent made\n",
@@ -2632,7 +2633,7 @@ def node_controls(plant):
         ("escape-replaces-absent-child", "let replaced ← known.filterM (resident wallet)", "let replaced := known",
          "kit: the child for a risen floor and no earlier child: "),
         ("escape-child-kept-too-cheap", "if childFee known.vsize ≤ known.fee then", "if true then",
-         "kit: a parent of 403416 weight units at a floor of 20001 sat/kvB was answered 503, its children paid [5920, 5920]"),
+         "kit: a parent of 403368 weight units at a floor of 20001 sat/kvB was answered 503, its children paid [6160, 6160]"),
     ):
         @plant(name)
         def run(scratch, before=before, after=after, diagnostic=diagnostic):

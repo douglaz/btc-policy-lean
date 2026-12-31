@@ -2,11 +2,12 @@
 Bitcoin Core, and for one package against a real one.
 
 A child pays for its own signed size (`OPR-86`). One that would pay more than `--max-child-fee` at the
-package feerate is refused before any submission, and before the wallet is asked for an address when no
+package feerate is refused before any submission, and before the wallet is asked for a signature when no
 child could be small enough. The package feerate is the backend's mempool minimum when that is higher.
 A real Bitcoin Core with a dear minimum takes the package. A package is submitted
 with `maxfeerate` 0 and with at most 404 000 weight units, and keeps its child until that pays too little.
-The child spends every output that pays the escape wallet, whichever the export names. It makes good a fee that
+The child spends every output that pays the escape wallet, whichever the export names, and pays the first one's
+script, never an address of the Bitcoin Core wallet. It makes good a fee that
 the export overstates, once Bitcoin Core has told the true one, and pays for its relay only where it replaces a
 child that is still in the mempool.
 With `--connections`, the program ends only once every proved export has its answer and its record.
@@ -48,11 +49,11 @@ AMOUNT = 100_000
 COIN = 100_000_000
 # Two signatures and the script of three keys.
 WITNESS = b"\x04\x00" + 2 * (b"\x48" + bytes(72)) + b"\x69" + bytes(105)
-# The child the scripted Core signs for one exported output: 82 bytes, its marker and flag, and its witness.
-CHILD_WEIGHT = 4 * 82 + 2 + len(WITNESS)
+# The child the scripted Core signs for one exported output: 94 bytes, its marker and flag, and its witness.
+CHILD_WEIGHT = 4 * 94 + 2 + len(WITNESS)
 CHILD_VSIZE = CHILD_WEIGHT // 4
 # With the parent at RATE: the fee of that child, and what a child pays at the least, whatever its witness.
-CHILD_FEE, LEAST_FEE = RATE * (PARENT_VSIZE + CHILD_VSIZE), RATE * (PARENT_VSIZE + 82)
+CHILD_FEE, LEAST_FEE = RATE * (PARENT_VSIZE + CHILD_VSIZE), RATE * (PARENT_VSIZE + 94)
 # One sat/kvB above RATE is RATE + 1 in whole sat/vB.
 RISEN, RISEN_FEE = RATE * 1000 + 1, (RATE + 1) * (PARENT_VSIZE + CHILD_VSIZE)
 
@@ -122,15 +123,7 @@ class CoreHandler(http.server.BaseHTTPRequestHandler):
 
 
     def signer(self, method, params):
-        """The escape keys' side: the child `createrawtransaction` asks for, signed, then taken."""
-        if method == "getnewaddress":
-            return "address"
-        if method == "createrawtransaction":
-            spent, [payment] = params
-            inputs = b"".join(bytes.fromhex(coin["txid"])[::-1] + l.le(coin["vout"], 4) + b"\0\xfd" + b"\xff" * 3
-                              for coin in spent)
-            return (l.le(2, 4) + bytes([len(spent)]) + inputs +
-                    b"\x01" + l.txout(round(payment["address"] * COIN), b"\x00\x14" + bytes(20)) + bytes(4)).hex()
+        """The escape keys' side: the child, signed, then taken."""
         if method == "signrawtransactionwithwallet":
             raw, longer = bytes.fromhex(params[0]), self.server.longer.pop(0) if self.server.longer else 0
             witness = WITNESS * (raw[4] - 1) + WITNESS[:-106] + bytes([105 + longer]) + bytes(105 + longer)
@@ -138,7 +131,7 @@ class CoreHandler(http.server.BaseHTTPRequestHandler):
         insist(method == "submitpackage", f"the wallet called {method}")
         self.server.packages.append(params)
         signed = bytes.fromhex(params[0][1])
-        txid = l.hash256(signed[:4] + signed[6:39 + 41 * signed[6]] + signed[-4:])[::-1].hex()
+        txid = l.hash256(signed[:4] + signed[6:51 + 41 * signed[6]] + signed[-4:])[::-1].hex()
         self.server.resident = {txid}
         base = self.server.fees.pop(0) if len(self.server.fees) > 1 else self.server.fees[0]
         return {"package_msg": "success", "tx-results": {name: {"txid": name, "fees": {"base": f"@{base / COIN:.8f}@"}}
@@ -179,6 +172,8 @@ def paid(core):
     """What each submitted child pays, which spends all that the parent pays the escape wallet: its one amount
     stands after its inputs, before its script, witness and lock time."""
     children = [bytes.fromhex(package[1]) for package, *_ in core.packages]
+    scripts = {child[17 + 41 * child[6]:][:child[16 + 41 * child[6]]].hex() for child in children}
+    insist(scripts <= {core.script}, f"a child pays another script than the parent's output to the escape wallet: {scripts}")
     return [sum(core.outputs[:child[6]]) - int.from_bytes(child[8 + 41 * child[6]:][:8], "little") for child in children]
 
 
@@ -214,7 +209,7 @@ def child_fee_ceiling(operator, root, vault, credential, port):
 
 
 def packages(operator, root, vault, credential, port):
-    """One parent exported again and again, to one serving wallet, which takes one address for all its children."""
+    """One parent exported again and again, to one serving wallet."""
     limit = 404_000 - CHILD_WEIGHT
     # At this floor the second signature is 3 bytes longer, so that its child is 1 vB larger than the first.
     dear, dear_fee = (RATE + 2) * 1000, (RATE + 2) * (PARENT_VSIZE + CHILD_VSIZE + 1)
@@ -237,16 +232,14 @@ def packages(operator, root, vault, credential, port):
                        f"the package was refused for: {event}")
                 insist(all(rest == [0] for _, *rest in core.packages),
                        "the package was submitted under Bitcoin Core's own feerate bound")
-            asked = core.methods.count("getnewaddress")
-            insist(asked == 1, f"the exports of one parent took {asked} addresses")
             # A guardian that received a PIN can make it any number of its parent and of its export (`OPR-8`).
-            pin, script = 6789, core.script
+            pin, script = 6999, core.script
             for reason, core.floor, core.weight, core.outputs, core.script, stated in (
                     ("lacks an exported output", 1000, 600, [AMOUNT], script, {"outputs": [[pin, AMOUNT]]}),
                     ("does not hold the stated amount", 1000, 600, [AMOUNT], script, {"outputs": [[0, pin]]}),
                     ("does not pay the sealed", 1000, 600, [1] * (pin + 1), "6a", {"outputs": [[pin, 1]]}),
-                    ("--max-child-fee", 30_000, 600, [AMOUNT], script, {"fee": 30 * (PARENT_VSIZE + 82) - pin}),
-                    ("too little for the child fee", 28_000, 600, [pin], script, {"outputs": [[0, pin]]}),
+                    ("--max-child-fee", 30_000, 600, [AMOUNT], script, {"fee": 30 * (PARENT_VSIZE + 94) - pin}),
+                    ("too little for the child fee", 27_000, 600, [pin], script, {"outputs": [[0, pin]]}),
                     ("404000 weight units", 1000, 100 * pin - CHILD_WEIGHT, [AMOUNT], script, {})):
                 core.txid = os.urandom(32).hex()
                 with socket.create_connection((l.HOST, port), timeout=30) as link:
