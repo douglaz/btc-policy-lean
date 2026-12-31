@@ -353,7 +353,8 @@ private def judge (story : Story) (left : Coins) (trace : Trace) : Except (Strin
   if waiting > 0 then throw (s!"{waiting} coin(s) of the last sweep are not spent on the confirmed chain", later)
   if trace.found.contains sweep.payment then
     throw ("the chain has the payment of the pair, so nothing was swept. THE VAULT CAN STILL BE OPEN",
-      "Keep the watch running. A sweep of what is left begins with rotate plan")
+      "Keep the watch running. A sweep of what is left begins with rotate plan, unless the vault is " ++
+        "locked down: then only Recovery moves it")
   -- Such a coin can be the change of a payment that is still in the mempool, and so can the sweep.
   let unseen := (sweep.coins.filter (!story.seen.contains ·)).length
   if unseen > 0 then

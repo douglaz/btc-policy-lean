@@ -1118,8 +1118,8 @@ members, and to the manifest where there is one, before they contact Bitcoin Cor
    warning and not a refusal: read that line before anyone signs.
 
    A Bitcoin Core with `-blocksonly` always fails the call `estimatesmartfee`. Over one, `recover plan` needs `--fee`, and
-   warns that the floors of its mempool are unknown; `recover finalize` works as ever. `spend plan` and `refresh plan`
-   refuse, and name the call.
+   warns that the floors of its mempool are unknown; `recover finalize` goes on, and compares the
+   fee with no floor. `spend plan` and `refresh plan` refuse, and name the call.
 
    A plan spends every coin and never leaves one out by itself. If it cannot, it writes nothing, and the
    refusal ends with the coins that can be recovered now:
@@ -1400,7 +1400,7 @@ What `rotate complete` can answer besides:
 | Answer | What to do |
 | --- | --- |
 | `… coin(s) of the last sweep are not spent on the confirmed chain` | Keep the watch running and run it again later |
-| `the chain has the payment of the pair, so nothing was swept. THE VAULT CAN STILL BE OPEN` | The PIN was the first one, or a freeze came after guardians had released that payment. Begin again with `rotate plan`, and type the second PIN |
+| `the chain has the payment of the pair, so nothing was swept. THE VAULT CAN STILL BE OPEN` | The PIN was the first one, or a freeze came after guardians had released that payment. Begin again with `rotate plan`, and type the second PIN. If the vault is locked down, only Recovery moves what is left |
 | `… were never seen on the confirmed chain` | A coin of the sweep was itself unconfirmed. Only the Escape in a block ends the rotation. If the transaction that makes the coin can no longer confirm, begin again with `rotate plan` |
 | `THE CHAIN DOES NOT SHOW THE ESCAPE`, exit 1 | Another transaction took the coins. Look in the escape wallet, and ask each guardian for its Lockdown with `status` |
 | `WHETHER THE CHAIN HAS THE ESCAPE … IS UNKNOWN`, exit 1 | This Bitcoin Core has deleted a block that is needed. Run it again with one that has the blocks since the sweep |

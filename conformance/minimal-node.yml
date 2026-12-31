@@ -680,7 +680,7 @@ evidence:
   escape-package-bound: {run: node-kit, source: tests/node/escape_wallet.py, assertion: "the package was submitted under Bitcoin Core's own feerate bound", plants: [escape-package-feerate-bounded]}
   escape-package-parent: {run: node-kit, source: tests/node/escape_wallet.py, assertion: "a parent of ", plants: [escape-package-weight-unbounded, escape-child-kept-too-cheap]}
   escape-init-new: {run: node-kit, source: tests/node/escape_wallet.py, assertion: "escape-wallet init took a folder that was there: ", plants: []}
-  escape-one-child: {run: node-kit, source: tests/node/escape_wallet.py, assertion: "the child for ", plants: [escape-child-of-named-outputs, escape-stated-fee-trusted, escape-replacement-without-relay, escape-replaces-absent-child]}
+  escape-one-child: {run: node-kit, source: tests/node/escape_wallet.py, assertion: "the child for ", plants: [escape-child-of-named-outputs, escape-child-dust-guessed, escape-stated-fee-trusted, escape-replacement-without-relay, escape-replaces-absent-child]}
   escape-time-lock: {run: node-kit, source: tests/node/escape_wallet.py, assertion: "an escape wallet whose descriptor is ", plants: [escape-locked-wallet-served, escape-open-wallet-refused]}
   escape-last-line: {run: node-kit, source: tests/node/escape_wallet.py, assertion: "a last line that was ", plants: [escape-last-line-unflushed]}
   escape-refusal-number: {run: node-kit, source: tests/node/escape_wallet.py, assertion: "a refusal told a number of the caller: ", plants: [escape-refusal-tells-number]}

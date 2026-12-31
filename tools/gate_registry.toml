@@ -997,6 +997,7 @@ controls = ["escape-wallet-admits-unbound", "escape-child-fee-unbounded", "escap
             "escape-package-feerate-bounded", "escape-package-weight-unbounded", "escape-child-kept-too-cheap",
             "escape-child-size-fixed", "escape-locked-wallet-served", "escape-open-wallet-refused",
             "escape-child-pays-another-script", "escape-refusal-tells-number", "escape-last-line-unflushed", "escape-child-of-named-outputs", "escape-stated-fee-trusted",
+            "escape-child-dust-guessed",
             "escape-replacement-without-relay", "escape-replaces-absent-child"]
 full = "The escape wallet controls rebuild the installed programs in isolation."
 

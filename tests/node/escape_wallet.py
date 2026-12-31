@@ -233,7 +233,7 @@ def packages(operator, root, vault, credential, port):
                 insist(all(rest == [0] for _, *rest in core.packages),
                        "the package was submitted under Bitcoin Core's own feerate bound")
             # A guardian that received a PIN can make it any number of its parent and of its export (`OPR-8`).
-            pin, script = 6999, core.script
+            pin, script = 6900, core.script
             for reason, core.floor, core.weight, core.outputs, core.script, stated in (
                     ("lacks an exported output", 1000, 600, [AMOUNT], script, {"outputs": [[pin, AMOUNT]]}),
                     ("does not hold the stated amount", 1000, 600, [AMOUNT], script, {"outputs": [[0, pin]]}),
@@ -262,6 +262,8 @@ def one_child(operator, root, vault, credential, port):
              [CHILD_FEE - 100, CHILD_FEE - 100 + CHILD_VSIZE]),
             ("a fee that is another one each time", [AMOUNT], [{"fee": 200}], [100, 0], 100, False,
              [CHILD_FEE - 200, CHILD_FEE - 100]),
+            ("the least output that is not dust", [CHILD_FEE + 330], [{"outputs": [[0, CHILD_FEE + 330]]}], [0], 1000, False,
+             [CHILD_FEE]),
             ("a risen floor", [AMOUNT], [{}, {}], [0], 5000, False, [CHILD_FEE, CHILD_FEE + 5 * CHILD_VSIZE]),
             ("a risen floor and no earlier child", [AMOUNT], [{}, {}], [0], 5000, True, [CHILD_FEE, RISEN_FEE])):
         with answering(scripted(os.urandom(32).hex(), vault)) as core:

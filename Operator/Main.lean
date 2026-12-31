@@ -120,7 +120,8 @@ private def credentials (path : String) (nodes : Nat) : Run (List (Nat × ByteAr
         if start < stop then
           let index := (List.range nodes).find? fun index =>
             let head := s!"{index} ".toUTF8
-            stop - start == head.size + 64 && text.extract start (start + head.size) == head
+            stop - start == head.size + 64 &&
+              (List.range head.size).all fun i => Node.Secret.byteAt text (start + i) == Node.Secret.byteAt head i
           let some index := index.filter fun index => !found.any (·.1 == index) &&
               (List.range' (stop - 64) 64).all (digit <| Node.Secret.byteAt text ·)
             | throw (s!"{path}: each line is the index of a guardian, a space and 64 lowercase hexadecimal digits, " ++

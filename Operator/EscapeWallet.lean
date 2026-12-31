@@ -158,8 +158,8 @@ private def child (wallet : Wallet) (parent : Parent) (paid rate relay : Nat) : 
   let allow := fun (due : Nat) => do
     unless due ≤ wallet.maxChildFee do
       throw s!"the package feerate needs a child fee above --max-child-fee {wallet.maxChildFee}"
-    -- 546 sat is the highest standard dust threshold (P2PKH), so the child's output is never dust.
-    unless due + 546 ≤ total do throw "the parent's outputs hold too little for the child fee"
+    unless due + S25.dustThreshold back.data.toList ≤ total do
+      throw "the parent's outputs hold too little for the child fee"
   -- `OPR-86` step 2. What no child can go below is refused before the wallet is asked for anything.
   let least := (unsigned 0).size
   allow (childFee least)
