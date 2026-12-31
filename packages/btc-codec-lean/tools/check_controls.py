@@ -7,9 +7,10 @@ import tempfile
 
 LIB = Path(".lake/build/lib/lean").resolve()
 AUDIT = Path(".lake/build/bin/axiom-audit").resolve()
+CANONICAL = Path("BtcCodec/Canonical.lean").resolve()
 
 
-def control(name, module, before, after, diagnostic):
+def control(name, module, before, after, diagnostic, refuted=False):
     source = Path("VectorsMain.lean") if module == "VectorsMain" else Path("BtcCodec", module + ".lean")
     original = source.read_text()
     if original.count(before) != 1:
@@ -27,6 +28,14 @@ def control(name, module, before, after, diagnostic):
                                cwd=root, env=env, capture_output=True, text=True)
         if build.returncode:
             raise RuntimeError(build.stdout + build.stderr)
+        if refuted:
+            # The mutant compiles alone, yet the converse proof must not survive it.
+            proof = subprocess.run(["lean", CANONICAL], cwd=root, env=env,
+                                   capture_output=True, text=True)
+            if proof.returncode != 1 or "error" not in proof.stdout:
+                raise RuntimeError(f"{name} survived the canonical parsing proof\n"
+                                   + proof.stdout + proof.stderr)
+            print(f"refuted {name}")
         cmd = ([AUDIT] if module in {"AxiomAudit", "VectorsMain"} else
                ["lean", "--run", Path("VectorsMain.lean").resolve()])
         result = subprocess.run(cmd, cwd=root, env=env, text=True,
@@ -51,11 +60,11 @@ def check_minimality_proof():
 def main():
     check_minimality_proof()
     control("missing size", "CompactSize", "| [] => none", "| [] => some (0, [])",
-            "vector failed: invalid compact size")
+            "vector failed: invalid compact size", refuted=True)
     control("unknown witness flag", "Tx", "if flag ≠ 1", "if flag = 0",
-            "vector failed: invalid transaction")
+            "vector failed: invalid transaction", refuted=True)
     control("trailing byte", "Tx", "if rest.isEmpty then", "if rest.length ≤ 1 then",
-            "vector failed: invalid transaction")
+            "vector failed: invalid transaction", refuted=True)
     control("missing single output", "Bip143", "| none => zeroHash",
             "| none => hash []", "vector failed: p2wsh sighash 3")
     control("ignored anyone-can-pay", "Bip143", "flags &&& anyoneCanPay != 0",
