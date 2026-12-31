@@ -1345,7 +1345,7 @@ A vault with an empty Hot allowlist has the last route alone: a sweep is the Esc
 | `patch`, `dead-node`, `key-change`, `forgotten-pin`, `lost-recovery-key` | The next vault first. `--successor` names its sealed folder, and without it no plan is made |
 
 1. Plan. It lists the coins, says what each route can move, and with `--sweep` writes a pair of transactions for the sweep
-   into a new folder. The payment of the pair is as small as it can be, and goes out only under the first PIN.
+   into a new folder. The payment of the pair is a small one to one of the Hot wallets, and goes out only under the first PIN.
 
    ```sh
    btc-policy-operator rotate plan --sealed desk/assembly/sealed --trigger duress --record desk/rotation.jsonl \
@@ -1353,7 +1353,8 @@ A vault with an empty Hot allowlist has the last route alone: a sweep is the Esc
    ```
 
    `NO SWEEP CAN BE COMPOSED NOW` comes with the reason. The plan is recorded all the same, unless you asked for `--sweep`.
-   The record is written before the folder. If the command then says that no sweep was written, run it again with a new folder.
+   The record is written before the folder. If the command then says that the
+   folder could not be written, use nothing that is in it, and run the command again with a new folder.
 
 2. Sign both files as for [a Hot spend](#a-hot-spend), and send them. **This ends the old vault.** Type `SPEND`, and then the **second** PIN.
 
@@ -1383,9 +1384,9 @@ A vault with an empty Hot allowlist has the last route alone: a sweep is the Esc
    Without `--successor` it says `THE ROTATION IS NOT COMPLETE before the next vault exists`. Make that vault with new keys
    and new PINs, and run the step again with `--successor DIR`.
 
-   It exits 0 once the end is in the record, also without `--successor`. When the coins are gone and the chain does not show
-   the Escape, the end is inconclusive: the deletion and the record stand, the whole report goes to standard error, and the
-   exit status is 1. A refusal exits 1 too, and says that nothing was deleted.
+   It exits 0 once the end is in the record, also without `--successor`. When the coins are gone and neither the
+   chain nor an earlier run shows the Escape, the end is inconclusive: the deletion and the record stand, the whole report
+   goes to standard error, and the exit status is 1. A refusal exits 1 too, and says what was deleted, if anything was.
 
 What `rotate complete` can answer besides:
 
@@ -1396,8 +1397,8 @@ What `rotate complete` can answer besides:
 | `… were never seen on the confirmed chain` | A coin of the sweep was itself unconfirmed. Only the Escape in a block ends the rotation. If the transaction that makes the coin can no longer confirm, begin again with `rotate plan` |
 | `THE CHAIN DOES NOT SHOW THE ESCAPE`, exit 1 | Another transaction took the coins. Look in the escape wallet, and ask each guardian for its Lockdown with `status` |
 | `WHETHER THE CHAIN HAS THE ESCAPE … IS UNKNOWN`, exit 1 | This Bitcoin Core has deleted a block that is needed. Run it again with one that has the blocks since the sweep |
-| `An earlier run saw its Escape … confirmed` | This Bitcoin Core has deleted a block that is needed, so the run did not look again. The rotation is ended |
-| `NO FILE OF A WATCH WAS BESIDE --journal` | An earlier run of this step deleted it, or the watch used another `--journal` or none, or never ran. Run it again with the `--journal` that the watch was given, by the same name |
+| `An earlier run saw its Escape … confirmed` | This Bitcoin Core did not give a block that is needed, so this run did not see it. No block that it gave has the payment of a pair with the same coins. The rotation is ended |
+| `NO FILE OF A WATCH WAS BESIDE --journal` | An earlier run of this step deleted it, or you moved it away, or the watch used another `--journal` or none, or never ran. Run it again with the `--journal` that the watch was given, by the same name |
 | `the record has no sweep of this vault` | If `freeze` or `spend submit` sent the sweep, name it with `--request` and the commitment id that the command printed |
 | `another watch holds …` | End that watch |
 

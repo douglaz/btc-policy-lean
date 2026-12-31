@@ -374,7 +374,7 @@ or that holds the character U+FFFD. A recognized command exits 1 with
 something needs attention, `watch` exits 3 when it raised an alert and 1 when neither standard output nor
 `--log` took a line of it, and `backup verify` exits 3 when a check was not run. `spend submit`,
 `refresh submit`, `freeze` and `rotate sweep` exit 0 only when the coordinator's own Bitcoin Core showed every transaction, and exit 1 otherwise. `rotate complete` exits 0 once
-the end of the rotation is recorded, and 1 when it refuses, or when the coins are gone and the chain does not show the Escape. Then
+the end of the rotation is recorded, and 1 when it refuses, or when the coins are gone and neither the chain nor an earlier run shows the Escape. Then
 its whole report goes to standard error. A command that cannot write its report exits 1. The display of a submitting command and that success go to
 standard output; prompts, warnings and every other report go to standard error.
 [What the end means](operator-guide.md#a-hot-spend)

@@ -163,13 +163,15 @@ private def swept (packet : Psbt.Packet) : List String :=
 private def told (text : String) (undone : String) (stream := IO.getStdout) : Run Unit := do
   unless ← Coordinator.write? stream (text ++ "\n") do throw s!"the report could not be written: {undone}"
 
-/-- The smallest payment that a sealed Hot wallet takes, which carries an Escape of the vault. It goes out only
-    under the first PIN. `POL-17` allows a vault without such a wallet. -/
+/-- A small payment to a sealed Hot wallet, which carries an Escape of the vault. It goes out only under the first
+    PIN. Its fee grows with its script, and above 24 sat/vB that is more than any difference between two dust limits.
+    `POL-17` allows a vault without such a wallet. -/
 private def compose (vault : Sealed) (core : Core) : Run Plan.Pair := do
   let dust := fun (script : ByteArray) => S25.dustThreshold script.data.toList
   let scripts ← vault.manifest.hotAllowlist.toList.mapM (scriptAt · 0)
   -- The sort keeps the order of equals.
-  let some destination := (scripts.mergeSort (dust · ≤ dust ·)).head?
+  let some destination := (scripts.mergeSort fun one other => one.size < other.size ||
+      (one.size == other.size && dust one ≤ dust other)).head?
     | throw "the Hot allowlist is empty, and an Escape goes only with a Hot payment"
   let network ← need (Node.Configuration.readNetwork vault.vault.network).toOption "the sealed set names no known network"
   Plan.spend vault core network destination (max 1 (dust destination))
@@ -219,7 +221,8 @@ def plan (args : Args) : Run String := do
   -- The record comes first: `rotate sweep` refuses a pair without it, and a second plan of the vault does no harm.
   if let (some out, .ok pair) := (out, pair) then
     tryCatch (pair.write vault out) fun reason =>
-      throw s!"{reason}. The plan is in {path}, and no sweep was written: the same command with a new folder makes one"
+      throw (s!"{reason}. The plan is in {path}. Use nothing that is in the folder: the same command with a new one " ++
+        "makes the sweep")
   return s!"the plan is in {path}\n" ++ match out with
     | some out => s!"wrote hot.psbt and escape.psbt of the sweep to {out}. Your signer signs both, then run rotate sweep, and " ++
         s!"then {if sweepFirst then "make" else "fund"} the next vault"
@@ -336,9 +339,11 @@ private def later : String := "Keep the watch running and run this again later"
     asks for a later run where none can end otherwise. -/
 private def judge (story : Story) (left : Coins) (trace : Trace) : Except (String × String) (Sweep × Bool) := do
   -- An earlier sweep can have been the one that went out. Only its Escape says so. A reorganisation can undo what an
-  -- earlier run saw, so that counts only where the blocks end too early and show neither transaction.
+  -- earlier run saw, so that counts only where a block cannot be read, and not when a payment took one of the coins.
+  let paid := fun (sweep : Sweep) => story.sweeps.any fun other =>
+    trace.found.contains other.payment && other.coins.any sweep.coins.contains
   let shown := fun (sweep : Sweep) => trace.found.contains sweep.escape ||
-    (trace.cut.isSome && story.shown.contains sweep.escape && !trace.found.contains sweep.payment)
+    (trace.cut.isSome && story.shown.contains sweep.escape && !paid sweep)
   if let some sweep := (story.gone left).find? shown then return (sweep, true)
   let some sweep := story.sweeps.getLast?
     | throw ("the record has no sweep of this vault, and --request names none",
@@ -376,8 +381,8 @@ private def outcome (height : Nat) (trace : Trace) : Option (Sweep × Bool) → 
   | some (sweep, true) =>
     let proved := match trace.cut with
       | none => s!"Its Escape {sweep.escape} is confirmed."
-      | some cut => s!"An earlier run saw its Escape {sweep.escape} confirmed. This run could not look again: this Bitcoin " ++
-          s!"Core no longer has the blocks since the sweep, and did not give the one at height {cut}."
+      | some cut => s!"An earlier run saw its Escape {sweep.escape} confirmed. This run did not see it, because this " ++
+          s!"Bitcoin Core did not give the block at height {cut}."
     s!"At height {height} all {sweep.coins.length} coin(s) of the sweep are spent on the confirmed chain. {proved} Look in " ++
       "the escape wallet for what arrived."
   | some (sweep, false) =>
@@ -410,7 +415,10 @@ def complete (args : Args) : Run Bool := do
   if let some journal := journal then
     if ← sameFile path journal then throw "--record and --journal name the same file"
   let story ← match journal, request with
-    | some journal, some id => (fun sweep => { story with sweeps := [sweep] }) <$> sent journal id vault
+    | some journal, some id => do
+      -- It is the last one now. The payment of another pair can still have taken its coins.
+      let named ← sent journal id vault
+      pure { story with sweeps := story.sweeps.filter (·.escape != named.escape) ++ [named] }
     | _, _ => pure story
   let checked ← next.mapM (Retire.successor vault)
   let core ← Core.open args
@@ -440,13 +448,13 @@ def complete (args : Args) : Run Bool := do
       ("burned", Json.row ((Retire.keys vault).map fun (name, key) => (name, Json.quote key))),
       ("wallets", Json.row (wallets.map fun wallet => (wallet.name, Json.array (wallet.expressions.map Json.quote)))),
       ("successor", (successor.map Named.json).getD "null"), ("watch_file_deleted", toString (deleted == some true))]
-      "run this again"
+      ((if deleted == some true then "the watch's file is deleted already, and the next run finds none: " else "") ++ "run this again")
     let watched := match deleted with
       | none => ["The watch of the old vault goes on for as long as it can still get coins."]
       | some found => (if found then ["Deleted what the watch kept of the old guardians beside --journal."] else [
-        "NO FILE OF A WATCH WAS BESIDE --journal, AND NOTHING WAS DELETED. Unless an earlier run of this step deleted it, the",
-        "watch of the old vault used another --journal or none, or never ran. Run this again with the --journal that the watch",
-        "was given, by the same name."]) ++ [
+        "NO FILE OF A WATCH WAS BESIDE --journal, AND NOTHING WAS DELETED. Unless an earlier run of this step deleted it or",
+        "you moved it away, the watch of the old vault used another --journal or none, or never ran. Run this again with the",
+        "--journal that the watch was given, by the same name."]) ++ [
         "THIS PROGRAM CANNOT FIND a watch on another machine, one with another --journal or with none, or a timer that starts",
         "one later. End them all, and delete the .watch file beside every other record, the --log files of the watch and what",
         "your own programs kept of its alerts."]
@@ -477,8 +485,9 @@ def help : String :=
   "step saw it there, or if the chain shows the Escape. A payment of the pair there means that the PIN was the first one,\n" ++
   "and then it refuses. End the watch first. Other rotations delete nothing. If freeze or spend submit sent the sweep,\n" ++
   "--request names it by the commitment id that the command printed.\n" ++
-  "complete exits 0 once the end is in the record. If the coins are gone and the chain does not show the Escape, that is\n" ++
-  "inconclusive: the deletion and the record stand, the whole report goes to standard error, and the exit status is 1.\n" ++
+  "complete exits 0 once the end is in the record. If the coins are gone and neither the chain nor an earlier run shows\n" ++
+  "the Escape, that is inconclusive: the deletion and the record stand, the whole report goes to standard error, and the\n" ++
+  "exit status is 1.\n" ++
   "--record is an audit file that each step adds to. Only you may be able to read it, and it names your coins."
 
 end Operator.Rotate

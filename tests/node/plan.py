@@ -1254,9 +1254,13 @@ def rotates_not(desk):
         opened = "that was the first PIN, THE VAULT IS OPEN"
         record = move.record.read_text()
         move.refused(move.complete(), opened, "the payment of the pair")
-        claimed(move, record, escape)
-        with Proxy(core, unread(escape.txid)) as proxy:
-            move.refused(move.complete(core=proxy), opened, "the payment of the pair after a reorganisation")
+        # The payment can be the one of another pair over the same coins.
+        *rows, sent = [json.loads(line) for line in record.splitlines()]
+        other = [sent | {"payment_txid": "11" * 32}, sent | {"escape_txid": "00" * 32}]
+        for text in (record, "".join(json.dumps(row) + "\n" for row in rows + other)):
+            claimed(move, text, escape)
+            with Proxy(core, unread(escape.txid)) as proxy:
+                move.refused(move.complete(core=proxy), opened, "the payment of the pair after a reorganisation")
         move.record.write_text(record)
         amount, script = hot.outputs[1]
         core("sendrawtransaction", finalize(move.vault, [(hot.txid, 1, amount)], [(amount - 10_000, bytes.fromhex(core("getaddressinfo", core.address, wallet="miner")["scriptPubKey"]))]))
@@ -1267,7 +1271,7 @@ def rotates_not(desk):
         move = Rotation(desk, stack, 30_000_000)
         # The line of the record is shorter than this, and each file of the sweep is longer.
         run = move.step("plan", "--trigger", "duress", "--sweep", move.folder / "cut", largest=1200)
-        insist(run.returncode == 1 and "The plan is in" in run.stderr and "no sweep was written" in run.stderr and
+        insist(run.returncode == 1 and "The plan is in" in run.stderr and "Use nothing that is in the folder" in run.stderr and
                not (move.folder / "cut").exists() and len(move.steps()) == 1, f"a sweep that could not be written: {run}")
         move.plan()
         hot, escape = move.pair
@@ -1323,9 +1327,9 @@ def rotates_not(desk):
         insist(run.returncode == 1 and "no sweep can be composed: nothing was written" in run.stderr and not (move.folder / "out").exists()
                and len(move.steps()) == 1, f"a sweep of a vault without a Hot wallet: {run}")
 
-        # The payment goes to the first Hot wallet with the smallest dust limit.
-        wallet = lambda form, name: c.checksum(f"{form}({h.Account(h.seed(name), "84'/1'/0'", 'regtest').text()}/*)")
-        hot = [wallet("pkh", "Hot 0"), wallet("wpkh", "Hot 1"), wallet("wpkh", "Hot 2")]
+        # The payment goes to the first Hot wallet with the shortest script. The longer one has the smaller dust limit.
+        wallet = lambda form, name: c.checksum(f"{form}({h.Account(h.seed(name), "84'/1'/0'", 'regtest').text()}/*)" + ")" * form.count("("))
+        hot = [wallet("wsh(pk", "Hot 0"), wallet("pkh", "Hot 1"), wallet("pkh", "Hot 2")]
         move.sealed = next_vault(desk, hot_allowlist=hot)
         manifest = json.loads((move.sealed / "manifest.json").read_text())
         desk.pay(SimpleNamespace(script=j.vault_script(SimpleNamespace(manifest=manifest))), 3_000_000)
@@ -1333,8 +1337,8 @@ def rotates_not(desk):
         run = move.step("plan", "--trigger", "duress", "--sweep", move.folder / "three-sweep")
         insist(run.returncode == 0, f"a sweep of a vault with three Hot wallets: {run}")
         paid = core("decodepsbt", (move.folder / "three-sweep/hot.psbt").read_text().strip())["tx"]["vout"][0]
-        wanted = core("deriveaddresses", manifest["hot_allowlist"][1], [0, 0])
-        insist((int(paid["value"] * 100_000_000), [paid["scriptPubKey"]["address"]]) == (294, wanted), f"the smallest payment: {paid}, {wanted}")
+        wanted = core("deriveaddresses", manifest["hot_allowlist"][0], [0, 0])
+        insist((int(paid["value"] * 100_000_000), [paid["scriptPubKey"]["address"]]) == (546, wanted), f"the smallest payment: {paid}, {wanted}")
 
 
 CASES = (rotates, rotates_not, recovers_some, set_aside, recovers_long, recovers, devices, confirms, unsupported, altered, parents, replies, coverage, early,
