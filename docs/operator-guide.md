@@ -1114,6 +1114,10 @@ members, and to the manifest where there is one, before they contact Bitcoin Cor
    sets the whole fee instead. A fee above a tenth of the coins, or below what that Bitcoin Core's mempool takes now, is a
    warning and not a refusal: read that line before anyone signs.
 
+   A Bitcoin Core with `-blocksonly` always fails the call `estimatesmartfee`. Over one, `recover plan` needs `--fee`, and
+   warns that the floors of its mempool are unknown; `recover finalize` works as ever. `spend plan` and `refresh plan`
+   refuse, and name the call.
+
    A plan spends every coin and never leaves one out by itself. If it cannot, it writes nothing, and the
    refusal ends with the coins that can be recovered now:
 

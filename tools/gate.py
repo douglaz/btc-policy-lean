@@ -2515,6 +2515,8 @@ def node_controls(plant):
              "recovers", "plan: a repeated finalize: "),
             ("recovery-offer-unchecked", "Recovery", "if ready.isEmpty || (terms.refusal ready).isSome then", "if ready.isEmpty then",
              "recovers_long", "plan: one coin too small: "),
+            ("recovery-needs-quotes", "Recovery", "    if fixed.isNone then throw", "    if true then throw",
+             "recovers", "plan: a Recovery with --fee and no fee estimate: "),
             ("recovery-parents-unbounded", "Recovery", " && (rows.map (·.size)).sum ≤ Compose.parentLimit", "",
              "recovers_long", "plan: coins of one long transaction: "),
             ("recovery-address-unproved", "../Verifier/Payee", "    if renderPayee network script == lowered then return script\n",

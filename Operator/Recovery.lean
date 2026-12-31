@@ -97,13 +97,14 @@ private structure Terms where
   vault : Cold
   tip : Accepted
   script : ByteArray
-  fees : Fees
+  /-- Bitcoin Core's quotes. Only `--fee` can do without them (`OPR-36`). -/
+  fees : Option Fees
   /-- `--fee`, which replaces the rate. -/
   fixed : Option Nat
 
 private def Terms.size (t : Terms) (inputs : Nat) : Nat := t.vault.size inputs [t.script]
 
-private def Terms.fee (t : Terms) (inputs : Nat) : Nat := t.fixed.getD (t.fees.rate * t.size inputs)
+private def Terms.fee (t : Terms) (inputs : Nat) : Nat := t.fixed.getD (t.fees.elim 0 (·.rate) * t.size inputs)
 
 def value (rows : List Row) : Nat := Compose.total (rows.map (·.coin))
 
@@ -129,26 +130,27 @@ private def Terms.refusal (t : Terms) (rows : List Row) : Option String :=
 
 /-- `OPR-72`: coins that can be recovered now, by value descending and within both bounds. Without `--fee` each
     is worth more than its own input costs. With it, coins are added while the rate stays at the floor or
-    above, and beyond that only as far as the set needs to compose. -/
+    above, and beyond that, or when the floor is unknown, only as far as the set needs to compose. -/
 private def Terms.ready (t : Terms) (rows : List Row) : List Row :=
   let ripe := (rows.filter (t.vault.mature t.tip)).mergeSort fun a b => b.coin.amount ≤ a.coin.amount
-  let marginal := t.fees.rate * (4 * 41 + recoveryWitness t.vault.template)
+  let marginal := t.fees.elim 0 (·.rate) * (4 * 41 + recoveryWitness t.vault.template)
   let worth := if t.fixed.isSome then ripe else ripe.filter fun row => marginal < 4 * row.coin.amount
   -- `count` and `parents` keep this linear in a vault of any size.
   let (_, _, _, taken) := worth.foldl (init := (0, 0, 0, [])) fun (count, parents, sum, taken) row =>
     let more := t.size (count + 1)
     let fee := t.fee count
-    let wanted := t.fixed.isNone || t.fees.floor * more ≤ fee || sum < fee + S25.dustThreshold t.script.data.toList
+    let wanted := t.fixed.isNone || t.fees.any (·.floor * more ≤ fee) || sum < fee + S25.dustThreshold t.script.data.toList
     if more ≤ maximumVsize && parents + row.size ≤ Compose.parentLimit && wanted then
       (count + 1, parents + row.size, sum + row.coin.amount, row :: taken)
     else (count, parents, sum, taken)
   taken.reverse
 
-/-- `OPR-72`: the fee, its rate over the largest size and its share of the coins, with the two warnings. -/
-private def shown (fees : Fees) (fee size funds : Nat) : Run String := do
+/-- `OPR-72`: the fee, its rate over the largest size and its share of the coins, with the two warnings. An unknown floor
+    has none. -/
+private def shown (fees : Option Fees) (fee size funds : Nat) : Run String := do
   if funds < 10 * fee then Coordinator.warn "the fee is above a tenth of the coins spent"
-  if fee < fees.floor * size then
-    Coordinator.warn (s!"the fee is below this Bitcoin Core's floor of {fees.floor} sat/vB: " ++
+  if let some floor := (fees.map (·.floor)).filter (fee < · * size) then
+    Coordinator.warn (s!"the fee is below this Bitcoin Core's floor of {floor} sat/vB: " ++
       "its mempool does not take the transaction until the floor falls")
   let decimal := fun (hundredths : Nat) => s!"{hundredths / 100}.{hundredths / 10 % 10}{hundredths % 10}"
   return s!"fee {fee} sat, {decimal (100 * fee / size)} sat/vB over {size} vB, {decimal (10000 * fee / funds)}% of the coins spent"
@@ -170,7 +172,10 @@ def plan (vault : Cold) (core : Core) (coins : List String) (address : String) (
   for (txid, vout) in named do
     unless chosen.any fun row => row.coin.txid == txid && row.coin.vout == vout do
       throw s!"--coin {hexEncode (Psbt.reversed txid)}:{vout} is not an unspent confirmed vault coin"
-  let fees ← Plan.fees core
+  let fees ← tryCatch (some <$> Plan.fees core) fun reason => do
+    if fixed.isNone then throw s!"{reason}. --fee SATS sets a whole fee and needs no quote"
+    Coordinator.warn s!"{reason}. The floors of its mempool are unknown, so it may not take the transaction"
+    return none
   let terms : Terms := { vault, tip, script, fees, fixed }
   if let some reason := terms.refusal chosen then
     unless named.isEmpty do throw reason
@@ -187,7 +192,7 @@ def plan (vault : Cold) (core : Core) (coins : List String) (address : String) (
   writeNew out (packet.text ++ "\n")
   return "\n".intercalate [s!"recovery {packet.txid} version {tx.version} sequence {vault.template.recoveryTimelock} on " ++
     s!"{coins.length} input(s), {value chosen - fee} sat to {address}",
-    line ++ (if fixed.isSome then ", from --fee" else if fees.estimated then ", from the backend's estimate"
+    line ++ (if fixed.isSome then ", from --fee" else if fees.any (·.estimated) then ", from the backend's estimate"
       else ", from the backend's floors alone"),
     "unsigned: two of the three recovery keys sign it before recover finalize"]
 
@@ -241,7 +246,8 @@ def finalize (vault : Cold) (core : Core) (path out : String) (broadcast : Bool)
     unless amount == row.coin.amount do throw s!"input {index} states the wrong amount"
     return row
   let fee := value spent - (packet.tx.outputs.foldl (fun sum output => sum + output.amount) 0)
-  let line ← shown (← Plan.fees core) fee (vault.size spent.length (packet.tx.outputs.toList.map (·.script))) (value spent)
+  let fees ← tryCatch (some <$> Plan.fees core) fun _ => return none
+  let line ← shown fees fee (vault.size spent.length (packet.tx.outputs.toList.map (·.script))) (value spent)
   told ("\n".intercalate (head :: spent.map (vault.line tip) ++ [line]))
   writeNew out (final ++ "\n")
   let verdict ← read ((← core.call "testmempoolaccept" s!"[\"{final}\"]") |> array) "testmempoolaccept"

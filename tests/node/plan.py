@@ -55,6 +55,12 @@ def answer(result):
     return b'[{"jsonrpc":"2.0","id":0,"result":' + result + b"}]"
 
 
+def unestimated(method, *_):
+    """The rule of a Bitcoin Core with `-blocksonly`: its fee estimate always fails."""
+    if method == "estimatesmartfee":
+        return b'[{"jsonrpc":"2.0","id":0,"error":{"code":-32603,"message":"Fee estimation disabled"}}]'
+
+
 class Relay(http.server.BaseHTTPRequestHandler):
     protocol_version = "HTTP/1.1"
 
@@ -671,6 +677,17 @@ def recovers(desk):
                 shown = f"fee {paid} sat, {rate} sat/vB over {recovery_size(1)} vB, {share}% of the coins spent, from {origin}\n"
                 insist(run.returncode == 0 and shown in run.out and [text for text in (high, low) if text in run.err] == list(said),
                        f"the fee of a Recovery: {shown}{run.out}{run.err}")
+        # `OPR-36`: a backend whose estimate fails refuses every plan but a Recovery with a whole fee.
+        with Proxy(core, unestimated) as proxy:
+            for run in (desk.recover(vault, "plan", core=proxy), desk.spend(vault, 500_000, core=proxy), desk.refresh(vault, core=proxy)):
+                insist(run.returncode == 1 and "Bitcoin Core estimatesmartfee failed: " in run.err and not run.folder.exists(),
+                       f"a plan without a fee estimate: {run.out}{run.err}")
+            blind = desk.recover(vault, "plan", "--fee", fee, core=proxy)
+            insist(blind.returncode == 0 and "The floors of its mempool are unknown" in blind.err and f"fee {fee} sat, " in blind.out,
+                   f"a Recovery with --fee and no fee estimate: {blind.out}{blind.err}")
+            run = desk.recover(vault, "finalize", "--psbt", desk.cold(vault, blind, 0, 2), core=proxy)
+            insist(run.returncode == 0 and "accepted by Bitcoin Core's mempool test" in run.out,
+                   f"finalize without a fee estimate: {run.out}{run.err}")
         run = desk.recover(vault, "plan", "--fee", 999_900)
         insist(run.returncode == 1 and "too little for a 999900 sat fee" in run.err and "--fee SATS sets another fee" in run.err and
                not run.folder.exists(), f"a fee that leaves dust: {run.err}")
