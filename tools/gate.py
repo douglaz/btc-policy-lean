@@ -2519,21 +2519,28 @@ def node_controls(plant):
         expect_failure((sys.executable, "-I", "tests/node/kit.py", "--only", "escape"), scratch, "kit: ceiling 4639: ")
 
     for name, before, after, diagnostic in (
-        ("escape-package-floor-unread", "(max wallet.rate ((floor + 999) / 1000))", "wallet.rate", "kit: ceiling 6215: "),
-        ("escape-child-size-fixed", "childFee made.vsize", "childFee (54 + 68 * outputs.length)",
-         "kit: ceiling 5919: HTTP 200, children paid [5440]"),
+        ("escape-package-floor-unread", "max wallet.rate ((floor + 999) / 1000)", "wallet.rate", "kit: ceiling 6215: "),
+        ("escape-child-size-fixed", "needed made.vsize", "needed (54 + 68 * parent.coins.length)",
+         "kit: ceiling 5919: HTTP 503, children paid [5440, 5562]"),
         ("escape-package-feerate-bounded", '\\"{child.hex}\\"],0"', '\\"{child.hex}\\"]"',
          "kit: the package was submitted under Bitcoin Core's own feerate bound"),
-        ("escape-package-weight-unbounded", "unless weight + child.weight ≤ maxPackageWeight do", "unless true do",
+        ("escape-package-weight-unbounded", "unless parent.weight + child.weight ≤ maxPackageWeight do", "unless true do",
          "kit: a parent of 403417 weight units at a floor of 1000 sat/kvB was answered 200, its children paid [5920]"),
         ("escape-locked-wallet-served", "| .wsh script | .shWsh script => locked script", "| .wsh script | .shWsh script => false",
          "kit: an escape wallet whose descriptor is locked said "),
         ("escape-open-wallet-refused", "locked left && locked right", "locked left || locked right",
          "kit: an escape wallet whose descriptor is open said "),
-        ("escape-address-each-export", "wallet.addresses.modify ((txid, address) :: ·)", "pure ()",
-         "kit: the exports of one parent took 4 addresses"),
-        ("escape-child-kept-too-cheap", " && childFee known.vsize ≤ known.fee then", " then",
-         "kit: a parent of 403416 weight units at a floor of 20001 sat/kvB was answered 200, its children paid [5920]"),
+        ("escape-address-each-export", "wallet.addresses.modify ((parent.txid, address) :: ·)", "pure ()",
+         "kit: the exports of one parent took 5 addresses"),
+        ("escape-child-of-named-outputs", "coins := coins.reverse }", "coins := coins.reverse.filter fun row => outputs.any (·.1 == row.1) }",
+         "kit: the child for exports that name different outputs: "),
+        ("escape-stated-fee-trusted", "    paid := (← submit wallet parent made) <|> paid\n", "    let _ ← submit wallet parent made\n",
+         "kit: the child for an overstated fee: "),
+        ("escape-replacement-without-relay", "old.fee + (relay * vsize + 999) / 1000", "old.fee", "kit: the child for a fee overstated by little: "),
+        ("escape-replaces-absent-child", "let replaced ← known.filterM (resident wallet)", "let replaced := known",
+         "kit: the child for a risen floor and no earlier child: "),
+        ("escape-child-kept-too-cheap", "if childFee known.vsize ≤ known.fee then", "if true then",
+         "kit: a parent of 403416 weight units at a floor of 20001 sat/kvB was answered 503, its children paid [5920, 5920]"),
     ):
         @plant(name)
         def run(scratch, before=before, after=after, diagnostic=diagnostic):

@@ -178,8 +178,8 @@ def Terms.choose (t : Terms) : Except String (Form × Pick) := do
   if !t.covers ((item? (t.heaviest.take t.most).reverse 0).getD 0) then throw "no covering set exists"
   throw "this search found no covering set"
 
-/-- What a CPFP child of `size` vB pays so that the parent and it together reach `rate` (`OPR-86`). It always
-    pays for itself. -/
-def childFee (rate parentSize parentFee size : Nat) : Nat := max (rate * (parentSize + size) - parentFee) size
+/-- What a CPFP child of `size` vB pays so that the parent and it together reach `rate` (`OPR-86`). Beside a
+    parent that pays more than that by itself, it still pays the rate for its own size. -/
+def childFee (rate parentSize parentFee size : Nat) : Nat := max (rate * (parentSize + size) - parentFee) (rate * size)
 
 end Operator.Compose

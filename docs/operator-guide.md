@@ -861,9 +861,11 @@ holds the keys of the sealed `escape_descriptor`.
    It prints one line per event and keeps running. It serves up to 128 connections side by side,
    so a caller that connects and stalls holds up no guardian.
 
-   The wallet builds one child for each Escape and keeps it in memory: a guardian that exports the
-   same Escape again gets the same child at the same fee, until the mempool minimum asks for more than
-   that child pays: then it gets a new child at the higher fee, within `--max-child-fee`. To
+   The wallet builds one child for each Escape, which spends every output that pays the escape wallet,
+   and keeps it in memory: a guardian that exports the same Escape again gets the same child at the same
+   fee. It gets a new child at a higher fee, within `--max-child-fee`, when the mempool minimum asks for
+   more than that child pays, or when Bitcoin Core says that the Escape pays less than the guardian
+   stated. A new child also pays for its own relay when the old one is still in the mempool. To
    raise the fee, stop `escape-wallet serve` and start it again with a higher `--package-feerate`,
    and a higher `--max-child-fee` if the child needs it. The next export then gets a new child, which
    Bitcoin Core takes in place of the old one only if it pays enough more. Exports end at

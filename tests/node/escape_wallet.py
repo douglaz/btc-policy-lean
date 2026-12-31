@@ -6,6 +6,9 @@ package feerate is refused before any submission, and before the wallet is asked
 child could be small enough. The package feerate is the backend's mempool minimum when that is higher.
 A real Bitcoin Core with a dear minimum takes the package. A package is submitted
 with `maxfeerate` 0 and with at most 404 000 weight units, and keeps its child until that pays too little.
+The child spends every output that pays the escape wallet, whichever the export names. It makes good a fee that
+the export overstates, once Bitcoin Core has told the true one, and pays for its relay only where it replaces a
+child that is still in the mempool.
 With `--connections`, the program ends only once every proved export has its answer and its record.
 On a routable endpoint only a caller whose certificate is bound to a member's sealed channel key
 is served: no certificate, an unbound one, one bound to a key the manifest does not seal and the
@@ -63,6 +66,11 @@ class Core(http.server.ThreadingHTTPServer):
         self.script = script
         self.floor = 1000
         self.weight = 4 * PARENT_VSIZE
+        # What each output of the parent holds, what the parent pays, sat/kvB of relay, and the children in the mempool.
+        self.outputs = [AMOUNT]
+        self.fees = [0]
+        self.relay = 1000
+        self.resident = set()
         self.methods = []
         self.packages = []
         # The bytes that each next signature is longer.
@@ -88,14 +96,19 @@ class CoreHandler(http.server.BaseHTTPRequestHandler):
             elif method == "decoderawtransaction":
                 self.server.decodes.wait(30)
                 result = (f'{{"txid":"{self.server.txid}","vsize":{PARENT_VSIZE},"weight":{self.server.weight},'
-                          f'"vout":[{{"value":0.00100000,"n":0,"scriptPubKey":{{"hex":"{self.server.script}"}}}}]}}')
+                          '"vout":[' + ",".join(f'{{"value":{amount / COIN:.8f},"n":{n},"scriptPubKey":{{"hex":"{self.server.script}"}}}}'
+                                                for n, amount in enumerate(self.server.outputs)) + "]}")
             elif method == "getmempoolinfo":
-                result = f'{{"mempoolminfee":{self.server.floor / COIN:.8f}}}'
+                result = (f'{{"mempoolminfee":{self.server.floor / COIN:.8f},'
+                          f'"incrementalrelayfee":{self.server.relay / COIN:.8f}}}')
+            elif method == "getmempoolentry":
+                result = "{}" if row["params"][0] in self.server.resident else None
             elif self.server.signs:
-                result = json.dumps(self.signer(method, row["params"]))
+                result = json.dumps(self.signer(method, row["params"])).replace('"@', "").replace('@"', "")
             else:
                 result = None
-            fields = f'"result":{result}' if result else '"error":{"code":-32601}'
+            missing = -5 if method == "getmempoolentry" else -32601
+            fields = f'"result":{result}' if result else f'"error":{{"code":{missing}}}'
             replies.append(f'{{"jsonrpc":"2.0","id":{json.dumps(row["id"])},{fields}}}')
         data = (f"[{','.join(replies)}]" if isinstance(rows, list) else replies[0]).encode()
         self.send_response(200)
@@ -110,18 +123,23 @@ class CoreHandler(http.server.BaseHTTPRequestHandler):
         if method == "getnewaddress":
             return "address"
         if method == "createrawtransaction":
-            [spent], [payment] = params
-            return (l.le(2, 4) + b"\x01" + bytes.fromhex(spent["txid"])[::-1] + bytes(5) + b"\xfd" + b"\xff" * 3 +
+            spent, [payment] = params
+            inputs = b"".join(bytes.fromhex(coin["txid"])[::-1] + l.le(coin["vout"], 4) + b"\0\xfd" + b"\xff" * 3
+                              for coin in spent)
+            return (l.le(2, 4) + bytes([len(spent)]) + inputs +
                     b"\x01" + l.txout(round(payment["address"] * COIN), b"\x00\x14" + bytes(20)) + bytes(4)).hex()
         if method == "signrawtransactionwithwallet":
             raw, longer = bytes.fromhex(params[0]), self.server.longer.pop(0) if self.server.longer else 0
-            witness = WITNESS[:-106] + bytes([105 + longer]) + bytes(105 + longer)
+            witness = WITNESS * (raw[4] - 1) + WITNESS[:-106] + bytes([105 + longer]) + bytes(105 + longer)
             return {"complete": True, "hex": (raw[:4] + b"\x00\x01" + raw[4:-4] + witness + raw[-4:]).hex()}
         insist(method == "submitpackage", f"the wallet called {method}")
         self.server.packages.append(params)
         signed = bytes.fromhex(params[0][1])
-        txid = l.hash256(signed[:4] + signed[6:80] + signed[-4:])[::-1].hex()
-        return {"package_msg": "success", "tx-results": {name: {"txid": name} for name in (self.server.txid, txid)}}
+        txid = l.hash256(signed[:4] + signed[6:39 + 41 * signed[6]] + signed[-4:])[::-1].hex()
+        self.server.resident = {txid}
+        base = self.server.fees.pop(0) if len(self.server.fees) > 1 else self.server.fees[0]
+        return {"package_msg": "success", "tx-results": {name: {"txid": name, "fees": {"base": f"@{base / COIN:.8f}@"}}
+                                                         for name in (self.server.txid, txid)}}
 
 
 def launch(operator, root, sealed, core, ceiling, *extra):
@@ -155,8 +173,10 @@ def answering(core):
 
 
 def paid(core):
-    """What each submitted child pays: its one amount stands before its script, witness and lock time."""
-    return [AMOUNT - int.from_bytes(bytes.fromhex(package[1])[49:57], "little") for package, *_ in core.packages]
+    """What each submitted child pays, which spends all that the parent pays the escape wallet: its one amount
+    stands after its inputs, before its script, witness and lock time."""
+    children = [bytes.fromhex(package[1]) for package, *_ in core.packages]
+    return [sum(core.outputs[:child[6]]) - int.from_bytes(child[8 + 41 * child[6]:][:8], "little") for child in children]
 
 
 def child_fee_ceiling(operator, root, vault, credential, port):
@@ -218,6 +238,39 @@ def packages(operator, root, vault, credential, port):
             insist(asked == 1, f"the exports of one parent took {asked} addresses")
         finally:
             wallet.kill()
+
+
+def one_child(operator, root, vault, credential, port):
+    """Exports whose child has more to pay for than the export says, each to a new wallet."""
+    twice = RATE * (PARENT_VSIZE + (CHILD_WEIGHT + 4 * 41 + len(WITNESS) + 3) // 4)
+    for name, outputs, exports, fees, relay, gone, wanted in (
+            ("exports that name different outputs", [AMOUNT, AMOUNT // 2], [{"outputs": [[0, AMOUNT]]},
+             {"outputs": [[1, AMOUNT // 2]]}], [0], 1000, False, [twice, twice]),
+            ("an overstated fee", [AMOUNT], [{"fee": 50_000}], [0], 1000, False, [RATE * CHILD_VSIZE, CHILD_FEE]),
+            ("a fee overstated by little", [AMOUNT], [{"fee": 100}], [0], 1000, False,
+             [CHILD_FEE - 100, CHILD_FEE - 100 + CHILD_VSIZE]),
+            ("a fee that is another one each time", [AMOUNT], [{"fee": 200}], [100, 0], 100, False,
+             [CHILD_FEE - 200, CHILD_FEE - 100]),
+            ("a risen floor", [AMOUNT], [{}, {}], [0], 5000, False, [CHILD_FEE, CHILD_FEE + 5 * CHILD_VSIZE]),
+            ("a risen floor and no earlier child", [AMOUNT], [{}, {}], [0], 5000, True, [CHILD_FEE, RISEN_FEE])):
+        with answering(scripted(os.urandom(32).hex(), vault)) as core:
+            core.outputs, core.fees, core.relay = outputs, list(fees), relay
+            wallet = serve(operator, root, vault.sealed, core, 2 * CHILD_FEE)
+            try:
+                answers = []
+                for parent in exports:
+                    with socket.create_connection((l.HOST, port), timeout=30) as link:
+                        answers.append(export(link, credential, *session(link, vault, core.txid), **parent))
+                    said = wallet.line()
+                    if "floor" in name:
+                        core.floor = RISEN
+                    if gone:
+                        core.resident.clear()
+                status = 503 if "each time" in name else 200
+                insist((answers, paid(core)) == ([status] * len(exports), wanted),
+                       f"the child for {name}: HTTP {answers}, children paid {paid(core)} and not {wanted}: {said}")
+            finally:
+                wallet.kill()
 
 
 def time_locks(node, operator, root, inventory, port, auth):
@@ -399,6 +452,7 @@ def check(root, node, operator, inventory):
         pass
     child_fee_ceiling(operator, root, vault, credential, port)
     packages(operator, root, vault, credential, port)
+    one_child(operator, root, vault, credential, port)
     time_locks(node, operator, root, inventory, port, auth)
     real_package(operator, root, vault, credential, port, core)
     owed_answer(operator, root, vault, credential, port)
