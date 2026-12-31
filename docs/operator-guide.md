@@ -1290,7 +1290,8 @@ A failed check exits 1 and names the file and the fix:
 ## 10. Retire a vault
 
 This protocol revision has no transaction that moves a vault to its successor. Three routes
-exist, and `retire plan` states them with their cost before any coin moves. The plan reads
+exist, and `retire plan` states them with their cost before any coin moves. [`rotate`](#rotate) takes you through the
+whole move and keeps an audit record of it. The plan reads
 the sealed set alone. It does not ask the guardians, so run `status` first: routes 1 and 2
 need three guardians that can sign.
 
@@ -1312,6 +1313,7 @@ Routes that exist for this vault (protocol revision 5 has no migration transacti
 3. Recovery: two of the three cold recovery keys and no guardian. Each coin can move 512 s
    (0 days) of median time past after it confirmed. Cost: the wait, the fee, and a public
    spend that every guardian reports as a recovery-path spend.
+No route moves the whole vault and leaves it in use.
 Below 3 guardians that can sign, route 3 is the only one left: with 5 guardians, the vault survives
 2 losses. A guardian that stops does not start again from its own file (exit 123).
 no successor given: --successor DIR checks one against this vault before any coin moves
@@ -1331,10 +1333,71 @@ refused. Keep it with the vault's papers.
 The coins themselves move by one of the routes: to a Hot destination the successor's owner
 controls, to the escape wallet, or by Recovery to the successor's address.
 
-When the coins of the old vault have moved and confirmed on your own Bitcoin Core, stop every `watch` of it, on every
-machine, and every timer that starts one. Then delete its watch files, `<journal>.<first 16 characters of the manifest
-hash>.watch`, beside each journal it was given. They hold a number that the old guardians chose. No command does this for
-you. Keep the journal.
+A vault with an empty Hot allowlist has the last route alone: a sweep is the Escape of a Hot spend.
+
+### Rotate
+
+`rotate` has three steps, and each adds a line to one audit record, `--record`. The trigger gives the order:
+
+| `--trigger` | Order |
+| --- | --- |
+| `duress`, `compromise` | The sweep first, and the next vault afterwards. A lost key that somebody else may have is a compromise, and so is a guardian release that is known to be compromised |
+| `patch`, `dead-node`, `key-change`, `forgotten-pin`, `lost-recovery-key` | The next vault first. `--successor` names its sealed folder, and without it no plan is made |
+
+1. Plan. It lists the coins, says what each route can move, and with `--sweep` writes a pair of transactions for the sweep
+   into a new folder. The payment of the pair is as small as it can be, and goes out only under the first PIN.
+
+   ```sh
+   btc-policy-operator rotate plan --sealed desk/assembly/sealed --trigger duress --record desk/rotation.jsonl \
+       --core 127.0.0.1:8332 --core-auth desk/core.auth --sweep desk/sweep
+   ```
+
+   `NO SWEEP CAN BE COMPOSED NOW` comes with the reason. The plan is recorded all the same, unless you asked for `--sweep`.
+
+2. Sign both files as for [a Hot spend](#a-hot-spend), and send them. **This ends the old vault.** Type `SPEND`, and then the **second** PIN.
+
+   ```sh
+   btc-policy-operator rotate sweep --sealed desk/assembly/sealed --record desk/rotation.jsonl \
+       --key desk/coordinator.key --hot desk/sweep/hot.psbt --escape desk/sweep/escape.psbt --core 127.0.0.1:8332 \
+       --core-auth desk/core.auth --journal desk/journal --valid-secs 540 --watch-grace-secs 300
+   ```
+
+   Before it asks, it names the coins that the sweep leaves behind, such as a deposit that arrived after the plan. Only
+   Recovery moves those. Exit 0 means that your own Bitcoin Core showed the Escape. An Escape that the escape wallet has to
+   pay for can end with `inconclusive`: look at `status` and at the escape wallet, and go on with the last step.
+
+3. Once the sweep has confirmed, stop every `watch` of the old vault, and end the rotation.
+
+   ```sh
+   btc-policy-operator rotate complete --sealed desk/assembly/sealed --record desk/rotation.jsonl \
+       --core 127.0.0.1:8332 --core-auth desk/core.auth --journal desk/journal
+   ```
+
+   It looks at the confirmed chain and believes no guardian. After `duress` or `compromise`, and once every coin of the sweep
+   is spent there, it deletes what the watch kept of the old guardians: `<journal>.<first 16 characters of the manifest
+   hash>.watch`. It cannot find a watch on another machine, one with another `--journal`, a timer that starts one, or a
+   `--log` file. End and delete those yourself, and keep the journal. After any other trigger nothing is deleted, and the
+   watch goes on for as long as the vault can still get coins.
+
+   Without `--successor` it says `THE ROTATION IS NOT COMPLETE before the next vault exists`. Make that vault with new keys
+   and new PINs, and run the step again with `--successor DIR`.
+
+What `rotate complete` can answer besides:
+
+| Answer | What to do |
+| --- | --- |
+| `… coin(s) of the last sweep are not spent on the confirmed chain` | Keep the watch running and run it again later |
+| `that was the first PIN, THE VAULT IS OPEN` | The payment went out and no sweep did. Begin again with `rotate plan`, and type the second PIN |
+| `… were never seen on the confirmed chain` | A coin of the sweep was itself unconfirmed. Only the Escape in a block ends the rotation |
+| `THE CHAIN DOES NOT SHOW THE ESCAPE` | Another transaction took the coins. Look in the escape wallet, and ask each guardian for its Lockdown with `status` |
+| `WHETHER THE CHAIN HAS THE ESCAPE … IS UNKNOWN` | This Bitcoin Core has deleted a block that is needed. Run it again with one that has the blocks since the sweep |
+| `the record has no sweep of this vault` | If `freeze` or `spend submit` sent the sweep, name it with `--request` and the commitment id that the command printed |
+| `another watch holds …` | End that watch |
+
+The audit record names your coins. It is one JSON object per line, readable by you alone. Its last line lists every key of
+the old vault: none may be used again.
+
+### Close the old address
 
 Retire the address, so that nobody is given it again:
 
@@ -1346,6 +1409,10 @@ It writes `desk/assembly/sealed.<first 16 characters of the wallet id>.retired` 
 on that folder then refuses. The mark does not travel with the folder when you copy, move or rename it, and it cannot stop a payment: tell
 everyone who has the address. Keep the sealed folder and the cold keys, and run `balance` from time to time: a late
 deposit raises no alert, and Recovery moves it once its lock has matured.
+
+**If you were coerced**, follow this order. First cut the power of the coordinator. Do nothing while you may still be
+captive. Once you are safe, verify Lockdown with `/healthz` of every guardian and with nothing else. Do not send anything
+through a relay that may be hostile. The help of `freeze`, `rotate`, `retire`, `escape-wallet` and `recover` ends with this order.
 
 ## 11. Mainnet
 

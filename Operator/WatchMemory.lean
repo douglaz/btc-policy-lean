@@ -61,7 +61,7 @@ private def lastName (path : String) : String :=
   if name.isEmpty || name == "." || name == ".." then path else name
 
 /-- Where a path leads, also when nothing is there yet. -/
-private def target (path : String) : BaseIO String := do
+def target (path : String) : BaseIO String := do
   if let .ok real ← (IO.FS.realPath path).toBaseIO then return real.toString
   let .ok parent ← (IO.FS.realPath (folder path)).toBaseIO | return path
   return (parent / lastName path).toString
@@ -121,6 +121,10 @@ def save (vault : Sealed) (path : String) (kept : List Kept) : Run Unit := do
   attempt (IO.FS.rename next path) reason
   unless ← syncPath (folder path).toString do throw reason
 
+/-- Whether a file and its name are on the disk. -/
+def settled (path : String) : BaseIO Bool := do
+  return (← syncPath path) && (← syncPath (folder path).toString)
+
 /-- The lock that keeps a second watch out, on a file that is never replaced. It lasts as long as its handle. -/
 def takeLock (path : String) : Run IO.FS.Handle := do
   let path := lockPath path
@@ -129,5 +133,21 @@ def takeLock (path : String) : Run IO.FS.Handle := do
   let handle ← attempt (IO.FS.Handle.mk path .append) s!"cannot open {path}"
   unless ← attempt handle.tryLock s!"cannot lock {path}" do throw s!"another watch holds {path}: one at a time uses a record"
   return handle
+
+/-- `OPR-66`: deletes what the watch kept of the guardians beside this record, and keeps every watch of it out until
+    `use` ends. The lock's own file stays, because a second file of its name would hold a second lock. -/
+def forget (vault : Sealed) (journal : String) (use : Run α) : Run α := do
+  let path := filePath vault journal
+  let open_ := "The rotation is not complete"
+  let lock ← tryCatch (takeLock path) fun reason =>
+    throw s!"{reason}. End that watch and run this again. {open_}, and nothing was deleted"
+  try
+    for old in [path, nextPath path] do
+      match ← (IO.FS.removeFile old).toBaseIO with
+      | .ok _ | .error (.noFileOrDirectory ..) => pure ()
+      | .error error => throw s!"cannot delete {old}: {error}. {open_}"
+    unless ← syncPath (folder path).toString do throw s!"cannot delete {path}. {open_}"
+    use
+  finally discard lock.unlock.toBaseIO
 
 end Operator.Watch

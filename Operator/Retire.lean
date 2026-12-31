@@ -10,7 +10,7 @@ namespace Operator.Retire
 open Verifier
 
 /-- Every key of the vault itself with its name. -/
-private def keys (vault : Sealed) : List (String × String) :=
+def keys (vault : Sealed) : List (String × String) :=
   let several := fun (name : String) (keys : List String) => keys.zipIdx.map fun (key, index) => (s!"{name} {index}", key)
   [("user key", vault.vault.template.userKey), ("coordinator key", vault.manifest.coordinatorAuthPubkey)] ++
   several "recovery key" vault.vault.template.recoveryKeys ++
@@ -92,12 +92,14 @@ private def identity (vault : Sealed) : String :=
 
 private def ceilDiv (a b : Nat) : Nat := (a + b - 1) / b
 
-def plan (vault : Sealed) (balance : Option Nat) (next : Option String) (record : Option String) :
-    Run String := do
+/-- The routes of `OPS-30` with their limits. `retire plan` and `rotate plan` state them. A vault with an empty
+    Hot allowlist (`POL-17`) has only the last one, because a sweep is the Escape of a Hot spend. -/
+def routes (vault : Sealed) (balance : Option Nat) : List String :=
   let v := vault.vault
   let n := vault.nodes.length
   let t := vault.threshold
-  let lockSecs := (vault.lock - 0x00400000) * 512
+  let wait := lockSecs vault.lock
+  let hot := vault.manifest.hotAllowlist.size
   let hotCost := match balance with
     | some funds =>
       -- A spend counts against `t` guardians' windows, so one window releases `n * window / t`.
@@ -105,22 +107,34 @@ def plan (vault : Sealed) (balance : Option Nat) (next : Option String) (record 
       s!"   {funds} sat needs {ceilDiv funds v.hotMaxPerTx} spend(s) or more over {windows} window(s) or more: " ++
         s!"at least {(windows - 1) * v.hotWindowSecs} s, plus the hold of each spend and its fee"
     | none => "   give --balance SATS for the number of spends and the time"
-  let checked ← next.mapM (successor vault)
-  let routes := [
-    "Routes that exist for this vault (protocol revision 5 has no migration transaction):",
-    s!"1. Hot spends within the sealed budget. Each needs the Normal PIN and {t} guardians that are not locked down,",
-    s!"   pays only the {vault.manifest.hotAllowlist.size} sealed Hot destination(s), and is capped at {v.hotMaxPerTx} sat a spend",
-    s!"   and {v.hotMaxPerWindow} sat per {v.hotWindowSecs} s on each guardian. The vault stays alive.",
-    hotCost,
-    s!"2. The Escape: every coin at once to the sealed escape wallet. It needs the Duress PIN and {t} live",
-    s!"   guardians, delivers at least {v.escapeCoveragePct}% of each spent coin, and is terminal: every guardian",
-    "   locks down for good. Cost: the Escape fee, the federation itself, and a new ceremony for",
-    "   whatever comes next.",
-    s!"3. Recovery: two of the three cold recovery keys and no guardian. Each coin can move {lockSecs} s",
-    s!"   ({lockSecs / 86400} days) of median time past after it confirmed. Cost: the wait, the fee, and a public",
+  let recovery := if hot == 0 then 1 else 3
+  let ways := if hot == 0 then
+      ["No Hot spend exists in this vault, because its Hot allowlist is empty. So no sweep exists either: a sweep",
+        "is the Escape of a Hot spend."]
+    else [
+      s!"1. Hot spends within the sealed budget. Each needs the Normal PIN and {t} guardians that are not locked down,",
+      s!"   pays only the {hot} sealed Hot destination(s), and is capped at {v.hotMaxPerTx} sat a spend",
+      s!"   and {v.hotMaxPerWindow} sat per {v.hotWindowSecs} s on each guardian. The vault stays alive.",
+      hotCost,
+      s!"2. The Escape: every coin at once to the sealed escape wallet. It needs the Duress PIN and {t} live",
+      s!"   guardians, delivers at least {v.escapeCoveragePct}% of each spent coin, and is terminal: every guardian",
+      "   locks down for good. Cost: the Escape fee, the federation itself, and a new ceremony for",
+      "   whatever comes next."]
+  "Routes that exist for this vault (protocol revision 5 has no migration transaction):" :: ways ++ [
+    s!"{recovery}. Recovery: two of the three cold recovery keys and no guardian. Each coin can move {wait} s",
+    s!"   ({wait / 86400} days) of median time past after it confirmed. Cost: the wait, the fee, and a public",
     "   spend that every guardian reports as a recovery-path spend.",
-    s!"Below {t} guardians that can sign, route 3 is the only one left: with {n} guardians, the vault survives",
+    "No route moves the whole vault and leaves it in use.",
+    s!"Below {t} guardians that can sign, route {recovery} is the only one left: with {n} guardians, the vault survives",
     s!"{n - t} losses. A guardian that stops does not start again from its own file (exit 123)."]
+
+def plan (vault : Sealed) (balance : Option Nat) (next : Option String) (record : Option String) :
+    Run String := do
+  let v := vault.vault
+  let n := vault.nodes.length
+  let t := vault.threshold
+  let checked ← next.mapM (successor vault)
+  let routes := routes vault balance
   let checkLine := match checked with
     | some (_, line) => [line]
     | none => ["no successor given: --successor DIR checks one against this vault before any coin moves"]
@@ -133,9 +147,10 @@ def plan (vault : Sealed) (balance : Option Nat) (next : Option String) (record 
       ("successor", (checked.map (identity ·.1)).getD "null"),
       ("successor_check", Json.quote ((checked.map (·.2)).getD "not run")),
       ("balance_sat", (balance.map toString).getD "null"),
-      ("routes", Json.array ["\"hot-within-budget\"", "\"escape-terminal\"", "\"recovery-after-timelock\""]),
+      ("routes", Json.array (((if vault.manifest.hotAllowlist.isEmpty then [] else ["hot-within-budget", "escape-terminal"]) ++
+        ["recovery-after-timelock"]).map Json.quote)),
       ("hot_max_per_tx", toString v.hotMaxPerTx), ("hot_max_per_window", toString v.hotMaxPerWindow),
-      ("hot_window_secs", toString v.hotWindowSecs), ("recovery_wait_secs", toString lockSecs),
+      ("hot_window_secs", toString v.hotWindowSecs), ("recovery_wait_secs", toString (lockSecs vault.lock)),
       ("threshold", toString t), ("guardians", toString n)] ++ "\n"
     writeNew path text
   return "\n".intercalate (routes ++ checkLine ++

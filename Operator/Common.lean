@@ -201,6 +201,10 @@ def quote (value : String) : String :=
 
 def array (items : List String) : String := "[" ++ ", ".intercalate items ++ "]"
 
+/-- An object of already encoded member values on one line. -/
+def row (members : List (String × String)) : String :=
+  "{" ++ ", ".intercalate (members.map fun (name, value) => s!"{quote name}: {value}") ++ "}"
+
 /-- An object of already encoded member values, one per line. -/
 def object (members : List (String × String)) (indent := "") : String :=
   "{\n" ++ ",\n".intercalate (members.map fun (name, value) => s!"{indent}  {quote name}: {value}") ++

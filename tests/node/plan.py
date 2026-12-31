@@ -1,6 +1,6 @@
-"""`spend plan`, `refresh plan`, `recover`, `receive` and `balance` against a real Bitcoin Core.
+"""`spend plan`, `refresh plan`, `recover`, `receive`, `balance` and `rotate` against a real Bitcoin Core.
 
-The test holds every key of its vaults and starts no guardian. It signs each planned file with the
+The test holds every key of its vaults and starts no guardian. Stand-ins take the requests of `rotate sweep`. It signs each planned file with the
 program's own signer, adds the nodes' signatures, and lets Core judge and mine the transaction. A proxy
 in front of Core changes single replies for the cases that must refuse. No refusal names a transaction."""
 
@@ -8,6 +8,7 @@ import argparse
 import base64
 from concurrent.futures import ThreadPoolExecutor
 from contextlib import ExitStack
+import fcntl
 import http.client
 import http.server
 import json
@@ -28,7 +29,9 @@ sys.path.insert(0, str(Path(__file__).resolve().parent))
 import ceremony as c
 import hardware as h
 import journey as j
+import kit as k
 import lifecycle as l
+import submit as s
 from ceremony import insist
 
 METHODS = {"getblockchaininfo", "getbestblockhash", "scantxoutset", "gettxout", "getblockhash", "getblock", "getrawtransaction",
@@ -932,7 +935,9 @@ def receives(desk):
         run = desk.ask("--sealed", sealed, "receive", "--retire", value)
         insist(run.returncode == 2 and not run.stdout and not list(sealed.parent.glob("*.retired")), f"the grammar of receive: {run}")
     for command, text in (("receive", "every deposit reuses this address"), ("balance", "never available-to-spend"),
-                          ("balance", "keeps counting until that spend confirms")):
+                          ("balance", "keeps counting until that spend confirms"),
+                          *((name, "First cut the power of the coordinator.\nDo nothing while you may still be captive.")
+                            for name in ("freeze", "rotate", "retire", "escape-wallet", "recover"))):
         insist(text in desk.ask(command, "--help").stdout, f"the help of {command} lacks: {text}")
 
     # The mark lies beside the folder, by whatever name the folder is given, and the sealed set stays as it was.
@@ -1025,7 +1030,260 @@ def balances(desk):
            [name for name, _ in proxy.calls] == ["getblockchaininfo"], f"a balance on another network: {proxy.calls} {run}")
 
 
-CASES = (recovers_some, set_aside, recovers_long, recovers, devices, confirms, unsupported, altered, parents, replies, coverage, early,
+class Latest(dict):
+    """The runs by their primary as it was signed. The program sends it without its full parents."""
+
+    def __missing__(self, _):
+        return list(self.values())[-1]
+
+
+class Rotation:
+    """The steps of `rotate` for one vault, with a file of the watch beside its record of requests."""
+
+    def __init__(self, desk, stack, *amounts):
+        self.desk, self.core = desk, desk.core
+        self.vault, self.coins = desk.vault(*amounts)
+        self.folder, self.sealed = self.vault.folder, self.vault.sealed
+        self.record, self.journal = self.folder / "rotation", self.folder / "journal"
+        self.hash = self.vault.manifest["manifest_hash"]
+        self.kept = self.folder / f"journal.{self.hash[:16]}.watch"
+        for path in (self.journal, self.kept):
+            c.write_private(path, "")
+        c.write_private(self.folder / "coordinator.key", self.vault.coordinator.hex() + "\n")
+        self.stand = SimpleNamespace(folder=self.folder, operator=desk.operator, vault=self.vault, runs=Latest(), auth=desk.auth,
+                                     key=self.folder / "coordinator.key", ports=range(19000, 19005))
+        s.Desk.serving(self.stand, stack, self.stand.ports)
+
+    def step(self, name, *words, core=None, stdout=subprocess.PIPE, sealed=None):
+        return self.desk.ask("rotate", name, "--sealed", sealed or self.sealed, "--record", self.record, "--core",
+                             f"{j.HOST}:{core.server_port if core else self.core.rpc}", "--core-auth", self.desk.auth, *words, stdout=stdout)
+
+    def complete(self, *words, **options):
+        return self.step("complete", "--journal", self.journal, *words, **options)
+
+    def steps(self):
+        return [json.loads(line) for line in self.record.read_text().splitlines()]
+
+    def plan(self, trigger="duress", *words):
+        """The signed pair of a planned sweep."""
+        self.out = self.folder / f"sweep-{len(self.stand.runs)}"
+        run = self.step("plan", "--trigger", trigger, "--sweep", self.out, *words)
+        insist(run.returncode == 0, f"a plan of a rotation was refused: {run}")
+        _, self.pair = self.desk.signed(self.vault, self.out / "request.json", self.out / "hot.psbt", self.out / "escape.psbt")
+        self.desk.takes(*self.pair)
+        return run
+
+    def sweep(self, *sent, journal=None):
+        """`rotate sweep` of the planned pair. `sent` is what reaches the network at the first request."""
+        primary = (self.out / "hot.psbt").read_text().strip()
+        run = s.Run(self.stand, f"run-{len(self.stand.runs)}", primary, [s.NULL])
+        run.journal, run.recorded = journal or self.journal, []
+
+        def post():
+            run.recorded.append(self.steps()[-1])
+            for packet in sent:
+                self.core("sendrawtransaction", packet)
+
+        run.on_post = post
+        run.start("rotate", "sweep", "--record", self.record, "--hot", self.out / "hot.psbt", "--escape", self.out / "escape.psbt",
+                  "--valid-secs", s.TTL, "--watch-grace-secs", s.GRACE, core=f"{j.HOST}:{self.core.rpc}")
+        return run.end(b"SPEND\n" + self.vault.pins[1] + b"\n")
+
+    def refused(self, run, reason, what, later=False):
+        """Refused with nothing deleted, and a later run is asked for only where it can end otherwise."""
+        insist(run.returncode == 1 and reason in run.stderr and self.kept.exists() and not run.stdout, f"{what}: {run}")
+        insist(("run this again later" in run.stderr) is later, f"the advice after {what}: {run.stderr}")
+
+    def says(self, run, code, reason, what):
+        """Complete, with the file of the watch deleted. It is put back for the next case."""
+        insist(run.returncode == code and reason in run.stdout, f"{what}: {run}")
+        insist(not self.kept.exists(), f"the watch's file is still there: {what}")
+        c.write_private(self.kept, "")
+        return self.steps()[-1]
+
+    def unseen(self, record):
+        """This record as if no step had seen a coin on the confirmed chain."""
+        rows = [json.loads(line) for line in record.splitlines()]
+        self.record.write_text("".join(json.dumps(row | {"coins": {}} if row["step"] != "sweep" else row | {"vault": {}}) + "\n" for row in rows))
+
+
+def point(coin):
+    return f"{coin[0]}:{coin[1]}"
+
+
+def next_vault(desk, **changed):
+    """A sealed set of keys that no vault of this test has, as the ceremony makes it."""
+    root = desk.root / f"next-{len(changed)}"
+    root.mkdir()
+    made = h.Desk(root, desk.operator, desk.verifier, next(row for row in h.VAULTS if row["threshold"] == 3) | {"network": "regtest"})
+    return made.seal(made.spec(option=False) | changed)[0] / "sealed"
+
+
+def rotates(desk):
+    """A sweep is recorded before it is sent, and only the confirmed chain ends the rotation."""
+    core = desk.core
+    with ExitStack() as stack:
+        move = Rotation(desk, stack, 30_000_000, 20_000_000)
+        run = move.plan()
+        (first,) = move.steps()
+        insist("First the sweep, then the next vault." in run.stdout and "No route moves the whole vault and leaves it in use." in run.stdout
+               and "It names every coin that is confirmed" in run.stdout and "50000000 sat in 2 coin(s)" in run.stdout, f"the plan: {run.stdout}")
+        insist(move.record.stat().st_mode & 0o077 == 0 and (first["step"], first["trigger"], first["sweep_first"], first["successor"]) ==
+               ("plan", "duress", True, None) and first["predecessor"]["manifest_hash"] == move.hash and
+               first["coins"] == {point(coin): coin[2] for coin in move.coins}, f"the first line of the record: {first}")
+        move.refused(move.complete(), "the record has no sweep of this vault", "an end without a sweep")
+        (late,) = desk.pay(move.vault, 1_000_000)
+        same = move.sweep(journal=move.record)
+        insist(same.status == 1 and "name the same file" in same.err and not same.posts, f"one file for both records: {same}")
+        hot, escape = move.pair
+        sweep = move.sweep(escape.final())
+        insist(sweep.status == 0 and "pays" in sweep.out and "to the sealed escape wallet" in sweep.out, f"a sweep was not observed: {sweep}")
+        told = sweep.out.find("THIS SWEEP ENDS THE VAULT")
+        insist(-1 < told < sweep.out.find(f"\n  {point(late)} 1000000 sat") < sweep.out.find("authorization"), f"what the sweep leaves: {sweep.out}")
+        row = sweep.recorded[0]
+        insist(row["step"] == "sweep" and (row["payment_txid"], row["escape_txid"]) == (hot.txid, escape.txid) and
+               row["coins"] == first["coins"] and point(late) in row["vault"], f"the record at the first request: {row}")
+        move.refused(move.complete(), "2 coin(s) of the last sweep are not spent on the confirmed chain", "an Escape in the mempool", later=True)
+
+        core.mine()
+        before, watching = move.record.read_text(), Path(f"{move.kept}.lock")
+        move.refused(move.step("complete"), "name that record with --journal", "an end without the record of requests")
+        move.refused(move.step("complete", "--journal", move.folder / "none"), "none", "a record of requests that is not there")
+        with watching.open("a") as lock:
+            watching.chmod(0o600)
+            fcntl.flock(lock, fcntl.LOCK_EX)
+            move.refused(move.complete(), "another watch holds", "a watch that still runs")
+        # The report meets a full pipe, so the command waits after its last line in the record.
+        read, write = os.pipe()
+        os.write(write, bytes(fcntl.fcntl(write, fcntl.F_SETPIPE_SZ, 4096)))
+        with ThreadPoolExecutor(1) as pool, watching.open("a") as lock:
+            done = pool.submit(move.complete, stdout=write)
+            j.until(lambda: move.steps()[-1]["step"] == "complete" or done.done(), 60, "the end of the rotation")
+            try:
+                fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
+                free = True
+            except BlockingIOError:
+                free = False
+            os.close(write)
+            with open(read, "rb") as pipe:
+                said = pipe.read(4096 + 1) and pipe
+                text = said.read().decode()
+            run = done.result()
+        insist(not free, "a watch could start before the rotation was told complete")
+        run.stdout = text
+        row = move.says(run, 0, f"Its Escape {escape.txid} is confirmed", "an Escape in a block")
+        insist("THE ROTATION IS NOT COMPLETE before the next vault exists" in text and "only Recovery moves them" in text, f"the report: {text}")
+        insist(row["escape_txid"] == escape.txid and sorted(row["swept"]) == sorted(first["coins"]) and row["left"] == {point(late): late[2]}
+               and len(row["burned"]) == 15 and row["watch_file_deleted"] is True and row["successor"] is None
+               and set(row["wallets"]) == {"Hot wallet 0", "escape wallet"}, f"the last line of the record: {row}")
+        run = move.complete("--successor", next_vault(desk))
+        insist("The rotation is in the record." in run.stdout and "NOT COMPLETE" not in run.stdout, f"a rotation with its next vault: {run}")
+        insist(move.says(run, 0, "none of its 15 keys", "a next vault")["successor"], "the next vault is not in the record")
+
+        # The escape wallet spends its coin on, so only the blocks show the Escape.
+        k.escape_keys(core, "escape", move.vault.destinations[0])
+        core("rescanblockchain", wallet="escape")
+        core("sendall", [core.address], wallet="escape")
+        core.mine(2)
+        move.record.write_text(before)
+        with Proxy(core, lambda *_: None) as proxy:
+            row = move.says(move.complete(core=proxy), 0, f"Its Escape {escape.txid} is confirmed", "an Escape that was spent on")
+        last = max(index for index, (name, _) in enumerate(proxy.calls) if name == "gettxout")
+        rest = proxy.calls[last + 1:]
+        insist(row["escape_txid"] == escape.txid and {name for name, _ in rest} == {"getblockheader", "getrawtransaction"} and
+               all(len(params) == 3 and params[1] is False for name, params in rest if name == "getrawtransaction"),
+               f"the calls that read the blocks: {rest}")
+        lost = lambda method, params, *_: method == "getrawtransaction" and params[0] in (hot.txid, escape.txid) and (
+            b'[{"jsonrpc":"2.0","id":0,"error":{"code":-1,"message":"Block not available (pruned data)"}}]')
+        with Proxy(core, lost) as proxy:
+            move.record.write_text(before)
+            row = move.says(move.complete(core=proxy), 0, f"WHETHER THE CHAIN HAS THE ESCAPE {escape.txid} IS UNKNOWN", "blocks that are gone")
+            insist(row["escape_txid"] is None, f"an Escape that nobody saw is in the record: {row}")
+            move.unseen(before)
+            move.refused(move.complete(core=proxy), "A Bitcoin Core that still has the blocks", "coins that were never seen and blocks that are gone")
+        move.unseen(before)
+        move.says(move.complete(), 0, "is confirmed", "coins that were never seen and an Escape in a block")
+
+        # The same sweep, sent by another command: only the record of requests has it.
+        move.record.write_text(before.splitlines(True)[0])
+        (request,) = [json.loads(line) for line in move.journal.read_text().splitlines()]
+        move.says(move.complete("--request", request["commitment_id"]), 0, f"Its Escape {escape.txid} is confirmed", "a sweep by its id")
+        move.refused(move.complete("--request", "00" * 32), "has no Spend of this vault with the id", "an unknown id")
+        run = move.step("complete", "--request", request["commitment_id"])
+        insist(run.returncode == 2 and "--request needs --journal" in run.stderr, f"an id without the record of requests: {run}")
+
+
+def rotates_not(desk):
+    """The first PIN, a coin that something else took and a rotation without a sweep."""
+    core = desk.core
+    with ExitStack() as stack:
+        move = Rotation(desk, stack, 30_000_000, 20_000_000)
+        move.plan("compromise")
+        hot, escape = move.pair
+        sweep = move.sweep(hot.final())
+        insist(sweep.status == 1 and "inconclusive" in sweep.err and "rotate complete finds out" in sweep.err, f"a sweep that did not go out: {sweep}")
+        core.mine()
+        opened = "that was the first PIN, THE VAULT IS OPEN"
+        move.refused(move.complete(), opened, "the payment of the pair")
+        amount, script = hot.outputs[1]
+        core("sendrawtransaction", finalize(move.vault, [(hot.txid, 1, amount)], [(amount - 10_000, bytes.fromhex(core("getaddressinfo", core.address, wallet="miner")["scriptPubKey"]))]))
+        core.mine()
+        move.refused(move.complete(), opened, "the payment of the pair with its change spent")
+
+    with ExitStack() as stack:
+        move = Rotation(desk, stack, 30_000_000)
+        move.plan()
+        hot, escape = move.pair
+        move.sweep()
+        core("sendrawtransaction", finalize(move.vault, move.coins, [(29_000_000, move.vault.script), (900_000, hot.outputs[0][1])]))
+        core.mine()
+        record = move.record.read_text()
+        row = move.says(move.complete(), 0, f"THE CHAIN DOES NOT SHOW THE ESCAPE {escape.txid}", "a coin that something else took")
+        insist(row["escape_txid"] is None, f"an Escape that nobody saw is in the record: {row}")
+        move.unseen(record)
+        move.refused(move.complete(), "no block since the sweep has the Escape", "a coin that was never seen", later=True)
+
+        # After any other trigger the next vault comes first, and nothing is deleted.
+        next_ = next_vault(desk)
+        other = move.folder / "other"
+        for name, words, code, reason in (
+                ("no-trigger", ("--trigger", "theft"), 2, "--trigger is one of duress, compromise"),
+                ("no-next", ("--trigger", "patch"), 1, "the trigger is compromise"),
+                ("x.watch", ("--trigger", "duress"), 1, "has the name of a file of the watch"),
+                ("other", ("--trigger", "duress"), 1, "has no step of a rotation"),
+                ("out/deep/record", ("--trigger", "duress", "--sweep", move.folder / "out"), 1, "lies inside it")):
+            move.record = move.folder / name
+            c.write_private(other, "notes\n")
+            run = move.step("plan", *words)
+            insist(run.returncode == code and reason in run.stderr and other.read_text() == "notes\n" and
+                   not (move.folder / "out").exists() and (name == "other" or not move.record.exists()), f"a plan of a rotation: {name}: {run}")
+            other.unlink()
+        move.record = move.folder / "patch"
+        run = move.step("plan", "--trigger", "patch", "--successor", next_)
+        insist(run.returncode == 0 and "The next vault is there. The coins can move now." in run.stdout, f"a rotation for a patch: {run}")
+        move.refused(move.complete(), "the vault still holds 1 coin(s)", "a vault that still holds a coin", later=True)
+        change = min(move.steps()[-1]["coins"]).split(":")
+        core("sendrawtransaction", finalize(move.vault, [(change[0], int(change[1]), 29_000_000)], [(28_000_000, hot.outputs[0][1])]))
+        core.mine()
+        run = move.complete()
+        insist(run.returncode == 0 and "the vault holds no coin on the confirmed chain" in run.stdout and "The rotation is in the record." in
+               run.stdout and move.kept.exists() and move.steps()[-1]["watch_file_deleted"] is False, f"the end after a patch: {run}")
+
+        # `POL-17`: no Hot spend, so no sweep.
+        move.sealed = next_vault(desk, hot_allowlist=[])
+        manifest = json.loads((move.sealed / "manifest.json").read_text())
+        desk.pay(SimpleNamespace(script=j.vault_script(SimpleNamespace(manifest=manifest))), 3_000_000)
+        move.record = move.folder / "bare"
+        run = move.step("plan", "--trigger", "duress")
+        insist(run.returncode == 0 and "NO SWEEP CAN BE COMPOSED NOW: the Hot allowlist is empty" in run.stdout and "\n1. Recovery: " in run.stdout
+               and "The Escape: every coin" not in run.stdout and "3000000 sat in 1 coin(s)" in run.stdout and len(move.steps()) == 1,
+               f"a vault without a Hot wallet: {run}")
+        run = move.step("plan", "--trigger", "duress", "--sweep", move.folder / "out")
+        insist(run.returncode == 1 and "no sweep can be composed: nothing was written" in run.stderr and not (move.folder / "out").exists()
+               and len(move.steps()) == 1, f"a sweep of a vault without a Hot wallet: {run}")
+
+
+CASES = (rotates, rotates_not, recovers_some, set_aside, recovers_long, recovers, devices, confirms, unsupported, altered, parents, replies, coverage, early,
          refreshes, recovered, balances, receives)
 
 

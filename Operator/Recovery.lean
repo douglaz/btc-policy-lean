@@ -20,6 +20,11 @@ structure Cold where
   /-- The recovery keys with their derivation values, for `recover plan` alone (`OPR-94`). -/
   signers : Psbt.Signers := []
 
+/-- A sealed set that every command takes, seen from its cold side. -/
+def Cold.live (vault : Sealed) : Run Cold := do
+  let network ← need (Node.Configuration.readNetwork vault.vault.network).toOption "the sealed set names no known network"
+  return { template := vault.vault.template, network, witness := vault.witness, script := vault.script }
+
 /-- `OPS-23`: a sealed set, whose descriptor backup must be there and agree with it, or that file alone. A set
     sealed before the current integer, nesting and size limits, or with a channel key that two guardians
     share, still recovers (`OPR-12`, `OPR-74`). `live` takes a sealed set as every other command does.

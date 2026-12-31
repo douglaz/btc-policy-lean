@@ -21,22 +21,28 @@ structure Entry where
   outpoints : Option (List ByteArray)
 
 private def Entry.line (entry : Entry) : String :=
-  let members := [("v", "1"), ("commitment_id", Json.quote entry.id),
+  Json.row ([("v", "1"), ("commitment_id", Json.quote entry.id),
     ("txids", Json.array (entry.txids.map Json.quote)), ("display", Json.quote entry.display),
     ("time", toString entry.time)] ++
-    (entry.outpoints.map fun points => ("outpoints_v1", Json.array (points.map (Json.quote ∘ hexEncode)))).toList
-  "{" ++ ", ".intercalate (members.map fun (name, value) => s!"{Json.quote name}: {value}") ++ "}"
+    (entry.outpoints.map fun points => ("outpoints_v1", Json.array (points.map (Json.quote ∘ hexEncode)))).toList)
 
-/-- Adds one whole line. A new file is owner-only from the start. -/
-def add (path : String) (entry : Entry) : Run Unit := do
-  attempt (do
-    let _ ← Node.Secret.createPrivate path
-    let file ← IO.FS.Handle.mk path .append
-    file.lock
-    let known ← IO.FS.readBinFile path
-    let start := if known.data.back?.all (· == 10) then "" else "\n"
-    file.putStr s!"{start}{entry.line}\n"
-    file.flush) s!"nothing was sent: cannot write the journal {path}"
+/-- Adds one whole line. A new file is owner-only from the start, and a line that was cut short stays by itself. -/
+def append (path line : String) : IO Unit := do
+  let _ ← Node.Secret.createPrivate path
+  let file ← IO.FS.Handle.mk path .append
+  file.lock
+  let known ← IO.FS.readBinFile path
+  let start := if known.data.back?.all (· == 10) then "" else "\n"
+  file.putStr s!"{start}{line}\n"
+  file.flush
+
+def add (path : String) (entry : Entry) : Run Unit :=
+  attempt (append path entry.line) s!"nothing was sent: cannot write the journal {path}"
+
+/-- Every line that reads as a JSON object. The others are passed over. -/
+def objects (text : String) : List StrictJson.Value :=
+  (text.splitOn "\n").filterMap fun line =>
+    if line.toList.head? == some '{' then (StrictJson.parse line).toOption else none
 
 /-- What a record explains: the commitment ids and the transaction ids it holds. -/
 structure Held where

@@ -111,6 +111,8 @@ structure Pair where
   texts : String × String
   preview : String
   charge : Nat
+  /-- The inventory that it was composed from. -/
+  tip : Accepted
 
 /-- `signers` is the user key, for a vault with a wallet policy file (`OPR-94`). -/
 private def pays (vault : Sealed) (signers : Psbt.Signers) (coins : List Coin) (outputs : List (ByteArray × Nat)) : Run Packet :=
@@ -205,7 +207,7 @@ def spend (vault : Sealed) (core : Core) (network : Node.Configuration.Network) 
       -- The notice names a child of one P2WPKH input. `escape-wallet serve` measures the one it signs.
       childFee := Compose.childFee terms.fees.rate (terms.size pick.count [escape]) escapeFee 122
       former := left.any (former vault accepted.height) }
-    return { primary, escape := sweep, texts, preview := group.display ++ facts.text, charge }
+    return { primary, escape := sweep, texts, preview := group.display ++ facts.text, charge, tip := accepted }
   tryCatch composed fun reason => do
     throw (if (← gone.get) || reason == unavailable then reason ++ reconcile else reason)
 
@@ -226,8 +228,8 @@ def destination (vault : Sealed) (address : String) : Run ByteArray := do
 
 /-- A folder that is not there yet and that this program can make. It is made for good only when there is
     something to write, so a scan of hours does not end at a folder that nobody can make. -/
-def newFolder (path : String) : Run Unit := do
-  if (← (System.FilePath.symlinkMetadata path).toBaseIO) matches .ok _ then throw s!"{path} exists already: --out names a new folder"
+def newFolder (path : String) (option := "--out") : Run Unit := do
+  if (← (System.FilePath.symlinkMetadata path).toBaseIO) matches .ok _ then throw s!"{path} exists already: {option} names a new folder"
   attempt (IO.FS.createDir path) s!"cannot make the new folder {path}"
   attempt (IO.FS.removeDir path) s!"cannot make the new folder {path}"
 
@@ -254,16 +256,20 @@ private def Made.file (made : Made) (path : String) (write : System.FilePath →
 private def review (file : String) : String :=
   s!"{file}: btc-policy-verify validate SEALED {file} displays it; read that before signing"
 
-/-- `OPR-43`: compose, describe, flush the preview, and only then write. -/
-def writeSpend (vault : Sealed) (core : Core) (network : Node.Configuration.Network) (destination : ByteArray)
-    (amount : Nat) (out : String) : Run String := do
-  let pair ← spend vault core network destination amount
-  unless ← Coordinator.write? IO.getStdout pair.preview do throw "the preview could not be written: nothing was planned"
+/-- The three files of a pair in a new folder, or none. -/
+def Pair.write (pair : Pair) (vault : Sealed) (out : String) : Run Unit :=
   undoing fun made => do
     made.folder out
     for (name, text) in [("hot.psbt", pair.texts.1), ("escape.psbt", pair.texts.2)] do
       made.file s!"{out}/{name}" (writeParts · [text, "\n"])
     made.file s!"{out}/request.json" (Coordinator.writeRequest · vault "spend" [("spend", pair.texts.1), ("escape", pair.texts.2)])
+
+/-- `OPR-43`: compose, describe, flush the preview, and only then write. -/
+def writeSpend (vault : Sealed) (core : Core) (network : Node.Configuration.Network) (destination : ByteArray)
+    (amount : Nat) (out : String) : Run String := do
+  let pair ← spend vault core network destination amount
+  unless ← Coordinator.write? IO.getStdout pair.preview do throw "the preview could not be written: nothing was planned"
+  pair.write vault out
   return "\n".intercalate [s!"hot.psbt {pair.primary.txid}", s!"escape.psbt {pair.escape.txid}", review "request.json",
     s!"hot_charge {pair.charge} of hot_max_per_tx {vault.vault.hotMaxPerTx}",
     s!"window {vault.vault.hotMaxPerWindow} sat per {vault.vault.hotWindowSecs} s on each guardian",

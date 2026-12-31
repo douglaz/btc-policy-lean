@@ -195,14 +195,23 @@ structure Route where
   first : Nat := 0
   graceSecs : Nat
 
+/-- The output that the watch looks for, and what is said of it. -/
+private structure Sought where
+  txid : String
+  vout : Nat
+  output : TxOutput
+  /-- What it does with its amount. -/
+  pays : Nat → String := fun amount => s!"returns {amount} sat to the vault"
+  /-- What to do once it was seen, and once the watch ended without it. -/
+  next : String × String := ("", "")
+
 /-- The transactions of one request as a guardian takes them, once the operator's checks passed. -/
 private structure Approved where
   primary : Packet
   escape : Option Packet := none
   display : String
-  /-- The output the watch looks for, which pays the vault. -/
-  vout : Nat
-  output : TxOutput
+  /-- The output of the primary that pays the vault, or of a sweep's Escape. -/
+  sought : Sought
 
 /-- `OPR-45`: the signed transactions checked as a signer checks them, with the user's signature on every
     input. The validator reads no signature, so it is given the packets without them. It checks each full
@@ -223,7 +232,7 @@ private def approve (vault : Sealed) (primary : Packet × String) (escape : Opti
     | throw s!"{primary.2}: output {vout} does not pay the vault, so the watch could not see this transaction"
   unless taken vault spend.text.utf8ByteSize (sweep.map (·.text.utf8ByteSize)) do
     throw "the request would be larger than a guardian takes: plan it over fewer coins"
-  return { primary := spend, escape := sweep, display := group.display, vout, output }
+  return { primary := spend, escape := sweep, display := group.display, sought := { txid := spend.txid, vout, output } }
 
 def write? (stream : IO IO.FS.Stream) (text : String) : BaseIO Bool := do
   let written ← (do
@@ -283,12 +292,12 @@ private def say (failed : IO.Ref Bool) (text : String) : BaseIO Unit := do
     neither. -/
 private def poll (route : Route) (approved : Approved) : BaseIO (Option Bool) := do
   let ask : Run Bool := do
-    let row ← (← route.core).call "gettxout" s!"\"{approved.primary.txid}\",{approved.vout},true"
+    let row ← (← route.core).call "gettxout" s!"\"{approved.sought.txid}\",{approved.sought.vout},true"
     if row matches .null then return false
     let output : Node.BackendJson.Read TxOutput := do
       return ⟨← Node.BackendJson.field row "value" >>= Node.BackendJson.amount,
         ← Node.BackendJson.field row "scriptPubKey" >>= (Node.BackendJson.field · "hex") >>= Node.BackendJson.hex⟩
-    return (← read output "gettxout") == approved.output
+    return (← read output "gettxout") == approved.sought.output
   match ← ask.run.toBaseIO with
   | .ok (.ok seen) => return some seen
   | _ => return none
@@ -323,12 +332,14 @@ private def settle (route : Route) (approved : Approved) (delivery : Delivery) (
         s!"commitment_id {delivery.id}\n")
   say failed (warning ++ "watching your own Bitcoin Core for the transaction\n")
   if ← watch route approved delivery.watchUntil failed then
-    unless ← write? IO.getStdout (s!"{label}observed: the transaction is broadcast, and its output {approved.vout} " ++
-        s!"returns {approved.output.amount} sat to the vault. Broadcast is not confirmation\n") do failed.set true
+    let sought := approved.sought
+    unless ← write? IO.getStdout (s!"{label}observed: the transaction is broadcast, and its output {sought.vout} " ++
+        s!"{sought.pays sought.output.amount}. Broadcast is not confirmation\n") do failed.set true
+    say failed sought.next.1
     return true
   let refused := delivery.passed.all fun (what, _) => begins what "refusal "
   say failed (s!"{label}{if delivery.accepted.isNone && refused then "refused" else "inconclusive"}: the watch ended " ++
-    "without seeing the transaction\n" ++ warning)
+    "without seeing the transaction\n" ++ warning ++ if delivery.accepted.isNone && refused then "" else approved.sought.next.2)
   return false
 
 /-- `OPR-44`, `OPR-45`: what will be sent is shown, and only the exact word goes on. -/
@@ -362,6 +373,25 @@ def submitSpend (vault : Sealed) (route : Route) (hotPath escapePath : String) (
   tryCatch send fun reason => do
     let _ ← (IO.FS.removeFile path).toBaseIO
     throw reason
+
+/-- `OPR-66`: a Spend that is sent as a sweep, so the watch looks for its Escape. `before` is given the checked pair
+    ahead of the display, and gives what must be on the disk before the first request byte. -/
+def submitSweep (vault : Sealed) (route : Route) (hotPath escapePath : String) (validSecs : Nat)
+    (before : Packet → Packet → Run (Run Unit)) : Run Bool := do
+  let approved ← approve vault (← Packet.read hotPath, hotPath) (some (← Packet.read escapePath, escapePath))
+  let some escape := approved.escape | throw s!"{escapePath}: a sweep needs an Escape"
+  -- An Escape can pay the vault too, in any order (`CHN-30`).
+  let some (output, vout) := escape.tx.outputs.toList.zipIdx.find? (·.1.script != vault.script)
+    | throw s!"{escapePath}: it pays nothing to the escape wallet"
+  let keep ← before approved.primary escape
+  confirmed approved
+  let sought : Sought := {
+    txid := escape.txid, vout, output
+    pays := fun amount => s!"pays {amount} sat to the sealed escape wallet"
+    next := ("Keep the watch of the old vault running. Run rotate complete once the sweep has confirmed\n",
+      "A sweep that the escape wallet had to pay for can look like this. Look at status and at the escape wallet. " ++
+      "rotate complete finds out from the chain whether the coins are gone\n") }
+  sendSpend vault route { approved with sought } (· + validSecs) (fun _ => keep) (undelivered := ". Nothing was swept")
 
 /-- `OPR-90`: the saved pair again, with its own expiry and a fresh nonce, under the PIN now typed. A
     guardian that holds the pair stages this request under its own reading of the PIN. -/

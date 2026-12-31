@@ -373,11 +373,11 @@ or that holds the character U+FFFD. A recognized command exits 1 with
 `refused: <reason>` on standard error when it refuses an operation. `status` exits 3 when
 something needs attention, `watch` exits 3 when it raised an alert and 1 when neither standard output nor
 `--log` took a line of it, and `backup verify` exits 3 when a check was not run. `spend submit`,
-`refresh submit` and `freeze` exit 0 only when the coordinator's own Bitcoin Core showed every transaction, and exit 1 otherwise. Their display and that success go to
+`refresh submit`, `freeze` and `rotate sweep` exit 0 only when the coordinator's own Bitcoin Core showed every transaction, and exit 1 otherwise. Their display and that success go to
 standard output; prompts, warnings and every other report go to standard error.
 [What the end means](operator-guide.md#a-hot-spend)
 
-`spend plan`, `refresh plan`, `recover plan`, `recover finalize` and `balance` wait for a full UTXO-set scan with
+`spend plan`, `refresh plan`, `recover plan`, `recover finalize`, `balance` and the three steps of `rotate` wait for a full UTXO-set scan with
 no time limit, print its progress on standard error, and exit 1 on an interrupt during it. The guide gives one flow per section, each step with its command and the output
 to expect. [Operator guide](operator-guide.md)
 
@@ -412,12 +412,19 @@ Usage: btc-policy-operator --help
        btc-policy-operator backup verify DIR [--expect-generation HASH] [--cold-proof FILE]
            [--max-age-secs N] [--core HOST:PORT --core-auth FILE --escape-wallet NAME]
        btc-policy-operator retire plan --sealed DIR [--balance SATS] [--successor DIR] [--record FILE]
+       btc-policy-operator rotate plan --sealed DIR --trigger TRIGGER --record FILE --core HOST:PORT
+           --core-auth FILE [--successor DIR] [--sweep NEW_DIR]
+       btc-policy-operator rotate sweep --sealed DIR --record FILE --key FILE --hot FILE --escape FILE
+           SUBMITTING --valid-secs N
+       btc-policy-operator rotate complete --sealed DIR --record FILE --core HOST:PORT --core-auth FILE
+           [--journal FILE] [--request COMMITMENT_ID] [--successor DIR]
        btc-policy-operator receive --sealed DIR [--retire]
        btc-policy-operator balance (--sealed DIR | --backup FILE) --core HOST:PORT --core-auth FILE
        SUBMITTING is --core HOST:PORT --core-auth FILE --journal FILE --watch-grace-secs N [--node N].
        Give --watch-grace-secs at least the guardians' longest combine_slack_secs and 60 more.
        ceremony assemble shows the recovery timelock and writes nothing before you type the line that it names.
-       spend submit and freeze show the spend, take the word SPEND and then the PIN from standard input.
+       TRIGGER is duress, compromise, patch, dead-node, key-change, forgotten-pin, lost-recovery-key.
+       spend submit, freeze and rotate sweep show the spend, take the word SPEND and then the PIN from standard input.
        A submitting command exits 0 only when your own Bitcoin Core showed the transaction. One guardian
        endpoint that answers slowly can use up the time of the ones after it. A pending id cannot say which
        coins it spends: do not guess; the remedy is a freeze with the Duress PIN.
@@ -449,6 +456,7 @@ Usage: btc-policy-operator --help
 | `recover plan`, `recover finalize` | Move the coins with two cold keys and no guardian, after the timelock, from the sealed set or the descriptor backup alone. Once the command line is good, the plan reports every coin before it refuses anything, and without `--fee` takes the backend's rate. [Recovery](operator-guide.md#8-recovery) |
 | `backup challenge`, `backup verify` | Check a backup before the vault is funded |
 | `retire plan` | State the routes out of a vault and check a successor |
+| `rotate plan`, `rotate sweep`, `rotate complete` | Move from one vault to the next in the order that the trigger asks for: compose the sweep, send it under the second PIN, and end the rotation once the confirmed chain shows it, with one audit record. [Rotate](operator-guide.md#rotate) |
 | `receive` | Print the vault's one deposit address, from the sealed set alone, or mark it as retired. [Deposit address](operator-guide.md#the-deposit-address) |
 | `balance` | List every confirmed coin with its height and the time until Recovery can move it, and their total, from the sealed set or the descriptor backup alone. [Balance](operator-guide.md#balance) |
 | `test-sign` | Sign with a key file on a test network, after validating and displaying the whole group and before rewriting any file. It never signs for `bitcoin` |

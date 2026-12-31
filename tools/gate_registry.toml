@@ -888,7 +888,8 @@ full = "The submission controls rebuild the operator in isolation and run it aga
 
 [[entry]]
 patterns = ["Operator/Plan.lean", "Operator/Compose.lean", "Operator/Notice.lean", "Operator/Inventory.lean", "Operator/Funding.lean",
-            "Operator/Vault.lean", "Operator/Psbt.lean", "Operator/Main.lean", "Operator/TestSign.lean",
+            "Operator/Vault.lean", "Operator/Psbt.lean", "Operator/Main.lean", "Operator/TestSign.lean", "Operator/Rotate.lean", "Operator/Retire.lean",
+            "Operator/Record.lean", "Operator/WatchMemory.lean", "Operator/Coordinator.lean", "tests/node/submit.py", "tests/node/kit.py",
             "Verifier/Validate.lean", "Verifier/Psbt.lean", "Verifier/WalletPolicy.lean", "Node/Backend.lean", "Node/BackendJson.lean",
             "tests/node/hardware.py", "tests/vectors/protocol-vectors.json", "tests/node/plan.py", "tests/node/journey.py", "tests/node/lifecycle.py", "tests/node/ceremony.py",
             "docs/operator-guide.md"]
@@ -909,6 +910,16 @@ controls = ["plan-null-ignored", "plan-close-skipped", "plan-mempool-unread", "p
             "receive-mark-unread", "receive-network-unread", "balance-young-left-out", "balance-lock-from-own-block", "balance-nag-by-youngest", "balance-nag-late",
             "plan-output-unlabelled"]
 full = "The composer controls rebuild the operator in isolation and run it against a real Bitcoin Core."
+
+[[entry]]
+patterns = ["Operator/Rotate.lean", "Operator/WatchMemory.lean", "Operator/Coordinator.lean", "tests/node/plan.py"]
+controls = ["rotate-unseen-coin-counts", "rotate-escape-named-unshown", "rotate-cut-means-absent",
+            "rotate-blocks-unread", "rotate-waiting-sweep-ends", "rotate-first-pin-ends", "rotate-futile-later",
+            "rotate-sweep-unrecorded", "rotate-late-deposit-unnamed", "rotate-one-file-taken",
+            "rotate-missing-journal-taken", "rotate-lock-released", "rotate-watch-file-left",
+            "rotate-ends-without-next", "rotate-record-named-as-watch", "rotate-record-in-sweep",
+            "rotate-needs-no-next", "rotate-needs-a-sweep"]
+full = "The controls of the rotation rebuild the operator in isolation and run it against a real Bitcoin Core."
 
 [[entry]]
 patterns = ["Verifier/WalletPolicy.lean", "Operator/Vault.lean", "tests/node/plan.py"]

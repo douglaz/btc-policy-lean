@@ -490,11 +490,11 @@ private def operate (m : Model) : IO (String × Except String Operator.Accepted)
 /-- The read gives the vault at the tip after `count` scans, and says each of `told` on the way. -/
 private def accepts (m : Model) (label : String) (count := 1) (told : List String := []) : IO Unit := do
   let (said, result) ← operate m
-  let .ok ⟨height, time, found⟩ := result | throw (IO.userError s!"{label}: refused: {said}")
+  let .ok ⟨height, time, found, block⟩ := result | throw (IO.userError s!"{label}: refused: {said}")
   let rows := found.map fun row => ((⟨(BackendJson.fromLE row.coin.txid, row.coin.vout), row.coin.amount,
     row.coin.height⟩ : Supervisor.Coin), row.since)
   for line in told do check ((said.splitOn line).length > 1) s!"{label}: did not say {line}"
-  check (height == (← m.tip).height && time == medianTime height && rows.map (·.1) == (← m.coins) &&
+  check (⟨height, block⟩ == (← m.tip) && time == medianTime height && rows.map (·.1) == (← m.coins) &&
     rows.all fun (coin, since) => since == medianTime (coin.height - 1)) s!"{label}: not the vault at the tip"
   check ((← scans m) == count) s!"{label}: {← scans m} scans"
 

@@ -3,7 +3,7 @@ import Operator.Plan
 import Operator.Funding
 import Operator.EscapeWallet
 import Operator.Watch
-import Operator.Retire
+import Operator.Rotate
 import Operator.TestSign
 
 namespace Operator.Main
@@ -39,12 +39,19 @@ private def modes : String :=
   "\n       btc-policy-operator backup verify DIR [--expect-generation HASH] [--cold-proof FILE]" ++
   "\n           [--max-age-secs N] [--core HOST:PORT --core-auth FILE --escape-wallet NAME]" ++
   "\n       btc-policy-operator retire plan --sealed DIR [--balance SATS] [--successor DIR] [--record FILE]" ++
+  "\n       btc-policy-operator rotate plan --sealed DIR --trigger TRIGGER --record FILE --core HOST:PORT" ++
+  "\n           --core-auth FILE [--successor DIR] [--sweep NEW_DIR]" ++
+  "\n       btc-policy-operator rotate sweep --sealed DIR --record FILE --key FILE --hot FILE --escape FILE" ++
+  "\n           SUBMITTING --valid-secs N" ++
+  "\n       btc-policy-operator rotate complete --sealed DIR --record FILE --core HOST:PORT --core-auth FILE" ++
+  "\n           [--journal FILE] [--request COMMITMENT_ID] [--successor DIR]" ++
   "\n       btc-policy-operator receive --sealed DIR [--retire]" ++
   "\n       btc-policy-operator balance (--sealed DIR | --backup FILE) --core HOST:PORT --core-auth FILE" ++
   "\n       SUBMITTING is --core HOST:PORT --core-auth FILE --journal FILE --watch-grace-secs N [--node N]." ++
   "\n       Give --watch-grace-secs at least the guardians' longest combine_slack_secs and 60 more." ++
   "\n       ceremony assemble shows the recovery timelock and writes nothing before you type the line that it names." ++
-  "\n       spend submit and freeze show the spend, take the word SPEND and then the PIN from standard input." ++
+  s!"\n       TRIGGER is {", ".intercalate (Rotate.triggers.map (·.1))}." ++
+  "\n       spend submit, freeze and rotate sweep show the spend, take the word SPEND and then the PIN from standard input." ++
   "\n       A submitting command exits 0 only when your own Bitcoin Core showed the transaction. One guardian" ++
   "\n       endpoint that answers slowly can use up the time of the ones after it. A pending id cannot say which" ++
   "\n       coins it spends: do not guess; the remedy is a freeze with the Duress PIN." ++
@@ -62,6 +69,12 @@ private def modes : String :=
   "\n       value: a confirmed coin whose vault spend is in the mempool keeps counting until that spend confirms."
 
 def usage : String := "Usage: btc-policy-operator --help" ++ modes
+
+/-- The end of the help of every incident command (`OPR-76`). -/
+private def coerced : String :=
+  "\n\nIf you were coerced, follow this order (OPS-11 to OPS-16). First cut the power of the coordinator.\n" ++
+  "Do nothing while you may still be captive. Once you are safe, verify Lockdown with /healthz of every\n" ++
+  "guardian and with nothing else. Do not send anything through a relay that may be hostile."
 
 /-- The coordinator key, which must be this vault's. -/
 private def coordinatorKey (vault : Sealed) (path : String) : Run Node.Secret.Key := do
@@ -165,6 +178,10 @@ private def submit (args : Args) : Option (Run Bool) :=
     args.only 2 (shared ++ ["psbt", "valid-secs"])
     let (vault, route, validSecs) ← submitting args
     Coordinator.submitRefresh vault route (args.all "psbt") validSecs
+  | ["rotate", "sweep"] => some do
+    args.only 2 (shared ++ ["record", "hot", "escape", "valid-secs"])
+    let (vault, route, validSecs) ← submitting args
+    Rotate.sweep vault route args validSecs
   | ["freeze"] => some do
     args.only 1 (shared ++ ["request"])
     let (vault, route, _) ← submitting args (ttl := false)
@@ -234,6 +251,7 @@ private def dispatch (args : Args) : Run String := do
     args.only 2 ["sealed", "balance", "successor", "record"]
     Retire.plan (← Sealed.load (← args.one "sealed")) (← args.optNat "balance")
       (← args.opt "successor") (← args.opt "record")
+  | ["rotate", "plan"] => Rotate.plan args
   | ["receive"] =>
     args.only 1 ["sealed", "retire"]
     let retire ← args.opt "retire"
@@ -262,8 +280,11 @@ def run (arguments : List String) : IO UInt32 := do
     IO.eprintln usage
     return 2
   if arguments.getLast? == some "--help" then
-    IO.println (if arguments.head? == some "spend" then usage ++ "\n\nWhat a Spend's display does not show:\n" ++ Notice.help
-      else usage)
+    IO.println (usage ++ match arguments.head? with
+      | some "spend" => "\n\nWhat a Spend's display does not show:\n" ++ Notice.help
+      | some "rotate" => "\n\n" ++ Rotate.help ++ coerced
+      | some "freeze" | some "retire" | some "escape-wallet" | some "recover" => coerced
+      | _ => "")
     return 0
   -- The kit reads keys and PINs: like the node, it leaves no core dump behind.
   Node.Secret.abortOnPanic
@@ -283,6 +304,9 @@ def run (arguments : List String) : IO UInt32 := do
     | ["status"] => some (status args)
     | ["watch"] => some (watch args)
     | "backup" :: "verify" :: _ => some (backupVerify args)
+    | ["rotate", "complete"] => some do
+      Rotate.complete args
+      return ("", true)
     | _ => none
   match reporting with
   | some reporting =>

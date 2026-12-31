@@ -84,6 +84,11 @@ NODE_CONTROLS = {
     "recovery-immature-composed", "recovery-previous-unread", "recovery-own-transaction-unread", "recovery-offer-unchecked",
     "recovery-parents-unbounded", "recovery-address-unproved",
     "receive-mark-unread", "receive-network-unread", "balance-young-left-out", "balance-lock-from-own-block",
+    "rotate-unseen-coin-counts", "rotate-escape-named-unshown", "rotate-cut-means-absent", "rotate-blocks-unread",
+    "rotate-waiting-sweep-ends", "rotate-first-pin-ends", "rotate-futile-later", "rotate-sweep-unrecorded",
+    "rotate-late-deposit-unnamed", "rotate-one-file-taken", "rotate-missing-journal-taken", "rotate-lock-released",
+    "rotate-watch-file-left", "rotate-ends-without-next", "rotate-record-named-as-watch", "rotate-record-in-sweep",
+    "rotate-needs-no-next", "rotate-needs-a-sweep",
     "status-catching-up-accepted", "status-window-per-guardian", "status-recheck-ages-heartbeats", "status-journal-before-answers",
     "status-repeats-peer-text", "watch-repeats-peer-text", "watch-escape-unavailable-omitted",
     "watch-recovery-explained", "watch-last-words-lost", "watch-dropped-reject-read-as-none", "watch-gap-untold", "watch-consumed-before-line", "watch-file-holds-text",
@@ -389,7 +394,8 @@ def node_smoke(root):
                                 "ceremony assemble", "ceremony seal", "spend plan", "spend submit", "refresh plan",
                                 "refresh submit", "freeze", "test-sign", "recover plan", "recover finalize",
                                 "key new", "escape-wallet init", "escape-wallet serve", "status", "pending", "watch",
-                                "backup challenge", "backup verify", "retire plan", "receive", "balance"))):
+                                "backup challenge", "backup verify", "retire plan",
+                                "rotate plan", "rotate sweep", "rotate complete", "receive", "balance"))):
             executable = directory / name
             command(("install", "-m", "0755", root / ".lake/build/bin" / name, executable), root)
             linked = command(("ldd", executable), root, capture=True)
@@ -2331,7 +2337,7 @@ def node_controls(plant):
       display := approved.display, time := wall, outpoints := approved.escape.map fun _ => points }
     return sent
 """, "the record was not written before the first request byte"),
-            ("submit-watch-takes-any-output", "observed", """    return (← read output "gettxout") == approved.output
+            ("submit-watch-takes-any-output", "observed", """    return (← read output "gettxout") == approved.sought.output
 """, """    let _ ← read output "gettxout"
     return true
 """, "a mismatched output ended the watch: "),
@@ -2524,6 +2530,42 @@ def node_controls(plant):
              "balances", "plan: the warning at "),
             ("balance-lock-from-own-block", "Recovery", "row.since + lockSecs", "row.time + lockSecs",
              "balances", "plan: a balance: coins of four ages: "),
+            ("rotate-unseen-coin-counts", "Rotate", "  if unseen > 0 then\n",
+             "  if false then\n", "rotates", "plan: coins that were never seen and blocks that are gone"),
+            ("rotate-escape-named-unshown", "Rotate", "  return (sweep, false)\n",
+             "  return (sweep, true)\n", "rotates", "plan: blocks that are gone"),
+            ("rotate-cut-means-absent", "Rotate", "    unless whole do return { found, cut := some height }\n",
+             "", "rotates", "plan: blocks that are gone"),
+            ("rotate-blocks-unread", "Rotate", "  let some since := (gone.map (·.time)).min? | return {}\n",
+             "  let some since := (gone.take 0 |>.map (·.time)).min? | return {}\n", "rotates", "plan: an Escape that was spent on"),
+            ("rotate-waiting-sweep-ends", "Rotate", "  if waiting > 0 then throw",
+             "  if false then throw", "rotates", "plan: an Escape in the mempool"),
+            ("rotate-first-pin-ends", "Rotate", "  if trace.found.contains sweep.payment then\n",
+             "  if false then\n", "rotates_not", "plan: the payment of the pair"),
+            ("rotate-futile-later", "Rotate", "\"Keep the watch running. A sweep of what is left begins with rotate plan\"",
+             "later", "rotates_not", "plan: the advice after the payment of the pair"),
+            ("rotate-sweep-unrecorded", "Coordinator", "(fun _ => keep) (undelivered",
+             "(fun _ => pure ()) (undelivered", "rotates", "plan: the record at the first request: "),
+            ("rotate-late-deposit-unnamed", "Rotate", "{leftOut held tip.height names}",
+             "{leftOut coins tip.height names}", "rotates", "plan: what the sweep leaves: "),
+            ("rotate-one-file-taken", "Rotate", "  if ← sameFile path route.journal then throw",
+             "  if false then throw", "rotates", "plan: one file for both records: "),
+            ("rotate-missing-journal-taken", "Rotate", "  let _ ← Status.journalRows journal\n",
+             "", "rotates", "plan: a record of requests that is not there"),
+            ("rotate-lock-released", "WatchMemory", "    use\n  finally discard lock.unlock.toBaseIO\n",
+             "  finally discard lock.unlock.toBaseIO\n  use\n", "rotates", "plan: a watch could start before the rotation was told complete"),
+            ("rotate-watch-file-left", "WatchMemory", "    for old in [path, nextPath path] do\n",
+             "    for old in [nextPath path] do\n", "rotates", "plan: the watch's file is still there: "),
+            ("rotate-ends-without-next", "Rotate", "    let ending := if successor.isNone then\n",
+             "    let ending := if false then\n", "rotates", "plan: the report: "),
+            ("rotate-record-named-as-watch", "Rotate", "[\".watch\", \".watch.lock\", \".watch.new\"].any",
+             "[\".watch.lock\", \".watch.new\"].any", "rotates_not", "plan: a plan of a rotation: "),
+            ("rotate-record-in-sweep", "Rotate", "    if ← inside out path then throw",
+             "    if ← sameFile out path then throw", "rotates_not", "plan: a plan of a rotation: "),
+            ("rotate-needs-no-next", "Rotate", "  if !sweepFirst && checked.isNone then\n",
+             "  if false then\n", "rotates_not", "plan: a plan of a rotation: "),
+            ("rotate-needs-a-sweep", "Rotate", "fun reason => return (← core.inventory cold.script cold.network, .error reason)",
+             "fun reason => throw reason", "rotates_not", "plan: a vault without a Hot wallet: "),
             ("plan-output-unlabelled", "Plan", "signers (labels := true)", "signers",
              "devices", "plan: a plan has other fields than OPR-94 names"),
             ("plan-policy-unchecked", "../Verifier/WalletPolicy", "  unless render shape (accounts.map (·.text)) == text do throw .notCanonical\n", "",

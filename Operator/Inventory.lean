@@ -37,6 +37,8 @@ structure Accepted where
   /-- The tip's median time past. -/
   time : Nat
   rows : List Row
+  /-- The tip's hash. -/
+  block : Nat
 
 /-- At most this many brackets open at one tip. -/
 def bracketLimit : Nat := 3
@@ -150,7 +152,7 @@ private def Core.walk (core : Core) (script : ByteArray) (start : Inventory) : R
 
 /-- A header on the active chain: its median time past and its parent. One of another block, at another
     height or off the active chain is evidence that does not hold, not a reply outside its shape. -/
-private def Core.header (core : Core) (fault : String → String) (id height : Nat) : Run (Nat × Option Nat) := do
+def Core.header (core : Core) (fault : String → String) (id height : Nat) : Run (Nat × Option Nat) := do
   let (holds, header) ← core.get "getblockheader" s!"\"{display id}\"" fun row => do
     let holds := (← field row "hash" >>= hash) == id && (← field row "height" >>= nat) == height &&
       0 < (← field row "confirmations" >>= int)
@@ -203,7 +205,7 @@ private def Core.bracket (core : Core) (script : ByteArray) (reading : Reading �
   if downloading then throw "Bitcoin Core is still in its initial block download"
   unless tip == anchor && (← core.best) == anchor.hash do return none
   let (time, _) ← core.header reading.fault anchor.hash anchor.height
-  let accepted : Accepted := ⟨anchor.height, time, []⟩
+  let accepted : Accepted := ⟨anchor.height, time, [], anchor.hash⟩
   -- A coin that is there has the scan's value and script, which its own transaction proves below.
   let there := fun (coin : Node.Supervisor.Coin) (output : TxOutput) (depth : Nat) => do
     unless 0 < depth && output == ⟨coin.amount, script⟩ do throw (reading.fault "a coin's output differs from the scan's")
