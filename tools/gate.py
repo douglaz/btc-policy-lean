@@ -2565,7 +2565,7 @@ def node_controls(plant):
             ("rotate-needs-no-next", "Rotate", "  if !sweepFirst && checked.isNone then\n",
              "  if false then\n", "rotates_not", "plan: a plan of a rotation: "),
             ("rotate-needs-a-sweep", "Rotate", "fun reason => return (← core.inventory cold.script cold.network, .error reason)",
-             "fun reason => throw reason", "rotates_not", "plan: a vault without a Hot wallet: "),
+             "fun reason => do\n        if true then throw reason\n        return (← core.inventory cold.script cold.network, .error reason)", "rotates_not", "plan: a vault without a Hot wallet: "),
             ("plan-output-unlabelled", "Plan", "signers (labels := true)", "signers",
              "devices", "plan: a plan has other fields than OPR-94 names"),
             ("plan-policy-unchecked", "../Verifier/WalletPolicy", "  unless render shape (accounts.map (·.text)) == text do throw .notCanonical\n", "",

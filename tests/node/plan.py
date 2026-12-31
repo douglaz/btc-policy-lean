@@ -1166,8 +1166,8 @@ def rotates(desk):
                 free = False
             os.close(write)
             with open(read, "rb") as pipe:
-                said = pipe.read(4096 + 1) and pipe
-                text = said.read().decode()
+                pipe.read(4096)
+                text = pipe.read().decode()
             run = done.result()
         insist(not free, "a watch could start before the rotation was told complete")
         run.stdout = text

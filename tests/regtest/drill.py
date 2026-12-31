@@ -14,6 +14,8 @@ command run outside the source checkout.
   B  a Normal spend frozen with the second PIN, and its below-floor Escape paid for by
      `escape-wallet serve` in one package
   C  a spend entered under the Duress PIN: Lockdown and the standalone Escape
+  D  a rotation with one guardian dead: the sweep, the end refused while its Escape waits, and the end after the
+     escape wallet spent it on
 
 Three more ceremonies seal sets that never start: a mainnet one for the refusals, and a
 shorter-lock one and a reused-key one for the successor check. The one-machine rehearsal of
@@ -54,8 +56,8 @@ STEPS = ("ceremony", "isolation", "mainnet-refusals", "submit-no-delivery", "sta
          "spend-observed", "refresh",
          "failover", "status-one-lost", "restart-refused", "clone-fault", "status-no-spare", "quorum-loss",
          "recovery-before-lock", "recovery-one-key", "recovery", "watch-unrequested", "watch-stopped",
-         "second-pin-freeze", "escape-package", "duress-freeze", "standalone-escape", "backup-verify", "backup-refusals", "retire-plan",
-         "successor-refusals", "guide-rehearsal", "spend-inconclusive", "secret-scan")
+         "second-pin-freeze", "escape-package", "duress-freeze", "standalone-escape", "rotation-sweep", "rotation-refused", "backup-verify", "backup-refusals", "retire-plan",
+         "successor-refusals", "guide-rehearsal", "rotation-complete", "spend-inconclusive", "secret-scan")
 
 
 class DeskCore(j.Core):
@@ -257,13 +259,14 @@ def ceremonies(drill, wallet):
     a = Vault(drill, "a")
     b = Vault(drill, "b", wallet=wallet)
     cv = Vault(drill, "c")
+    d = Vault(drill, "d")
     shorter = Vault(drill, "shorter", lock=LOCK - 1)
     reused = Vault(drill, "reused", recovery=a.kit.recovery)
-    for vault in (a, b, cv, shorter, reused):
+    for vault in (a, b, cv, d, shorter, reused):
         k.run([drill.verifier, "verify", vault.sealed], cwd=drill.cwd)
     for vault in (shorter, reused):
         vault.stop()
-    drill.step("ceremony", "five vaults: each guardian drew its key and hashed its PIN slots in its own memory, "
+    drill.step("ceremony", "six vaults: each guardian drew its key and hashed its PIN slots in its own memory, "
                "then the sets were assembled, endorsed by the guardians and sealed; btc-policy-verify accepts each; "
                "manifest hashes equal the independent encoder's")
     own = a.kit.folders[0]
@@ -284,7 +287,7 @@ def ceremonies(drill, wallet):
     mainnet.stop()
     drill.step("mainnet-refusals", "the node refuses network bitcoin without --pilot-mainnet (exit 135) and the "
                "built-in test signer refuses it outright", "refused-as-expected")
-    return a, b, cv, shorter, reused
+    return a, b, cv, d, shorter, reused
 
 
 def vault_a(drill, a):
@@ -601,6 +604,51 @@ def vault_c(drill, cv):
     return sent
 
 
+def rotation(drill, d):
+    """`OPS-59`: the sweep of a vault with one dead guardian. Yields before its Escape is spent on."""
+    chain, record, out = drill.chain, d.desk / "rotation.jsonl", d.desk / "sweep"
+    k.escape_keys(drill.desk, "escape-d", d.kit.destinations[0])
+    d.start()
+    d.kill(4)
+    planned = d.op("rotate plan", *drill.desk.flags, "--trigger", "compromise", "--record", record, "--sweep", out)
+    insist("First the sweep, then the next vault." in planned and "150000000 sat in 2 coin(s)" in planned, f"rotate plan: {planned}")
+    d.sign(d.user, out / "hot.psbt", out / "escape.psbt")
+    sent = d.submit("rotate sweep", "--record", record, "--hot", out / "hot.psbt", "--escape", out / "escape.psbt",
+                    stdin=b"SPEND\n" + d.kit.pins[1] + b"\n")
+    d.status(3, "4 guardians are locked down")
+    d.op("watch", "--key", d.key, "--journal", d.desk / "journal", "--once", expect=3)
+    kept = d.desk / f"journal.{d.kit.manifest['manifest_hash'][:16]}.watch"
+    row = json.loads(record.read_text().splitlines()[-1])
+    insist(kept.exists() and row["step"] == "sweep" and len(row["coins"]) == 2, f"the watch's file and the record: {row}")
+    escape = row["escape_txid"]
+    drill.step("rotation-sweep", f"guardian 4 dead: rotate plan composed a sweep of both coins, and rotate sweep sent it under "
+               f"the second PIN with {escape} in the audit record; four guardians locked down")
+    until(lambda: escape in chain.pool(), POLICY["duress_delay_secs"] + POLICY["combine_slack_secs"] + 5, "the Escape of the sweep")
+    complete = ("rotate complete", *drill.desk.flags, "--record", record, "--journal", d.desk / "journal")
+    refused = d.op(*complete, expect=1)
+    insist("2 coin(s) of the last sweep are not spent on the confirmed chain" in refused and kept.exists(),
+           f"a rotation ended in the mempool: {refused}")
+    chain.mine()
+    d.kill(*range(4))
+    drill.step("rotation-refused", "rotate complete refused while the Escape waited in the mempool, and deleted nothing",
+               "refused-as-expected")
+    next_ = yield
+    insist("to the sealed escape wallet" in sent.end(), "rotate sweep did not see its Escape")
+    drill.desk("sendall", [chain.address], wallet="escape-d")
+    until(lambda: chain.pool(), 60, "the escape wallet's own payment")
+    chain.mine()
+    insist(drill.desk("gettxout", escape, 0) is None, "the escape wallet did not spend the Escape on")
+    ended = d.op(*complete, "--successor", next_.sealed)
+    last = json.loads(record.read_text().splitlines()[-1])
+    insist(f"Its Escape {escape} is confirmed" in ended and "The rotation is in the record." in ended and not kept.exists() and
+           last["escape_txid"] == escape and last["successor"]["wallet_id"] == next_.kit.manifest["wallet_id"] and
+           "confirmed-chain total, not available-to-spend value: 0 coin(s)" in d.op("balance", *drill.desk.flags),
+           f"rotate complete: {ended}")
+    drill.step("rotation-complete", f"the escape wallet had spent {escape} on; rotate complete found it in its block, checked the "
+               "next vault and deleted what the watch had kept")
+    yield
+
+
 GUIDE = Path(__file__).resolve().parents[2] / "docs/operator-guide.md"
 REHEARSAL = ("assembled 5 unsigned templates", "sealed 12 public files", "serving point reached", "descriptor wallet serving",
              "status: ok", "node 0 accepted", "pending 1", "exit 0", "observed: ", "0.30000000", "configuration generation has already run", "exit 123",
@@ -650,24 +698,28 @@ def drill(bindir, record_path):
         try:
             stack.enter_context(chain.running())
             wallet = EscapeWallet(run, "escape-b")
-            a, b, cv, shorter, reused = ceremonies(run, wallet)
+            a, b, cv, d, shorter, reused = ceremonies(run, wallet)
             # Every deposit is mined before the first mock-time jump: Bitcoin Core schedules its
             # transaction announcements on the mocked clock, so the miner relays nothing for a
             # while after a jump is undone.
-            for vault, amount in ((a, COIN), (a, COIN // 2), (b, k.SMALL * desk.rate()), (cv, COIN)):
+            for vault, amount in ((a, COIN), (a, COIN // 2), (b, k.SMALL * desk.rate()), (cv, COIN),
+                                  (d, COIN), (d, COIN // 2)):
                 vault.fund(amount)
             chain.mine()
             vault_a(run, a)
             vault_b(run, b, wallet)
             frozen = vault_c(run, cv)
+            moved = rotation(run, d)
+            next(moved)
             backup(run, a, b)
             retire(run, a, cv, shorter, reused)
             guide_rehearsal(run)
+            moved.send(reused)
             insist("inconclusive: " in frozen.end(observed=False), "the watch of a Hot that never left")
             run.step("spend-inconclusive", "the submission whose Hot never left ended its watch with exit 1, the "
                      "inconclusive report and the warning not to reissue", "attention-reported")
             files = 0
-            for vault in (a, b, cv, shorter, reused):
+            for vault in (a, b, cv, d, shorter, reused):
                 # Everything the coordinator side wrote, against every secret but its own auth key.
                 files += c.scan_evidence(vault.desk, [item for item in inventory if item != vault.kit.coordinator])[0]
             staged = root / "record"

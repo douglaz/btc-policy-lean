@@ -1451,12 +1451,12 @@ tests/regtest/drill.sh
 ```
 
 ```text
-[  12.5s] ceremony: five vaults: each guardian drew its key and hashed its PIN slots in its own memory, then the sets were assembled, endorsed by the guardians and sealed; btc-policy-verify accepts each; manifest hashes equal the independent encoder's
+[  12.5s] ceremony: six vaults: each guardian drew its key and hashed its PIN slots in its own memory, then the sets were assembled, endorsed by the guardians and sealed; btc-policy-verify accepts each; manifest hashes equal the independent encoder's
 [  12.7s] isolation: inside a guardian's mount namespace its own folder is the only one of the run: the other guardians', the coordinator's and the key holders' folders are not there
 …
 [ 144.3s] guide-rehearsal: section 13 of the operator guide, run as printed: a spending vault, the refused restart and copy, Recovery refused twice and then confirmed, the backup verified
 [ 145.9s] secret-scan: 173 coordinator files and the drill record hold none of the 311 scalars, PINs and credentials of the run
-[ 147.5s] drill: PASS, 31 steps recorded in .lake/drill-record.json
+[ 147.5s] drill: PASS, 34 steps recorded in .lake/drill-record.json
 ```
 
 The record lists every step with its outcome: `ok`, `refused-as-expected`,
@@ -1467,7 +1467,8 @@ restart and the refused copies of section 1, Recovery refused with one key, refu
 lock and confirmed after it with no guardian alive, a spend entered through another journal that
 `watch` raises as `UNREQUESTED_PENDING_COMMITMENT` inside its Hold, the four ends of a submission (observed, no
 delivery, inconclusive, and stopped during its watch), the second-PIN freeze, the Escape
-package through the escape wallet, the Duress freeze, the standalone Escape, the backup check
+package through the escape wallet, the Duress freeze, the standalone Escape, a rotation with one guardian dead (the
+sweep, the end refused while its Escape waits, and the end after the escape wallet spent it on), the backup check
 and its refusals, the retirement plan and its refusals, the rehearsal of section 13 pasted as
 this guide prints it (`not-run` on a machine without `jq`), and the scan of everything the
 coordinator holds for every secret of the run.
