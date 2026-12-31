@@ -141,6 +141,7 @@ private def sameFile (first second : String) : BaseIO Bool :=
 
 /-- Whether a path is a folder or lies inside it. Neither need be there. -/
 private def inside (folder path : String) : BaseIO Bool := do
+  let folder := String.ofList (folder.toList.reverse.dropWhile (· == '/')).reverse
   let mut at_ := some (System.FilePath.mk path)
   for _ in [0:path.length + 1] do
     let some here := at_ | break

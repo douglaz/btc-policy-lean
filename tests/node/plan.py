@@ -1251,7 +1251,8 @@ def rotates_not(desk):
                 ("no-next", ("--trigger", "patch"), 1, "the trigger is compromise"),
                 ("x.watch", ("--trigger", "duress"), 1, "has the name of a file of the watch"),
                 ("other", ("--trigger", "duress"), 1, "has no step of a rotation"),
-                ("out/deep/record", ("--trigger", "duress", "--sweep", move.folder / "out"), 1, "lies inside it")):
+                ("out/deep/record", ("--trigger", "duress", "--sweep", move.folder / "out"), 1, "lies inside it"),
+                ("out/record", ("--trigger", "duress", "--sweep", f"{move.folder}/out/"), 1, "lies inside it")):
             move.record = move.folder / name
             c.write_private(other, "notes\n")
             run = move.step("plan", *words)
