@@ -1273,7 +1273,7 @@ def rotates_not(desk):
         sweep = move.sweep(hot.final())
         insist(sweep.status == 1 and "inconclusive" in sweep.err and "rotate complete finds out" in sweep.err, f"a sweep that did not go out: {sweep}")
         core.mine()
-        opened = "that was the first PIN, THE VAULT IS OPEN"
+        opened = "the chain has the payment of the pair, so nothing was swept. THE VAULT CAN STILL BE OPEN"
         record = move.record.read_text()
         move.refused(move.complete(), opened, "the payment of the pair")
         # The payment can be the one of another pair over the same coins.

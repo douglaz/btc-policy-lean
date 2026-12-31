@@ -1400,7 +1400,7 @@ What `rotate complete` can answer besides:
 | Answer | What to do |
 | --- | --- |
 | `… coin(s) of the last sweep are not spent on the confirmed chain` | Keep the watch running and run it again later |
-| `that was the first PIN, THE VAULT IS OPEN` | The payment went out and no sweep did. Begin again with `rotate plan`, and type the second PIN |
+| `the chain has the payment of the pair, so nothing was swept. THE VAULT CAN STILL BE OPEN` | The PIN was the first one, or a freeze came after guardians had released that payment. Begin again with `rotate plan`, and type the second PIN |
 | `… were never seen on the confirmed chain` | A coin of the sweep was itself unconfirmed. Only the Escape in a block ends the rotation. If the transaction that makes the coin can no longer confirm, begin again with `rotate plan` |
 | `THE CHAIN DOES NOT SHOW THE ESCAPE`, exit 1 | Another transaction took the coins. Look in the escape wallet, and ask each guardian for its Lockdown with `status` |
 | `WHETHER THE CHAIN HAS THE ESCAPE … IS UNKNOWN`, exit 1 | This Bitcoin Core has deleted a block that is needed. Run it again with one that has the blocks since the sweep |

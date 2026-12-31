@@ -352,7 +352,7 @@ private def judge (story : Story) (left : Coins) (trace : Trace) : Except (Strin
   let waiting := (sweep.coins.filter there.contains).length
   if waiting > 0 then throw (s!"{waiting} coin(s) of the last sweep are not spent on the confirmed chain", later)
   if trace.found.contains sweep.payment then
-    throw ("the chain has the payment of the pair: that was the first PIN, THE VAULT IS OPEN, and it is not swept",
+    throw ("the chain has the payment of the pair, so nothing was swept. THE VAULT CAN STILL BE OPEN",
       "Keep the watch running. A sweep of what is left begins with rotate plan")
   -- Such a coin can be the change of a payment that is still in the mempool, and so can the sweep.
   let unseen := (sweep.coins.filter (!story.seen.contains ·)).length
@@ -482,9 +482,9 @@ def help : String :=
   "second one. With the first PIN the guardians send the small payment of the pair and nothing else.\n" ++
   "complete looks at the confirmed chain. Once every coin of a sweep is gone from it, a rotation after duress or a\n" ++
   "compromise deletes what the watch kept of the old guardians beside --journal. A coin counts as gone only if an earlier\n" ++
-  "step saw it there, or if the chain shows the Escape. A payment of the pair there means that the PIN was the first one,\n" ++
-  "and then it refuses. End the watch first. Other rotations delete nothing. If freeze or spend submit sent the sweep,\n" ++
-  "--request names it by the commitment id that the command printed.\n" ++
+  "step saw it there, or if the chain shows the Escape. With the payment of the pair there nothing was swept, and it\n" ++
+  "refuses: THE VAULT CAN STILL BE OPEN. End the watch first. Other rotations delete nothing. If freeze or spend submit\n" ++
+  "sent the sweep, --request names it by the commitment id that the command printed.\n" ++
   "complete exits 0 once the end is in the record. If the coins are gone and neither the chain nor an earlier run shows\n" ++
   "the Escape, that is inconclusive: the deletion and the record stand, the whole report goes to standard error, and the\n" ++
   "exit status is 1.\n" ++
