@@ -66,13 +66,48 @@ private def chainSync (health : StrictJson.Value) : String × String := Id.run d
         (state, "NEVER SYNCED: AUTOMATIC ESCAPE UNAVAILABLE") else unread
     | _, _ => unread
 
+/-- A `/healthz` answer that has every member of `API-19` in its form. -/
+private structure Health where
+  serving : Bool
+  locked : Bool
+  claimed : Bool
+  wallet : Bool
+  tick : Option Nat
+  chain : String × String
+  links : List (Nat × Bool)
+
+/-- Whether the link to each other member is failing. There is one row for each, in node order, and `ok` is true
+    exactly while `failing_since` is null: a link with another row, or none, would pass for one that works. -/
+private def readLinks (members index : Nat) (rows : Array StrictJson.Value) : Option (List (Nat × Bool)) := do
+  let peers := (List.range members).filter (· != index)
+  guard (rows.size == peers.length)
+  (peers.zip rows.toList).mapM fun (peer, row) => do
+    guard ((Json.field row "member").bind Json.nat == some peer)
+    let failing ← match ← Json.field row "failing_since" with
+      | .null => some false
+      | since => (Json.nat since).map fun _ => true
+    guard (flag row "ok" == some !failing)
+    return (peer, failing)
+
+/-- The health of guardian `index`. Only a routable guardian has the rows of its links. -/
+private def readHealth (vault : Sealed) (index : Nat) (answer : StrictJson.Value) : Option Health := do
+  let links ← match Json.field answer "peers" with
+    | some rows => (Json.items rows).bind (readLinks vault.nodes.length index)
+    | none => if vault.routable then none else some []
+  let tick ← match ← Json.field answer "last_deadline_tick" with
+    | .null => some none
+    | tick => (Json.nat tick).map some
+  return { serving := ← flag answer "serving", locked := ← flag answer "locked_down", tick, links,
+           claimed := ← flag answer "generation_claimed", wallet := ← flag answer "vault_wallet_serving",
+           chain := chainSync answer }
+
 private abbrev Answer := Except String StrictJson.Value
 
 private structure Reads where
   index : Nat
   /-- The wall clock when the last health read began: the rest of a poll does not age a heartbeat. -/
   asked : Nat
-  health : Answer
+  health : Except String Health
   pending : Answer
   events : Answer
   /-- When the read of the alerts ended, on the clock that is never set back. -/
@@ -83,18 +118,21 @@ private def together (items : List α) (act : α → IO β) : IO (List β) := do
   let jobs ← items.mapM fun item => IO.asTask (act item) .dedicated
   jobs.mapM fun job => do IO.ofExcept (← IO.wait job)
 
+private def healthOf (net : Net) (index : Nat) : BaseIO (Except String Health) := do
+  return (← net.read index "/healthz").bind fun answer =>
+    (readHealth net.vault index answer).elim (.error "unreadable reply") .ok
+
 /-- The three surfaces of one guardian side by side: one that is not read hides no other, and a dead guardian
     costs the time of one read. -/
 private def readGuardian (net : Net) (index : Nat) : IO Reads := do
   let pending ← IO.asTask (net.read index "/pending") .dedicated
   let events ← IO.asTask (do return (← net.read index "/events?since=0", ← IO.monoMsNow)) .dedicated
   let asked ← Coordinator.unixNow
-  let health ← net.read index "/healthz"
+  let health ← healthOf net index
   let (events, heard) ← IO.ofExcept (← IO.wait events)
   return { index, asked, health, pending := ← IO.ofExcept (← IO.wait pending), events, heard }
 
-private def chainReady (answer : Answer) : Bool :=
-  answer.toOption.any fun health => (chainSync health).1 == "ready"
+private def chainReady (health : Except String Health) : Bool := health.toOption.any (·.chain.1 == "ready")
 
 /-- Reads the health of a guardian that answered and is not chain-ready again, until it is or `last` is over. A read
     that fails is repeated like the others: the last one decides. -/
@@ -104,7 +142,7 @@ private def recheck (net : Net) (last : Nat) (reads : Reads) : IO Reads := do
   while !chainReady reads.health do
     let started ← IO.monoMsNow
     if last < started then break
-    reads := { reads with asked := ← Coordinator.unixNow, health := ← net.read reads.index "/healthz" }
+    reads := { reads with asked := ← Coordinator.unixNow, health := ← healthOf net reads.index }
     let now ← IO.monoMsNow
     if last < started + 1000 then break
     unless chainReady reads.health do IO.sleep (started + 1000 - now).toUInt32
@@ -204,46 +242,29 @@ private def guardian (net : Net) (reads : Reads) (stale : Nat) : Row := Id.run d
         index, line := s!"{name}: {", ".intercalate (s!"UNREACHABLE{extra}" :: read)}", live := false, locked := false
         healthy := false, pending := ids, down := some s!"unreachable{extra}"
         pendingRead := !unread, queue, heard := reads.heard }
-  let serving := (flag health "serving").getD false
-  let locked := (flag health "locked_down").getD false
-  let tick := (Json.field health "last_deadline_tick").bind Json.nat
-  let age := tick.map (reads.asked - ·)
+  let age := health.tick.map (reads.asked - ·)
   let old := age.all (stale < ·)
   -- The guardian chooses its tick, so an age past the limit is not given as a number.
   let beat := match age with
     | some age => if old then s!"heartbeat older than {stale} s STALE"
       else if age ≤ mostShown then s!"heartbeat {age} s ago" else s!"heartbeat older than {mostShown} s"
     | none => "NO HEARTBEAT"
-  let failing := (((Json.field health "peers").bind Json.items).getD #[]).toList.filter (flag · "ok" == some false)
-  let members := (List.range net.vault.nodes.length).filter fun member =>
-    failing.any fun peer => (Json.field peer "member").bind Json.nat == some member
-  -- A row without `failing_since` says nothing of its link. The guardian's time is only compared with null.
-  let links := (List.range net.vault.nodes.length).filterMap fun member => do
-    let rows := (((Json.field health "peers").bind Json.items).getD #[]).toList.filter fun row =>
-      member != index && (Json.field row "member").bind Json.nat == some member
-    let since := rows.filterMap (Json.field · "failing_since")
-    guard !since.isEmpty
-    return (member, since.any fun since => !(since matches .null))
-  let wallet := flag health "vault_wallet_serving"
-  let vaultSource := match wallet with
-    | some true => "descriptor wallet serving"
-    | some false => "VAULT SCAN FALLBACK"
-    | none => "VAULT SOURCE UNKNOWN"
-  let (level, chain) := chainSync health
-  let parts := [if serving then "serving" else "NOT SERVING",
-    if locked then "LOCKED DOWN" else "not locked down", beat,
-    if flag health "generation_claimed" == some true then "generation claimed" else "GENERATION UNCLAIMED",
-    vaultSource, chain, pendingText] ++ events ++ alerted ++
-    (if failing.isEmpty then [] else [s!"DELIVERY FAILING to members {members}"])
-  let live := serving && !unread && !old
-  let healthy := live && !locked && !unread && events.isEmpty && alerts.isEmpty && failing.isEmpty &&
-    wallet == some true && level == "ready"
-  let down := if poisoned then some "poisoned" else if !serving then some "not serving"
+  let failing := (health.links.filter (·.2)).map (·.1)
+  let (level, chain) := health.chain
+  let parts := [if health.serving then "serving" else "NOT SERVING",
+    if health.locked then "LOCKED DOWN" else "not locked down", beat,
+    if health.claimed then "generation claimed" else "GENERATION UNCLAIMED",
+    if health.wallet then "descriptor wallet serving" else "VAULT SCAN FALLBACK", chain, pendingText] ++ events ++ alerted ++
+    (if failing.isEmpty then [] else [s!"DELIVERY FAILING to members {failing}"])
+  let live := health.serving && !unread && !old
+  let healthy := live && !health.locked && !unread && events.isEmpty && alerts.isEmpty && failing.isEmpty &&
+    health.wallet && level == "ready"
+  let down := if poisoned then some "poisoned" else if !health.serving then some "not serving"
     else if old then some (if age.isSome then "stale heartbeat" else "no heartbeat")
     else if unread then some "pending unread"
     else none
-  return ⟨index, s!"{name}: {", ".intercalate parts}", live, locked, healthy, ids, down,
-    queue, !unread, some level, reads.heard, links⟩
+  return ⟨index, s!"{name}: {", ".intercalate parts}", live, health.locked, healthy, ids, down,
+    queue, !unread, some level, reads.heard, health.links⟩
 
 /-- The spending bound `S25.federationSpendBound` proves: with `honest` guardians each
     holding its own window and a spend needing `q` of them, one window releases at most

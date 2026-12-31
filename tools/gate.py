@@ -2278,7 +2278,9 @@ def node_controls(plant):
              '  unless health.isOk do return ⟨index, asked, health, .error "unreachable", .error "unreachable", heard⟩\n',
              "a failed health read hid what else a guardian said: "),
             ("status-recheck-ends-unread", "while !chainReady reads.health do", "while reads.health.isOk && !chainReady reads.health do",
-             "status missed the ready health recheck: ")):
+             "status missed the ready health recheck: "),
+            ("status-contradicting-link-read", '    guard (flag row "ok" == some !failing)\n', "",
+             "status took a health answer that contradicts itself or lacks a part: ")):
         @plant(name)
         def run(scratch, old=old, new=new, diagnostic=diagnostic):
             replace_once(scratch / "Operator/Status.lean", old, new)

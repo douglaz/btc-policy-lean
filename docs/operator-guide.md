@@ -913,7 +913,7 @@ its line says.
 
 | Line | Meaning | What to do |
 | --- | --- | --- |
-| `UNREACHABLE`, `UNREACHABLE (HTTP 401)`, `UNREACHABLE (an unexpected HTTP status)` | No answer on the guardian's endpoint, or it refused the read of its health. What its other two reads gave stands beside it | Check the host and the network. If the process is gone, the guardian is lost: it does not start again |
+| `UNREACHABLE`, `UNREACHABLE (HTTP 401)`, `UNREACHABLE (an unexpected HTTP status)` | No answer on the guardian's endpoint, or it refused the read of its health. What its other two reads gave stands beside it. `(unreadable reply)` is a health answer without all its parts, or with a peer row that contradicts itself | Check the host and the network. If the process is gone, the guardian is lost: it does not start again |
 | `heartbeat older than N s STALE`, `NO HEARTBEAT` | The guardian's deadline clock has not ticked for `--stale-secs` (60) | Treat it as lost until it ticks again |
 | `LOCKED DOWN` | The guardian saw a freeze. It signs only an Escape | See `FROZEN` and `PARTIAL FREEZE` |
 | `VAULT SCAN FALLBACK` | The guardian's descriptor wallet is not serving: its Core has no wallet support, a wallet read failed and a rebuild is pending, Core does not answer, or a coin of the wallet is locked, so it follows new blocks one at a time | It still protects the vault. Check that the guardian's Core runs with wallet support and that `listlockunspent` on that wallet is empty; the guardian rebuilds its wallet by itself |

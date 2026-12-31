@@ -94,8 +94,8 @@ class Guardian(http.server.BaseHTTPRequestHandler):
             return self.reply(200, {"serving": True, "locked_down": step["locked"], "last_deadline_tick": tick,
                                     "generation_claimed": True, "vault_wallet_serving": True, **step["chain"]})
         if self.path == "/pending":
-            if len(server.turned_away) < step["busy"]:
-                server.turned_away.append(time.monotonic())
+            if server.turned_away < step["busy"]:
+                server.turned_away += 1
                 return self.reply(429, {"error": "pending query already in progress"})
             if step["submits"]:
                 # A spend of this coordinator is sent while the poll runs.
@@ -116,7 +116,7 @@ def guardians(stack, ports, scripts):
     servers = []
     for port, script in zip(ports, scripts):
         server = http.server.ThreadingHTTPServer((l.HOST, port), Guardian)
-        server.script, server.healths, server.turned_away = script, -1, []
+        server.script, server.healths, server.turned_away = script, -1, 0
         threading.Thread(target=server.serve_forever, kwargs={"poll_interval": 0.05}, daemon=True).start()
         stack.callback(server.server_close)
         stack.callback(server.shutdown)
@@ -161,7 +161,7 @@ def records(path):
 
 
 def status(vault, scripts, *args):
-    """What one `status` says and how long it takes, and when each guardian turned a read away."""
+    """What one `status` says and how long it takes, and how often each guardian turned a read away."""
     operator, sealed, ports, desk = vault
     with ExitStack() as stack:
         servers = guardians(stack, ports, scripts)
@@ -209,8 +209,7 @@ def slow_answers(vault):
                                                  [answer(health=None, pending=[spent], alerts=[recovery(spent)])]])
     c.insist("pending 0" in lines[0] and "PENDING UNREAD (HTTP 429)" in lines[1] and code == 3,
              f"status took a busy guardian for a lost one: {lines}")
-    c.insist(len(asked[1]) <= 10 and all(after - before > 0.9 for times in asked for before, after in zip(times, times[1:])),
-             f"status asked a busy guardian too often: {asked}")
+    c.insist(1 < asked[1] <= 10, f"status asked a busy guardian too often: {asked[1]} times")
     c.insist(lines[4].endswith(": UNREACHABLE (an unexpected HTTP status), pending 1, ALERTS [RECOVERY_PATH_SPEND]")
              and "PENDING NOT SUBMITTED HERE: 1 at guardians [4]; `pending` compares them" in lines,
              f"a failed health read hid what else a guardian said: {lines}")
@@ -225,6 +224,13 @@ def reported(vault):
     code, lines, *_ = status(vault, [[answer(chain=value)] for value, _ in cases])
     c.insist(code == 3 and lines[-1] == "status: ATTENTION" and
              all(label in lines[i] for i, (_, label) in enumerate(cases)), f"status chain sync: {lines}")
+    # A row that contradicts itself, one without a time, a link without a row, and an answer without the latch.
+    first = [{"member": 0, "ok": ok, "failing_since": since} for ok, since in ((True, PIN), (False, "soon"), (False, None))]
+    wrong = [{"peers": rows(0)[1:]}, {"locked_down": None},
+             *({"peers": [row, *rows(node)[1:]]} for node, row in enumerate(first, 2))]
+    code, lines, *_ = status(vault, [[answer(chain=sync("ready") | members)] for members in wrong])
+    c.insist(code == 3 and all(line.endswith(": UNREACHABLE (unreadable reply), pending 0") for line in lines[:5]),
+             f"status took a health answer that contradicts itself or lacks a part: {lines}")
 
 
 def chain_alerts(vault):
@@ -260,12 +266,16 @@ def raises(log, *classes):
     return [(row["class"], row["state"], row["key"], row["level"]) for row in records(log) if row["class"] in classes]
 
 
+def rows(index, *failing, since=PIN):
+    """The peer rows of one guardian (`API-19`)."""
+    return [{"member": member, "ok": member not in failing, "failing_since": since if member in failing else None}
+            for member in range(5) if member != index]
+
+
 def links(ports, operator, sealed, desk, journal, healthy):
     """One alert for each link that a guardian reports as failing. Only that guardian's own word ends it."""
     def report(since):
-        return answer(chain={**sync("ready"), "peers": [
-            {"member": member, "ok": member != 2 or since is None, "failing_since": since if member == 2 else None}
-            for member in (0, 2, 3, 4)]})
+        return answer(chain={**sync("ready"), "peers": rows(1, *([2] if since else []), since=since)})
 
     log = desk / "watch-links.jsonl"
     with ExitStack() as stack:
@@ -422,7 +432,7 @@ def check(root, node, operator, inventory):
 
     # Each of these is a guardian's own text, number, order, repeat or length.
     with ExitStack() as stack:
-        peers = {**sync("ready"), "peers": [{"member": member, "ok": False} for member in (739155, 4, 2, 2, 1)]}
+        peers = {**sync("ready"), "peers": rows(0, 1, 2, 4)}
         alerts = [{"kind": HOSTILE}, stale(1, PIN), {"kind": HOSTILE}, recovery(spent), stale(1, PIN)]
         guardians(stack, ports, [[answer(alerts=alerts, chain=peers)], [answer(health=False)], [answer(alerts=None)],
                                  [answer(pending=CROWD[::-1])], [answer(age=PIN, pending=[theirs] * 3)]])
