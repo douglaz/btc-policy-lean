@@ -204,7 +204,7 @@ def child_fee_ceiling(operator, root, vault, credential, port):
             finally:
                 wallet.kill()
             wanted = (200, [needed]) if ceiling == needed else (503, [])
-            above = f"needs a child fee of at least {needed} sat, above --max-child-fee {ceiling}"
+            above = f"needs a child fee above --max-child-fee {ceiling}"
             insist((status, paid(core)) == wanted and (status == 200 or above in event["reason"]),
                    f"ceiling {ceiling}: HTTP {status}, children paid {paid(core)}: {event}")
             asked = set(core.methods) - {"getwalletinfo", "decoderawtransaction", "getmempoolinfo"}
@@ -237,6 +237,21 @@ def packages(operator, root, vault, credential, port):
                        "the package was submitted under Bitcoin Core's own feerate bound")
             asked = core.methods.count("getnewaddress")
             insist(asked == 1, f"the exports of one parent took {asked} addresses")
+            # A guardian that received a PIN can make it any number of its parent and of its export (`OPR-8`).
+            pin, script = 6789, core.script
+            for reason, core.floor, core.weight, core.outputs, core.script, stated in (
+                    ("lacks an exported output", 1000, 600, [AMOUNT], script, {"outputs": [[pin, AMOUNT]]}),
+                    ("does not hold the stated amount", 1000, 600, [AMOUNT], script, {"outputs": [[0, pin]]}),
+                    ("does not pay the sealed", 1000, 600, [1] * (pin + 1), "6a", {"outputs": [[pin, 1]]}),
+                    ("--max-child-fee", 30_000, 600, [AMOUNT], script, {"fee": 30 * (PARENT_VSIZE + 82) - pin}),
+                    ("too little for the child fee", 28_000, 600, [pin], script, {"outputs": [[0, pin]]}),
+                    ("404000 weight units", 1000, 100 * pin - CHILD_WEIGHT, [AMOUNT], script, {})):
+                core.txid = os.urandom(32).hex()
+                with socket.create_connection((l.HOST, port), timeout=30) as link:
+                    status = export(link, credential, *session(link, vault, core.txid), **stated)
+                event = json.loads(wallet.line())
+                insist(status == 503 and reason in event["reason"] and str(pin) not in event["reason"],
+                       f"a refusal told a number of the caller: {event}")
         finally:
             wallet.kill()
 

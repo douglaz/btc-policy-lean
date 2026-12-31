@@ -111,7 +111,8 @@ private def btc (sats : Nat) : String :=
   let part := toString (sats % 100000000)
   s!"{sats / 100000000}.{"".pushn '0' (8 - part.length)}{part}"
 
-/-- `OPR-86`: the parent that an export states, held to what Bitcoin Core reads from its bytes. -/
+/-- `OPR-86`: the parent that an export states, held to what Bitcoin Core reads from its bytes. The caller chose
+    every number of it and can have received a PIN, so no refusal here or in `child` tells one (`OPR-8`). -/
 private def parent (wallet : Wallet) (txid hex : String) (vsize : Nat) (outputs : List (Nat × Nat)) : Run Parent := do
   -- The caller's text goes into Bitcoin Core's request, so it is hex and nothing else, on a
   -- repeated export of a packaged parent too.
@@ -137,10 +138,10 @@ private def parent (wallet : Wallet) (txid hex : String) (vsize : Nat) (outputs 
     descriptor := rescanned
     if isEscape then coins := (index, ← read (field row "value" >>= Node.BackendJson.amount) "value", script) :: coins
   for (index, amount) in outputs do
-    let row ← need (item? rows index) s!"the parent has no output {index}"
+    let row ← need (item? rows index) "the parent lacks an exported output"
     unless (← read (field row "value" >>= Node.BackendJson.amount) "value") == amount do
-      throw s!"output {index} does not hold {amount} sat"
-    unless coins.any (·.1 == index) do throw s!"output {index} does not pay the sealed escape descriptor"
+      throw "an exported output does not hold the stated amount"
+    unless coins.any (·.1 == index) do throw "an exported output does not pay the sealed escape descriptor"
   return { txid, hex, vsize, weight, coins := coins.reverse }
 
 /-- Whether this child is still in the mempool, where the next one has to replace it. -/
@@ -157,15 +158,15 @@ private def child (wallet : Wallet) (parent : Parent) (paid rate relay : Nat) : 
   let childFee := Compose.childFee rate parent.vsize paid
   let allow := fun (due : Nat) => do
     unless due ≤ wallet.maxChildFee do
-      throw s!"the package feerate needs a child fee of at least {due} sat, above --max-child-fee {wallet.maxChildFee}"
+      throw s!"the package feerate needs a child fee above --max-child-fee {wallet.maxChildFee}"
     -- 546 sat is the highest standard dust threshold (P2PKH), so the child's output is never dust.
-    unless due + 546 ≤ total do throw s!"the parent's outputs hold {total} sat: too little for a {due} sat child fee"
+    unless due + 546 ≤ total do throw "the parent's outputs hold too little for the child fee"
   -- `OPR-86` step 2. What no child can go below is refused before the wallet is asked for anything.
   let least := childFee (leastChildVsize parent.coins.length)
   allow least
   let light := fun (child : Child) => do
     unless parent.weight + child.weight ≤ maxPackageWeight do
-      throw s!"parent and child weigh {parent.weight + child.weight}, above the {maxPackageWeight} weight units of a package"
+      throw s!"parent and child weigh more than the {maxPackageWeight} weight units of a package"
     return child
   let known := (← wallet.children.get).find? (·.parent == parent.txid)
   if let some known := known then

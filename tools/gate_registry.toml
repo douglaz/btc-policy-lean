@@ -981,7 +981,7 @@ patterns = ["Operator/EscapeWallet.lean", "tests/node/escape_wallet.py", "tests/
 controls = ["escape-wallet-admits-unbound", "escape-child-fee-unbounded", "escape-package-floor-unread",
             "escape-package-feerate-bounded", "escape-package-weight-unbounded", "escape-child-kept-too-cheap",
             "escape-child-size-fixed", "escape-locked-wallet-served", "escape-open-wallet-refused",
-            "escape-address-each-export", "escape-child-of-named-outputs", "escape-stated-fee-trusted",
+            "escape-address-each-export", "escape-refusal-tells-number", "escape-child-of-named-outputs", "escape-stated-fee-trusted",
             "escape-replacement-without-relay", "escape-replaces-absent-child"]
 full = "The escape wallet controls rebuild the installed programs in isolation."
 
