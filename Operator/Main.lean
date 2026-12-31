@@ -105,21 +105,28 @@ private def submitting (args : Args) (ttl : Bool := true) : Run (Sealed × Coord
     attempt (IO.eprintln short) "nothing was sent: standard error cannot be written"
   return (vault, { key := coordinatorKey vault key, core := Core.open args, journal, first, graceSecs }, validSecs)
 
-/-- The read credentials of a file that holds one `INDEX HEX` line per guardian, each as bytes in one array
-    that the caller wipes (`OPR-16`). The text of the file is wiped here. -/
-private def credentials (path : String) : Run (List (Nat × ByteArray)) := do
-  let text ← openSecret path 4096
+/-- The read credentials of a file with one line for each guardian: its index, a space and 64 lowercase
+    hexadecimal digits (`OPR-52`). Each is bytes in one array that the caller wipes (`OPR-16`). What is wrong with
+    a line is told without the line. The text of the file is wiped here. -/
+private def credentials (path : String) (nodes : Nat) : Run (List (Nat × ByteArray)) := do
+  let text ← openSecret path 4096 (trim := false)
+  let digit := fun (byte : UInt8) => (48 ≤ byte && byte ≤ 57) || (97 ≤ byte && byte ≤ 102)
   try
-    unless text.validateUTF8 do throw s!"{path} is not UTF-8 text"
     let mut found := []
     let mut start := 0
     for stop in [:text.size + 1] do
       if stop == text.size || Node.Secret.byteAt text stop == 10 then
-        if let [space] := (List.range' start (stop - start)).filter (Node.Secret.byteAt text · == 32) then
-          if let some index := (String.fromUTF8? (text.extract start space)).bind (·.toNat?) then
-            found := found ++ [(index, text.extract (space + 1) stop)]
+        if start < stop then
+          let index := (List.range nodes).find? fun index =>
+            let head := s!"{index} ".toUTF8
+            stop - start == head.size + 64 && text.extract start (start + head.size) == head
+          let some index := index.filter fun index => !found.any (·.1 == index) &&
+              (List.range' (stop - 64) 64).all (digit <| Node.Secret.byteAt text ·)
+            | throw (s!"{path}: each line is the index of a guardian, a space and 64 lowercase hexadecimal digits, " ++
+                "and each guardian has one line at most")
+          found := found ++ [(index, stop - 64)]
         start := stop + 1
-    return found
+    return found.map fun (index, digits) => (index, text.extract digits (digits + 64))
   finally Node.Secret.wipe text
 
 /-- `status`, `pending` and `watch` read with the coordinator key's certificate, or with the bearer
@@ -132,7 +139,7 @@ private def reading (args : Args) (use : Sealed → Option Node.Secret.Key → (
   let _ ← Status.journalRows (← args.opt "journal")
   let key ← (← args.opt "key").mapM (coordinatorKey vault)
   let bearers ← match ← args.opt "bearers" with
-    | some path => credentials path
+    | some path => credentials path vault.nodes.length
     | none => pure []
   try use vault key fun index => (bearers.find? (·.1 == index)).map (·.2)
   finally for (_, credential) in bearers do Node.Secret.wipe credential

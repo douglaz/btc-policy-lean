@@ -267,7 +267,8 @@ def refused(vault):
 
 
 def credentials(vault):
-    """`--bearers` on a loopback vault: no guardian is given a credential (`OPR-52`)."""
+    """`--bearers` on a loopback vault: no guardian is given a credential (`OPR-52`). A file with another line than
+    the clause names is refused, and the line is not shown."""
     operator, sealed, ports, desk = vault
     held = {index: txid(f"bearer {index}") for index in (0, 3, 4)}
     c.write_private(desk / "bearers", "".join(f"{index} {value}\n" for index, value in held.items()) + "1  spaced\n2\n")
@@ -277,6 +278,15 @@ def credentials(vault):
         given = [Guardian.credentials[port] for port in ports]
     (desk / "bearers").unlink()
     c.insist(given == [None] * 5, "a loopback guardian was given a credential")
+    value = held[3]
+    for text in (f"0 {value}\n0 {value}\n", f"5 {value}\n", f"03 {value}\n", f"+3 {value}\n", f"3  {value}\n", f"3 {value}\r\n", f" 3 {value}\n", f"3 {value[1:]}\n",
+                 f"3 {value[1:]}g\n", f"3 {value.upper()}\n", f" \n3 {value}\n", f"{value}\n", "3\n"):
+        c.write_private(desk / "bearers", text)
+        run = subprocess.run([operator, "watch", "--sealed", sealed, "--once", "--bearers", desk / "bearers"], env={}, cwd=desk,
+                             capture_output=True, text=True, timeout=60)
+        (desk / "bearers").unlink()
+        c.insist(run.returncode == 1 and "each line is the index of a guardian" in run.stderr and not run.stdout and
+                 value[1:] not in run.stderr.lower(), f"a file of credentials was taken: {text!r} {run}")
 
 
 def check(root, node, operator, inventory):

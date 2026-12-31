@@ -909,7 +909,9 @@ timer and alert on any exit but 0.
 
 Guardians on routable endpoints answer reads only to the coordinator key (`--key`) or to
 their own read credential. A monitoring host without the coordinator key passes
-`--bearers FILE`, one `INDEX HEX` line per guardian. Loopback guardians need neither and are sent neither.
+`--bearers FILE`, with one line for each guardian: its index, a space and the 64 lowercase hexadecimal digits of its
+credential. An empty line is skipped. Any other line, a guardian twice and an index that the vault does not have are
+refused, and the line is not shown. Loopback guardians need neither and are sent neither.
 
 After reading all guardians, `status` retries health reads once a second for every guardian that
 answered without reporting readiness. New reads start within one shared 15-second window, and

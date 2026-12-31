@@ -2414,6 +2414,8 @@ def node_controls(plant):
             ("watch-file-holds-text", "WatchMemory", "  hexEncode (sha256 s!",
              '  if spend.kind == "UNRECOGNIZED_SPEND" then spend.txid else hexEncode (sha256 s!',
              "the watch file holds more or less than cursors and hashes: "),
+            ("bearers-line-unchecked", "Main", "!found.any (·.1 == index) &&", "true ||",
+             "a file of credentials was taken: "),
             ("bearer-on-loopback", "Client", "return { vault, linker := guard.linker }", "return { vault, linker := guard.linker, bearers }",
              "a loopback guardian was given a credential")):
         @plant(name)

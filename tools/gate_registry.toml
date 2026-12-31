@@ -933,6 +933,11 @@ controls = ["freeze-needs-cookie", "submit-node-wraps"]
 full = "These controls rebuild the operator in isolation and run a submission against scripted guardians."
 
 [[entry]]
+patterns = ["Operator/Main.lean", "tests/node/watch_queue.py"]
+controls = ["bearers-line-unchecked"]
+full = "The control rebuilds the operator in isolation and runs a watch with files of credentials."
+
+[[entry]]
 patterns = ["Operator/Main.lean", "tests/node/plan.py"]
 controls = ["operator-report-unflushed"]
 full = "The control rebuilds the operator in isolation and runs its reports against a full device."

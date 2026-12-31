@@ -2111,7 +2111,7 @@ static int open_secret(const char *path, enum secret_fault *fault)
 /* A secret file's contents without surrounding white space, read into locked memory that is
    wiped before return, so the returned array is the only copy. More than `capacity` bytes, or a
    file that cannot be read whole, is a fault. */
-LEAN_EXPORT lean_obj_res btc_policy_node_read_secret_file(b_lean_obj_arg path, uint32_t capacity)
+LEAN_EXPORT lean_obj_res btc_policy_node_read_secret_file(b_lean_obj_arg path, uint32_t capacity, uint8_t trim)
 {
     enum secret_fault fault = SECRET_READ;
     lean_object *bytes = NULL;
@@ -2142,9 +2142,9 @@ LEAN_EXPORT lean_obj_res btc_policy_node_read_secret_file(b_lean_obj_arg path, u
             fault = SECRET_LARGE;
         else if (whole) {
             size_t start = 0;
-            while (start < len && secret_space(buffer[start]))
+            while (trim && start < len && secret_space(buffer[start]))
                 ++start;
-            while (len > start && secret_space(buffer[len - 1]))
+            while (trim && len > start && secret_space(buffer[len - 1]))
                 --len;
             bytes = lean_alloc_sarray(1, len - start, len - start);
             memcpy(lean_sarray_cptr(bytes), buffer + start, len - start);

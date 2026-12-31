@@ -139,12 +139,12 @@ opaque createPrivate (path : @& String) : BaseIO Bool := pure false
 @[extern "btc_policy_node_write_private"]
 opaque writePrivate (path : @& String) (bytes : @& ByteArray) : BaseIO Bool := pure false
 
-/-- A secret file's bytes without surrounding white space, read through locked native memory,
+/-- A secret file's bytes, with `trim` without surrounding white space, read through locked native memory,
     so that the returned array, which the caller wipes, is the only copy. The opened file must be
     regular and owner-only. Errors: 1 no such file, 2 a link, 3 no regular file, 4 not owner-only,
     5 more than `limit` bytes, 0 any other failure. -/
 @[extern "btc_policy_node_read_secret_file"]
-opaque readSecretFile (path : @& String) (limit : UInt32) : BaseIO (Except Nat ByteArray) := pure (.error 0)
+opaque readSecretFile (path : @& String) (limit : UInt32) (trim : Bool := true) : BaseIO (Except Nat ByteArray) := pure (.error 0)
 
 private def lowerHexDigit (c : UInt8) : Bool := (48 ≤ c && c ≤ 57) || (97 ≤ c && c ≤ 102)
 

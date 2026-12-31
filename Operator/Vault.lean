@@ -146,8 +146,8 @@ def secretFault (path : String) (limit : Nat) : Nat → String
   | _ => s!"cannot read {path}"
 
 /-- The bytes of a secret file, which the caller wipes. -/
-def openSecret (path : String) (limit : Nat) : Run ByteArray := do
-  match ← Node.Secret.readSecretFile path limit.toUInt32 with
+def openSecret (path : String) (limit : Nat) (trim := true) : Run ByteArray := do
+  match ← Node.Secret.readSecretFile path limit.toUInt32 trim with
   | .ok text => return text
   | .error reason => throw (secretFault path limit reason)
 

@@ -308,7 +308,7 @@ def poll (net : Net) (path : Option String) (stale : Nat) : Run Poll := do
 
 def report (vault : Sealed) (key : Option Node.Secret.Key) (bearers : Nat → Option ByteArray)
     (journal : Option String) (stale : Nat) : Run (String × Bool) := do
-  let ⟨rows, record, foreign⟩ ← poll (← Net.open vault key bearers) journal stale
+  let ⟨rows, record, foreign⟩ ← poll (← Net.open vault key bearers) (journalRows journal) stale
   let n := rows.length
   let t := vault.threshold
   let live := (rows.filter (·.live)).length
