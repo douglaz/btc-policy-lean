@@ -232,14 +232,14 @@ private def carrier (dir : System.FilePath) : IO Unit := do
   check (field (← json rejected) ["refusal", "faults", "entries"] == some (.arr #[fault]))
     "S25 Refresh missing replacement input fault"
 
-/-- `SPN-8`: a finalized script or witness, even an empty one, and a witness script that is not the
-    sealed one are refused HTTP 400 in every member. The refusal comes after the PIN gates, consumes
+/-- `SPN-8`: a finalized script or witness, even an empty one, a witness script that is not the
+    sealed one and a malformed derivation field of an output are refused HTTP 400 in every member. The refusal comes after the PIN gates, consumes
     the nonce and leaves no candidate, replay entry or relay. -/
 private def witnessFields (dir : System.FilePath) : IO Unit := do
   let service ← fixture dir
   for role in ["refresh", "hot", "escape"] do
     for name in ["script-empty", "script-other", "script-longer", "scriptsig-empty", "scriptsig",
-        "scriptwitness-empty", "scriptwitness"] do
+        "scriptwitness-empty", "scriptwitness", "key-65", "no-point", "value-3", "value-5"] do
       let file := s!"field-{role}-{name}.json"
       check ((← send service dir file).status == 400) s!"S25 a refused input field was decoded: {role} {name}"
       refusal (← send service dir file) "NONCE_REPLAYED" "coord_nonce"

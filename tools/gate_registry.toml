@@ -838,7 +838,7 @@ controls = ["pin-budget-correct-resets", "pin-budget-forgets-failures"]
 [[entry]]
 patterns = ["Node/Request.lean", "tests/node/lifecycle.py"]
 controls = ["coordinator-signature-unverified", "signature-bound-widened", "signature-bound-reads-user", "request-witness-script-unmatched",
-            "request-finalized-input-admitted", "request-missing-value-unread"]
+            "request-finalized-input-admitted", "request-output-derivation-unchecked", "request-missing-value-unread"]
 full = "The coordinator-signature control rebuilds the installed node in isolation."
 
 [[entry]]

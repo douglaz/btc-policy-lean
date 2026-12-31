@@ -51,9 +51,13 @@ def member_bytes(outputs, value=10000, coin=0x11):
 WITNESS_FIELDS = {"script-empty": (5, b""), "script-other": (5, b"\x52"), "script-longer": (5, b"\x51\x51"),
                   "scriptsig-empty": (7, b""), "scriptsig": (7, b"\1\x51"),
                   "scriptwitness-empty": (8, b""), "scriptwitness": (8, b"\1\1\x51")}
+# SPN-8: malformed derivation fields of an output, each a key and a value.
+POINT = c.public((1).to_bytes(32, "big"))
+OUTPUT_FIELDS = {"key-65": (b"\4" + POINT[1:] * 2, bytes(4)), "no-point": (b"\2" + b"\xff" * 32, bytes(4)),
+                 "value-3": (POINT, bytes(3)), "value-5": (POINT, bytes(5))}
 
 
-def psbt(outputs, extra=PSBT_MARKER, field=None, valued=True, coin=0x11):
+def psbt(outputs, extra=PSBT_MARKER, field=None, valued=True, coin=0x11, derivation=None):
     """Without `valued` the input states no `witness_utxo`, and its signature is one over no value."""
     tx, _, _, digest = member_bytes(outputs, 10000 if valued else 0, coin)
     user = c.public((1).to_bytes(32, "big"))
@@ -62,7 +66,8 @@ def psbt(outputs, extra=PSBT_MARKER, field=None, valued=True, coin=0x11):
                             (encode_field(b"\1", struct.pack("<QB", 10000, 1) + b"\x51") if valued else b"") +
                             encode_field(b"\2" + user, sig) +
                             (encode_field(bytes([field[0]]), field[1]) if field else b"") +
-                            bytes(1 + len(outputs))).decode()
+                            b"\0" + (encode_field(b"\2" + derivation[0], derivation[1]) if derivation else b"") +
+                            bytes(len(outputs))).decode()
 
 
 def alternate_signature(digest):
@@ -217,10 +222,11 @@ def fixtures(root):
         "duplicate.json": b'{"refresh":{"refresh":"","refresh":""}}',
     }
     payloads.update({f"resend-{i}.json": request(hot, f"resend-{i}", escape)[0] for i in range(6)})
-    for name, field in WITNESS_FIELDS.items():
-        payloads[f"field-refresh-{name}.json"] = request(psbt([(0x51, 9500)], field=field), f"r-{name}")[0]
-        payloads[f"field-hot-{name}.json"] = request(psbt([(0x52, 8000), (0x51, 1500)], field=field), f"h-{name}", escape)[0]
-        payloads[f"field-escape-{name}.json"] = request(hot, f"e-{name}", psbt([(0x53, 9500)], field=field))[0]
+    for name, bad in [*((name, {"field": field}) for name, field in WITNESS_FIELDS.items()),
+                      *((name, {"derivation": field}) for name, field in OUTPUT_FIELDS.items())]:
+        payloads[f"field-refresh-{name}.json"] = request(psbt([(0x51, 9500)], **bad), f"r-{name}")[0]
+        payloads[f"field-hot-{name}.json"] = request(psbt([(0x52, 8000), (0x51, 1500)], **bad), f"h-{name}", escape)[0]
+        payloads[f"field-escape-{name}.json"] = request(hot, f"e-{name}", psbt([(0x53, 9500)], **bad))[0]
     sealed = (5, b"\x51")
     payloads["field-refresh-sealed.json"] = request(psbt([(0x51, 9500)], field=sealed), "r-sealed")[0]
     payloads["field-spend-sealed.json"] = request(psbt([(0x52, 8000), (0x51, 1500)], field=sealed), "s-sealed",

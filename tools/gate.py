@@ -1328,7 +1328,9 @@ def node_controls(plant):
             ("request-witness-script-unmatched", "spanMatches bytes entry.value keys.witnessScript do", "true do",
              "refresh", "script-empty"),
             ("request-finalized-input-admitted", "    | 7 | 8 => throw .framing\n", "    | 7 | 8 => pure ()\n",
-             "refresh", "scriptsig-empty")):
+             "refresh", "scriptsig-empty"),
+            ("request-output-derivation-unchecked", "      unless entry.keyData.size == 33 && entry.value.size ≥ 4 && entry.value.size % 4 == 0 do\n",
+             "      if false then\n", "refresh", "value-3")):
         @plant(name)
         def run(scratch, original=original, mutant=mutant, role=role, case=case):
             replace_once(scratch / "Node/Request.lean", original, mutant)
