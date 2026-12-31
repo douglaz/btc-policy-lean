@@ -271,14 +271,14 @@ def mistyped(desk):
 def refused_early(desk):
     """Each is refused before the confirmation and with no credential to open."""
     missing = desk.folder / "missing"
-    for name, extra, core, reason in (
-            ("no-ttl", {"ttl": 0}, None, "--valid-secs must be at least 1"),
-            ("no-grace", {"grace": 0}, None, "--watch-grace-secs must be at least 1"),
-            ("far", {"ttl": 2 ** 64 - 1}, None, "are too large"),
-            ("no-cookie", {"auth": missing}, None, "cannot read"),
-            ("remote", {}, "192.0.2.1:8332", "--core must be 127.0.0.1:PORT")):
+    for name, extra, core, status, reason in (
+            ("no-ttl", {"ttl": 0}, None, 2, "--valid-secs must be at least 1"),
+            ("no-grace", {"grace": 0}, None, 2, "--watch-grace-secs must be at least 1"),
+            ("far", {"ttl": 2 ** 64 - 1}, None, 2, "are too large"),
+            ("no-cookie", {"auth": missing}, None, 1, "cannot read"),
+            ("remote", {}, "192.0.2.1:8332", 2, "--core must be 127.0.0.1:PORT")):
         run = desk.spend(name, key=missing, core=core, **extra).end()
-        c.insist(run.status == 1 and reason in run.err and not run.out, f"{name}: {run}")
+        c.insist(run.status == status and reason in run.err and not run.out, f"{name}: {run}")
     # `OPR-16` and `OPR-17`: the cookie file itself, owner-only and of at most 4096 bytes, in one line of text.
     cookie = b"fixture:" + b"a" * 4088
     for name, make, reason in (

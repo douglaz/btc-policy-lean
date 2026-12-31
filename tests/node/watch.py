@@ -526,15 +526,15 @@ def check(root, node, operator, inventory):
     for fault in ("waitid:error=ECHILD", "pidfd_send_signal:error=ESRCH"):
         c.insist(timed_out(2, fault) == (True, True), "watch killed by the PID of a hook that was reaped")
 
-    for args, reason in ((("--once", "--count", 2), "--once and --count exclude each other"),
-                         (("--count", 0), "--count must be at least 1"),
-                         (("--once", "--once"), "--once given more than once"),
-                         (("--interval", "soon"), "--interval must be a whole number"),
-                         (("--log", desk / "missing" / "log"), "cannot append to"),
-                         (("--once", "--follow", 1), "unknown option --follow")):
+    for status, args, reason in ((2, ("--once", "--count", 2), "--once and --count exclude each other"),
+                                 (2, ("--count", 0), "--count must be at least 1"),
+                                 (2, ("--once", "--once"), "--once given more than once"),
+                                 (2, ("--interval", "soon"), "--interval must be a whole number"),
+                                 (1, ("--log", desk / "missing" / "log"), "cannot append to"),
+                                 (2, ("--once", "--follow", 1), "unknown option --follow")):
         refused = subprocess.run([str(a) for a in (operator, "watch", "--sealed", sealed, *args)], env={},
                                  cwd=desk, capture_output=True, timeout=60)
-        c.insist(refused.returncode == 1 and reason in refused.stderr.decode() and not refused.stdout,
+        c.insist(refused.returncode == status and reason in refused.stderr.decode() and not refused.stdout,
                  f"watch {args}: {refused}")
     c.scan_evidence(desk, inventory)
     print("watch: alert transitions, hook calls, log lines and refusals: PASS")

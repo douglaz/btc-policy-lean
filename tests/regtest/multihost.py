@@ -162,6 +162,17 @@ def bearer_reads(vault, locked):
             insist(mine == theirs, f"{path} differs between the read credential and the coordinator")
 
 
+def kit_reads(vault, operator, cwd):
+    """`status --bearers`: with each signer's own credential every read is answered, and with another's none is."""
+    for shift, unread in ((0, 0), (1, 5)):
+        path = vault.folder / f"bearers-{shift}"
+        c.write_private(path, "".join(f"{index} {vault.bearer[(index + shift) % 5]}\n" for index in range(5)))
+        run = subprocess.run([operator, "status", "--sealed", vault.v.sealed, "--bearers", path], env={}, cwd=cwd,
+                             capture_output=True, text=True, timeout=120)
+        insist(run.returncode in (0, 3) and run.stdout.count("UNREACHABLE (HTTP 401)") == unread and
+               run.stdout.count("UNREAD (HTTP 401)") == 2 * unread, f"status with the credentials of --bearers: {run}")
+
+
 def access(vault):
     """Who the routable listener serves, before any request reaches a handler."""
     idle = unauthenticated(vault)
@@ -239,6 +250,7 @@ def scenario_a(a, chain, binary, cwd, deposit, spare):
         j.wallet_serving(a.ports, [True] * 5)
         probe = plaintext_probe(a)
         idle = access(a)
+        kit_reads(a, binary.with_name("btc-policy-operator"), cwd)
         wrong_sender(a)
         change, latest_fire, normal = j.hot_spend(a, chain, deposit, spare)
         coin = j.refresh(a, chain, [change, spare])

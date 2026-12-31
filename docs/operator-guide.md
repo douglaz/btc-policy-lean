@@ -11,7 +11,8 @@ The commands come from three installed programs: `btc-policy-node` (a guardian),
 
 `btc-policy-operator` prints `refused: <reason>` and exits 1 when a command refuses an
 option or operation. An unrecognized command or an argument list the parser cannot read
-prints usage and exits 2, and so does any fault in the options of `receive` and `balance`. `status` exits 3 when
+prints usage and exits 2, and so does a fault in an option: one that is missing, unknown, given twice or no number,
+or a `--core` that is not `127.0.0.1:PORT`. `status` exits 3 when
 something needs attention. `watch` exits 3 when it raised an alert, and 1 when nothing took a line of
 it (section 7). `backup verify` exits 3 when a check was not run.
 
@@ -208,8 +209,9 @@ ceremony needs that wallet's public values.
    assembled 5 unsigned templates in desk/assembly
    ```
 
-   Three notes follow: the escape wallet's custody, what `duress_delay_secs` does and does not
-   promise, and the recovery timelock in days. Read them before anyone endorses.
+   Two notes follow: what `duress_delay_secs` does and does not promise, and the recovery timelock in
+   days. A warning about the escape wallet's custody came before the question, on standard error. Read
+   all three before anyone endorses.
 
    `desk/assembly` now holds the unendorsed `manifest.json`, the other public artifacts,
    `node-0.unsigned.toml` to `node-4.unsigned.toml` and `independence.txt`. That last file records
@@ -876,7 +878,7 @@ holds the keys of the sealed `escape_descriptor`.
 
    | Event | Meaning |
    | --- | --- |
-   | `session` with `"exported":false` | A guardian proved the credential and sent no parent. Expected outside the export window |
+   | `session` with `"exported":false` | A caller opened a session and sent no parent, as a guardian does outside its export window. It has proved nothing, so nothing that it stated is told |
    | `package` with `parent` and `child` | Bitcoin Core took the Escape and its child as one package |
    | `refused` with `reason` | A caller failed the handshake, its certificate is not bound to a member's channel key, it failed the proof, the child would pay above `--max-child-fee`, or Bitcoin Core did not take the package |
 
@@ -907,7 +909,7 @@ timer and alert on any exit but 0.
 
 Guardians on routable endpoints answer reads only to the coordinator key (`--key`) or to
 their own read credential. A monitoring host without the coordinator key passes
-`--bearers FILE`, one `INDEX HEX` line per guardian. Loopback guardians need neither.
+`--bearers FILE`, one `INDEX HEX` line per guardian. Loopback guardians need neither and are sent neither.
 
 After reading all guardians, `status` retries health reads once a second for every guardian that
 answered without reporting readiness. New reads start within one shared 15-second window, and
@@ -1318,9 +1320,11 @@ audit record written to desk/retire-record.json
 
 `--successor DIR` is the sealed folder of a vault made by a new ceremony, with new keys
 throughout. A successor that passes replaces the `no successor given` line with
-`successor <wallet id>: timelock <N> is not shorter, 3-of-5 is not smaller, and none of its 15 keys appears in this vault`.
-It is refused when its recovery timelock is shorter, its federation smaller, any
-of its keys is one of this vault's, or it is on another network. `--record` writes the plan
+`successor <wallet id>: timelock <N> is not shorter, 3-of-5 is not smaller, and none of its 15 keys appears in this vault, nor does a key of its Hot and escape wallets`.
+It is refused when the folder does not verify as a whole, its recovery timelock is shorter, its federation smaller, any
+of its keys is one that this vault uses for anything, the address keys of the Hot and escape wallets included, or it is on
+another network. Only the same Hot wallet or the same escape wallet may come back in its own place, and the line then
+names it. `--record` writes the plan
 as JSON once: an existing record is never replaced, and a second run with the same file is
 refused. Keep it with the vault's papers.
 

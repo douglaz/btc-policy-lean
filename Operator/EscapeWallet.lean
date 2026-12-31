@@ -17,7 +17,7 @@ open Node.S25Operator (Transcript sameText)
 /-- The wallet's two secrets, made where the wallet runs: the credential every guardian's
     `[escape_operator]` table repeats, and the seed of the TLS key the tables pin. -/
 def init (out : String) : Run String := do
-  attempt (IO.FS.createDirAll out) s!"cannot create {out}"
+  attempt (IO.FS.createDir out) s!"cannot make the new folder {out}"
   let some credential ← Node.Secret.randomBytes 32 | throw "no randomness"
   let some seed ← Node.Secret.randomBytes 32 | throw "no randomness"
   let key ← try
@@ -25,6 +25,9 @@ def init (out : String) : Run String := do
       writeSecret s!"{out}/credential.hex" credential
       writeSecret s!"{out}/tls-seed.hex" seed
       pure key
+    catch reason => do
+      let _ ← (IO.FS.removeDirAll out).toBaseIO
+      throw reason
     finally
       Node.Secret.wipe credential
       Node.Secret.wipe seed
@@ -288,7 +291,7 @@ private def exchange (wallet : Wallet) (link : Node.Http.Link) (owe : BaseIO Uni
   let (path, session) ← receive link
   unless path == "/session" do
     send link 401 "{}"
-    throw s!"{path} before a session"
+    throw "another request before a session"
   let some fresh ← Node.Secret.randomBytes 32 | throw "no randomness"
   let answer := hexEncode fresh
   let asked ← try transcript wallet session answer catch reason => do
@@ -297,10 +300,11 @@ private def exchange (wallet : Wallet) (link : Node.Http.Link) (owe : BaseIO Uni
   send link 200 s!"\{\"answer\":\"{answer}\",\"proof\":\"{← mac wallet asked .listener}\"}"
   let _ ← link.arm 10000
   let stamp ← Coordinator.unixNow
-  -- A guardian opens a session on every release pass and exports only when its decision says so.
+  -- A guardian opens a session on every release pass and exports only when its decision says so. Nothing that
+  -- a caller states is told before it is proved (`OPR-8`).
   let next ← try pure (some (← receive link)) catch _ => pure none
   let some (path, request) := next
-    | return s!"\{\"event\":\"session\",\"parent\":\"{asked.txid}\",\"at\":{stamp},\"exported\":false}"
+    | return s!"\{\"event\":\"session\",\"at\":{stamp},\"exported\":false}"
   let proven ← try
       let repeated ← transcript wallet request answer
       let proof ← Json.str request "proof"
@@ -310,7 +314,7 @@ private def exchange (wallet : Wallet) (link : Node.Http.Link) (owe : BaseIO Uni
     catch _ => pure false
   unless proven do
     send link 401 "{}"
-    throw s!"export for {asked.txid} refused: no valid proof over this session"
+    throw "export refused: no valid proof over this session"
   owe
   let packaged ← try pure (Except.ok (← wallet.packaging.atomically (package wallet request)))
     catch reason => pure (Except.error reason)
@@ -320,7 +324,7 @@ private def exchange (wallet : Wallet) (link : Node.Http.Link) (owe : BaseIO Uni
     return s!"\{\"event\":\"package\",\"parent\":\"{asked.txid}\",\"child\":\"{childId}\",\"at\":{stamp}}"
   | .error reason =>
     send link 503 "{}"
-    throw s!"export for {asked.txid} not packaged: {reason}"
+    throw s!"export not packaged: {reason}"
 
 /-- What the sealed templates tell every guardian about this wallet. -/
 private def provisioned (vault : Sealed) : Run (String × Nat × Option String) := do

@@ -216,7 +216,7 @@ def Core.metered (core : Core) (budget : Budget) : BaseIO (Core × Meter) := do
 def Core.named (args : Args) : Run (String × String) := do
   let path ← args.one "core-auth"
   let endpoint ← args.one "core"
-  unless (Node.Http.loopback endpoint).toOption.isSome do throw "--core must be 127.0.0.1:PORT"
+  unless (Node.Http.loopback endpoint).toOption.isSome do misuse "--core must be 127.0.0.1:PORT"
   return (endpoint, path)
 
 /-- `OPR-17`: the credential of one exchange in base64, which the exchange wipes. `--core-auth FILE` holds
@@ -275,8 +275,10 @@ def read (value : Node.BackendJson.Read α) (what : String) : Run α :=
 
 /-- `TXID:VOUT` as Bitcoin Core prints it. -/
 def parseOutpoint (text : String) : Run (ByteArray × Nat) := do
-  let [txid, vout] := text.splitOn ":" | throw s!"{text} is not TXID:VOUT"
-  return (Psbt.reversed (← hexBytes txid 32 "txid"), ← need vout.toNat? s!"{text} is not TXID:VOUT")
+  let fault {α} : Run α := misuse s!"{text} is not TXID:VOUT"
+  let [txid, vout] := text.splitOn ":" | fault
+  let some txid := (hexDecode txid).filter fun bytes => bytes.size == 32 && hexEncode bytes == txid | fault
+  return (Psbt.reversed txid, ← vout.toNat?.getDM fault)
 
 /-- Writes the secret as one line of lowercase hex to a new owner-only file. It never replaces
     one. The text is made and written as bytes that are wiped, never as a string. -/

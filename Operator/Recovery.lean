@@ -34,7 +34,8 @@ def Cold.load (args : Args) (live := false) (composing := false) : Run Cold := d
       let (descriptor, network) ← readDescriptorBackup path (cold := true)
       let template ← need (coldTemplate descriptor).toOption s!"{path}: its vault_descriptor is no vault of this program"
       pure (template, network, (← policy.mapM (readPolicy · network template)).getD [])
-    | _, _, _ => throw ""
+    | none, none, _ => misuse "--sealed or --backup is required"
+    | _, _, _ => misuse "--sealed goes with neither --backup nor --wallet-policy"
   let network ← need (Node.Configuration.readNetwork network).toOption "the descriptor backup names no known network"
   let witness ← need (decodeTemplate template) "the vault template has no witness script"
   return { template, network, witness, script := p2wsh witness, signers }
@@ -153,7 +154,7 @@ private def told (text : String) : Run Unit := do
 def plan (vault : Cold) (core : Core) (coins : List String) (address : String) (fixed : Option Nat) (out : String) :
     Run String := do
   let named ← coins.mapM parseOutpoint
-  unless named.Nodup do throw "--coin names one coin twice"
+  unless named.Nodup do misuse "--coin names one coin twice"
   let script ← vault.destination address
   newFile out
   discard <| core.chain vault.network

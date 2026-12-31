@@ -67,7 +67,7 @@ private def sha (bytes : ByteArray) : String := hexEncode (sha256 bytes)
 
 /-- The offline part: files against the index, the index against the manifest, the set
     against the verifier's reader. -/
-private def publicSet (directory : String) (expected : Option String) : Run (Sealed × List String) := do
+def publicSet (directory : String) (expected : Option String) : Run (Sealed × List String) := do
   let indexName := "backup-index.json"
   let indexBytes ← readRegular s!"{directory}/{indexName}" indexName
     s!"{indexName}: missing. Fix: copy the whole sealed folder again; the index is written by ceremony seal"

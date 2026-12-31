@@ -78,11 +78,11 @@ private def coordinatorKey (vault : Sealed) (path : String) : Run Node.Secret.Ke
 private def submitting (args : Args) (ttl : Bool := true) : Run (Sealed × Coordinator.Route × Nat) := do
   let positive := fun name => do
     let value ← args.nat name
-    unless 0 < value do throw s!"--{name} must be at least 1"
+    unless 0 < value do misuse s!"--{name} must be at least 1"
     return value
   let validSecs ← if ttl then positive "valid-secs" else pure 0
   let graceSecs ← positive "watch-grace-secs"
-  unless validSecs + graceSecs < 2 ^ 64 do throw "--valid-secs and --watch-grace-secs are too large"
+  unless validSecs + graceSecs < 2 ^ 64 do misuse "--valid-secs and --watch-grace-secs are too large"
   let (key, journal, first) := (← args.one "key", ← args.one "journal", (← args.optNat "node").getD 0)
   let _ ← Core.named args
   if ttl then discard (Core.open args)
@@ -134,9 +134,9 @@ private def watch (args : Args) : Run (String × Bool) := do
     "burst", "burst-secs", "hook-secs"]
   let once := (args.all "once").length
   let count ← args.optNat "count"
-  if once > 1 then throw "--once given more than once"
-  if once == 1 && count.isSome then throw "--once and --count exclude each other"
-  if count == some 0 then throw "--count must be at least 1"
+  if once > 1 then misuse "--once given more than once"
+  if once == 1 && count.isSome then misuse "--once and --count exclude each other"
+  if count == some 0 then misuse "--count must be at least 1"
   let (journal, log) := (← args.opt "journal", ← args.opt "log")
   let number := fun (name : String) (default : Nat) => return (← args.optNat name).getD default
   let settings : Watch.Settings := {
@@ -148,7 +148,7 @@ private def watch (args : Args) : Run (String × Bool) := do
 
 private def backupVerify (args : Args) : Run (String × Bool) := do
   args.only 3 ["expect-generation", "cold-proof", "max-age-secs", "core", "core-auth", "escape-wallet"]
-  let directory ← need (item? args.words 2) "backup verify needs the backup folder"
+  let directory ← (item? args.words 2).getDM (misuse "backup verify needs the backup folder")
   let escape ← (← args.opt "escape-wallet").mapM fun name => return (← Core.open args, name)
   Backup.verify directory (← args.opt "expect-generation") (← args.opt "cold-proof")
     ((← args.optNat "max-age-secs").getD 86400) escape
@@ -177,12 +177,6 @@ private def composing (args : Args) (out : String) : Run (Sealed × Node.Configu
   Plan.newFolder out
   let vault ← Sealed.load (← args.one "sealed")
   return (vault, ← need (Node.Configuration.readNetwork vault.vault.network).toOption "the sealed set names no known network")
-
-/-- `OPR-5`: a fault in the command line itself, which is told with the usage and exits 2. -/
-private def grammar (parse : Run α) : Run α :=
-  tryCatch parse fun reason => do
-    let _ ← Coordinator.write? IO.getStderr (reason ++ "\n")
-    throw ""
 
 private def dispatch (args : Args) : Run String := do
   match args.words with
@@ -221,7 +215,7 @@ private def dispatch (args : Args) : Run String := do
   | ["recover", "finalize"] =>
     args.only 2 ["sealed", "backup", "core", "core-auth", "psbt", "out", "broadcast"]
     let broadcast := args.all "broadcast"
-    unless broadcast == [] || broadcast == ["yes"] do throw ""
+    unless broadcast == [] || broadcast == ["yes"] do misuse "--broadcast takes only yes"
     let vault ← Recovery.Cold.load args
     Recovery.finalize vault (← Core.open args) (← args.one "psbt") (← args.one "out") (broadcast == ["yes"])
   | ["escape-wallet", "init"] =>
@@ -239,23 +233,28 @@ private def dispatch (args : Args) : Run String := do
   | ["retire", "plan"] =>
     args.only 2 ["sealed", "balance", "successor", "record"]
     Retire.plan (← Sealed.load (← args.one "sealed")) (← args.optNat "balance")
-      (← (← args.opt "successor").mapM Sealed.load) (← args.opt "record")
+      (← args.opt "successor") (← args.opt "record")
   | ["receive"] =>
-    let directory ← grammar do
-      args.only 1 ["sealed", "retire"]
-      let _ ← args.opt "retire"
-      args.one "sealed"
-    Funding.receive (← Sealed.load directory) (args.flags.any (·.1 == "retire"))
+    args.only 1 ["sealed", "retire"]
+    let retire ← args.opt "retire"
+    Funding.receive (← Sealed.load (← args.one "sealed")) retire.isSome
   | ["balance"] =>
-    grammar do
-      args.only 1 ["sealed", "backup", "core", "core-auth"]
-      let _ := (← args.opt "sealed", ← args.opt "backup", ← Core.named args)
+    args.only 1 ["sealed", "backup", "core", "core-auth"]
+    let _ ← Core.named args
     Funding.balance (← Recovery.Cold.load args (live := true)) (← Core.open args)
   | ["pending"] =>
     args.only 1 ["sealed", "key", "bearers", "journal"]
     let journal ← args.one "journal"
     reading args (Status.pending · · · journal)
-  | _ => throw ""
+  | _ => misuse ""
+
+/-- What a refusal comes to: exit 2 with the usage for a fault in the command line, and otherwise exit 1. -/
+private def refusal (reason : String) : IO UInt32 := do
+  let some fault := misuse? reason
+    | IO.eprintln s!"refused: {reason}"
+      return 1
+  IO.eprintln (if fault.isEmpty then usage else s!"{fault}\n{usage}")
+  return 2
 
 def run (arguments : List String) : IO UInt32 := do
   -- Lean puts U+FFFD where an argument is not UTF-8, and a path with it can name another vault's folder.
@@ -279,9 +278,7 @@ def run (arguments : List String) : IO UInt32 := do
   if let some submit := submit args then
     match ← submit.run with
     | .ok observed => return if observed then 0 else 1
-    | .error reason =>
-      IO.eprintln s!"refused: {reason}"
-      return 1
+    | .error reason => return ← refusal reason
   let reporting := match args.words with
     | ["status"] => some (status args)
     | ["watch"] => some (watch args)
@@ -293,21 +290,14 @@ def run (arguments : List String) : IO UInt32 := do
     | .ok (report, healthy) =>
       unless report.isEmpty do IO.println report
       return if healthy then 0 else 3
-    | .error reason =>
-      IO.eprintln s!"refused: {reason}"
-      return 1
+    | .error reason => refusal reason
   | none =>
     match ← (dispatch args).run with
     | .ok text =>
       if ← Coordinator.write? IO.getStdout (text ++ "\n") then return 0
       IO.eprintln "standard output could not be written: what the command had done stands"
       return 1
-    | .error "" =>
-      IO.eprintln usage
-      return 2
-    | .error reason =>
-      IO.eprintln s!"refused: {reason}"
-      return 1
+    | .error reason => refusal reason
 
 end Operator.Main
 

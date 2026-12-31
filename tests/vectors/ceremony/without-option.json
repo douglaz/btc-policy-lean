@@ -23,7 +23,7 @@
     "sealed/node-2.toml": "ab341b858879a2c4a411e6733154cd02ec6e8ff1d133ef8da3c598ecb54aed9d",
     "sealed/wallet-id.txt": "d93ded12804ba9fa6d5a343072a4c0baf94b80337727e0caa78422f4a5fd7b94",
     "wallet-id.txt": "d93ded12804ba9fa6d5a343072a4c0baf94b80337727e0caa78422f4a5fd7b94",
-    "output": "1eca6eb78bac21113c8ad3a1b16b1293ddd8eddecff675122536cf6d9dbfde9b"
+    "output": "cec25f27b965a0a034f3abebb941b324a9c16d07fad248a628b88df59905614f"
   },
   "3-of-5": {
     "ceremony.json": "f85401685b863dbe740c85fb19fa1136040160dc9ec660446831faee7b373284",
@@ -55,6 +55,6 @@
     "sealed/node-4.toml": "42b7ac06598e81c2cac8e8f5d423395da1e64f1cbdde2a01d4a392bfdffa0052",
     "sealed/wallet-id.txt": "19078897ef5484d0175413fb9b24d75f3c42fa105a90020c4c3d415479c8b140",
     "wallet-id.txt": "19078897ef5484d0175413fb9b24d75f3c42fa105a90020c4c3d415479c8b140",
-    "output": "2a3e74112dff50331b80705020a6c3e382b4d2edc0c3f2f1ed807f6ea691f52d"
+    "output": "73756e565d8886eb68b2009eafd77d6d5f5c9af9cb4d09b02164c5eb65fc20e2"
   }
 }

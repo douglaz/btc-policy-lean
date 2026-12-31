@@ -267,7 +267,7 @@ def refused(vault):
 
 
 def credentials(vault):
-    """`--bearers`: each guardian is given its own credential and no other."""
+    """`--bearers` on a loopback vault: no guardian is given a credential (`OPR-52`)."""
     operator, sealed, ports, desk = vault
     held = {index: txid(f"bearer {index}") for index in (0, 3, 4)}
     c.write_private(desk / "bearers", "".join(f"{index} {value}\n" for index, value in held.items()) + "1  spaced\n2\n")
@@ -276,8 +276,7 @@ def credentials(vault):
         watch(operator, sealed, desk, "--once", "--bearers", desk / "bearers", expect=0)
         given = [Guardian.credentials[port] for port in ports]
     (desk / "bearers").unlink()
-    c.insist(given == [f"Bearer {held[index]}" if index in held else None for index in range(5)],
-             "a guardian was given another credential than its own")
+    c.insist(given == [None] * 5, "a loopback guardian was given a credential")
 
 
 def check(root, node, operator, inventory):

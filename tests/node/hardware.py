@@ -15,7 +15,9 @@ import hmac
 import json
 import os
 from pathlib import Path
+import resource
 import shutil
+import signal
 import struct
 import subprocess
 import sys
@@ -128,9 +130,11 @@ class Desk:
         return spec | {"user_pubkey": c.public(self.user.definite).hex(),
                        "recovery_pubkeys": [c.public(account.definite).hex() for account in self.recovery]}
 
-    def run(self, *args, typed=""):
-        return subprocess.run([str(part) for part in args], cwd=self.root, env={}, input=typed,
-                              capture_output=True, text=True, timeout=60)
+    def run(self, *args, typed="", largest=None):
+        """`largest` is the size of a file at which a write fails."""
+        capped = lambda: (signal.signal(signal.SIGXFSZ, signal.SIG_IGN), resource.setrlimit(resource.RLIMIT_FSIZE, (largest, largest)))
+        return subprocess.run([str(part) for part in args], cwd=self.root, env={}, input=typed, capture_output=True,
+                              text=True, timeout=60, restore_signals=False, preexec_fn=largest and capped)
 
     def fresh(self):
         self.count += 1
@@ -214,7 +218,7 @@ def published(desk):
 
 
 def says(result, code, needle, what):
-    insist(result.returncode == code and needle in (result.stderr if code == 1 else result.stdout),
+    insist(result.returncode == code and needle in (result.stderr if code in (1, 2) else result.stdout),
            f"{what}: exit {result.returncode}, {(result.stdout + result.stderr)[-400:]!r}")
 
 
@@ -577,8 +581,54 @@ def unshown(desk):
         count += 1
     alone = desk.run(desk.operator, "spend", "submit", "--sealed", desk.sealed, "--key", desk.root / "missing", "--hot", desk.root / "hot",
                      "--core", "127.0.0.1:1", "--core-auth", auth, "--journal", desk.root / "journal", "--watch-grace-secs", 240, "--valid-secs", 60)
-    says(alone, 1, "--escape is required", "spend submit took a Hot without an Escape")
+    says(alone, 2, "--escape is required", "spend submit took a Hot without an Escape")
     return count
+
+
+def successors(desk):
+    """`OPS-59`, `OPR-93`: the next vault takes no key that this one used for anything, except the same wallet in the
+    same place, and it verifies as a whole."""
+    old, wallet = desk.spec(option=False), lambda account: c.checksum(f"wpkh({account.text()}/*)")
+    point = lambda scalar: c.public(scalar).hex()
+    fresh = lambda name: Account(seed(f"next {name}"), desk.hot.path, desk.network)
+    last = point(c.child(desk.hot.secret, desk.hot.chain, old["policy"]["max_derivation_index"])[0])
+    held, own = desk.guardians, [c.HeldKey(c.sha256(b"next %d" % index)) for index in range(5)]
+    new = old | {"coordinator_auth_pubkey": point(seed("next coordinator")), "user_pubkey": point(seed("next user")),
+                 "recovery_pubkeys": [point(seed(f"next {index}")) for index in range(3)],
+                 "escape_descriptor": wallet(fresh("escape")), "hot_allowlist": [wallet(fresh("hot"))],
+                 "guardians": [row | {"signing_pubkey": key.signing_pubkey, "channel_pubkey": key.channel_pubkey}
+                               for row, key in zip(old["guardians"], own, strict=True)]}
+    colds = lambda key: {"recovery_pubkeys": [*new["recovery_pubkeys"][:2], key]}
+    same = {name: old[name] for name in ("hot_allowlist", "escape_descriptor")}
+    plan = lambda *words, **options: desk.run(desk.operator, "retire", "plan", "--sealed", first, *words, **options)
+    first, whole = desk.seal(old)[0] / "sealed", "none of its 15 keys appears in this vault"
+    for what, change, code, reason in (
+            ("new keys alone", {}, 0, whole + ", nor does a key of its Hot and escape wallets\n"),
+            ("both wallets again", same, 0, whole + ". The keys of its Hot wallet 0 and escape wallet are not compared"),
+            ("the two wallets in each other's place", {"hot_allowlist": [old["escape_descriptor"]], "escape_descriptor": old["hot_allowlist"][0]},
+             1, "Hot wallet 0 key is this vault's escape wallet key"),
+            ("the last Hot key as a cold key", colds(last), 1, "is this vault's Hot wallet 0 key"),
+            ("the last Hot key as a cold key beside that wallet", colds(last) | {"hot_allowlist": old["hot_allowlist"]},
+             1, "is this vault's Hot wallet 0 key"),
+            ("the user key as a cold key", colds(old["user_pubkey"]), 1, "is this vault's user key"),
+            ("a cold key as the user key", {"user_pubkey": old["recovery_pubkeys"][1]}, 1, "user key is this vault's recovery key 1"),
+            ("a shorter lock", {"recovery_timelock": old["recovery_timelock"] - 1}, 1, "is shorter than this vault's")):
+        desk.guardians = own
+        folder, record = desk.seal(new | change)[0] / "sealed", desk.fresh()
+        says(plan("--successor", folder, "--record", record), code, reason, f"a successor with {what}")
+        insist(record.exists() is not bool(code), f"the record of a plan: {what}")
+    desk.guardians = held
+    twice = desk.seal(old | {"user_pubkey": last})[0] / "sealed"
+    desk.guardians = own
+    next_ = desk.seal(new | {"hot_allowlist": old["hot_allowlist"]})[0] / "sealed"
+    desk.guardians = held
+    says(desk.run(desk.operator, "retire", "plan", "--sealed", twice, "--successor", next_), 1, "is this vault's user key",
+         "a successor whose Hot wallet, which stays, has the user key of this vault")
+    (folder / "node-3.toml").unlink()
+    says(plan("--successor", folder), 1, "node-3.toml: missing", "a successor without one of its files")
+    record = desk.fresh()
+    says(plan("--record", record, largest=100), 1, "cannot write", "a record cut short")
+    insist(not record.exists(), "a plan left a part of its record")
 
 
 def run(root, bin, vault, write_before):
@@ -592,6 +642,8 @@ def run(root, bin, vault, write_before):
     confirmed(desk)
     counts = refused(desk), corpus(desk), independence(desk), unshown(desk)
     challenged(desk)
+    if desk.network == "signet":
+        successors(desk)
     print(f"{vault['network']}: the published file, the bytes of the ceremony without the option, the confirmed "
           f"timelock, {counts[0]} refused "
           f"inputs, {counts[1]} refused files and {counts[2]} shared keys or fingerprints, "

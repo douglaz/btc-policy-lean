@@ -26,6 +26,7 @@ import select
 import shutil
 import socket
 import ssl
+import subprocess
 import sys
 import threading
 import time
@@ -358,7 +359,7 @@ def owed_answer(operator, root, vault, credential, port):
                 insist(status.result() == 503, "the export's answer is not the refusal of its package")
             lines = [wallet.line().decode() for _ in range(2)]
             # The other caller's connection is counted after its record is written, so perhaps not yet here.
-            insist(f"export for {txid} not packaged" in lines[0]
+            insist("export not packaged" in lines[0] and txid not in lines[0]
                    and lines[1] in ("served 1 connection(s)\n", "served 2 connection(s)\n")
                    and wallet.process.wait(timeout=10) == 0, f"the escape wallet ended without the export's record: {lines}")
         finally:
@@ -390,6 +391,10 @@ def post(link, path, body):
 def member_binding(operator, root, vault, credential, port, inventory):
     """The routable form: TLS under the pinned key, members' nodes only."""
     made = k.run([operator, "escape-wallet", "init", "--out", root / "tls-wallet"], cwd=root).stdout.split()
+    (root / "there").mkdir()
+    again = subprocess.run([operator, "escape-wallet", "init", "--out", root / "there"], cwd=root, env={}, capture_output=True, timeout=30)
+    insist(again.returncode == 1 and b"cannot make the new folder" in again.stderr and not any((root / "there").iterdir()),
+           f"escape-wallet init took a folder that was there: {again}")
     seed = root / "tls-wallet" / "tls-seed.hex"
     inventory.append(bytes.fromhex(seed.read_text().strip()))
     sealed = root / "tls-sealed"

@@ -367,10 +367,10 @@ Each refusal prints the listed message on standard error and exits with the list
 
 `btc-policy-operator --help` prints every command, and `btc-policy-operator spend --help` also what a
 Spend's display does not show. An unrecognized command or an argument list the
-parser cannot read prints usage on standard error and exits 2. A recognized command exits 1 with
-`refused: <reason>` on standard error when it refuses an option or operation. `receive` and `balance` exit 2
-with the usage on any fault in their options, and so does every command on an argument that is not UTF-8
-or that holds the character U+FFFD. `status` exits 3 when
+parser cannot read prints usage on standard error and exits 2. So does, with its reason first, an option that is missing,
+unknown, given twice or no number, or a `--core` that is not `127.0.0.1:PORT`, and an argument that is not UTF-8
+or that holds the character U+FFFD. A recognized command exits 1 with
+`refused: <reason>` on standard error when it refuses an operation. `status` exits 3 when
 something needs attention, `watch` exits 3 when it raised an alert and 1 when neither standard output nor
 `--log` took a line of it, and `backup verify` exits 3 when a check was not run. `spend submit`,
 `refresh submit` and `freeze` exit 0 only when the coordinator's own Bitcoin Core showed every transaction, and exit 1 otherwise. Their display and that success go to

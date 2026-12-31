@@ -759,8 +759,8 @@ def cpfp_package(vault, core, listener, coins):
     while True:
         # A release pass may open a session and not export. None comes before the horizon.
         event = json.loads(listener.line(max(1, end - time.time())))
-        insist(event.get("event") in ("session", "package") and event["parent"] == escape_txid and
-               event["at"] > horizon, f"the escape wallet was contacted before the horizon, or for another parent: {event}")
+        insist(event["at"] > horizon and (event == {"event": "session", "at": event["at"], "exported": False} or
+                                          event["event"] == "package" and event["parent"] == escape_txid), f"the escape wallet was contacted before the horizon, or for another parent: {event}")
         if event["event"] == "package":
             break
     entry = core("getmempoolentry", escape_txid)
@@ -844,7 +844,7 @@ def crafted_refusals(vault, core, wallet, listener, packaged):
     failed = []
     for name, txid, text, vsize, rows, reason in cases:
         status, event = crafted_export(vault, wallet, listener, txid, text, vsize, rows)
-        if status != 503 or event != {"event": "refused", "reason": f"export for {txid} not packaged: {reason}"}:
+        if status != 503 or event != {"event": "refused", "reason": f"export not packaged: {reason}"}:
             failed.append(f"{name}: HTTP {status}, recorded {event}")
     insist(not failed, "escape-wallet serve took a malformed export: " + "; ".join(failed))
     log(f"escape wallet: {len(cases)} authenticated exports with a malformed parent refused")

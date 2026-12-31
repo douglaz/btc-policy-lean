@@ -85,7 +85,7 @@ private def checkListenAddr (endpoints : List String) (addr : String) : Run Unit
   unless routable endpoints do throw "listen_addr needs routable endpoints: it is refused on loopback"
   let port := (endpoints.head?.bind Verifier.SocketAddress.parse).map (·.port)
   unless (port.bind (Verifier.SocketAddress.bindable addr)).isSome do
-    throw s!"listen_addr {addr} must be 0.0.0.0, [::] or a routable IP literal, with the first endpoint's port"
+    throw "listen_addr must be 0.0.0.0, [::] or a routable IP literal, with the first endpoint's port"
 
 /-- `MAN-47`: the option is all or nothing, so a member of the other form is refused by name. A missing
     one is refused where it is read. -/
@@ -501,16 +501,19 @@ private def confirmLock (spec : Spec) : Run (List (String × String)) := do
     "The Operator typed the value of a recovery timelock below the default (OPR-78).\n" ++
       s!"typed: {answer}\nat: {utc now}\n{shown}")] else []
 
-/-- What `MAN-29` has the assembly tell the Operator: the escape wallet's custody (`MAN-26`), the
-    duress delay as a ceiling (`DUR-14`) with its floor (`SEC-37`), and the recovery timelock. -/
+/-- `MAN-26`: the escape wallet's custody, on standard error as every warning (`OPR-4`). -/
+private def custody : String :=
+  "an escape wallet that shares a seed with another wallet of this vault turns duress into theft. " ++
+    "Prefer a multisig escape wallet whose keys are held apart from every other key."
+
+/-- What `MAN-29` has the assembly tell the Operator beside `custody`: the duress delay as a ceiling
+    (`DUR-14`) with its floor (`SEC-37`), and the recovery timelock. -/
 private def advice (spec : Spec) : List String :=
   let number := fun (name : String) (default : Nat) => ((Json.field spec.policy name).bind Json.nat).getD default
   let duress := number "duress_delay_secs" 0
   let hold := number "hold_secs" 0
   let epsilon := number "epsilon_secs" 60
-  ["warning: an escape wallet that shares a seed with another wallet of this vault turns duress into theft. " ++
-      "Prefer a multisig escape wallet whose keys are held apart from every other key.",
-    s!"duress_delay_secs {duress} is a ceiling, not a guarantee: a Hot spend accepted before the first duress PIN, " ++
+  [s!"duress_delay_secs {duress} is a ceiling, not a guarantee: a Hot spend accepted before the first duress PIN, " ++
       "not yet broadcast and with its fire window still open when the node arms, brings Lockdown forward to its " ++
       s!"fire time less epsilon_secs, or to that moment if later. Without such a spend, and absent a backward " ++
       s!"clock step, Lockdown comes no earlier than {min duress (hold - epsilon)} s after the first duress PIN " ++
@@ -534,6 +537,7 @@ def assemble (specPath : String) (folder : System.FilePath) (allowShared : Bool 
     [("independence.txt", independence), ("ceremony.json", specText)]
   checkLimits files
   if ← out.pathExists then throw s!"{out} exists already"
+  Coordinator.warn custody
   let record ← confirmLock spec
   inNewFolder out (publish out (files ++ record))
   return "\n".intercalate (notes ++

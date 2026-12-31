@@ -221,6 +221,8 @@ def refused_inputs(root, operator, spec):
         result = assemble(edit)
         insist(result.returncode == 1 and needle in result.stderr.decode(),
                f"a ceremony input was not refused with {needle!r}: exit {result.returncode}, {result.stderr[:300]!r}")
+        insist(needle != bind or result.stderr.decode().startswith(f"refused: listen_addr {bind}"),
+               f"a refusal repeats its input: {result.stderr[:300]!r}")
         insist(not (desk / "assembly").exists(), f"an assembly refused with {needle!r} left its folder")
 
     # A folder path so long that one artifact's name does not fit: the write fails after the first.

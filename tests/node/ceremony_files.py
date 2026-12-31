@@ -71,7 +71,7 @@ class Desk:
 
 
 def says(result, code, needle, what):
-    text = (result.stderr if code == 1 else result.stdout).decode()
+    text = (result.stderr if code in (1, 2) else result.stdout).decode()
     insist(result.returncode == code and needle in text,
            f"{what}: exit {result.returncode}, {(result.stdout + result.stderr).decode()[-400:]!r}")
 
@@ -94,7 +94,9 @@ def published(desk):
     template = (PUBLISHED / "node-2.unsigned.toml").read_bytes()
     insist(made.returncode == 0 and (out / "node-2.unsigned.toml").read_bytes() == template,
            f"WIR-14's input did not assemble into WIR-15's template: {made.stderr[:300]!r}")
-    for line in ("an escape wallet that shares a seed with another wallet", "duress_delay_secs 43200 is a ceiling",
+    custody = "WARNING: an escape wallet that shares a seed with another wallet"
+    insist(custody in made.stderr.decode() and "shares a seed" not in made.stdout.decode(), f"the custody warning: {made}")
+    for line in ("duress_delay_secs 43200 is a ceiling",
                  "Lockdown comes no earlier than 43200 s", "recovery timelock: 180.00 days"):
         says(made, 0, line, "the assembly did not state MAN-29's advice")
     manifest, spec = json.loads((out / "manifest.json").read_text()), json.loads((out / "ceremony.json").read_text())
@@ -295,7 +297,7 @@ def older_sets(desk):
         (folder / "descriptor-backup.json").write_text(backup.ljust(16385))
         packet = desk.root / f"{name}.psbt"
         for command in (("plan", "--to", "bc1qabsent", "--fee", "1000", "--out", packet), ("finalize", "--psbt", packet, "--out", packet)):
-            says(desk.run("recover", command[0], "--sealed", folder, *command[1:]), 1, "--core-auth is required",
+            says(desk.run("recover", command[0], "--sealed", folder, *command[1:]), 2, "--core-auth is required",
                  f"recover refused an older set: {command[0]} on {name}")
         says(desk.run("status", "--sealed", folder), 1, needle, f"status took the older set {name}")
         says(desk.run("balance", "--sealed", folder, "--core", "127.0.0.1:1", "--core-auth", packet), 1, needle,

@@ -24,12 +24,21 @@ def attempt (action : IO α) (reason : String) : Run α := do
   | .ok value => return value
   | .error error => throw s!"{reason}: {error}"
 
+private def misused : String := "usage: "
+
+/-- `OPR-4`, `OPR-5`: a fault in the command line itself, which `Main` tells with the usage and exit 2. -/
+def misuse (reason : String) : Run α := throw (misused ++ reason)
+
 /-- The item at `index`. A list's own index instance carries a panicking accessor, so the kit
     never uses it. -/
 def item? (list : List α) (index : Nat) : Option α := (list.drop index).head?
 
 /-- Whether `text` begins with `start`, compared by characters. -/
 def begins (text start : String) : Bool := start.toList.isPrefixOf text.toList
+
+/-- What `misuse` was given, where `reason` is such a fault. -/
+def misuse? (reason : String) : Option String :=
+  if begins reason misused then some (String.ofList (reason.toList.drop misused.length)) else none
 
 /-- `--name value` pairs after the positional words. -/
 structure Args where
@@ -58,22 +67,25 @@ def Args.opt (args : Args) (name : String) : Run (Option String) :=
   match args.all name with
   | [] => pure none
   | [value] => pure (some value)
-  | _ => throw s!"--{name} given more than once"
+  | _ => misuse s!"--{name} given more than once"
 
 def Args.one (args : Args) (name : String) : Run String := do
-  need (← args.opt name) s!"--{name} is required"
+  (← args.opt name).getDM (misuse s!"--{name} is required")
+
+private def whole (name value : String) : Run Nat :=
+  value.toNat?.getDM (misuse s!"--{name} must be a whole number")
 
 def Args.nat (args : Args) (name : String) : Run Nat := do
-  need (← args.one name).toNat? s!"--{name} must be a whole number"
+  whole name (← args.one name)
 
 /-- An optional number. One that does not parse is refused, never replaced by a default. -/
 def Args.optNat (args : Args) (name : String) : Run (Option Nat) := do
-  (← args.opt name).mapM fun value => need value.toNat? s!"--{name} must be a whole number"
+  (← args.opt name).mapM (whole name)
 
 def Args.only (args : Args) (words : Nat) (names : List String) : Run Unit := do
-  unless args.words.length == words do throw "unexpected argument"
+  unless args.words.length == words do misuse "unexpected argument"
   for (name, _) in args.flags do
-    unless names.contains name do throw s!"unknown option --{name}"
+    unless names.contains name do misuse s!"unknown option --{name}"
 
 def readText (path : String) : Run String :=
   attempt (IO.FS.readFile path) s!"cannot read {path}"

@@ -510,7 +510,7 @@ def early(desk):
             run = desk.plan(vault, *words, core=proxy, out=taken)
             insist(run.returncode == 1 and "exists already" in run.err and not any(taken.iterdir()), f"an old folder: {run.err}")
             run = desk.plan(vault, *words, "--fee", 1000, core=proxy)
-            insist(run.returncode == 1 and "unknown option --fee" in run.err, f"an old flag: {run.err}")
+            insist(run.returncode == 2 and "unknown option --fee" in run.err, f"an old flag: {run.err}")
         for folder in (vault.folder / "absent" / "out", Path("/proc/out")):
             desk.refused(desk.spend(vault, 1_000_000, core=proxy, out=folder), f"cannot make the new folder {folder}", "a folder in no place")
         insist(not proxy.calls, f"a refusal that needs no chain read it: {proxy.calls}")
@@ -706,7 +706,7 @@ def recovers(desk):
             run = desk.recover(vault, "finalize", "--psbt", file)
             insist(run.returncode == 1 and reason in run.err and not run.folder.exists(), f"finalize took {what}: {run.out}{run.err}")
         run = desk.recover(vault, "finalize", "--psbt", packet, "--broadcast", "no")
-        insist(run.returncode == 2 and run.err.startswith("Usage: "), f"another word for --broadcast: {run.err}")
+        insist(run.returncode == 2 and "\nUsage: " in run.err, f"another word for --broadcast: {run.err}")
 
         # Another network's backend, and a backup that names none it could be.
         backup = vault.folder / "backup.json"
@@ -873,7 +873,7 @@ def devices(desk):
 
         # A file that fails refuses each plan that reads it, before any call, and takes no exit away.
         run = desk.plan(vault, "recover", "plan", "--wallet-policy", policy, "--to", core.address)
-        insist(run.returncode == 2 and run.err.startswith("Usage: "), f"--wallet-policy beside --sealed: {run.err}")
+        insist(run.returncode == 2 and "\nUsage: " in run.err, f"--wallet-policy beside --sealed: {run.err}")
         policy.write_text(row["wallet_policy_json"] + "\n")
         for what, plan in (("spend", spend), ("refresh", refresh), ("sealed", sealed), ("named", named)):
             with Proxy(core, lambda *_: None) as proxy:

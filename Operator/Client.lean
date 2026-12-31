@@ -13,7 +13,7 @@ open Verifier
 structure Net where
   vault : Sealed
   linker : Node.Http.Linker
-  /-- The bearer credential that reads one member, where the kit holds one. Its owner wipes it. -/
+  /-- The bearer credential that reads one member of a routable vault, where the kit holds one. Its owner wipes it. -/
   bearers : Nat → Option ByteArray := fun _ => none
 
 /-- With the coordinator key the kit holds a certificate bound to it, which authorizes
@@ -22,7 +22,8 @@ structure Net where
 def Net.open (vault : Sealed) (key : Option Node.Secret.Key)
     (bearers : Nat → Option ByteArray := fun _ => none) : Run Net := do
   let guard ← Node.Poison.create false false (pure true)
-  unless vault.routable do return { vault, linker := guard.linker, bearers }
+  -- `OPR-52`: a loopback guardian needs no credential, and any local process can be behind its port.
+  unless vault.routable do return { vault, linker := guard.linker }
   let members ← vault.nodes.foldlM (fun keys node => do
     return keys ++ (← hexBytes node.channelPubkey 33 "channel key")) ByteArray.empty
   let coordinator ← hexBytes vault.manifest.coordinatorAuthPubkey 33 "coordinator key"

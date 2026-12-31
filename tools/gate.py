@@ -2163,7 +2163,17 @@ def node_controls(plant):
             ("finalized-input-taken", "Operator/Psbt.lean", "entry.type == 7 || entry.type == 8", "entry.type == 7",
              "spend submit took a finalized input"),
             ("challenge-names-other-keys", "Operator/Vault.lean", "signers.drop (signers.length - 3)", "signers.take 3",
-             "a challenge has other fields than OPR-94 names: ")):
+             "a challenge has other fields than OPR-94 names: "),
+            ("successor-wallet-keys-uncompared", "Operator/Retire.lean", "for (key, name, wallet) in held new after do",
+             "for (key, name, wallet) in held new [] do", "a successor with the two wallets in each other's place: exit 0"),
+            ("successor-last-index-uncompared", "Operator/Retire.lean", "(min last (2 ^ 31 - 1) + 1)", "(min last (2 ^ 31 - 1))",
+             "a successor with the last Hot key as a cold key: exit 0"),
+            ("successor-kept-wallet-hides-key", "Operator/Retire.lean", "was.isNone || !stays", "!stays",
+             "a successor whose Hot wallet, which stays, has the user key of this vault"),
+            ("successor-set-unverified", "Operator/Retire.lean", "let (new, _) ← Backup.publicSet directory none",
+             "let new ← Sealed.load directory", "a successor without one of its files"),
+            ("retire-record-unflushed", "Operator/Retire.lean", "    writeNew path text\n",
+             "    attempt (do (← IO.FS.Handle.mk path .writeNew).putStr text) \"cannot write\"\n", "a record cut short")):
         @plant(name)
         def run(scratch, source=source, original=original, mutant=mutant, diagnostic=diagnostic):
             replace_once(scratch / source, original, mutant)
@@ -2193,7 +2203,9 @@ def node_controls(plant):
             ("recovery-refuses-repeated-channel", "Verifier/Reader.lean", "    if !cold && channels.contains", "    if channels.contains",
              "recover refused an older set: plan on node-channel-repeated"),
             ("independence-record-unwritten", "Operator/Ceremony.lean", '[("independence.txt", independence), ',
-             '[("independence.txt", ""), ', "independence.txt lacks a compared key")):
+             '[("independence.txt", ""), ', "independence.txt lacks a compared key"),
+            ("custody-on-stdout", "Operator/Ceremony.lean", "  Coordinator.warn custody\n", "  IO.println custody\n",
+             "the custody warning: ")):
         @plant(name)
         def run(scratch, source=source, original=original, mutant=mutant, diagnostic=diagnostic):
             replace_once(scratch / source, original, mutant)
@@ -2394,7 +2406,9 @@ def node_controls(plant):
              "an event was kept as consumed before its line: "),
             ("watch-file-holds-text", "WatchMemory", "  hexEncode (sha256 s!",
              '  if spend.kind == "UNRECOGNIZED_SPEND" then spend.txid else hexEncode (sha256 s!',
-             "the watch file holds more or less than cursors and hashes: ")):
+             "the watch file holds more or less than cursors and hashes: "),
+            ("bearer-on-loopback", "Client", "return { vault, linker := guard.linker }", "return { vault, linker := guard.linker, bearers }",
+             "a loopback guardian was given a credential")):
         @plant(name)
         def run(scratch, source=source, old=old, new=new, diagnostic=diagnostic):
             replace_once(scratch / f"Operator/{source}.lean", old, new)

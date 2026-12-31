@@ -649,6 +649,14 @@ controls = ["global-key-taken", "finalized-input-taken", "challenge-names-other-
 full = "The controls of the signing files rebuild the operator and the verifier in isolation."
 
 [[entry]]
+patterns = ["Operator/Retire.lean", "tests/node/hardware.py"]
+targets = ["btc-policy-operator", "btc-policy-verify"]
+checks = ["node-hardware"]
+controls = ["successor-wallet-keys-uncompared", "successor-last-index-uncompared", "successor-kept-wallet-hides-key",
+            "successor-set-unverified", "retire-record-unflushed"]
+full = "The controls of the successor check rebuild the operator and the verifier in isolation."
+
+[[entry]]
 patterns = ["Operator/Psbt.lean", "Operator/Coordinator.lean", "tests/node/submit.py"]
 controls = ["derivation-sent-on"]
 full = "The control rebuilds the operator in isolation and runs it against scripted guardians."
@@ -866,9 +874,9 @@ controls = ["status-catching-up-accepted", "status-window-per-guardian", "status
 full = "The status controls rebuild the operator and run it against scripted guardians."
 
 [[entry]]
-patterns = ["Operator/Client.lean", "Operator/Status.lean", "tests/node/watch.py"]
-controls = ["status-busy-guardian-lost"]
-full = "This control rebuilds the operator and runs it against scripted guardians."
+patterns = ["Operator/Client.lean", "Operator/Status.lean", "tests/node/watch.py", "tests/node/watch_queue.py"]
+controls = ["status-busy-guardian-lost", "bearer-on-loopback"]
+full = "These controls rebuild the operator and run it against scripted guardians."
 
 [[entry]]
 patterns = ["Operator/Client.lean", "Operator/Coordinator.lean", "Operator/Record.lean", "tests/node/submit.py"]
@@ -969,7 +977,7 @@ full = "The escape wallet controls rebuild the installed programs in isolation."
 patterns = ["Operator/Ceremony.lean", "Operator/TestSign.lean", "Operator/Watch.lean", "tests/node/ceremony_desk.py",
             "tests/node/watch.py", "tests/node/kit.py"]
 controls = ["ceremony-seal-fixed-staging", "ceremony-shared-parent-admitted", "ceremony-read-auth-not-boolean",
-            "ceremony-budget-ignored", "test-sign-group-unchecked", "watch-hook-inherits-streams"]
+            "ceremony-budget-ignored", "custody-on-stdout", "test-sign-group-unchecked", "watch-hook-inherits-streams"]
 full = "The ceremony desk, test signer and watch hook controls rebuild the installed programs in isolation."
 
 [[entry]]
