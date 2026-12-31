@@ -429,7 +429,7 @@ def build(work, target):
     return subprocess.run(
         ("lake", "--rehash", "build", target),
         cwd=work, env=os.environ | {"LEAN_NUM_THREADS": "2"},
-        stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True, timeout=90,
+        stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True, timeout=600,
     )
 
 
