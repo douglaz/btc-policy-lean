@@ -170,7 +170,7 @@ def kit_reads(vault, operator, cwd):
         run = subprocess.run([operator, "status", "--sealed", vault.v.sealed, "--bearers", path], env={}, cwd=cwd,
                              capture_output=True, text=True, timeout=120)
         insist(run.returncode in (0, 3) and run.stdout.count("UNREACHABLE (HTTP 401)") == unread and
-               run.stdout.count("UNREAD (HTTP 401)") == 2 * unread, f"status with the credentials of --bearers: {run}")
+               "UNREAD" not in run.stdout, f"status with the credentials of --bearers: {run}")
 
 
 def access(vault):
