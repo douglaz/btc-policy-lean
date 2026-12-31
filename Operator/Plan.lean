@@ -350,7 +350,7 @@ def writeRefresh (vault : Sealed) (core : Core) (network : Node.Configuration.Ne
     throw s!"the previous transactions of the coins to refresh take {size} bytes, more than {Compose.parentLimit}"
   if vault.vault.refreshMaxFeerate < fees.floor then
     Coordinator.warn (s!"refresh_max_feerate {vault.vault.refreshMaxFeerate} sat/vB is below this Bitcoin Core's floor of {fees.floor} " ++
-      "sat/vB: its mempool takes no batch of this plan until the floor falls")
+      "sat/vB: this backend may take no batch of the plan until the floor falls")
   -- Every read comes before the first file, so a lost backend or an interrupt there leaves nothing behind.
   let parented ← written.mapM fun batch => return (batch, canonical (← core.parented batch.rows))
   undoing fun made => do

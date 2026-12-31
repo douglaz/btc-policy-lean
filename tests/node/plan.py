@@ -642,8 +642,8 @@ def set_aside(desk):
         with Proxy(core, floors(b"0.00101000")) as proxy:
             run = desk.refresh(vault, core=proxy)
         insist(run.returncode == 0 and f"fee {100 * size(1, vault.script)} sat at 100 sat/vB" in run.out and
-               "WARNING: refresh_max_feerate 100 sat/vB is below this Bitcoin Core's floor of 101 sat/vB" in run.err,
-               f"a cap below the floor: {run.out}{run.err}")
+               "WARNING: refresh_max_feerate 100 sat/vB is below this Bitcoin Core's floor of 101 sat/vB: "
+               "this backend may take no batch of the plan until the floor falls" in run.err, f"a cap below the floor: {run.out}{run.err}")
     finally:
         core("setmocktime", 0)
 
