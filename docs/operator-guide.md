@@ -1080,9 +1080,10 @@ running, and let the timer check that it does.
 
 `--once` polls once and `--count N` polls `N` times; without either, `watch` runs until it is
 stopped. A run that ends exits 0 when it raised no alert and 3 when it raised one, unless a line that neither output
-took ended it with 1. A file `--log` cannot append to is refused before the first poll, and so is a `--journal` that does
-not exist. A last line that an earlier run left broken in the log is ended first. A journal
-that disappears later ends the run with exit 1 and no alert.
+took ended it with 1. A run without an alert also exits 1 when standard output did not take its last line. A file
+`--log` cannot append to is refused before the first poll, and so is a `--journal` that does not exist. A last line that an earlier run left broken in the log is ended first. A journal
+that cannot be read later is told on standard error, once until it can be read again. The watch goes on with what it last
+read of it.
 
 ## 8. Recovery
 

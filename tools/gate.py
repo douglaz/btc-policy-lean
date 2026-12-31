@@ -2308,9 +2308,9 @@ def node_controls(plant):
 
     @plant("status-journal-before-answers")
     def run(scratch):
-        replace_once(scratch / "Operator/Status.lean", "  let record ← journalRows path\n", "")
+        replace_once(scratch / "Operator/Status.lean", "  let record ← journal\n", "")
         replace_once(scratch / "Operator/Status.lean", "  let first ← together",
-                     "  let record ← journalRows path\n  let first ← together")
+                     "  let record ← journal\n  let first ← together")
         command(("lake", "build", "btc-policy-node", "btc-policy-operator", "btc-policy-verify"), scratch)
         expect_failure((sys.executable, "-I", "tests/node/kit.py", "--only", "watch"), scratch,
                        "kit: an own spend taken for a foreign one by status: ")
@@ -2416,6 +2416,8 @@ def node_controls(plant):
              "the watch file holds more or less than cursors and hashes: "),
             ("bearers-line-unchecked", "Main", "!found.any (·.1 == index) &&", "true ||",
              "a file of credentials was taken: "),
+            ("watch-record-forgotten", "Watch", "      held.get\n", "      return {}\n",
+             "a watch whose record went away: "),
             ("bearer-on-loopback", "Client", "return { vault, linker := guard.linker }", "return { vault, linker := guard.linker, bearers }",
              "a loopback guardian was given a credential")):
         @plant(name)

@@ -960,7 +960,7 @@ full = "The watch controls rebuild the operator and exercise alert transitions."
 
 [[entry]]
 patterns = ["Operator/Watch.lean", "tests/node/watch_queue.py"]
-controls = ["watch-recovery-explained", "watch-consumed-before-line", "watch-unread-queue-ends-burst"]
+controls = ["watch-recovery-explained", "watch-record-forgotten", "watch-consumed-before-line", "watch-unread-queue-ends-burst"]
 full = "These controls rebuild the operator and run the watch over scripted alert queues."
 
 [[entry]]

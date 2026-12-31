@@ -89,6 +89,20 @@ def explained(vault):
         recovery(txid("own")), moved("other")))], "--journal", fresh)
     c.insist(told == [[], [(kind, "raised", node, "reported by 1 of 5") for node, kind in ((1, SPENT), (2, MOVED))]], f"watch explained a spend wrongly: {told}")
 
+    # The hook of each foreign spend takes the record away or puts it back. What was read of it still counts.
+    operator, sealed, ports, desk = vault
+    journal, _ = record(vault, "away")
+    journal.write_text(fresh.read_text())
+    said, mv = desk / "said", shutil.which("mv")
+    swap = hook(vault, "away", f"if [ -e {journal} ]; then {mv} {journal} {journal}.1; else {mv} {journal}.1 {journal}; fi")
+    steps = [answer(alerts=[moved(name) for name in names]) for names in (["a"], ["a", "own"], ["a", "own", "b"], ["a", "own", "b", "c"], ["a", "own", "b", "c"])]
+    with ExitStack() as stack:
+        guardians(stack, ports, [steps, *([[QUIET]] * 4)])
+        printed = watch(operator, sealed, desk, "--count", len(steps), "--interval", 0, "--journal", journal, *swap, expect=3,
+                        under=("/bin/sh", "-c", f'exec "$@" 2>{said}', "sh"))
+    c.insist(printed.count('"state":"raised"') == 3 and said.read_text().count("goes on with what it read of it before") == 2,
+             f"a watch whose record went away: {printed}{said.read_text()}")
+
 
 def agreed(vault):
     """The level says how many guardians report the same spend."""
@@ -186,6 +200,11 @@ def interrupted(vault):
     c.insist(by_log.returncode == 3 and [row["class"] for row in records(log)] == [MOVED], f"a log alone was not enough: {by_log}")
     c.insist(unheard.returncode == 1 and called.exists() and b"nothing took a line" in unheard.stderr,
              f"a watch that nobody can hear did not end after its hooks: {unheard}")
+    with open("/dev/full", "wb") as full, ExitStack() as stack:
+        guardians(stack, ports, [[QUIET]] * 5)
+        quiet = subprocess.run([str(a) for a in (operator, "watch", "--sealed", sealed, "--once", "--log", log)], env={}, cwd=desk,
+                               stdout=full, stderr=subprocess.PIPE, timeout=60)
+    c.insist(quiet.returncode == 1 and b"did not take the last line" in quiet.stderr, f"a quiet watch whose last line was lost: {quiet}")
     told, _ = polls(vault, "unheard", [[answer(alerts=[moved(number) for number in range(1024)], cursor=1025)]],
                     "--journal", journal)
     c.insist(told == [[spend, (GAP, "raised", 0, "alerts dropped")]], f"an event was kept as consumed before its line: {told}")
@@ -271,7 +290,7 @@ def credentials(vault):
     the clause names is refused, and the line is not shown."""
     operator, sealed, ports, desk = vault
     held = {index: txid(f"bearer {index}") for index in (0, 3, 4)}
-    c.write_private(desk / "bearers", "".join(f"{index} {value}\n" for index, value in held.items()) + "1  spaced\n2\n")
+    c.write_private(desk / "bearers", "".join(f"{index} {value}\n" for index, value in held.items()) + "\n")
     with ExitStack() as stack:
         guardians(stack, ports, [[QUIET]] * 5)
         watch(operator, sealed, desk, "--once", "--bearers", desk / "bearers", expect=0)

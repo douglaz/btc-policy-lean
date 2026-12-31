@@ -263,7 +263,8 @@ private def runHook (command : String) (secs : Nat) (alert : Alert) (text : Stri
   return some "unreachable"
 
 /-- Polls `count` times, or forever. True when no alert was raised in the run. A run ends with the poll of a line
-    that no output took: nobody can hear it any more. -/
+    that no output took: nobody can hear it any more. One without an alert is refused at its end when standard
+    output did not take its last lines. -/
 def run (vault : Sealed) (key : Option Node.Secret.Key) (bearers : Nat → Option ByteArray)
     (settings : Settings) : Run Bool := do
   let file := settings.journal.map (filePath vault)
@@ -285,13 +286,23 @@ def run (vault : Sealed) (key : Option Node.Secret.Key) (bearers : Nat → Optio
     write := fun text => IO.FS.withFile path .append fun file => do file.putStr text; file.flush : Output }
   -- One output that took the line is enough, and each is asked.
   let tell := fun (text : String) => (do return (← (screen :: log.toList).mapM (·.take text)).any id : BaseIO Bool)
+  let held ← IO.mkRef (← Status.journalRows settings.journal)
+  let lost ← IO.mkRef false
+  -- `OPR-87`: a record that cannot be read any more is told once, and what was last read of it still counts.
+  let journal : Run Record.Held := tryCatch
+    (do let record ← Status.journalRows settings.journal; held.set record; lost.set false; return record)
+    fun reason => do
+      unless ← lost.get do note s!"{reason}. The watch goes on with what it read of it before"
+      lost.set true
+      held.get
   let mut raised := 0
   let mut polls := 0
+  let mut shown := true
   repeat
     if settings.count.any (· ≤ polls) then break
     if polls > 0 then
       for _ in [:settings.interval] do IO.sleep 1000
-    let poll ← Status.poll net settings.journal settings.stale
+    let poll ← Status.poll net journal settings.stale
     let now ← Coordinator.unixNow
     let (next, conditions, events) := assess vault settings memory poll
     let moved := changes memory.active conditions ++ events.map ("raised", ·)
@@ -314,12 +325,13 @@ def run (vault : Sealed) (key : Option Node.Secret.Key) (bearers : Nat → Optio
       try save vault file memory.kept
       catch reason => note s!"{reason}: the next poll tries again"
     polls := polls + 1
-    let _ ← screen.take (s!"watch: poll {polls}: {(poll.rows.filter (·.live)).length} of " ++
+    shown ← screen.take (s!"watch: poll {polls}: {(poll.rows.filter (·.live)).length} of " ++
       s!"{poll.rows.length} guardians can sign, {conditions.length} alert(s) active")
     unless heard do throw "the watch ends: nothing took a line of its last poll. The next run tells its events again"
   -- The lock is held to here.
   if let some lock := lock then attempt lock.unlock "cannot release the lock"
-  let _ ← screen.take (if raised == 0 then "watch: ok" else s!"watch: ATTENTION, {raised} alert(s) raised")
+  let last ← screen.take (if raised == 0 then "watch: ok" else s!"watch: ATTENTION, {raised} alert(s) raised")
+  unless raised > 0 || (shown && last) do throw "standard output did not take the last line of the watch, which raised no alert"
   return raised == 0
 
 end Operator.Watch

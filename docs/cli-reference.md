@@ -372,7 +372,7 @@ unknown, given twice or no number, or a `--core` that is not `127.0.0.1:PORT`, a
 or that holds the character U+FFFD. A recognized command exits 1 with
 `refused: <reason>` on standard error when it refuses an operation. `status` exits 3 when
 something needs attention, `watch` exits 3 when it raised an alert and 1 when neither standard output nor
-`--log` took a line of it, and `backup verify` exits 3 when a check was not run. `spend submit`,
+`--log` took a line of it, or when it raised none and standard output did not take its last line, and `backup verify` exits 3 when a check was not run. `spend submit`,
 `refresh submit`, `freeze` and `rotate sweep` exit 0 only when the coordinator's own Bitcoin Core showed every transaction, and exit 1 otherwise. `rotate complete` exits 0 once
 the end of the rotation is recorded, and 1 when it refuses, or when the coins are gone and neither the chain nor an earlier run shows the Escape. Then
 its whole report goes to standard error. A command that cannot write its report exits 1. The display of a submitting command and that success go to
@@ -434,7 +434,8 @@ Usage: btc-policy-operator --help
        watch with --journal FILE keeps the alerts it has told in FILE.<16 characters of the manifest hash>.watch, so
        that a later run tells only new ones. Without --journal every run tells again what the guardians still list.
        status exits 3 when something needs attention,
-       watch exits 3 when it raised an alert and 1 when neither standard output nor --log took a line of it.
+       watch exits 3 when it raised an alert and 1 when neither standard output nor --log took a line of it,
+       or when it raised none and standard output did not take its last line.
        backup verify exits 3 when a check was not run.
        receive prints the vault's one deposit address. It has no index: every deposit reuses this address.
        Before the first mainnet deposit compare it with deriveaddresses of an offline Bitcoin Core.

@@ -296,14 +296,15 @@ def journalRows (path : Option String) : Run Record.Held := do
     throw s!"the record {path} does not exist: check --journal. The record of a new desk is an empty file"
   return Record.read (← readText path)
 
-def poll (net : Net) (path : Option String) (stale : Nat) : Run Poll := do
+/-- `journal` reads the record. -/
+def poll (net : Net) (journal : Run Record.Held) (stale : Nat) : Run Poll := do
   let first ← together (List.range net.vault.nodes.length) (readGuardian net)
   -- A read that starts in the window keeps its normal timeout.
   let last ← together first (recheck net ((← IO.monoMsNow) + 15000))
   let rows := last.map fun reads => guardian net reads stale
   -- A submission writes its id before it sends. Read after the answers, the journal holds each
   -- commitment and each spend of this coordinator that they name.
-  let record ← journalRows path
+  let record ← journal
   return ⟨rows, record, distinct ((rows.flatMap (·.pending)).filter (!record.ids.contains ·))⟩
 
 def report (vault : Sealed) (key : Option Node.Secret.Key) (bearers : Nat → Option ByteArray)

@@ -59,7 +59,8 @@ private def modes : String :=
   "\n       watch with --journal FILE keeps the alerts it has told in FILE.<16 characters of the manifest hash>.watch, so" ++
   "\n       that a later run tells only new ones. Without --journal every run tells again what the guardians still list." ++
   "\n       status exits 3 when something needs attention," ++
-  "\n       watch exits 3 when it raised an alert and 1 when neither standard output nor --log took a line of it." ++
+  "\n       watch exits 3 when it raised an alert and 1 when neither standard output nor --log took a line of it," ++
+  "\n       or when it raised none and standard output did not take its last line." ++
   "\n       backup verify exits 3 when a check was not run." ++
   "\n       receive prints the vault's one deposit address. It has no index: every deposit reuses this address." ++
   "\n       Before the first mainnet deposit compare it with deriveaddresses of an offline Bitcoin Core." ++
