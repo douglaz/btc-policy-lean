@@ -9,7 +9,7 @@ one `S25Core` state and steps it through thin adapters for
 HTTP, the authenticated channel, its clocks and Bitcoin Core. The conformance record maps
 each specification requirement to the runtime assertions, planted controls and theorems that
 check it against specification commit
-[`74e9401`](https://github.com/douglaz/btc-policy-spec/tree/74e9401eb9e15f7e09813ee3c0c1e9b455536a4e).
+[`94197a4`](https://github.com/douglaz/btc-policy-spec/tree/94197a45aae5294743eba5351463162b7f9da6e9).
 [Node conformance record](../conformance/minimal-node.yml)
 
 ## Build and run
@@ -445,6 +445,8 @@ Every pass, ten seconds apart, takes the first source that serves (`WTC-6`):
    While the wallet knows one, the read supplies nothing and the walk serves, so an Escape that Core
    evicted is sent again. The same holds while `listlockunspent` names a coin: Core leaves a coin
    that is locked with `lockunspent` out of the list too.
+   Never edit this wallet. The node does not notice that `removeprunedfunds` took a transaction out
+   of it, and can then count too small a vault (`WTC-8`).
 2. **A walk of the new blocks**, at most 32 in one step, each linked to the one before it. When the
    chain replaced the top of what the cache holds, the walk first undoes those blocks, at most 100.
    It reads each by its hash and undoes it with its own data, last transaction first. The result is
