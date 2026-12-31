@@ -30,8 +30,8 @@ REPO = Path(__file__).resolve().parents[2]
 sys.path[:0] = [str(REPO / "tests/regtest"), str(REPO / "tests"), str(REPO / "tests/node")]
 import f22_audit as audit_stats  # noqa: E402
 import ceremony as c  # noqa: E402
+import journey as j  # noqa: E402
 import lifecycle as l  # noqa: E402
-import plan  # noqa: E402
 from ceremony import insist  # noqa: E402
 from journey import until  # noqa: E402
 
@@ -157,9 +157,9 @@ def steady(vault):
 def shortened(user, path):
     """Signs the one input of a planned file again until its signature has 70 DER bytes."""
     raw = base64.b64decode(path.read_text())
-    first, rest = plan.fields(raw[5:])
-    tx, row = first[b"\0"], plan.fields(rest)[0]
-    insist(tx[4] == 1, "a planned transaction has more than one input")
+    top, inputs, _ = j.psbt_maps(path.read_text())
+    insist(len(inputs) == 1, "a planned transaction has more than one input")
+    tx, row = top[b"\0"], inputs[0]
     point, sequence, old = tx[5:41], tx[42:46], row[b"\2" + c.public(user)]
     digest = l.hash256(tx[:4] + l.hash256(point) + l.hash256(sequence) + point + l.blob(row[b"\5"]) + row[b"\1"][:8] +
                        sequence + l.hash256(tx[47:-4]) + tx[-4:] + l.le(1, 4))

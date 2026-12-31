@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """The parts of the pilot kit (deploy/pilot) that run without a VM.
 
-The scripts parse, vm.nix parses, the drills and the soak import, the F22 byte count reads a
+The scripts parse, vm.nix parses, the drills and the soak import and find every name they use, the F22 byte count reads a
 pcap the way the drill needs, the report renders a record, --rust-members changes the guardian
 program of the VMs it names and nothing else, up.sh refuses what it must before it
 builds or boots anything, down.sh signals no process its PID files name unless that process runs
@@ -9,6 +9,7 @@ the program the file belongs to, the signet configurations carry their caches an
 funding estimate and fees follow the unit, and the signet sync stops at once on a dead bitcoind. Booting the five VMs is the separate smoke run of
 deploy/pilot/README.md."""
 
+import ast
 import hashlib
 import json
 from pathlib import Path
@@ -20,7 +21,7 @@ import subprocess
 import sys
 import tempfile
 import time
-from types import SimpleNamespace
+from types import ModuleType, SimpleNamespace
 from unittest.mock import patch
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -28,7 +29,7 @@ KIT = ROOT / "deploy/pilot"
 sys.path[:0] = [str(KIT)]
 import drills  # noqa: E402
 import f22_pilot  # noqa: E402
-import soak  # noqa: E402, F401
+import soak  # noqa: E402
 
 SCRIPTS = ("up.sh", "down.sh", "status.sh", "ssh.sh", "desk.sh")
 
@@ -36,6 +37,16 @@ SCRIPTS = ("up.sh", "down.sh", "status.sh", "ssh.sh", "desk.sh")
 def insist(condition, reason):
     if not condition:
         raise ValueError(reason)
+
+
+def names():
+    """Every name the kit takes from another module is there: no gate runs the drills that need the VMs."""
+    for script in (drills, f22_pilot, soak):
+        for node in ast.walk(ast.parse(Path(script.__file__).read_text())):
+            if isinstance(node, ast.Attribute) and isinstance(node.value, ast.Name):
+                module = vars(script).get(node.value.id)
+                insist(not isinstance(module, ModuleType) or hasattr(module, node.attr),
+                       f"{Path(script.__file__).name}:{node.lineno}: no {node.value.id}.{node.attr}")
 
 
 def frame(source, destination, sport, dport, sequence, payload):
@@ -472,6 +483,7 @@ def main():
     subprocess.run(["nix-instantiate", "--parse", KIT / "vm.nix"], check=True, stdout=subprocess.DEVNULL)
     with tempfile.TemporaryDirectory(prefix="pilot-kit-") as directory:
         folder = Path(directory)
+        names()
         byte_count(folder)
         report(folder)
         mixed_members(folder)
@@ -485,7 +497,7 @@ def main():
         soak_safety(folder)
         stop_after_partial_soak_init(folder)
         soak_secret_scan(folder)
-    print("pilot kit: scripts and vm.nix parse, byte count, report, mixed members, up.sh refusals, down.sh spares strangers, "
+    print("pilot kit: scripts and vm.nix parse, names, byte count, report, mixed members, up.sh refusals, down.sh spares strangers, "
           "signet configurations, amounts, sync fail-fast: PASS")
 
 
