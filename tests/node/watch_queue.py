@@ -13,7 +13,7 @@ import sys
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 import ceremony as c
-from watch import Guardian, answer, guardians, recovery, records, stage, stale, sync, watch
+from watch import Guardian, answer, guardians, recovery, records, stage, stale, watch
 
 EVENTS = DOWN, SPENT, MOVED, GAP, BURST = ("GUARDIAN_UNREACHABLE_OR_STALE", "RECOVERY_PATH_SPEND", "UNRECOGNIZED_SPEND",
                                            "EVENT_GAP", "CHANNEL_FRESHNESS_REJECT_BURST")
@@ -34,7 +34,7 @@ def polls(vault, name, scripts, *args, expect=3):
     log = desk / f"{name}.jsonl"
     log.unlink(missing_ok=True)
     with ExitStack() as stack:
-        guardians(stack, ports, [*scripts, *([[QUIET]] * (5 - len(scripts)))], synchronized=True)
+        guardians(stack, ports, [*scripts, *([[QUIET]] * (5 - len(scripts)))])
         printed = watch(operator, sealed, desk, "--count", max(map(len, scripts)), "--interval", 0, "--log", log, *args,
                         expect=expect)
     told, lines = [[]], []
@@ -74,10 +74,10 @@ def consumed(vault):
 
 
 def last_words(vault):
-    """What a guardian listed is told and consumed, also when its last health read of the same poll fails."""
-    told, _ = polls(vault, "last-words", [[answer(alerts=[recovery(txid("a"))], chain=sync("scanning")), answer(health=False)]])
+    """What a guardian listed is told and consumed, also when its health is not read in the same poll."""
+    told, _ = polls(vault, "last-words", [[answer(health=None, alerts=[recovery(txid("a"))])]])
     c.insist(told == [[(DOWN, "raised", 0, "unreachable (an unexpected HTTP status)"),
-                       (SPENT, "raised", 0, "reported by 1 of 5")], []], f"a failed health read lost a spend: {told}")
+                       (SPENT, "raised", 0, "reported by 1 of 5")]], f"a failed health read lost a spend: {told}")
 
 
 def explained(vault):
@@ -103,22 +103,24 @@ def agreed(vault):
 
 def freshness(vault):
     """The first count of a run, 0 included, and the first after a pause are a baseline; the rises of all peers add up.
-    A queue that dropped events gives no count to a peer it does not name."""
+    A queue that dropped events gives no count to a peer it does not name, and one that is not read ends no burst."""
     def step(*counts, **more):
         return answer(alerts=[stale(peer, count) for peer, count in enumerate(counts)], **more)
 
-    def both(count):
-        return answer(alerts=[stale(1, count), stale(1, 1)])
+    def both(count, **more):
+        return answer(alerts=[stale(1, count), stale(1, 1)], **more)
 
     told, _ = polls(vault, "freshness", [
-        [both(4), both(7), both(7)], [step(5, 0, 5), step(7, 0, 7), step(7, 0, 7)],
-        [step(0, 40), step(0, 40), step(0, 43, delay=3)],
+        [both(4), both(7), both(7), both(7, delay=5)],
+        [step(5, 0, 5), step(7, 0, 7), step(7, 0, 7), step(7, 0, 7, delay=5)],
+        [step(0, 40), step(0, 40), step(0, 40), step(0, 43, delay=5)],
         [step(10, cursor=5), step(12, 1, cursor=6), step(12, 1, cursor=6)],
-        [QUIET, step(3), step(3)]], "--burst-secs", 2)
+        [QUIET, step(3), answer(alerts=None), step(3, delay=5)]], "--burst-secs", 4)
     dropped = [row for poll in told for row in poll if row[2] == 3]
     c.insist(dropped == [(GAP, "raised", 3, "alerts dropped")], f"watch counted rejects of a queue that dropped events: {dropped}")
-    c.insist(told == [[(GAP, "raised", 3, "alerts dropped")], *(
-        [(BURST, state, node, "burst") for node in (0, 1, 4)] for state in ("raised", "cleared"))],
+    raised, cleared = ([(BURST, state, node, "burst") for node in (0, 1, 4)] for state in ("raised", "cleared"))
+    unread, read = ((DOWN, state, 4, "alerts not read") for state in ("raised", "cleared"))
+    c.insist(told == [[(GAP, "raised", 3, "alerts dropped")], raised, [unread], [read, *cleared]],
              f"watch reject bursts differ: {told}")
 
 
@@ -193,7 +195,7 @@ def halfheard(vault):
     """One output that takes a line is enough. A line that it took in part is ended before the next one."""
     operator, sealed, ports, desk = vault
     journal, file = record(vault, "halfheard")
-    out, log, limit = desk / "halfheard.out", desk / "halfheard.jsonl", 64 * 512
+    out, log, limit = desk / "screen", desk / "halfheard.jsonl", 64 * 512
     # The first line meets the limit on a file's size. Then there is room again, and the log takes nothing more.
     out.write_bytes(b"\n" * (limit - 20))
     log.write_text('{"at":')  # What an earlier run left.
@@ -207,6 +209,7 @@ def halfheard(vault):
             operator, "watch", "--sealed", sealed, "--journal", journal, "--count", 3, "--interval", 0, "--log", log, *swap))],
             env={}, cwd=desk, stdout=stream, stderr=subprocess.PIPE, text=True, timeout=60)
     first, *rows = out.read_text().splitlines()
+    out.unlink()
     broken, line = Path(f"{log}.1").read_text().splitlines()
     c.insist(ended.returncode == 3 and [row[:6] for row in rows] == ["watch:", '{"at":'] * 2 + ["watch:"] * 2
              and len(first) == 20 and line.startswith(first) and broken == '{"at":' and json.loads(line)["class"] == MOVED

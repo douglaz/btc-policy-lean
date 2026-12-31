@@ -66,18 +66,20 @@ private def quorum (rows : List Status.Row) (threshold : Nat) : Option Alert :=
       ("guardians", Json.array (down.map toString))] }
 
 /-- The rises of the reject counts, kept for the burst window, and the guardians whose rises within it reach
-    the burst size. The first count that a run reads for a peer is its baseline, and so is one after a longer
+    the burst size. A rise counts at the moment at which its answer was read. The first count that a run reads for a peer is its baseline, and so is one after a longer
     pause and one below the last: rejects older than the run are no burst. -/
-private def freshness (settings : Settings) (memory : Memory) (rows : List Status.Row) (now : Nat) :
+private def freshness (settings : Settings) (memory : Memory) (rows : List Status.Row) :
     Memory × List Alert := Id.run do
   let mut counts := memory.counts
-  let mut rejects := memory.rejects.filter fun (at_, _, _) => now ≤ at_ + settings.burstSecs * 1000
+  let mut rejects := memory.rejects
   for row in rows do
+    let recent := fun (at_ : Nat) => row.heard ≤ at_ + settings.burstSecs * 1000
+    rejects := rejects.filter fun (at_, index, _) => index != row.index || recent at_
     for (peer, count) in (row.queue.map (·.counts)).getD [] do
       if let some (_, seen, at_) := counts.find? (·.1 == (row.index, peer)) then
-        if seen < count && now ≤ at_ + settings.burstSecs * 1000 then
-          rejects := rejects ++ [(now, row.index, count - seen)]
-      counts := ((row.index, peer), count, now) :: counts.filter (·.1 != (row.index, peer))
+        if seen < count && recent at_ then
+          rejects := rejects ++ [(row.heard, row.index, count - seen)]
+      counts := ((row.index, peer), count, row.heard) :: counts.filter (·.1 != (row.index, peer))
   let alerts := (List.range rows.length).filterMap fun index =>
     let total := (rejects.filter (·.2.1 == index)).foldl (· + ·.2.2) 0
     if total == 0 || total < settings.burst then none else some {
@@ -131,9 +133,8 @@ private def events (memory : Memory) (poll : Status.Poll) : List Kept × List Al
           "look at the vault's coins with your own Bitcoin Core" }]) : Option (List (Option Alert))).getD []
   (kept, alerts.filterMap id)
 
-/-- The conditions that hold now, and the events no earlier poll reported. `now` is a moment of `Memory`. -/
-def assess (vault : Sealed) (settings : Settings) (memory : Memory) (poll : Status.Poll)
-    (now : Nat) :
+/-- The conditions that hold now, and the events no earlier poll reported. -/
+def assess (vault : Sealed) (settings : Settings) (memory : Memory) (poll : Status.Poll) :
     Memory × List Alert × List Alert :=
   let rows := poll.rows
   let down := rows.filterMap fun row => (row.down.map fun why => {
@@ -183,7 +184,7 @@ def assess (vault : Sealed) (settings : Settings) (memory : Memory) (poll : Stat
       summary := s!"guardian {index} holds a commitment that this journal did not submit. " ++
         "Freeze before the Hold ends; `pending` compares the guardians",
       members := [("guardian", toString index)] : Alert }
-  let (memory, bursts) := freshness settings memory rows now
+  let (memory, bursts) := freshness settings memory rows
   let (kept, spends) := events memory poll
   ({ memory with kept, pending := pending.map fun (index, ids, _) => (index, ids) },
     down ++ (quorum rows vault.threshold).toList ++ locked ++ unavailable ++ failing ++ bursts ++ unrequested, spends)
@@ -292,7 +293,7 @@ def run (vault : Sealed) (key : Option Node.Secret.Key) (bearers : Nat → Optio
       for _ in [:settings.interval] do IO.sleep 1000
     let poll ← Status.poll net settings.journal settings.stale
     let now ← Coordinator.unixNow
-    let (next, conditions, events) := assess vault settings memory poll (← IO.monoMsNow)
+    let (next, conditions, events) := assess vault settings memory poll
     let moved := changes memory.active conditions ++ events.map ("raised", ·)
     let mut heard := true
     for (state, alert) in moved do

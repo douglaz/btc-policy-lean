@@ -1,12 +1,13 @@
 """`btc-policy-operator watch` against five scripted guardians on loopback.
 
 Each fake guardian answers `/healthz`, `/pending` and `/events` from a script with one entry per
-poll, so one `watch --count N --interval 0` run sees every alert class raised and cleared in a
+poll, which it knows by the polls that the watch has told of, so one `watch --count N --interval 0` run sees every alert class raised and cleared in a
 known order. The hook is a shell script that records its arguments and environment. Nothing the
 guardians choose, text, id or number, reaches it, the log or the output."""
 
 import base64
-from contextlib import ExitStack
+from concurrent.futures import ThreadPoolExecutor
+from contextlib import ExitStack, suppress
 import hashlib
 import http.server
 import json
@@ -55,10 +56,12 @@ def stale(peer, count, skew=-400):
 
 
 class Guardian(http.server.BaseHTTPRequestHandler):
-    """Serves a script indexed by health reads of this guardian or by a ready poll marker."""
+    """Serves a script indexed by the polls of a watch. Another command polls once: then each read of `/healthz`
+    takes the next entry, and the other reads the first. An entry without `health` answers nothing but errors, and one
+    whose `health` is None answers the other reads."""
     protocol_version = "HTTP/1.1"
-    # The last credential that each port was given.
-    credentials = {}
+    # The last credential that each port was given, and where the watch over it writes its lines.
+    credentials, screens = {}, {}
 
     def log_message(self, *_):
         pass
@@ -69,20 +72,24 @@ class Guardian(http.server.BaseHTTPRequestHandler):
         self.send_header("Content-Type", "application/json")
         self.send_header("Content-Length", str(len(body)))
         self.send_header("Connection", "close")
-        self.end_headers()
-        self.wfile.write(body)
+        # A reader that has waited long enough is gone.
+        with suppress(ConnectionError):
+            self.end_headers()
+            self.wfile.write(body)
 
     def do_GET(self):
         server = self.server
         self.credentials[server.server_port] = self.headers.get("Authorization")
-        if self.path == "/healthz":
-            server.polls += 1
-        step = server.script[min(server.poll_marker.polls, len(server.script)) - 1]
-        if not step["health"]:
+        screen, number = self.screens[server.server_port], 0
+        if screen.exists():
+            number = screen.read_bytes().count(b"watch: poll ")
+        elif self.path == "/healthz":
+            number = server.healths = server.healths + 1
+        step = server.script[min(number, len(server.script) - 1)]
+        time.sleep(step["delay"])
+        if step["health"] is False or step["health"] is None and self.path == "/healthz":
             return self.reply(503, {"error": "down"})
         if self.path == "/healthz":
-            if step["delay"]:
-                time.sleep(step["delay"])
             tick = int(time.time()) - step["age"]
             return self.reply(200, {"serving": True, "locked_down": step["locked"], "last_deadline_tick": tick,
                                     "generation_claimed": True, "vault_wallet_serving": True, **step["chain"]})
@@ -105,14 +112,11 @@ class Guardian(http.server.BaseHTTPRequestHandler):
         return self.reply(404, {"error": "unknown"})
 
 
-def guardians(stack, ports, scripts, synchronized=False):
-    marker, servers = None, []
+def guardians(stack, ports, scripts):
+    servers = []
     for port, script in zip(ports, scripts):
         server = http.server.ThreadingHTTPServer((l.HOST, port), Guardian)
-        server.script, server.polls, server.turned_away = script, 0, []
-        server.poll_marker = marker or server
-        if synchronized:
-            marker = server.poll_marker
+        server.script, server.healths, server.turned_away = script, -1, []
         threading.Thread(target=server.serve_forever, kwargs={"poll_interval": 0.05}, daemon=True).start()
         stack.callback(server.server_close)
         stack.callback(server.shutdown)
@@ -141,45 +145,51 @@ def hook(folder, failing="", inherited=None):
 
 
 def watch(operator, sealed, folder, *args, expect, env=None, pass_fds=(), under=()):
-    result = subprocess.run([str(a) for a in (*under, operator, "watch", "--sealed", sealed, *args)], env=env or {}, cwd=folder,
-                            capture_output=True, timeout=120, pass_fds=pass_fds)
-    c.insist(result.returncode == expect,
-             f"watch exited {result.returncode}, not {expect}: {result.stdout.decode()[-600:]} {result.stderr.decode()[-300:]}")
-    c.insist(HOOK_SPEECH.encode() not in result.stdout + result.stderr, "the hook's output reached the watch's streams")
-    return result.stdout.decode()
+    screen = folder / "screen"
+    with screen.open("wb") as stream:
+        result = subprocess.run([str(a) for a in (*under, operator, "watch", "--sealed", sealed, *args)], env=env or {}, cwd=folder,
+                                stdout=stream, stderr=subprocess.PIPE, timeout=120, pass_fds=pass_fds)
+    printed, said = screen.read_text(), result.stderr.decode()
+    screen.unlink()
+    c.insist(result.returncode == expect, f"watch exited {result.returncode}, not {expect}: {printed[-600:]} {said[-300:]}")
+    c.insist(HOOK_SPEECH not in printed + said, "the hook's output reached the watch's streams")
+    return printed
 
 
 def records(path):
     return [json.loads(line) for line in path.read_text().splitlines()] if path.exists() else []
 
 
-def chain_readiness(ports, operator, sealed, desk, journal):
-    ready, catching, scanning = answer(), answer(chain=sync("catching_up")), answer(chain=sync("scanning", 0))
+def status(vault, scripts, *args):
+    """What one `status` says and how long it takes, and when each guardian turned a read away."""
+    operator, sealed, ports, desk = vault
+    with ExitStack() as stack:
+        servers = guardians(stack, ports, scripts)
+        started = time.monotonic()
+        result = subprocess.run([operator, "status", "--sealed", sealed, *args], env={}, cwd=desk, capture_output=True,
+                                timeout=150)
+        return (result.returncode, result.stdout.decode().splitlines(), time.monotonic() - started,
+                [server.turned_away for server in servers])
 
-    def status(scripts, *args):
-        with ExitStack() as stack:
-            guardians(stack, ports, scripts)
-            started = time.monotonic()
-            result = subprocess.run([operator, "status", "--sealed", sealed, *args], env={}, cwd=desk,
-                                    capture_output=True, timeout=65)
-            return result.returncode, result.stdout.decode().splitlines(), time.monotonic() - started
+
+def repeated(vault):
+    """The health of a guardian that is not chain-ready is read again, and the last read decides."""
+    ready, catching, scanning = answer(), answer(chain=sync("catching_up")), answer(chain=sync("scanning", 0))
 
     def chain(**members):
         return {"vault_chain_sync": members}
 
-    unreported = "VAULT CHAIN SYNC NOT REPORTED"
     malformed = [sync("ready", -1), chain(state="ready", percent=None, automatic_escape_chain_ready=False),
                  chain(state="ready", automatic_escape_chain_ready=True)]
-    code, lines, _ = status([[catching, ready], [scanning, ready],
-                             *[[answer(age=600, chain=value), ready] for value in malformed]])
+    code, lines, *_ = status(vault, [[catching, ready], [scanning, answer(health=False), ready],
+                                     *[[answer(age=600, chain=value), ready] for value in malformed]])
     c.insist(code == 0 and all("vault coins at the tip" in line for line in lines[:5]) and lines[-1] == "status: ok",
              f"status missed the ready health recheck: {lines}")
     slow_scan = answer(chain=sync("scanning", 12), delay=5.5)
     pending = "ab" * 32
-    code, lines, elapsed = status([[catching], [ready], [scanning, slow_scan],
-                                   [catching, answer(locked=True)],
-                                   [answer(chain=sync("scanning"), pending=[pending]), answer(health=False)]],
-                                  "--stale-secs", "10")
+    code, lines, elapsed, _ = status(vault, [[catching], [ready], [scanning, slow_scan], [catching, answer(locked=True)],
+                                             [answer(chain=sync("scanning"), pending=[pending]), answer(health=False)]],
+                                     "--stale-secs", "10")
     c.insist("vault coins at the tip" in lines[1] and not any("STALE" in line for line in lines),
              f"status aged a heartbeat by the recheck period: {lines}")
     c.insist(code == 3 and lines[-1] == "status: ATTENTION" and
@@ -189,12 +199,36 @@ def chain_readiness(ports, operator, sealed, desk, journal):
              "PENDING NOT SUBMITTED HERE: 1 at guardians [4]; `pending` compares them" in lines,
              f"status accepted persistent catching_up or counted it as a signing loss: {lines}")
     c.insist(16 <= elapsed < 27, f"status did not use one shared recheck period: {elapsed:.1f} s")
+
+
+def slow_answers(vault):
+    """Every surface of every guardian is read at once, and what one of them does not give hides nothing else. One that
+    serves another reader is asked again each second, within the time of one read (`API-22`)."""
+    spent = "cd" * 32
+    code, lines, elapsed, asked = status(vault, [[answer(busy=2)], [answer(busy=99)], [answer(delay=12)], [answer(delay=12)],
+                                                 [answer(health=None, pending=[spent], alerts=[recovery(spent)])]])
+    c.insist("pending 0" in lines[0] and "PENDING UNREAD (HTTP 429)" in lines[1] and code == 3,
+             f"status took a busy guardian for a lost one: {lines}")
+    c.insist(len(asked[1]) <= 10 and all(after - before > 0.9 for times in asked for before, after in zip(times, times[1:])),
+             f"status asked a busy guardian too often: {asked}")
+    c.insist(lines[4].endswith(": UNREACHABLE (an unexpected HTTP status), pending 1, ALERTS [RECOVERY_PATH_SPEND]")
+             and "PENDING NOT SUBMITTED HERE: 1 at guardians [4]; `pending` compares them" in lines,
+             f"a failed health read hid what else a guardian said: {lines}")
+    c.insist(all(line.endswith(": UNREACHABLE") for line in lines[2:4]) and elapsed < 19,
+             f"dead guardians cost more than the time of one read: {elapsed:.1f} s, {lines}")
+
+
+def reported(vault):
+    unreported = "VAULT CHAIN SYNC NOT REPORTED"
     cases = [(sync("ready"), "vault coins at the tip"), (sync("stalled", 100), "SCAN STALLED 100%"),
              (sync("never_synced"), "NEVER SYNCED"), ({}, unreported), (sync("scanning", 101), unreported)]
-    code, lines, _ = status([[answer(chain=value)] for value, _ in cases])
+    code, lines, *_ = status(vault, [[answer(chain=value)] for value, _ in cases])
     c.insist(code == 3 and lines[-1] == "status: ATTENTION" and
              all(label in lines[i] for i, (_, label) in enumerate(cases)), f"status chain sync: {lines}")
 
+
+def chain_alerts(vault):
+    ready, (operator, sealed, ports, desk) = answer(), vault
     log = desk / "watch-chain.jsonl"
     with ExitStack() as stack:
         guardians(stack, ports, [
@@ -203,8 +237,8 @@ def chain_readiness(ports, operator, sealed, desk, journal):
              answer(health=False), ready],
             [answer(chain={}), answer(chain=sync("never_synced")), ready],
             *([[ready]] * 2),
-        ], synchronized=True)
-        printed = watch(operator, sealed, desk, *journal, "--count", 4, "--interval", 0, "--log", log, expect=3)
+        ])
+        printed = watch(operator, sealed, desk, "--journal", desk / "journal", "--count", 4, "--interval", 0, "--log", log, expect=3)
     moves = [(row["key"], row["state"], row["level"]) for row in records(log) if row["class"] == ESCAPE]
     c.insist(moves == [
         ("guardian 1", "raised", "stalled"), ("guardian 2", "raised", "not reported"),
@@ -213,19 +247,6 @@ def chain_readiness(ports, operator, sealed, desk, journal):
     ], f"watch Automatic Escape transitions differ: {moves}")
     c.insist("watch: poll 3: 4 of 5 guardians can sign, 3 alert(s) active" in printed,
              "watch dropped the Automatic Escape alert while its guardian was unreachable")
-
-
-def slow_answers(ports, operator, sealed, desk):
-    """`API-22`: a guardian that serves another reader is asked again each second, within the time of one read."""
-    with ExitStack() as stack:
-        servers = guardians(stack, ports, [[answer(busy=2)], [answer(busy=99)], *([[answer()]] * 3)])
-        result = subprocess.run([operator, "status", "--sealed", sealed], env={}, cwd=desk, capture_output=True, timeout=120)
-        asked = [server.turned_away for server in servers]
-    lines = result.stdout.decode().splitlines()
-    c.insist("pending 0" in lines[0] and "PENDING UNREAD (HTTP 429)" in lines[1] and result.returncode == 3,
-             f"status took a busy guardian for a lost one: {lines}")
-    c.insist(len(asked[1]) <= 10 and all(after - before > 0.9 for times in asked for before, after in zip(times, times[1:])),
-             f"status asked a busy guardian too often: {asked}")
 
 
 def forget(desk):
@@ -292,16 +313,24 @@ def stage(root, node, operator, inventory):
     desk = root / "desk"
     desk.mkdir()
     (desk / "journal").write_text("aa" * 32 + "\n")
+    Guardian.screens |= dict.fromkeys(ports, desk / "screen")
     return vault.sealed, ports, desk
 
 
 def reads(root, node, operator, inventory):
-    """How a poll reads the guardians, which takes as long as its slowest answer."""
-    sealed, ports, desk = stage(root, node, operator, inventory)
-    chain_readiness(ports, operator, sealed, desk, ("--journal", desk / "journal"))
-    slow_answers(ports, operator, sealed, desk)
-    c.scan_evidence(desk, inventory)
-    print("reads: Automatic Escape readiness, repeated health reads and busy guardians: PASS")
+    """How a poll reads the guardians. It waits for them most of the time, so the cases run side by side."""
+    def run(case, vault):
+        case(vault)
+        c.scan_evidence(vault[3], inventory)
+
+    vaults = []
+    for case in (cases := (slow_answers, repeated, reported, chain_alerts)):
+        (root / case.__name__).mkdir()
+        vaults.append((operator, *stage(root / case.__name__, node, operator, inventory)))
+    with ThreadPoolExecutor(len(cases)) as pool:
+        for job in [pool.submit(run, *work) for work in zip(cases, vaults)]:
+            job.result()
+    print("reads: Automatic Escape readiness, repeated health reads, busy and dead guardians: PASS")
 
 
 def check(root, node, operator, inventory):

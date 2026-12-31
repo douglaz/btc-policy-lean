@@ -2246,13 +2246,8 @@ def node_controls(plant):
     @plant("status-window-per-guardian")
     def run(scratch):
         replace_once(scratch / "Operator/Status.lean",
-                     "  let deadline := (← IO.monoMsNow) + 15000\n"
-                     "  let jobs ← first.mapM fun reads =>\n"
-                     "    if waitsForChain reads.health then IO.asTask (recheck net reads deadline) .dedicated\n"
-                     "    else pure (Task.pure (.ok reads))\n"
-                     "  let last ← jobs.mapM fun job => do (IO.ofExcept (← IO.wait job) : IO Reads)\n",
-                     "  let last ← first.mapM fun reads => do\n"
-                     "    recheck net reads ((← IO.monoMsNow) + 15000)\n")
+                     "  let last ← together first (recheck net ((← IO.monoMsNow) + 15000))\n",
+                     "  let last ← first.mapM fun reads => do recheck net ((← IO.monoMsNow) + 15000) reads\n")
         command(("lake", "build", "btc-policy-node", "btc-policy-operator", "btc-policy-verify"), scratch)
         expect_failure((sys.executable, "-I", "tests/node/kit.py", "--only", "reads"), scratch,
                        "kit: status did not use one shared recheck period: ")
@@ -2274,11 +2269,27 @@ def node_controls(plant):
         expect_failure((sys.executable, "-I", "tests/node/kit.py", "--only", "reads"), scratch,
                        "kit: status took a busy guardian for a lost one: ")
 
+    for name, old, new, diagnostic in (
+            ("status-guardians-in-turn", "  let jobs ← items.mapM fun item => IO.asTask (act item) .dedicated\n"
+             "  jobs.mapM fun job => do IO.ofExcept (← IO.wait job)\n", "  items.mapM act\n",
+             "dead guardians cost more than the time of one read: "),
+            ("status-unread-health-hides-rest", "  let (events, heard) ← IO.ofExcept (← IO.wait events)\n",
+             "  let (events, heard) ← IO.ofExcept (← IO.wait events)\n"
+             '  unless health.isOk do return ⟨index, asked, health, .error "unreachable", .error "unreachable", heard⟩\n',
+             "a failed health read hid what else a guardian said: "),
+            ("status-recheck-ends-unread", "while !chainReady reads.health do", "while reads.health.isOk && !chainReady reads.health do",
+             "status missed the ready health recheck: ")):
+        @plant(name)
+        def run(scratch, old=old, new=new, diagnostic=diagnostic):
+            replace_once(scratch / "Operator/Status.lean", old, new)
+            command(("lake", "build", "btc-policy-node", "btc-policy-operator", "btc-policy-verify"), scratch)
+            expect_failure((sys.executable, "-I", "tests/node/kit.py", "--only", "reads"), scratch, "kit: " + diagnostic)
+
     @plant("status-journal-before-answers")
     def run(scratch):
         replace_once(scratch / "Operator/Status.lean", "  let record ← journalRows path\n", "")
-        replace_once(scratch / "Operator/Status.lean", "  let first ← (List.range net.vault.nodes.length)",
-                     "  let record ← journalRows path\n  let first ← (List.range net.vault.nodes.length)")
+        replace_once(scratch / "Operator/Status.lean", "  let first ← together",
+                     "  let record ← journalRows path\n  let first ← together")
         command(("lake", "build", "btc-policy-node", "btc-policy-operator", "btc-policy-verify"), scratch)
         expect_failure((sys.executable, "-I", "tests/node/kit.py", "--only", "watch"), scratch,
                        "kit: an own spend taken for a foreign one by status: ")
@@ -2374,6 +2385,8 @@ def node_controls(plant):
              "a failed health read lost a spend: "),
             ("watch-dropped-reject-read-as-none", "Status", "if queue.held < cursor then [] else", "",
              "watch counted rejects of a queue that dropped events: "),
+            ("watch-unread-queue-ends-burst", "Watch", "index != row.index || recent at_",
+             "index != row.index || (row.queue.isSome && recent at_)", "watch reject bursts differ: "),
             ("watch-gap-untold", "WatchMemory", 'then some "alerts dropped" else none', "then none else none", "watch did not tell of lost events: "),
             ("watch-consumed-before-line", "Watch", "if let (true, some file) := (heard, file) then", "if let some file := file then",
              "an event was kept as consumed before its line: "),

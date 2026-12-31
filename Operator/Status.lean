@@ -36,6 +36,8 @@ structure Row where
   pendingRead : Bool := false
   /-- The chain readiness level from an answering health surface. -/
   chainLevel : Option String := none
+  /-- When the read of its alerts ended, in milliseconds of the clock that is never set back. -/
+  heard : Nat
   /-- Each peer whose delivery row the last health answer had, and whether that link is failing (`API-19`). -/
   links : List (Nat × Bool) := []
 
@@ -71,29 +73,42 @@ private structure Reads where
   /-- The wall clock when the last health read began: the rest of a poll does not age a heartbeat. -/
   asked : Nat
   health : Answer
-  pending : Answer := .error "unreachable"
-  events : Answer := .error "unreachable"
+  pending : Answer
+  events : Answer
+  /-- When the read of the alerts ended, on the clock that is never set back. -/
+  heard : Nat
 
+/-- The results of `act` for all items at once, in their order. -/
+private def together (items : List α) (act : α → IO β) : IO (List β) := do
+  let jobs ← items.mapM fun item => IO.asTask (act item) .dedicated
+  jobs.mapM fun job => do IO.ofExcept (← IO.wait job)
+
+/-- The three surfaces of one guardian side by side: one that is not read hides no other, and a dead guardian
+    costs the time of one read. -/
 private def readGuardian (net : Net) (index : Nat) : IO Reads := do
+  let pending ← IO.asTask (net.read index "/pending") .dedicated
+  let events ← IO.asTask (do return (← net.read index "/events?since=0", ← IO.monoMsNow)) .dedicated
   let asked ← Coordinator.unixNow
   let health ← net.read index "/healthz"
-  unless health.isOk do return { index, asked, health }
-  return ⟨index, asked, health, ← net.read index "/pending", ← net.read index "/events?since=0"⟩
+  let (events, heard) ← IO.ofExcept (← IO.wait events)
+  return { index, asked, health, pending := ← IO.ofExcept (← IO.wait pending), events, heard }
 
-private def waitsForChain (answer : Answer) : Bool :=
-  answer.toOption.any fun health => (chainSync health).1 != "ready"
+private def chainReady (answer : Answer) : Bool :=
+  answer.toOption.any fun health => (chainSync health).1 == "ready"
 
-private def recheck (net : Net) (reads : Reads) (deadline : Nat) : IO Reads := do
-  let mut asked := reads.asked
-  let mut health := reads.health
-  while waitsForChain health do
+/-- Reads the health of a guardian that answered and is not chain-ready again, until it is or `last` is over. A read
+    that fails is repeated like the others: the last one decides. -/
+private def recheck (net : Net) (last : Nat) (reads : Reads) : IO Reads := do
+  unless reads.health.isOk do return reads
+  let mut reads := reads
+  while !chainReady reads.health do
+    let started ← IO.monoMsNow
+    if last < started then break
+    reads := { reads with asked := ← Coordinator.unixNow, health := ← net.read reads.index "/healthz" }
     let now ← IO.monoMsNow
-    if deadline ≤ now then break
-    asked ← Coordinator.unixNow
-    health ← net.read reads.index "/healthz"
-    if waitsForChain health then
-      IO.sleep ((min deadline (now + 1000) - (← IO.monoMsNow)).toUInt32)
-  return { reads with asked, health }
+    if last < started + 1000 then break
+    unless chainReady reads.health do IO.sleep (started + 1000 - now).toUInt32
+  return reads
 
 /-- The list `name` of an answer. An answer without it is unreadable, not empty. -/
 private def listed (answer : Answer) (name : String) : Except String (List StrictJson.Value) := do
@@ -178,14 +193,17 @@ private def guardian (net : Net) (reads : Reads) (stale : Nat) : Row := Id.run d
   let events := if queue.isSome then [] else match reads.events with
     | .ok _ => ["EVENTS UNREAD (unreadable reply)"]
     | .error why => [s!"EVENTS UNREAD ({why})"]
+  let alerts := distinct (((listed reads.events "alerts").toOption.getD []).map alertKind)
+  let alerted := if alerts.isEmpty then [] else [s!"ALERTS {alerts}"]
   let health ← match reads.health with
     | .ok health => pure health
     | .error why =>
       let extra := if why == "unreachable" then "" else s!" ({why})"
+      let read := (if unread && !poisoned then [] else [pendingText]) ++ alerted
       return {
-        index, line := s!"{name}: UNREACHABLE{extra}", live := false, locked := false
+        index, line := s!"{name}: {", ".intercalate (s!"UNREACHABLE{extra}" :: read)}", live := false, locked := false
         healthy := false, pending := ids, down := some s!"unreachable{extra}"
-        pendingRead := !unread, queue }
+        pendingRead := !unread, queue, heard := reads.heard }
   let serving := (flag health "serving").getD false
   let locked := (flag health "locked_down").getD false
   let tick := (Json.field health "last_deadline_tick").bind Json.nat
@@ -206,7 +224,6 @@ private def guardian (net : Net) (reads : Reads) (stale : Nat) : Row := Id.run d
     let since := rows.filterMap (Json.field · "failing_since")
     guard !since.isEmpty
     return (member, since.any fun since => !(since matches .null))
-  let alerts := distinct (((listed reads.events "alerts").toOption.getD []).map alertKind)
   let wallet := flag health "vault_wallet_serving"
   let vaultSource := match wallet with
     | some true => "descriptor wallet serving"
@@ -216,8 +233,7 @@ private def guardian (net : Net) (reads : Reads) (stale : Nat) : Row := Id.run d
   let parts := [if serving then "serving" else "NOT SERVING",
     if locked then "LOCKED DOWN" else "not locked down", beat,
     if flag health "generation_claimed" == some true then "generation claimed" else "GENERATION UNCLAIMED",
-    vaultSource, chain, pendingText] ++ events ++
-    (if alerts.isEmpty then [] else [s!"ALERTS {alerts}"]) ++
+    vaultSource, chain, pendingText] ++ events ++ alerted ++
     (if failing.isEmpty then [] else [s!"DELIVERY FAILING to members {members}"])
   let live := serving && !unread && !old
   let healthy := live && !locked && !unread && events.isEmpty && alerts.isEmpty && failing.isEmpty &&
@@ -227,7 +243,7 @@ private def guardian (net : Net) (reads : Reads) (stale : Nat) : Row := Id.run d
     else if unread then some "pending unread"
     else none
   return ⟨index, s!"{name}: {", ".intercalate parts}", live, locked, healthy, ids, down,
-    queue, !unread, some level, links⟩
+    queue, !unread, some level, reads.heard, links⟩
 
 /-- The spending bound `S25.federationSpendBound` proves: with `honest` guardians each
     holding its own window and a spend needing `q` of them, one window releases at most
@@ -260,13 +276,9 @@ def journalRows (path : Option String) : Run Record.Held := do
   return Record.read (← readText path)
 
 def poll (net : Net) (path : Option String) (stale : Nat) : Run Poll := do
-  let first ← (List.range net.vault.nodes.length).mapM fun index => readGuardian net index
+  let first ← together (List.range net.vault.nodes.length) (readGuardian net)
   -- A read that starts in the window keeps its normal timeout.
-  let deadline := (← IO.monoMsNow) + 15000
-  let jobs ← first.mapM fun reads =>
-    if waitsForChain reads.health then IO.asTask (recheck net reads deadline) .dedicated
-    else pure (Task.pure (.ok reads))
-  let last ← jobs.mapM fun job => do (IO.ofExcept (← IO.wait job) : IO Reads)
+  let last ← together first (recheck net ((← IO.monoMsNow) + 15000))
   let rows := last.map fun reads => guardian net reads stale
   -- A submission writes its id before it sends. Read after the answers, the journal holds each
   -- commitment and each spend of this coordinator that they name.
@@ -308,7 +320,7 @@ def report (vault : Sealed) (key : Option Node.Secret.Key) (bearers : Nat → Op
 def pending (vault : Sealed) (key : Option Node.Secret.Key) (bearers : Nat → Option ByteArray)
     (journal : String) : Run String := do
   let net ← Net.open vault key bearers
-  let answers ← (List.range vault.nodes.length).mapM fun index =>
+  let answers ← together (List.range vault.nodes.length) fun index =>
     return (index, pendingIds (← net.read index "/pending"))
   let record := (← journalRows (some journal)).ids
   let lists := answers.filterMap (·.2.toOption)

@@ -913,7 +913,7 @@ its line says.
 
 | Line | Meaning | What to do |
 | --- | --- | --- |
-| `UNREACHABLE`, `UNREACHABLE (HTTP 401)`, `UNREACHABLE (an unexpected HTTP status)` | No answer on the guardian's endpoint, or it refused the read | Check the host and the network. If the process is gone, the guardian is lost: it does not start again |
+| `UNREACHABLE`, `UNREACHABLE (HTTP 401)`, `UNREACHABLE (an unexpected HTTP status)` | No answer on the guardian's endpoint, or it refused the read of its health. What its other two reads gave stands beside it | Check the host and the network. If the process is gone, the guardian is lost: it does not start again |
 | `heartbeat older than N s STALE`, `NO HEARTBEAT` | The guardian's deadline clock has not ticked for `--stale-secs` (60) | Treat it as lost until it ticks again |
 | `LOCKED DOWN` | The guardian saw a freeze. It signs only an Escape | See `FROZEN` and `PARTIAL FREEZE` |
 | `VAULT SCAN FALLBACK` | The guardian's descriptor wallet is not serving: its Core has no wallet support, a wallet read failed and a rebuild is pending, Core does not answer, or a coin of the wallet is locked, so it follows new blocks one at a time | It still protects the vault. Check that the guardian's Core runs with wallet support and that `listlockunspent` on that wallet is empty; the guardian rebuilds its wallet by itself |
@@ -924,7 +924,7 @@ its line says.
 | `NEVER SYNCED: AUTOMATIC ESCAPE UNAVAILABLE` | The guardian has no view of the vault's coins and no scan runs | Normal for a moment after a start. If it stays, check the guardian's Core |
 | `VAULT CHAIN SYNC NOT REPORTED…` | The guardian's chain readiness report is absent or invalid | Compare the versions of the guardian and of this desk |
 | `VAULT SOURCE UNKNOWN` | The health reply lacks the wallet-source flag | Check that the guardian and operator use the same wire revision |
-| `PENDING UNREAD (…)`, `EVENTS UNREAD (…)` | The guardian answered its health check and refused or failed the next read, so its pending spends or its alerts are unknown. `unreadable reply` is an answer that is not whole or not well formed. `watch` judges the alerts by the same test, at its level `alerts not read` | Check the credential this desk reads with (`--key` or `--bearers`), then run `status` again. An unread guardian is never counted as clean |
+| `PENDING UNREAD (…)`, `EVENTS UNREAD (…)` | The guardian refused or failed this read, so its pending spends or its alerts are unknown. `unreadable reply` is an answer that is not whole or not well formed. `watch` judges the alerts by the same test, at its level `alerts not read` | Check the credential this desk reads with (`--key` or `--bearers`), then run `status` again. An unread guardian is never counted as clean |
 | `pending more than 512` | The guardian lists more commitments than a guardian holds in normal use. The number is its own choice, so it is not printed | Compare it with the others by `pending`, and find out why. Do not trust it until you know |
 | `heartbeat older than 512 s` | The guardian's deadline clock has not ticked for more than 512 seconds, and `--stale-secs` allows still more. The age is the guardian's own choice, so no larger one is printed | Check the guardian |
 | `pending unreadable: POISONED` | The guardian met a fault it does not recover from | Count it as lost |
