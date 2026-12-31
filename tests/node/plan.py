@@ -958,7 +958,7 @@ def balances(desk):
     vault, _ = desk.vault(recovery_lock=lock)
     backup = vault.folder / "backup.json"
     shutil.copyfile(vault.sealed / "descriptor-backup.json", backup)
-    flags = ("--core-auth", desk.auth, "--core")
+    flags, nagged = ("--core-auth", desk.auth, "--core"), []
 
     def shows(coins, what):
         """The report as computed here from Bitcoin Core's own headers."""
@@ -979,6 +979,11 @@ def balances(desk):
             with Proxy(core, lambda *_: None) as proxy:
                 run = desk.ask("balance", *source, *flags, f"{j.HOST}:{proxy.server_port}")
             insist(run.returncode == 0 and run.stdout == wanted, f"a balance: {what}: {run.stdout}{run.stderr} and not {wanted}")
+            past = 512 - max(0, min(due) - clock) if due else 0
+            share = "5/6" if 6 * past >= 5 * 512 else "2/3" if 3 * past >= 2 * 512 else None
+            insist(re.findall("WARNING: a coin is past (.*) of the vault's timelock", run.stderr) == ([share] if share else []),
+                   f"the warning at {past} s of a lock of 512 s: {run.stderr}")
+            nagged.append(share)
             called = {name for name, _ in proxy.calls}
             insist(called <= METHODS - {"gettxout", "gettxspendingprevout", "getmempoolinfo", "estimatesmartfee"},
                    f"a balance made another call: {called}")
@@ -987,7 +992,12 @@ def balances(desk):
         shows([], "an empty vault")
         # The block of `edge` moves the median time past by 1000 s, so its own time and its predecessor's differ.
         old = desk.pay(vault, 1_000_000)
-        desk.later(700)
+        born = core("getblockheader", core("getblockhash", core("getblockcount") - 1))["mediantime"]
+        # Just before each of the two marks of a lock of 512 s, and just after it.
+        for age in (341, 342, 426, 427, 700):
+            desk.later(born + age - core("getblockheader", core("getbestblockhash"))["mediantime"])
+            shows(old, f"a coin of {age} s")
+        insist(nagged[2:] == [mark for mark in (None, "2/3", "2/3", "5/6", "5/6") for _ in range(2)], f"the marks of OPR-63: {nagged}")
         core("setmocktime", core("getblockheader", core("getbestblockhash"))["mediantime"] + 1000)
         core.mine(5)
         edge = desk.pay(vault, 500_000, 40_000)

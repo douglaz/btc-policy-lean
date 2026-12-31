@@ -17,7 +17,7 @@
 # WIR-14, WIR-44, OPR-10, OPR-20, OPR-30, OPR-46, OPR-56, OPR-57, OPR-65, OPR-72,
 # OPR-73, CNF-186, CNF-188 to CNF-191 and CHN-23. MAN-26, MAN-29, MAN-33, MAN-48, OPR-78, OPR-79,
 # OPR-89, OPR-92, OPR-94, SEC-37, CNF-114 and CNF-187 were read against 9db79d2, and so were OPR-52,
-# OPR-86, OPR-87 and CNF-166.
+# OPR-63, OPR-86, OPR-87 and CNF-166.
 schema_version: 2
 specification: "Protocol v2 clean architecture specification, numeric schema revision 5"
 specification_commit: 74e9401eb9e15f7e09813ee3c0c1e9b455536a4e
@@ -619,6 +619,7 @@ evidence:
   deposit-address-retired: {run: node-plan, source: tests/node/plan.py, assertion: "retiring an address: ", plants: []}
   deposit-address-withheld: {run: node-plan, source: tests/node/plan.py, assertion: "a retired address was given: ", plants: [receive-mark-unread]}
   funding-help: {run: node-plan, source: tests/node/plan.py, assertion: "the help of ", plants: []}
+  balance-nag: {run: node-plan, source: tests/node/plan.py, assertion: "the warning at ", plants: [balance-nag-by-youngest, balance-nag-late]}
   balance-report: {run: node-plan, source: tests/node/plan.py, assertion: "a balance: ", plants: [balance-young-left-out, balance-lock-from-own-block]}
   balance-calls: {run: node-plan, source: tests/node/plan.py, assertion: "a balance made another call: ", plants: []}
   balance-network: {run: node-plan, source: tests/node/plan.py, assertion: "a balance on another network: ", plants: []}
@@ -857,6 +858,7 @@ requirements:
   OPR-59: {status: partial, evidence: [deposit-address-retired, deposit-address-withheld], theorems: [], limit: "The specification names no form of the mark. It is a file beside the sealed folder, so a copy of the folder elsewhere does not carry it, and nothing can stop a payment to the address."}
   OPR-60: {status: partial, evidence: [watch-queue, watch-last-words, watch-gap, watch-explained, watch-agreement, watch-remembers, watch-killed, watch-replace-failed, watch-line-first, watch-unheard], theorems: [], limit: "Every guardian's queue is read in each poll, consumed once and compared with the record and with the other guardians. The hook is the channel of notification, see OPR-87. What an Operator does while that channel is down is in the guide and no test shows it. rotate, which ends these duties, is not implemented."}
   OPR-62: {status: partial, evidence: [balance-report, balance-network, recovery-immature], theorems: [], limit: "balance, from the sealed set or the descriptor backup alone, and recover plan give each coin's time and the earliest one, with one calculation. Equality of the two times is not run."}
+  OPR-63: {status: partial, evidence: [balance-nag, refresh-aside-late], theorems: [], limit: "balance warns on standard error once a coin is past 2/3 and past 5/6 of the vault's own lock, run within two seconds before and after each mark of a lock of 512 s. refresh plan warns of a coin past 5/6 that a batch leaves behind. The margin of OPS-6 and the refusal of a stage observation are the Operator's."}
   OPR-65: {status: partial, evidence: [batch-order, batch-observed, refresh-age, refresh-batches, refresh-no-op, refresh-set-aside, refresh-aside-others, refresh-aside-late, refresh-aside-dust, refresh-fee-shown, refresh-cap-below-floor, device-plan-fields, device-plan-damaged], theorems: [], limit: "Two batches run, both observed or the first not. refresh plan fills batches of 24 by age, counts the coins it holds back, and writes nothing when none is old enough. A batch above the tenth or below the dust threshold is set aside whole with its count, sum and earliest maturity, and the others go out unchanged. The refusals of refresh plan run for a coin that is gone and not for each fault of the evidence."}
   OPR-66: {status: partial, evidence: [watch-file-content, watch-refused], theorems: [], limit: "Only the watch's side is built: one file at a path that the record and the vault give, which holds no text of a guardian, and a lock that a rotation can take. rotate is not implemented, so the Operator stops the watch of a retired vault and deletes its file."}
   OPS-2: {status: partial, evidence: [status-chain-states, status-chain-recheck, status-chain-last-read], theorems: [], limit: "The constructed poll distinguishes chain readiness from signing liveness. Per-node event cursors and the retirement boundary are outside this evidence."}

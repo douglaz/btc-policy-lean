@@ -63,6 +63,15 @@ def Cold.report (vault : Cold) (tip : Accepted) : String :=
   "\n".intercalate (s!"tip height {tip.height}, median time past {tip.time}" :: tip.rows.map (vault.line tip) ++
     [if tip.rows.isEmpty then "the vault holds no confirmed coin" else s!"earliest maturity at median time past {first}"])
 
+/-- `OPR-63`: warns at 2/3 and 5/6 of the vault's own lock, by the coin that is nearest to its maturity. -/
+def Cold.nag (vault : Cold) (tip : Accepted) : Run Unit := do
+  let some first := (tip.rows.map vault.due).min? | return
+  let lock := lockSecs vault.template.recoveryTimelock
+  let past := lock - (first - tip.time)
+  if 2 * lock ≤ 3 * past then
+    Coordinator.warn (s!"a coin is past {if 5 * lock ≤ 6 * past then "5/6" else "2/3"} of the vault's timelock. Once the " ++
+      "lock has run out, two recovery keys can spend it. Refresh the vault")
+
 /-- `OPR-37`: the destination is parsed here and bound to the vault's network, so no backend can name another. -/
 private def Cold.destination (vault : Cold) (address : String) : Run ByteArray :=
   let network := match vault.network with

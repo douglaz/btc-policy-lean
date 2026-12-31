@@ -30,6 +30,7 @@ def receive (vault : Sealed) (retire : Bool) : Run String := do
 /-- `OPR-58`: every confirmed coin of the vault and their sum, whatever the mempool does with them. -/
 def balance (vault : Recovery.Cold) (core : Core) : Run String := do
   let tip ← core.inventory vault.script vault.network
+  vault.nag tip
   return vault.report tip ++ s!"\nconfirmed-chain total, not available-to-spend value: {tip.rows.length} coin(s), " ++
     s!"{Recovery.value tip.rows} sat"
 

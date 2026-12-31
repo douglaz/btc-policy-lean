@@ -437,6 +437,9 @@ the mempool keeps counting until that spend confirms, and a new coinbase output 
 0 coins and exits 0. `--backup` with the `descriptor-backup.json` in place of `--sealed` needs nothing else of the
 vault, so the time can be read when the desk is gone.
 
+Once a coin is past 2/3 of the vault's timelock, and again past 5/6, `balance` warns on standard error that two recovery
+keys can spend it when the lock has run out. Refresh the vault then (section 5).
+
 ## 5. Spend, refresh and freeze
 
 The coordinator plans, the user reads and signs, the coordinator submits. `--core` is the
