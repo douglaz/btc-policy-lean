@@ -933,6 +933,11 @@ controls = ["freeze-needs-cookie", "submit-node-wraps"]
 full = "These controls rebuild the operator in isolation and run a submission against scripted guardians."
 
 [[entry]]
+patterns = ["Operator/Main.lean", "tests/node/plan.py"]
+controls = ["operator-report-unflushed"]
+full = "The control rebuilds the operator in isolation and runs its reports against a full device."
+
+[[entry]]
 patterns = ["c/node.c"]
 functions = ["open_secret", "btc_policy_node_read_secret_file"]
 checks = ["node-kit"]
@@ -981,7 +986,7 @@ patterns = ["Operator/EscapeWallet.lean", "tests/node/escape_wallet.py", "tests/
 controls = ["escape-wallet-admits-unbound", "escape-child-fee-unbounded", "escape-package-floor-unread",
             "escape-package-feerate-bounded", "escape-package-weight-unbounded", "escape-child-kept-too-cheap",
             "escape-child-size-fixed", "escape-locked-wallet-served", "escape-open-wallet-refused",
-            "escape-address-each-export", "escape-refusal-tells-number", "escape-child-of-named-outputs", "escape-stated-fee-trusted",
+            "escape-address-each-export", "escape-refusal-tells-number", "escape-last-line-unflushed", "escape-child-of-named-outputs", "escape-stated-fee-trusted",
             "escape-replacement-without-relay", "escape-replaces-absent-child"]
 full = "The escape wallet controls rebuild the installed programs in isolation."
 

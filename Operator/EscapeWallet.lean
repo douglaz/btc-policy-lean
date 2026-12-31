@@ -407,20 +407,17 @@ def serve (vault : Sealed) (core : Core) (name credentialPath : String) (seedPat
   -- recorded first. When a record cannot be written it ends at once with exit 1 and waits for nothing:
   -- an export in progress loses its answer, its package may have been submitted, and its guardian
   -- exports again.
+  let put := fun (line : String) => show IO Unit from do
+    unless ← Coordinator.write? IO.getStdout (line ++ "\n") do
+      let _ ← Coordinator.write? IO.getStderr "refused: cannot write the record\n"
+      IO.Process.exit 1
   let say := fun (line : String) (serves owed : Bool) => (do
-    records.atomically do
-      try
-        let out ← IO.getStdout
-        out.putStrLn line
-        out.flush
-      catch error =>
-        IO.eprintln s!"refused: cannot write the record: {error}"
-        IO.Process.exit 1
+    records.atomically (put line)
     tally.atomically do
       modify fun (total, owing) => (total + serves.toNat, owing - owed.toNat)
       let (total, owing) ← get
       if owing == 0 && count.any (· ≤ total) then
-        IO.println s!"served {total} connection(s)"
+        put s!"served {total} connection(s)"
         IO.Process.exit 0 : IO Unit)
   say s!"\{\"event\":\"serving\",\"endpoint\":{Json.quote bindEndpoint},\"tls\":{tls.isSome},\"recipient\":{recipient}}" false false
   let accept := do (← listener.accept).getDM (throw (IO.userError "accept failed"))

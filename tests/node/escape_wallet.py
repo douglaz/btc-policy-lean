@@ -22,8 +22,10 @@ import http.server
 import json
 import os
 from pathlib import Path
+import resource
 import select
 import shutil
+import signal
 import socket
 import ssl
 import subprocess
@@ -384,6 +386,32 @@ def owed_answer(operator, root, vault, credential, port):
             worker.join(timeout=5)
 
 
+def last_line(operator, root, vault, port):
+    """The last line is checked like every other one. Here no byte more than the lines before it fits."""
+    command = [operator, "escape-wallet", "serve", "--sealed", vault.sealed, "--credential", root / "credential.hex", "--core-auth",
+               root / "core.auth", "--wallet", "escape", "--package-feerate", str(RATE), "--max-child-fee", "1", "--connections", "1"]
+    out, size = root / "served", None
+    with answering(Core(os.urandom(32).hex())) as core:
+        for code in (0, 1):
+            capped = size and (lambda: (signal.signal(signal.SIGXFSZ, signal.SIG_IGN), resource.setrlimit(resource.RLIMIT_FSIZE, (size, size))))
+            with out.open("wb") as stream:
+                wallet = subprocess.Popen([*command, "--core", f"{l.HOST}:{core.server_port}"], cwd=root, env={}, stdout=stream,
+                                          stderr=subprocess.PIPE, restore_signals=False, preexec_fn=capped)
+            try:
+                until = time.monotonic() + 20
+                while b"\n" not in out.read_bytes():
+                    insist(time.monotonic() < until and wallet.poll() is None, "escape-wallet serve did not start")
+                    time.sleep(0.01)
+                with socket.create_connection((l.HOST, port), timeout=30) as link:
+                    insist(post(link, "/export", {})[0] == 401, "an export without a session was taken")
+                _, said = wallet.communicate(timeout=20)
+            finally:
+                wallet.kill()
+            insist(wallet.returncode == code and (b"cannot write the record" in said) is bool(code),
+                   f"a last line that was {'lost' if code else 'written'}: exit {wallet.returncode}: {said}")
+            size = size or out.read_bytes().index(b"served ")
+
+
 def post(link, path, body):
     data = json.dumps(body, separators=(",", ":")).encode()
     link.sendall(f"POST {path} HTTP/1.1\r\nHost: {l.HOST}\r\nContent-Type: application/json\r\n"
@@ -476,5 +504,6 @@ def check(root, node, operator, inventory):
     time_locks(node, operator, root, inventory, port, auth)
     real_package(operator, root, vault, credential, port, core)
     owed_answer(operator, root, vault, credential, port)
+    last_line(operator, root, vault, port)
     member_binding(operator, root, vault, credential, port, inventory)
     print("escape wallet: child fee ceiling, packages, a real multisig package, answers owed at --connections and member-bound TLS callers: PASS")

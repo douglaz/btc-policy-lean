@@ -922,8 +922,9 @@ def receives(desk):
         run = desk.ask("receive", "--sealed", folder)
         insist((run.returncode, run.stdout, run.stderr) == (0, wanted + "\n", ""), f"the deposit address: {folder.name}: {run}")
     with open("/dev/full", "w") as full:
-        run = desk.ask("receive", "--sealed", sealed, stdout=full)
-    insist(run.returncode == 1 and "standard output could not be written" in run.stderr, f"an address nobody saw: {run}")
+        for words in (("receive", "--sealed", sealed), ("receive", "--help"), ("status", "--sealed", sealed), ("backup", "verify", next_vault(desk))):
+            run = desk.ask(*words, stdout=full)
+            insist(run.returncode == 1 and "standard output could not be written" in run.stderr, f"a report that nobody saw: {run}")
     damaged = vault.folder / "damaged"
     shutil.copytree(sealed, damaged)
     (damaged / "wallet-id.txt").write_text("00" * 32 + "\n")

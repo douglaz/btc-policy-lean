@@ -276,18 +276,23 @@ private def refusal (reason : String) : IO UInt32 := do
   IO.eprintln (if fault.isEmpty then usage else s!"{fault}\n{usage}")
   return 2
 
+/-- Tells a report and gives the exit status, which is 1 when standard output did not take all of it (`OPR-4`). -/
+private def tell (report : String) (status : UInt32) : IO UInt32 := do
+  if ← Coordinator.write? IO.getStdout (report ++ "\n") then return status
+  IO.eprintln "standard output could not be written: what the command had done stands"
+  return 1
+
 def run (arguments : List String) : IO UInt32 := do
   -- Lean puts U+FFFD where an argument is not UTF-8, and a path with it can name another vault's folder.
   if arguments.any (·.contains '�') then
     IO.eprintln usage
     return 2
   if arguments.getLast? == some "--help" then
-    IO.println (usage ++ match arguments.head? with
+    return ← tell (usage ++ match arguments.head? with
       | some "spend" => "\n\nWhat a Spend's display does not show:\n" ++ Notice.help
       | some "rotate" => "\n\n" ++ Rotate.help ++ coerced
       | some "freeze" | some "retire" | some "escape-wallet" | some "recover" => coerced
-      | _ => "")
-    return 0
+      | _ => "") 0
   -- The kit reads keys and PINs: like the node, it leaves no core dump behind.
   Node.Secret.abortOnPanic
   unless ← Node.Secret.hardenProcess do
@@ -311,15 +316,12 @@ def run (arguments : List String) : IO UInt32 := do
   | some reporting =>
     match ← reporting.run with
     | .ok (report, healthy) =>
-      unless report.isEmpty do IO.println report
-      return if healthy then 0 else 3
+      let status := if healthy then 0 else 3
+      if report.isEmpty then return status else tell report status
     | .error reason => refusal reason
   | none =>
     match ← (dispatch args).run with
-    | .ok text =>
-      if ← Coordinator.write? IO.getStdout (text ++ "\n") then return 0
-      IO.eprintln "standard output could not be written: what the command had done stands"
-      return 1
+    | .ok text => tell text 0
     | .error reason => refusal reason
 
 end Operator.Main
