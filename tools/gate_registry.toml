@@ -918,7 +918,8 @@ controls = ["rotate-unseen-coin-counts", "rotate-escape-named-unshown", "rotate-
             "rotate-sweep-unrecorded", "rotate-late-deposit-unnamed", "rotate-one-file-taken",
             "rotate-missing-journal-taken", "rotate-lock-released", "rotate-watch-file-left",
             "rotate-ends-without-next", "rotate-record-named-as-watch", "rotate-record-in-sweep",
-            "rotate-needs-no-next", "rotate-needs-a-sweep"]
+            "rotate-needs-no-next", "rotate-needs-a-sweep", "rotate-unproved-end-succeeds",
+            "rotate-absent-file-deleted"]
 full = "The controls of the rotation rebuild the operator in isolation and run it against a real Bitcoin Core."
 
 [[entry]]

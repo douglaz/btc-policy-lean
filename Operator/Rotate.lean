@@ -160,17 +160,19 @@ private def leftOut (coins : Coins) (height : Nat) (swept : List String) : Strin
 private def swept (packet : Psbt.Packet) : List String :=
   packet.tx.inputs.toList.map fun input => s!"{hexEncode (Psbt.reversed input.txid)}:{input.vout}"
 
-private def told (text : String) (undone : String) : Run Unit := do
-  unless ← Coordinator.write? IO.getStdout (text ++ "\n") do throw s!"the report could not be written: {undone}"
+private def told (text : String) (undone : String) (stream := IO.getStdout) : Run Unit := do
+  unless ← Coordinator.write? stream (text ++ "\n") do throw s!"the report could not be written: {undone}"
 
-/-- The smallest payment to the first sealed Hot address, which carries an Escape of the vault. It goes out only
-    under the first PIN. `POL-17` allows a vault without such an address. -/
+/-- The smallest payment that a sealed Hot wallet takes, which carries an Escape of the vault. It goes out only
+    under the first PIN. `POL-17` allows a vault without such a wallet. -/
 private def compose (vault : Sealed) (core : Core) : Run Plan.Pair := do
-  let some first := vault.manifest.hotAllowlist.toList.head?
+  let dust := fun (script : ByteArray) => S25.dustThreshold script.data.toList
+  let scripts ← vault.manifest.hotAllowlist.toList.mapM (scriptAt · 0)
+  -- The sort keeps the order of equals.
+  let some destination := (scripts.mergeSort (dust · ≤ dust ·)).head?
     | throw "the Hot allowlist is empty, and an Escape goes only with a Hot payment"
   let network ← need (Node.Configuration.readNetwork vault.vault.network).toOption "the sealed set names no known network"
-  let destination ← scriptAt first 0
-  Plan.spend vault core network destination (max 1 (S25.dustThreshold destination.data.toList))
+  Plan.spend vault core network destination (max 1 (dust destination))
 
 /-- `rotate plan`: the coins, what each route can move, and the first line of the audit record. -/
 def plan (args : Args) : Run String := do
@@ -209,13 +211,15 @@ def plan (args : Args) : Run String := do
   told ("\n".intercalate ([s!"rotation of vault {hexEncode vault.vault.walletId} after {trigger}", order] ++
     (checked.map (·.2)).toList ++ Retire.routes vault (some (sum coins)) ++
     [s!"{sum coins} sat in {coins.length} coin(s) at height {tip.height}"] ++ sweep)) "nothing was written"
-  if let some out := out then
-    let .ok pair := pair | throw "no sweep can be composed: nothing was written"
-    pair.write vault out
+  if out.isSome && !pair.isOk then throw "no sweep can be composed: nothing was written"
   keep path [("step", Json.quote "plan"), ("time", toString (← Coordinator.unixNow)), ("predecessor", (Named.of vault).json),
     ("trigger", Json.quote trigger), ("sweep_first", toString sweepFirst),
     ("successor", (checked.map fun (next, _) => (Named.of next).json).getD "null"), ("height", toString tip.height),
     ("coins", coinsJson coins)] "the plan is not recorded"
+  -- The record comes first: `rotate sweep` refuses a pair without it, and a second plan of the vault does no harm.
+  if let (some out, .ok pair) := (out, pair) then
+    tryCatch (pair.write vault out) fun reason =>
+      throw s!"{reason}. The plan is in {path}, and no sweep was written: the same command with a new folder makes one"
   return s!"the plan is in {path}\n" ++ match out with
     | some out => s!"wrote hot.psbt and escape.psbt of the sweep to {out}. Your signer signs both, then run rotate sweep, and " ++
         s!"then {if sweepFirst then "make" else "fund"} the next vault"
@@ -284,8 +288,9 @@ private def inBlock (core : Core) (txid : String) (block : Nat) : Run Bool := do
 /-- The most outputs of an Escape that are looked at one by one. The blocks show the Escape too. -/
 private def outputLimit : Nat := 100
 
-/-- How far the median time past of a sweep's block can lie before the time that the record has. -/
-private def margin : Nat := 3 * 3600
+/-- How far the median time past of a sweep's block can lie before the time that the record has. It trails the block's
+    own time by six blocks, which can be slow ones. -/
+private def margin : Nat := 24 * 3600
 
 /-- Looks for the Escape among the unspent outputs, and then for both transactions of each sweep block by block,
     with calls of `OPR-32`'s closed set alone: whether a block has one of them, and not what else it has. -/
@@ -293,7 +298,7 @@ private def trace (core : Core) (story : Story) (tip : Accepted) : Run Trace := 
   let left := coinsOf tip.rows
   let gone := story.gone left
   for { escape, .. } in gone do
-    let mut shown := story.shown.contains escape
+    let mut shown := false
     for vout in [0:outputLimit] do
       if shown then break
       -- An unconfirmed spend hides the output here. Its block does not.
@@ -330,8 +335,11 @@ private def later : String := "Keep the watch running and run this again later"
 /-- The sweep that settled and whether the chain shows its Escape, or what is missing and what to do. No refusal
     asks for a later run where none can end otherwise. -/
 private def judge (story : Story) (left : Coins) (trace : Trace) : Except (String × String) (Sweep × Bool) := do
-  -- An earlier sweep can have been the one that went out. Only its Escape says so.
-  if let some sweep := (story.gone left).find? fun sweep => trace.found.contains sweep.escape then return (sweep, true)
+  -- An earlier sweep can have been the one that went out. Only its Escape says so. A reorganisation can undo what an
+  -- earlier run saw, so that counts only where the blocks end too early and show neither transaction.
+  let shown := fun (sweep : Sweep) => trace.found.contains sweep.escape ||
+    (trace.cut.isSome && story.shown.contains sweep.escape && !trace.found.contains sweep.payment)
+  if let some sweep := (story.gone left).find? shown then return (sweep, true)
   let some sweep := story.sweeps.getLast?
     | throw ("the record has no sweep of this vault, and --request names none",
         "Keep the watch running. If freeze or spend submit sent the sweep, name it with --request")
@@ -346,7 +354,8 @@ private def judge (story : Story) (left : Coins) (trace : Trace) : Except (Strin
   if unseen > 0 then
     let unseen := s!"{unseen} coin(s) of the last sweep were never seen on the confirmed chain"
     match trace.cut with
-    | none => throw (s!"{unseen}, and no block since the sweep has the Escape", later)
+    | none => throw (s!"{unseen}, and no block since the sweep has the Escape", s!"{later}. If the transaction that " ++
+        "makes them can no longer confirm, begin again with rotate plan")
     | some cut => throw (s!"{unseen}. Whether the chain has the Escape is unknown, because this Bitcoin Core did not give the " ++
         s!"block at height {cut}", "Keep the watch running. A Bitcoin Core that still has the blocks since the sweep can answer")
   return (sweep, false)
@@ -364,8 +373,13 @@ private def duties : List String := [
 /-- What is said of the sweep that settled. The Escape is named as confirmed only when the chain shows it. -/
 private def outcome (height : Nat) (trace : Trace) : Option (Sweep × Bool) → String
   | none => s!"At height {height} the vault holds no coin on the confirmed chain."
-  | some (sweep, true) => s!"At height {height} all {sweep.coins.length} coin(s) of the sweep are spent on the confirmed " ++
-      s!"chain. Its Escape {sweep.escape} is confirmed. Look in the escape wallet for what arrived."
+  | some (sweep, true) =>
+    let proved := match trace.cut with
+      | none => s!"Its Escape {sweep.escape} is confirmed."
+      | some cut => s!"An earlier run saw its Escape {sweep.escape} confirmed. This run could not look again: this Bitcoin " ++
+          s!"Core no longer has the blocks since the sweep, and did not give the one at height {cut}."
+    s!"At height {height} all {sweep.coins.length} coin(s) of the sweep are spent on the confirmed chain. {proved} Look in " ++
+      "the escape wallet for what arrived."
   | some (sweep, false) =>
     let unproved := match trace.cut with
       | none => s!"THE CHAIN DOES NOT SHOW THE ESCAPE {sweep.escape}. No block since the sweep has it or the payment of the " ++
@@ -379,8 +393,9 @@ private def outcome (height : Nat) (trace : Trace) : Option (Sweep × Bool) → 
 
 /-- `rotate complete`: what the confirmed chain shows. What a guardian reports, and what the mempool holds, proves
     nothing here. What the watch kept is deleted only in a sweep-first rotation, and no watch of that record can
-    start before the end is recorded and told. -/
-def complete (args : Args) : Run Unit := do
+    start before the end is recorded and told. False when the coins are gone and the chain does not show the Escape:
+    that is inconclusive, and the report goes to standard error (`OPR-4`). -/
+def complete (args : Args) : Run Bool := do
   args.only 2 ["sealed", "record", "core", "core-auth", "journal", "request", "successor"]
   let (directory, path) := (← args.one "sealed", ← recordPath args)
   let (journal, request, next) := (← args.opt "journal", ← args.opt "request", ← args.opt "successor")
@@ -416,21 +431,25 @@ def complete (args : Args) : Run Unit := do
   let deletes := journal.filter fun _ => story.sweepFirst
   let successor := (checked.map fun (next, _) => Named.of next) <|> story.successor
   let wallets ← Retire.wallets vault
-  let finish : Run Unit := do
+  let conclusive := settled.all (·.2)
+  let finish := fun (deleted : Option Bool) => show Run Bool from do
     keep path [("step", Json.quote "complete"), ("time", toString (← Coordinator.unixNow)), hash,
       ("height", toString tip.height),
       ("escape_txid", ((settled.filter (·.2)).map fun (sweep, _) => Json.quote sweep.escape).getD "null"),
       ("swept", Json.array ((settled.map (·.1.coins)).getD [] |>.map Json.quote)), ("left", coinsJson left),
       ("burned", Json.row ((Retire.keys vault).map fun (name, key) => (name, Json.quote key))),
       ("wallets", Json.row (wallets.map fun wallet => (wallet.name, Json.array (wallet.expressions.map Json.quote)))),
-      ("successor", (successor.map Named.json).getD "null"), ("watch_file_deleted", toString deletes.isSome)]
+      ("successor", (successor.map Named.json).getD "null"), ("watch_file_deleted", toString (deleted == some true))]
       "run this again"
-    let watched := if deletes.isSome then [
-        "Deleted what the watch kept of the old guardians beside --journal.",
+    let watched := match deleted with
+      | none => ["The watch of the old vault goes on for as long as it can still get coins."]
+      | some found => (if found then ["Deleted what the watch kept of the old guardians beside --journal."] else [
+        "NO FILE OF A WATCH WAS BESIDE --journal, AND NOTHING WAS DELETED. Unless an earlier run of this step deleted it, the",
+        "watch of the old vault used another --journal or none, or never ran. Run this again with the --journal that the watch",
+        "was given, by the same name."]) ++ [
         "THIS PROGRAM CANNOT FIND a watch on another machine, one with another --journal or with none, or a timer that starts",
         "one later. End them all, and delete the .watch file beside every other record, the --log files of the watch and what",
         "your own programs kept of its alerts."]
-      else ["The watch of the old vault goes on for as long as it can still get coins."]
     let held := if left.isEmpty then []
       else ["The old vault still holds coins. If it is locked down, only Recovery moves them:", cold.report tip]
     let ending := if successor.isNone then
@@ -438,10 +457,11 @@ def complete (args : Args) : Run Unit := do
           "this again with --successor."
       else "The rotation is in the record. This program did not look whether the next vault holds coins: see balance."
     told ("\n".intercalate ([outcome tip.height traced settled] ++ watched ++ (checked.map (·.2)).toList ++ held ++ duties ++
-      [ending])) "what the record has stands"
+      [ending])) "what the record has stands" (if conclusive then IO.getStdout else IO.getStderr)
+    return conclusive
   match deletes with
-  | none => finish
-  | some journal => Watch.forget vault journal finish
+  | none => finish none
+  | some journal => Watch.forget vault journal (finish ∘ some)
 
 def help : String :=
   "rotate moves you from one vault to the next. --sealed is the old vault in every step.\n" ++
@@ -457,6 +477,8 @@ def help : String :=
   "step saw it there, or if the chain shows the Escape. A payment of the pair there means that the PIN was the first one,\n" ++
   "and then it refuses. End the watch first. Other rotations delete nothing. If freeze or spend submit sent the sweep,\n" ++
   "--request names it by the commitment id that the command printed.\n" ++
+  "complete exits 0 once the end is in the record. If the coins are gone and the chain does not show the Escape, that is\n" ++
+  "inconclusive: the deletion and the record stand, the whole report goes to standard error, and the exit status is 1.\n" ++
   "--record is an audit file that each step adds to. Only you may be able to read it, and it names your coins."
 
 end Operator.Rotate

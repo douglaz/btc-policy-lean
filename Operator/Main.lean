@@ -166,7 +166,8 @@ private def backupVerify (args : Args) : Run (String × Bool) := do
   Backup.verify directory (← args.opt "expect-generation") (← args.opt "cold-proof")
     ((← args.optNat "max-age-secs").getD 86400) escape
 
-/-- The commands that send a request. Each is true only when its own Bitcoin Core showed the effect. -/
+/-- The commands that send a request, and the end of a rotation. Each is true only when its own Bitcoin Core showed
+    the effect. -/
 private def submit (args : Args) : Option (Run Bool) :=
   let shared := ["sealed", "key", "core", "core-auth", "journal", "watch-grace-secs", "node"]
   match args.words with
@@ -186,6 +187,7 @@ private def submit (args : Args) : Option (Run Bool) :=
     args.only 1 (shared ++ ["request"])
     let (vault, route, _) ← submitting args (ttl := false)
     Coordinator.freeze vault route (← args.one "request")
+  | ["rotate", "complete"] => some (Rotate.complete args)
   | _ => none
 
 /-- What both plans take: the sealed set and its network, with a new folder named and a local backend. -/
@@ -304,9 +306,6 @@ def run (arguments : List String) : IO UInt32 := do
     | ["status"] => some (status args)
     | ["watch"] => some (watch args)
     | "backup" :: "verify" :: _ => some (backupVerify args)
-    | ["rotate", "complete"] => some do
-      Rotate.complete args
-      return ("", true)
     | _ => none
   match reporting with
   | some reporting =>

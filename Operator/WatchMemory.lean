@@ -135,19 +135,22 @@ def takeLock (path : String) : Run IO.FS.Handle := do
   return handle
 
 /-- `OPR-66`: deletes what the watch kept of the guardians beside this record, and keeps every watch of it out until
-    `use` ends. The lock's own file stays, because a second file of its name would hold a second lock. -/
-def forget (vault : Sealed) (journal : String) (use : Run α) : Run α := do
+    `use` ends, which is told whether a file was there. The lock's own file stays, because a second file of its name
+    would hold a second lock. -/
+def forget (vault : Sealed) (journal : String) (use : Bool → Run α) : Run α := do
   let path := filePath vault journal
   let open_ := "The rotation is not complete"
   let lock ← tryCatch (takeLock path) fun reason =>
     throw s!"{reason}. End that watch and run this again. {open_}, and nothing was deleted"
+  let mut found := false
   try
     for old in [path, nextPath path] do
       match ← (IO.FS.removeFile old).toBaseIO with
-      | .ok _ | .error (.noFileOrDirectory ..) => pure ()
+      | .ok _ => found := true
+      | .error (.noFileOrDirectory ..) => pure ()
       | .error error => throw s!"cannot delete {old}: {error}. {open_}"
     unless ← syncPath (folder path).toString do throw s!"cannot delete {path}. {open_}"
-    use
+    use found
   finally discard lock.unlock.toBaseIO
 
 end Operator.Watch
