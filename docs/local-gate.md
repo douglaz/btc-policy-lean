@@ -152,8 +152,9 @@ the waiting process for the draw, the keys derived from it, both PINs and their 
 and checks that it detects a deliberately retained draw. It then scans a whole guardian whose bundle
 is out, from a user namespace that may read a hardened process.
 
-The `node-plan` stage runs `tests/node/plan.py`: `spend plan`, `refresh plan`, both `recover` commands, `receive` and `balance` on
-throwaway vaults against a real Bitcoin Core on regtest, with no guardian. It signs the planned files, lets
+The `node-plan` stage runs `tests/node/plan.py`: `spend plan`, `refresh plan`, both `recover` commands, `receive`, `balance` and the three
+steps of `rotate` on throwaway vaults against a real Bitcoin Core on regtest, with no guardian. Stand-ins take the requests of
+`rotate sweep`. It signs the planned files, lets
 Core judge and mine them, and puts a proxy in front of Core for the replies that must refuse a plan. Its cases
 run four at a time, each with its own Core, in about 40 seconds.
 
