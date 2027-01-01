@@ -736,11 +736,21 @@ def start_fault(root, inventory):
             # `MAN-36`: no signature covers the values outside the manifest hash, so the guardian holds a start
             # to the template it endorsed last.
             template = next(child.folder.glob("unsigned-*.toml"))
-            for name in ("hold_secs", "duress_delay_secs", "max_attempts", "backoff_schedule", "rpc_addr"):
-                # Of the backend, the port.
-                line = re.compile(rf"^{name} = (\[?|\"[^:]*:)(\d+)", re.M)
-                changed = [line.sub(lambda found: f"{name} = {found[1]}{int(found[2]) + 1}", text, count=1)
-                           for text in (path.read_text(), template.read_text())]
+            operator = '\n[escape_operator]\nendpoint = "127.0.0.1:19700"\nrecipient = 1\ncredential_hex = "{}"\n'
+            for name in ("hold_secs", "duress_delay_secs", "max_attempts", "backoff_schedule", "rpc_addr",
+                         "max_active_candidates", "escape_operator"):
+                texts = path.read_text(), template.read_text()
+                if name == "max_active_candidates":
+                    changed = [text.replace("\nmax_msg_bytes", f"\n{name} = 1\nmax_msg_bytes", 1) for text in texts]
+                elif name == "escape_operator":
+                    changed = [text + operator.format(held) for text, held in zip(texts, (
+                        c.secret(inventory, 32).hex(),
+                        "REPLACE-ON-THE-GUARDIAN:64-hex-shared-with-the-escape-wallet"))]
+                else:
+                    # Of the backend, the port.
+                    line = re.compile(rf"^{name} = (\[?|\"[^:]*:)(\d+)", re.M)
+                    changed = [line.sub(lambda found: f"{name} = {found[1]}{int(found[2]) + 1}", text, count=1)
+                               for text in texts]
                 other, asked = child.folder / "other.toml", child.folder / "asked.toml"
                 other.write_text(changed[0])
                 asked.write_text(changed[1])
