@@ -155,7 +155,7 @@ def withDigest (input : @& ByteArray) (length : Nat) (use : ByteArray → IO α)
       let some tail ← Secret.Locked.allocate 128
         | throw (IO.userError "could not lock the BLAKE2b input")
       try
-        tail.copyFrom 0 input offset.toUInt32 remaining.toUInt32
+        tail.copyFrom 0 input offset.toUSize remaining.toUInt32
         tail.withView fun bytes => pure (compress state bytes 0 input.size.toUInt64 true)
       finally tail.wipe
     else do

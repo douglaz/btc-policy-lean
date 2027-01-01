@@ -2816,7 +2816,7 @@ LEAN_EXPORT lean_obj_res btc_policy_node_locked_put(b_lean_obj_arg value, uint32
 }
 
 LEAN_EXPORT lean_obj_res btc_policy_node_locked_copy_from(b_lean_obj_arg value, uint32_t offset,
-    b_lean_obj_arg source, uint32_t start, uint32_t size)
+    b_lean_obj_arg source, size_t start, uint32_t size)
 {
     lean_sarray_object *buffer = lean_get_external_data(value);
     size_t available = lean_sarray_size(source);

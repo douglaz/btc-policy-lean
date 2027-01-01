@@ -311,7 +311,7 @@ def Field.locked (body : @& ByteArray) : Field → BaseIO (Option Secret.Locked)
   | .string start stop size => do
     let some out ← Secret.Locked.allocate size.toUInt32 | return none
     if stop - start == size then
-      out.copyFrom 0 body start.toUInt32 size.toUInt32
+      out.copyFrom 0 body start.toUSize size.toUInt32
     else
       let mut pos := start
       let mut offset := 0

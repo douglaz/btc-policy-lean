@@ -258,7 +258,7 @@ opaque Locked.put (value : @& Locked) (offset : UInt32) (byte : UInt8) : BaseIO 
 
 @[extern "btc_policy_node_locked_copy_from"]
 opaque Locked.copyFrom (value : @& Locked) (offset : UInt32) (source : @& ByteArray)
-    (start size : UInt32) : BaseIO Unit := pure ()
+    (start : USize) (size : UInt32) : BaseIO Unit := pure ()
 
 def Locked.appendAt (value : Locked) (offset : Nat) (source : @& ByteArray) : BaseIO Nat := do
   value.copyFrom offset.toUInt32 source 0 source.size.toUInt32
