@@ -317,7 +317,7 @@ def signed(vault, kind, *, nonce=None, expiry=None, version=1, primary="", escap
 
 def verdict(port_number, body, code, check, detail=None):
     status, answer = request(port_number, "POST", "/sign", body, {"Content-Type": "text/plain"})
-    c.insist(status == 200, "policy reply had the wrong HTTP status")
+    c.insist(status == 200, f"policy reply had the wrong HTTP status: {status}")
     policy = json.loads(answer).get("refusal", {})
     c.insist((policy.get("code"), policy.get("check")) == (code, check),
              f"unexpected policy verdict for {check}")

@@ -415,8 +415,7 @@ class Vault:
             if operator is not None and index == 0:
                 text += operator.table
             c.write_private(self.v.sealed / f"node-{index}.toml", text)
-            # The guardian starts only on the template that it endorsed last.
-            self.v.members[index].endorse(None, None, c.template_of(text))
+        self.endorse()
         # Node i listens on its own sealed endpoint; the ceremony numbers nodes by signing key.
         self.ports = [int(node["transport_endpoints"][0].rsplit(":", 1)[1]) for node in self.v.manifest["nodes"]]
 
@@ -437,6 +436,11 @@ class Vault:
         """A new guardian process on the host of node `index`: a new key, not a member's."""
         return l.Guardian(self.binary, self.folder / name, pins or self.v.pins, env=self.env,
                           wrap=self.wrap(self.spawned[index]), flags=self.flags)
+
+    def endorse(self):
+        """Each guardian endorses the template of its written configuration: it starts only on its last one."""
+        for index, member in enumerate(self.v.members):
+            member.endorse(None, None, c.template_of((self.v.sealed / f"node-{index}.toml").read_text()))
 
     @contextmanager
     def nodes(self, binary, cwd, deadline=30):
@@ -505,6 +509,7 @@ def ceremony_checks(vault, binary, verifier, cwd):
            "a read credential that repeats the coordinator key was not refused")
     insist(member.process.poll() is None, "a refused start ended the guardian")
     reused.unlink()
+    vault.endorse()
     log("ceremony: btc-policy-verify accepted the sealed set; the guardian refused revision 4 with status 17 "
         "and a read credential that repeats the coordinator key with status 127, and stayed")
 
