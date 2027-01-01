@@ -329,7 +329,9 @@ def busy(root, inventory, binary, cwd):
                 insist(error.code == -5, str(error))
 
         with vault.nodes(binary, cwd):
-            j.until(lambda: all(j.settled(row) for row in j.health(vault.ports, False)), 30, "every cache at the tip")
+            # A cache takes its wallet up in the pass after the wallet is ready, and these guardians make one
+            # every ten seconds. Beside this mempool a busy machine needs a minute for the five wallets.
+            j.until(lambda: all(j.settled(row) for row in j.health(vault.ports, False)), 180, "every cache at the tip")
             arrivals = threading.Thread(target=arrive, daemon=True)
             arrivals.start()
             try:
