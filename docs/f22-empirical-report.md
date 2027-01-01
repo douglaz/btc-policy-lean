@@ -24,8 +24,10 @@ of Carrier connections, under either PIN. The cause was the relay's first pass a
 The series after that change recorded equal lengths and counts again
 ([Relay revision series](#relay-revision-series)).
 
-Four later series cover the two unlabelled PIN slots that replaced the labelled digests, 30 pairs of
-them at the production cost ([PIN slot series](#pin-slot-series)). They found no difference either.
+Four later series cover the two unlabelled PIN slots that replaced the labelled digests, one of
+them at the production cost ([PIN slot series](#pin-slot-series)). All compared lengths were equal
+and no latency test crossed the threshold. Two of the four had a slower tail under Duress, which a
+later and larger series did not repeat.
 
 ## Method
 
@@ -419,8 +421,8 @@ those rulings.
 
 On 2027-01-01 the audit ran four times over TLS on the two unlabelled PIN slots, on a host that
 other work shared. Series A and B are of commit `771831d`, C and D of `3b8292e`. Every series
-passed: no byte differed on the eight surfaces or on any Carrier, and no latency test came below
-p < 0.001. Each also ran two more pairs at the production cost for the byte assertion.
+passed: every compared request and reply length on the eight surfaces and on the Carriers was
+equal, and no latency test came below p < 0.001. Each also ran two more pairs at the production cost for the byte assertion.
 
 | Series | Pairs | PIN cost | Lowest p of 24 | `sign-accepted` median, normal / duress | `sign-refused` median, normal / duress |
 |---|---:|---|---:|---:|---:|
@@ -431,15 +433,18 @@ p < 0.001. Each also ran two more pairs at the production cost for the byte asse
 
 Series C answers a drill of an earlier pilot, whose four pairs had medians of 739.9 ms for the
 Normal PIN and 1,621.4 ms for the Duress PIN. Four pairs cannot reach p < 0.001 whatever the
-difference is, so that drill could not fail. Thirty pairs show no such gap.
+difference is, so the timing part of that drill could not fail. Thirty pairs show no such gap.
 
 In A and B the 95th percentile was higher under Duress on all eight surfaces, about twice as
-high, which the three tests do not look at. The slow arms came in bursts that reached
+high, which the three tests have little power to detect. The slow arms came in bursts that reached
 `/healthz` as well, and the order of the arms puts two arms of one PIN next to each other, so
 one burst can hit both. To decide it, a criterion was fixed before series D ran: count the arms
 in the slowest tenth of each surface, Duress less Normal, and flip signs by blocks of two
-neighbouring pairs. It gave p = 0.76 on D, 0.50 on C, and 0.06 on A and B together. D does not
-repeat the pattern. A tail that differs by less than these series can show is not excluded.
+neighbouring pairs. It gave p = 0.76 on D, 0.50 on C, and 0.06 on A and B together. So D does not
+repeat the pattern in the number of slow arms. Its 95th percentiles were higher under Duress on
+five surfaces and lower on the three read routes, for example 60.7 against 35.2 ms on
+`sign-accepted` and 3.2 against 6.2 ms on `/healthz`. A difference in the tail that is smaller than
+these series can show is not excluded.
 
 ### Planted controls
 
