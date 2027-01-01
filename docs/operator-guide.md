@@ -466,8 +466,9 @@ and nothing composed or sent. Bitcoin Core may still finish that scan, and the n
 
 **A vault has room for a limited number of payments.** A guardian keeps a record of each request whose
 signatures it checked until it dies, and nothing empties that history. It has 4,096 records, which payments and
-Refreshes share. A Hot spend takes three and a Refresh two, also when a later check refuses it, and a request
-sent again takes none: 1,365 payments in the vault's life, or 2,048 Refreshes, or a mix. Very large transactions can fill the history's 128 MiB first. A full guardian refuses
+Refreshes share. A Hot spend takes three and a Refresh two, also when a later check refuses it: 1,365 payments
+in the vault's life, or 2,048 Refreshes, or a mix. A request sent again takes none if the guardian repeats its
+first answer, and can take them again if it was refused for a reason that passes, such as a full limit. Very large transactions can fill the history's 128 MiB first. A full guardian refuses
 `HISTORY_CAPACITY` with check `retained_history_capacity`. Count both, and move to a new vault
 (section 10) in good time: its sweep is a Hot spend too.
 
