@@ -701,8 +701,8 @@ def reseal_local(vault, node_changes, endpoints=(), **manifest_changes):
         row["transport_endpoints"] = pinned
     manifest = vault.manifest | manifest_changes | {"nodes": nodes}
     manifest["manifest_hash"] = manifest_hash(manifest)
-    if hot := manifest_changes.pop("hot_allowlist", None):
-        manifest_changes["allowlist"] = [*hot, manifest["escape_descriptor"]]
+    if "hot_allowlist" in manifest_changes:
+        manifest_changes["allowlist"] = [*manifest_changes.pop("hot_allowlist"), manifest["escape_descriptor"]]
     message = {key: manifest_changes.pop(key) for key in ("max_msg_bytes",) if key in manifest_changes}
     configs = [(top | manifest_changes, local | message, None, backend) for top, local, _, backend in vault.configs]
     endorse(vault.members, manifest, nodes, configs)

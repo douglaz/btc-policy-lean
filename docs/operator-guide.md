@@ -819,10 +819,11 @@ holds the keys of the sealed `escape_descriptor`.
 **For test networks only.** This machine signs by itself, so it needs enough escape keys online to
 spend. The keys of a vault with real money have to be where not even you can collect them alone, so
 on mainnet the ceremony and the guardians refuse `escape_operator`. There an Escape has only its own
-fee, fixed when you sign the payment: the estimate of that day, or the sealed `escape_feerate_floor`
-if it is higher. So choose that floor at the ceremony for a worse market than today's. When fees are
-too high for the vault's size, `spend plan` refuses the payment instead of writing an Escape that
-nobody would pay for.
+fee, fixed when `spend plan` writes the payment: the rate of that moment (the estimate, or what
+Bitcoin Core's mempool asks if that is more), or the sealed `escape_feerate_floor` if it is higher.
+So choose that floor at the ceremony for a worse market than today's. When fees are too high for the
+vault's size, `spend plan` refuses the payment instead of writing an Escape that nobody would pay
+for.
 
 1. Before the ceremony, make the wallet's two secrets.
 
