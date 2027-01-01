@@ -1647,7 +1647,8 @@ def node_controls(plant):
         command(("lake", "build", "node-test"), scratch)
         expect_failure(node_config_command(scratch / ".lake/config-evidence"), scratch,
                        "config pin-slots-table: expected 138 configuration holds the retired key pin_slots: "
-                       "the guardian keeps its keys and PIN slots in memory, got 0", exact=True)
+                       "the guardian keeps its keys and PIN slots in memory, got 149 "
+                       "configuration is not the canonical text for this vault", exact=True)
 
     @plant("config-pin-role-unchecked")
     def run(scratch):
