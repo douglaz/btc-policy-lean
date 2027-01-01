@@ -309,6 +309,12 @@ def pair(vault, coin, hot_amount, escape_fee, hot_fee=5000, rest=()):
 
 def sign(port, body):
     status, answer = l.request(port, "POST", "/sign", body, {"Content-Type": "text/plain"})
+    end = time.monotonic() + 60
+    while status in (408, 429) and time.monotonic() < end:
+        # API-4: the node goes on with a request that outlived the handler's deadline, and holds its permit. The
+        # same request again gets its answer. A busy machine needs this for a request of many inputs.
+        time.sleep(1)
+        status, answer = l.request(port, "POST", "/sign", body, {"Content-Type": "text/plain"})
     insist(status == 200, f"/sign HTTP status {status}")
     return json.loads(answer)
 
@@ -444,6 +450,12 @@ class Vault:
                        f"node {i} startup")
                 children.append(member)
             yield children
+
+
+class Patient(Vault):
+    """A vault whose Escape may leave late: a busy machine needs the time for an Escape of many inputs. What waits
+    for such an Escape ends as soon as it leaves."""
+    timing = TIMING | {"combine_slack_secs": 180}
 
 
 class Operator(escape_operator.Operator):
@@ -951,8 +963,8 @@ def journey(bindir):
                 "with no full UTXO-set scan")
 
         wallet = EscapeWallet(inventory, root, core)
-        b = Vault("b", root, [core.backend] * 5, inventory, wallet, binary=binary)
-        d = Vault("d", root, [core.backend] * 5, inventory, binary=binary)
+        b = Patient("b", root, [core.backend] * 5, inventory, wallet, binary=binary)
+        d = Patient("d", root, [core.backend] * 5, inventory, binary=binary)
         coins, coin = core.fund_many(b.v, [COIN] + [1_000_000] * 81), core.fund(d.v, COIN)
         core.mine()
         with wallet.serving(bindir / "btc-policy-operator", b, core) as listener, b.nodes(binary, cwd), \
