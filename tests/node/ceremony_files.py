@@ -257,6 +257,7 @@ def local_values(desk):
     cases = [(policy(combine_slack_secs=19), "combine slack must be at least 20 seconds"),
              (policy(hold_secs=age), "hold must be shorter than maximum commitment age"),
              (policy(delivery_horizon_secs=0), "delivery horizon must be positive"),
+             (policy(duress_delay_secs=0), "duress delay must be at least one second"),
              (policy(duress_delay_secs=age + 1), "duress delay exceeds maximum commitment age")]
     cases += [(backend(value), refused) for value in (
         "localhost:8332", "127.0.0.1:0", "127.0.0.1:65536", "127.0.0.1:08332", "127.0.0.01:8332", "127.0.0.1",

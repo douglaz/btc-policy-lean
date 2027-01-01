@@ -827,7 +827,8 @@ controls = ["s25-partial-first-endpoint-only", "s25-partial-send-past-deadline",
 
 [[entry]]
 patterns = ["Node/Config.lean"]
-controls = ["config-accepts-revision-four", "config-operator-horizon", "config-backend-host-name"]
+controls = ["config-accepts-revision-four", "config-operator-horizon", "config-operator-mainnet", "config-zero-duress-delay",
+            "config-backend-host-name"]
 
 [[entry]]
 patterns = ["Node/Budget.lean"]

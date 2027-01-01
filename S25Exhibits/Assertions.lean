@@ -39,6 +39,7 @@ theorem cpfpExportPasses : cpfpExport = true := by decide
 theorem custodianExportPasses : custodianExport = true := by decide
 
 theorem closedWindowRefusedPasses : closedWindowRefused = true := by decide
+theorem zeroDelayRefusedPasses : zeroDelayRefused = true := by decide
 
 theorem defaultWindowExportPasses : defaultWindowExport = true := by decide
 

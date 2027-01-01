@@ -119,7 +119,7 @@ slot. A file that names one of the earlier format's keys `node_key_salt`, `node_
 exits 138 with the key's name.
 
 Required top-level keys are `listen_port`, `descriptor`, `allowlist`, `escape_descriptor`, `max_derivation_index`,
-`hold_secs`, `max_commitment_age_secs`, `hot_max_per_tx`, `hot_max_per_window`,
+`hold_secs`, `max_commitment_age_secs`, `duress_delay_secs`, `hot_max_per_tx`, `hot_max_per_window`,
 `hot_window_secs`, `protocol_version`, `network`, `policy_version` and `coordinator_auth_pubkey`.
 Protocol version is 5. The configuration
 recognizes bitcoin, signet and regtest. The regtest evidence includes loopback, routable
@@ -128,11 +128,12 @@ addresses between network namespaces, and five KVM guests on one host.
 The six timing values (`hold_secs`, `duress_delay_secs`, `epsilon_secs`,
 `combine_slack_secs`, `delivery_horizon_secs` and `max_commitment_age_secs`) are node-local.
 They sit outside the sealed manifest hash, and each node checks their ranges at startup.
+`duress_delay_secs` has no default and is at least 1: with no delay the vault would lock in front of
+the coercer.
 
 | Optional top-level key | Default |
 | --- | --- |
 | `combine_slack_secs` | 180 |
-| `duress_delay_secs` | 0 |
 | `epsilon_secs` | 60 |
 | `delivery_horizon_secs` | 60 |
 | `refresh_min_interval_secs` (sealed) | 2,592,000 |
@@ -179,7 +180,7 @@ value in them names a role. The Carrier KDF takes the slots' version and cost an
 `getrandom`. [PIN slots](node.md#pin-slots)
 
 `[escape_operator]` names the escape wallet that may receive a below-floor Escape parent for
-this vault. It takes a numeric `recipient`, `credential_hex` (64 lowercase hex characters, a
+this vault. It is for test networks: with `network = "bitcoin"` startup exits 147. It takes a numeric `recipient`, `credential_hex` (64 lowercase hex characters, a
 32-byte secret) and an `endpoint` that is `127.0.0.1:<port>` or a routable `host:port`.
 A routable endpoint also takes `tls_pubkey_hex`, the 64 lowercase hex characters of the
 Ed25519 public key in the wallet's TLS certificate. The key is required with a routable
@@ -362,6 +363,8 @@ Each refusal prints the listed message on standard error and exits with the list
 | 143 | Start checks | start failed before the generation claim: `<fault>` | A start step failed on this host, such as a write to a full log. Remove the named fault and start again: the guardian still waits. |
 | 144 | `templateSecret` | the endorsement template holds a credential: it must be the public unsigned template | Endorse the unsigned template with every `REPLACE-ON-THE-GUARDIAN` value still in place. Write the credentials into the sealed configuration only. |
 | 145 | `oversized` | a configuration or template holds at most 262144 bytes | Take the template from the ceremony again. |
+| 146 | `duressZero` | duress delay must be at least one second | Set `duress_delay_secs` to at least 1 in the ceremony's `policy`, the same on every guardian. |
+| 147 | `operatorMainnet` | escape operator is for test networks only | Leave `escape_operator` out of the ceremony of a `bitcoin` vault. Its Escape has only its own fee. |
 
 ## Operator kit
 

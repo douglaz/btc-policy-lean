@@ -38,7 +38,7 @@ RETIRED = ("node_key_salt", "node_key_ops", "node_key_mem_kib", "pin_slots", "pi
 POLICY = {name: c.FIXTURES[name] for name in (
     "max_derivation_index", "hot_max_per_tx", "hot_max_per_window", "hot_window_secs", "refresh_min_interval_secs",
     "refresh_max_feerate", "escape_coverage_pct", "escape_feerate_floor", "policy_version", "hold_secs",
-    "max_commitment_age_secs")} | {"max_msg_bytes": c.MAX_MSG_BYTES}
+    "max_commitment_age_secs", "duress_delay_secs")} | {"max_msg_bytes": c.MAX_MSG_BYTES}
 
 
 @dataclass

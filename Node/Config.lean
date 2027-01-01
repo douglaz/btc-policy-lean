@@ -122,6 +122,8 @@ inductive Error where
   | ceremonyRequest
   | templateSecret
   | oversized
+  | duressZero
+  | operatorMainnet
   deriving Repr, BEq
 
 def Error.diagnostic : Error → UInt32 × String
@@ -233,6 +235,8 @@ def Error.diagnostic : Error → UInt32 × String
   | .ceremonyRequest => (142, "malformed ceremony request")
   | .templateSecret => (144, "the endorsement template holds a credential: it must be the public unsigned template")
   | .oversized => (145, "a configuration or template holds at most 262144 bytes")
+  | .duressZero => (146, "duress delay must be at least one second")
+  | .operatorMainnet => (147, "escape operator is for test networks only")
 
 private def check (test : Bool) (reason : Error) : Except Error Unit :=
   unless test do throw reason
@@ -303,6 +307,7 @@ private def utf8 (text : String) : List Nat := byteValues text.toUTF8
 
 inductive Network where
   | bitcoin | signet | regtest
+  deriving BEq
 
 def Network.code : Network → Nat
   | .bitcoin => 1
@@ -654,7 +659,7 @@ private def parseDocument (doc : Toml.Document) (expected : Nat) : Except Error 
   let maxAge ← uint 64 top "max_commitment_age_secs"
   let refreshInterval ← sealedUint top .refreshInterval
   let refreshMaxFeerate ← sealedUint top .refreshMaxFeerate
-  let duressDelay ← uint 64 top "duress_delay_secs" (some 0)
+  let duressDelay ← uint 64 top "duress_delay_secs"
   let epsilon ← uint 64 top "epsilon_secs" (some 60)
   let deliveryHorizon ← uint 64 top "delivery_horizon_secs" (some S25.Figures.defaultDeliveryHorizon)
   let coverage ← sealedUint top .escapeCoverage
@@ -669,6 +674,7 @@ private def parseDocument (doc : Toml.Document) (expected : Nat) : Except Error 
   check (refreshInterval > 0) .refreshInterval
   check (refreshMaxFeerate > 0) .refreshFee
   check (epsilon ≤ maxAge) .epsilonAge
+  check (duressDelay > 0) .duressZero
   check (duressDelay ≤ maxAge) .duressAge
   if doc.channel.isSome then
     check (deliveryHorizon > 0) .deliveryZero
@@ -682,6 +688,8 @@ private def parseDocument (doc : Toml.Document) (expected : Nat) : Except Error 
   check (allowlist.contains escapeDescriptor) .escapeAbsent
   let pinBudget ← attemptBudget (doc.pinBudget.getD [])
   let chainBackend ← doc.chainBackend.mapM chainBackend
+  -- `MAN-42`: its wallet signs by itself, so the keys of real coins would be online.
+  check (doc.escapeOperator.isNone || network != .bitcoin) .operatorMainnet
   let escapeOperator ← doc.escapeOperator.mapM escapeOperator
   -- An export runs strictly past T + horizon and no later than T + slack.
   check (escapeOperator.isNone || deliveryHorizon < combineSlack) .operatorHorizon

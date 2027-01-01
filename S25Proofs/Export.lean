@@ -107,7 +107,7 @@ theorem exportWindowOpen (cfg : Config) (operator : EscapeOperator)
     cfg.policy.deliveryHorizon < cfg.policy.slack := by
   have valid := cfg.valid
   simp only [Policy.valid, decide_eq_true_eq, provisioned] at valid
-  obtain ⟨_, _, _, _, _, _, _, _, _, _, _, _, _, window⟩ := valid
+  obtain ⟨_, _, _, _, _, _, _, _, _, _, _, _, _, window, _⟩ := valid
   rcases window with none | open_
   · contradiction
   · exact open_

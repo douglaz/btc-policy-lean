@@ -28,7 +28,7 @@ def config : IO S25.Config := do
   let policy : S25.Policy := {
     wallet := 5, policyVersion := 2, members := [⟨0, 7⟩, ⟨1, 8⟩, ⟨2, 9⟩], threshold := 2
     vaultScripts := [([0, 32, 2], [2])], escapeScripts := [[3]], hotScripts := [[4]]
-    hold := 30, slack := 20, duressDelay := 0, epsilon := 0, deliveryHorizon := 10, maxAge := 70
+    hold := 30, slack := 20, duressDelay := 1, epsilon := 0, deliveryHorizon := 10, maxAge := 70
     hotWindow := 100, hotMaxTx := 10, hotMaxWindow := 20, refreshAge := 30, refreshRate := 1
     escapeCoverage := 51, escapeFloor := 1 }
   let .ok cfg := S25Config.checked policy 1 { channelPermits := 3 } crypto

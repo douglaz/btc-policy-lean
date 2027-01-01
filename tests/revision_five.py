@@ -237,7 +237,8 @@ def configs(root, m, variants):
            "hot_max_per_window", "hot_window_secs", "refresh_min_interval_secs", "refresh_max_feerate",
            "escape_descriptor", "coordinator_auth_pubkey")}
     top.update(descriptor=m["vault_descriptor"], allowlist=m["hot_allowlist"] + [m["escape_descriptor"]],
-               listen_port=int(m["nodes"][0]["transport_endpoints"][0].rpartition(":")[2]), hold_secs=120, max_commitment_age_secs=600)
+               listen_port=int(m["nodes"][0]["transport_endpoints"][0].rpartition(":")[2]), hold_secs=120,
+               max_commitment_age_secs=600, duress_delay_secs=1)
     channel = dict(node_id=0, expected_manifest_hash=m["manifest_hash"], max_msg_bytes=m["max_msg_bytes"],
                    max_concurrent_channel_requests=3)
     nodes = [{("endpoints" if k == "transport_endpoints" else k): v for k, v in node.items()}

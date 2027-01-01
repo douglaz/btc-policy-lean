@@ -58,10 +58,13 @@ def manifestNumbers : List String :=
    "escape_feerate_floor", "escape_coverage_pct", "policy_version", "refresh_min_interval_secs",
    "refresh_max_feerate"]
 
-/-- Node-local timing a template states: the first two always, the rest when the spec does. -/
+/-- Node-local timing a template states, in its order. -/
 def localNumbers : List String :=
   ["hold_secs", "max_commitment_age_secs", "combine_slack_secs", "duress_delay_secs", "epsilon_secs",
    "delivery_horizon_secs"]
+
+/-- `MAN-7`: those of them that have a default. -/
+private def defaultedNumbers : List String := ["combine_slack_secs", "epsilon_secs", "delivery_horizon_secs"]
 
 /-- A coordinator file holds public values only, so a member it does not know is refused. -/
 private def members (value : Value) (known : List String) (what : String) : Run Unit := do
@@ -293,7 +296,7 @@ def Spec.local (spec : Spec) (guardian : Guardian) : Run Local := do
   for name in localNumbers do
     match Json.field spec.policy name with
     | some value => timing := timing ++ [(name, ← need (Json.nat value) s!"policy {name} must be a whole number")]
-    | none => unless localNumbers.drop 2 |>.contains name do throw s!"policy lacks {name}"
+    | none => unless defaultedNumbers.contains name do throw s!"policy lacks {name}"
   -- `MAN-46` refuses `[read_auth]` under the loopback form.
   if spec.readAuth && !routable guardian.endpoints then throw "read_auth needs routable endpoints: [read_auth] is refused on loopback"
   -- `MAN-35`: the whole budget block, identical in every template, from the ceremony input.
@@ -506,7 +509,9 @@ private def confirmLock (spec : Spec) : Run (List (String × String)) := do
 /-- `MAN-26`: the escape wallet's custody, on standard error as every warning (`OPR-4`). -/
 private def custody : String :=
   "an escape wallet that shares a seed with another wallet of this vault turns duress into theft. " ++
-    "Prefer a multisig escape wallet whose keys are held apart from every other key."
+    "It has to be a multisig, with its keys made and kept apart from every other key. No single key, and not you " ++
+    "alone, may be able to spend from it, even over several days: a coercer who holds you can have whatever you " ++
+    "can reach. This program does not check that."
 
 /-- What `MAN-29` has the assembly tell the Operator beside `custody`: the duress delay as a ceiling
     (`DUR-14`) with its floor (`SEC-37`), and the recovery timelock. -/

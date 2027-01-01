@@ -49,6 +49,7 @@ FIXTURES = {
     "hot_max_per_window": 100000000,
     "hot_window_secs": 172800,
     "max_commitment_age_secs": 600,
+    "duress_delay_secs": 1,
     "refresh_min_interval_secs": 2592000,
     "refresh_max_feerate": 100,
     "escape_coverage_pct": 95,
@@ -469,7 +470,7 @@ def create(root, inventory, *, backends=(), listen_ports=None, refresh_interval=
     if refresh_interval is not None:
         fixture["refresh_min_interval_secs"] = refresh_interval
     manifest = {name: value for name, value in fixture.items() if name not in
-                ("hold_secs", "max_commitment_age_secs")}
+                ("hold_secs", "max_commitment_age_secs", "duress_delay_secs")}
     manifest.update(wallet_id=sha256(vault_desc.encode()).hex(), vault_descriptor=vault_desc,
                     coordinator_auth_pubkey=coordinator_point.hex(), escape_descriptor=escape.descriptor,
                     hot_allowlist=[hot.descriptor], t=THRESHOLD, n=len(nodes), recovery_timelock=recovery_lock,
@@ -685,7 +686,7 @@ def public_evidence(folder, vault, allow_weak_kdf):
     fixtures.extend(f"node {i}: signing key held by the test fixture" for i in range(len(vault.members)))
     fixtures.extend([
         "The coordinator secret needs a separate backup. Losing it disables Normal spending.",
-        "Duress delay is a ceiling. The zero-second fixture has an earliest arming time of T.",
+        "Duress delay is a ceiling. The fixture's is one second.",
         "Replacement rung ceiling: 0 percent. The base Escape has its own fee policy.",
         "Recovery timelock: 180 days.",
     ])
@@ -898,6 +899,8 @@ def config_cases(dirpath, vault, inventory):
         ("refreshInterval", 115, "sealed public manifest refused: policy-range:refresh_min_interval_secs", "refresh_min_interval_secs", 0),
         ("refreshFee", 115, "sealed public manifest refused: policy-range:refresh_max_feerate", "refresh_max_feerate", 0),
         ("epsilonAge", 47, "epsilon exceeds maximum commitment age", "epsilon_secs", 601),
+        ("duressZero", 146, "duress delay must be at least one second", "duress_delay_secs", 0),
+        ("duressMissing", 15, "missing required configuration key", "duress_delay_secs", None),
         ("duressAge", 48, "duress delay exceeds maximum commitment age", "duress_delay_secs", 601),
         ("deliveryZero", 49, "delivery horizon must be positive", "delivery_horizon_secs", 0),
         ("deliveryAge", 50, "delivery horizon must be shorter than maximum commitment age", "delivery_horizon_secs", 600),
@@ -1022,6 +1025,10 @@ def config_cases(dirpath, vault, inventory):
     add("escape-wrong-main-network", 57, "escape descriptor requires xpub, found tpub", top_values=top | {"network": "bitcoin"})
     add("allowlist-wrong-main-network", 59, "allowlist descriptor requires xpub, found tpub", top_values=top | {
         "network": "bitcoin", "escape_descriptor": main_destination})
+    # Refused before the manifest is compared, so the vault's own sealed values may stay.
+    add("escape-operator-mainnet", 147, "escape operator is for test networks only", full=config_text(top | {
+        "network": "bitcoin", "escape_descriptor": main_destination, "allowlist": [main_destination]},
+        local, nodes, backend) + operator)
     body = top["descriptor"].split("#", 1)[0]
     oversized_keys = sorted([peer["signing_pubkey"] for peer in nodes] +
                             [public(secret(inventory)).hex() for _ in range(12)])

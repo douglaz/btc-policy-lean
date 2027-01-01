@@ -55,7 +55,7 @@ NODE_CONTROLS = {
     "deadline-takes-task-lock", "deadline-stop-from-promise",
     "vault-repair-moves-cache", "vault-scan-needs-its-tip", "wallet-checkpoint-unrecorded", "wallet-import-first-tip", "wallet-range-unbounded",
     "wipe-constant-admitted", "wipe-constant-unseen",
-    "config-accepts-revision-four", "config-operator-horizon",
+    "config-accepts-revision-four", "config-operator-horizon", "config-operator-mainnet", "config-zero-duress-delay",
     "config-default-combine-slack", "config-retired-pin-table", "config-pin-first-match-returns",
     "config-pin-role-unchecked", "config-short-combine-slack",
     "config-pin-input-unwiped", "config-argon2-output-unwiped", "config-tagged-output-unwiped",
@@ -1961,6 +1961,22 @@ def node_controls(plant):
         expect_failure(node_config_command(scratch / ".lake/config-evidence"), scratch,
                        "config escape-operator-horizon: expected 118 escape operator needs a delivery horizon "
                        "below the combine slack, got 0", exact=True)
+
+    @plant("config-operator-mainnet")
+    def run(scratch):
+        replace_once(scratch / "Node/Config.lean",
+                     "  check (doc.escapeOperator.isNone || network != .bitcoin) .operatorMainnet", "  pure ()")
+        command(("lake", "build", "node-test"), scratch)
+        expect_failure(node_config_command(scratch / ".lake/config-evidence"), scratch,
+                       "config escape-operator-mainnet: expected 147 escape operator is for test networks only, got 115",
+                       exact=True)
+
+    @plant("config-zero-duress-delay")
+    def run(scratch):
+        replace_once(scratch / "Node/Config.lean", "  check (duressDelay > 0) .duressZero", "  pure ()")
+        command(("lake", "build", "node-test"), scratch)
+        expect_failure(node_config_command(scratch / ".lake/config-evidence"), scratch,
+                       "config duressZero: expected 146 duress delay must be at least one second, got 0", exact=True)
 
     @plant("config-default-combine-slack")
     def run(scratch):

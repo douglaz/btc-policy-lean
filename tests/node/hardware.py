@@ -274,6 +274,9 @@ def refused(desk):
         ("recovery_pubkeys beside it", spec | {"recovery_pubkeys": plain["recovery_pubkeys"]},
          "recovery_pubkeys is refused beside wallet_policy true"),
         ("a flag that is text", spec | {"wallet_policy": "true"}, "wallet_policy must be true or false")]
+    if desk.network == "bitcoin":
+        operator = {"endpoint": "127.0.0.1:9100", "recipient": 7}
+        cases.append(("an escape operator on mainnet", spec | {"escape_operator": operator}, "escape operator is for test networks only"))
     for flag in ({}, {"wallet_policy": False}):
         cases += [(f"{name} with {flag or 'no wallet_policy'}", plain | flag | {name: spec[name]},
                    f"{name} is refused without wallet_policy true") for name in ("user_xpub", "recovery_xpubs")]

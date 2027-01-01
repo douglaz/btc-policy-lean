@@ -141,11 +141,12 @@ ceremony needs that wallet's public values.
 
    `recovery_timelock` is `4194304 + units`, each unit 512 seconds: 4224679 is 180 days.
    The `policy` members `hold_secs`, `max_commitment_age_secs`, `combine_slack_secs`,
-   `duress_delay_secs`, `epsilon_secs` and `delivery_horizon_secs` are node-local and
-   optional. Three more members are optional: `"read_auth": true` gives every guardian a read
+   `duress_delay_secs`, `epsilon_secs` and `delivery_horizon_secs` are node-local. The
+   first two are required, and so is `duress_delay_secs`, which is at least 1. Three more members are
+   optional: `"read_auth": true` gives every guardian a read
    credential (a boolean; routable endpoints only, and refused with loopback ones),
-   `"escape_operator"` names the escape wallet (section 6), and `"pin_attempt_budget"` sets
-   any of `max_attempts`, `window_secs`, `backoff_schedule` and `lockout_secs`. Every
+   `"escape_operator"` names the escape wallet of a test network (section 6), and
+   `"pin_attempt_budget"` sets any of `max_attempts`, `window_secs`, `backoff_schedule` and `lockout_secs`. Every
    template gets the whole `[pin_attempt_budget]` block, with the default for each key the
    spec leaves out. A guardian entry may add `listen_addr` with routable endpoints: `0.0.0.0`,
    `[::]` or a routable IP literal, with the port of the entry's first endpoint. An optional
@@ -814,6 +815,11 @@ The escape wallet receives the Escape. When the Escape's own fee is too low to r
 guardians hand it to this wallet, which pays for it with a child transaction and submits both
 to Bitcoin Core as one package. Run it on its own host, beside a Bitcoin Core wallet that
 holds the keys of the sealed `escape_descriptor`.
+
+**For test networks only.** This machine signs by itself, so it needs enough escape keys online to
+spend. The keys of a vault with real money have to be where not even you can collect them alone, so
+on mainnet the ceremony and the guardians refuse `escape_operator`. There an Escape has only its own
+fee. It is fixed when you sign the payment, so choose it for a day with higher fees than today.
 
 1. Before the ceremony, make the wallet's two secrets.
 

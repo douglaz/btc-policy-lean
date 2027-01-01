@@ -109,6 +109,10 @@ def closedWindowRefused : Bool :=
   let closed := { policy with deliveryHorizon := policy.slack }
   policy.valid && !closed.valid && { closed with escapeOperator := none }.valid
 
+/-- `MAN-9`: a node without a duress delay is refused at load. One second passes. -/
+def zeroDelayRefused : Bool :=
+  !{ policy with duressDelay := 0 }.valid && { policy with duressDelay := 1 }.valid
+
 /-- A Spend that lives long enough to be registered under the default combine slack. -/
 def lateSpend : SpendRequest := spending 1 7 800 300
 
