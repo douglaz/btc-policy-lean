@@ -493,7 +493,7 @@ patterns = ["conformance/offline-ceremony-verifier.yml"]
 full = "These documents describe coverage across multiple stages."
 
 [[entry]]
-patterns = ["tools/check-spec-pin.sh", "tools/check-model-core.py", "conformance/spec-behind.txt", "conformance/model-differences.txt"]
+patterns = ["tools/check-spec-pin.sh", "tools/check-model-core.py", "conformance/model-differences.txt"]
 checks = ["registry"]
 
 [[entry]]
@@ -1040,7 +1040,7 @@ full = "The operator drill runs live against the exact candidate."
 
 [[entry]]
 patterns = ["deploy/pilot/**", "tests/pilot_kit.py", "docs/pilot-signet-report.md", "docs/pilot-signet-2026-12-23.md",
-            "docs/pilot-signet-2026-12-26.md"]
+            "docs/pilot-signet-2026-12-26.md", "docs/pilot-signet-2027-01-01.md"]
 checks = ["pilot-kit"]
 
 [[entry]]

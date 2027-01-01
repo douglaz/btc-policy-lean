@@ -15,7 +15,7 @@ a file, so a guardian that stops is lost for good. A 3-of-5 vault survives losin
 is a standard P2WSH script on Bitcoin L1 and needs no consensus change. The protocol is defined
 by [btc-policy-spec](https://github.com/douglaz/btc-policy-spec). This repository implements
 Protocol v2, schema revision 5, and is checked against that specification at commit
-[`9dc7cf1`](https://github.com/douglaz/btc-policy-spec/tree/9dc7cf121dcf1829b84551294344b6a60b8ffabe).
+[`12ba6e6`](https://github.com/douglaz/btc-policy-spec/tree/12ba6e639c9d5fa9f6e08b7fd5c3eede068342e6).
 
 ## Status
 
@@ -98,6 +98,7 @@ revision, follow [Build and run](docs/cli-reference.md#build-and-run). To check 
 | [TLS wire profiles](docs/f74-wire-profiles.md) | TLS parameters, certificates and who each route serves |
 | [Libraries](docs/libraries.md) | Every dependency, its role and the test oracles |
 | [Pilot report template](docs/pilot-signet-report.md) | What a public signet run records |
+| [Third public signet run, January 2027](docs/pilot-signet-2027-01-01.md) | The eleven mixed Rust and Lean drills on one set of builds and a one-day soak, with the setup that still used files |
 | [Second public signet run, December 2026](docs/pilot-signet-2026-12-26.md) | The eleven mixed Rust and Lean drills across two sets of builds, a one-day soak, and the open defects of the Rust guardian |
 | [First public signet run, December 2026](docs/pilot-signet-2026-12-23.md) | Results and measurement limits for the eleven mixed Rust and Lean drills |
 

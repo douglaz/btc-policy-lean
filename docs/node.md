@@ -9,7 +9,7 @@ one `S25Core` state and steps it through thin adapters for
 HTTP, the authenticated channel, its clocks and Bitcoin Core. The conformance record maps
 each specification requirement to the runtime assertions, planted controls and theorems that
 check it against specification commit
-[`9dc7cf1`](https://github.com/douglaz/btc-policy-spec/tree/9dc7cf121dcf1829b84551294344b6a60b8ffabe).
+[`12ba6e6`](https://github.com/douglaz/btc-policy-spec/tree/12ba6e639c9d5fa9f6e08b7fd5c3eede068342e6).
 [Node conformance record](../conformance/minimal-node.yml)
 
 ## Build and run

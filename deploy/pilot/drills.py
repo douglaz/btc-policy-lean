@@ -312,7 +312,9 @@ class VmCore(j.Core):
         self.fresh = pilot.network == "regtest"
 
     def __call__(self, method, *params, wallet=""):
-        client = http.client.HTTPConnection(address(self.vm), self.rpc, timeout=60)
+        # A scan of the coin set takes many minutes on a loaded host.
+        wait = 3600 if method == "scantxoutset" else 60
+        client = http.client.HTTPConnection(address(self.vm), self.rpc, timeout=wait)
         try:
             client.request("POST", "/wallet/" + wallet if wallet else "/",
                            json.dumps({"jsonrpc": "2.0", "id": 1, "method": method, "params": params}, default=float),
