@@ -34,8 +34,9 @@ configuration that its group or others can read or write, or that another user o
 revision-5 manifest first, then the local settings and the guardian's keys, then contacts its
 Bitcoin Core backend, binds the listener, claims the generation, removes the ceremony socket and
 starts its drivers, all in the guardian's process. A start refused at any step up to the
-generation claim, the claim included, leaves the guardian waiting for a corrected start. No hash covers the six timing values and the PIN
-attempt budget, so the guardian shows them at each endorsement and refuses a start with others (exit 148).
+generation claim, the claim included, leaves the guardian waiting for a corrected start. The guardian
+starts only on the template that it endorsed last, with nothing but the credentials and the endorsements
+filled in (exit 148).
 See the configuration keys, defaults and exit table.
 [Configuration and keys](cli-reference.md#node-configuration-and-keys) ·
 [Startup refusals](cli-reference.md#startup-refusals)

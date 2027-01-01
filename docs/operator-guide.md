@@ -249,9 +249,10 @@ ceremony needs that wallet's public values.
 
    The coordinator saves it as `desk/assembly/endorsement-<id>.txt`.
 
-   No hash and no signature covers the six timing values and the PIN attempt budget. The guardian's
-   own terminal shows them in a line that starts with `endorsed with`: compare them with the values
-   you all chose. The guardian starts only on the values of the template it endorsed last (exit 148).
+   Neither the manifest hash nor the endorsement covers the six timing values and the PIN attempt
+   budget. The guardian's own terminal shows them in a line that starts with `endorsed with`: compare
+   them with the values you all chose. The guardian starts only on the template it endorsed last, with
+   nothing but the credentials and the endorsements filled in (exit 148).
 
 5. Seal.
 
@@ -338,8 +339,9 @@ Each guardian does this on its own host.
    Compare `signing_pubkey` with this guardian's entry in the manifest. The guardian binds its
    listener and claims the generation before removing the ceremony socket and serving.
    A startup refusal prints the reason and exit status and leaves the guardian waiting for
-   another start. For exit 124, free the port or correct `listen_addr` and retry with the
-   same guardian. Driver startup failure (exit 121) ends the guardian.
+   another start. For exit 124, free the port and retry with the
+   same guardian. To change `listen_addr` or another value that is no credential, have the guardian
+   endorse the changed template first. Driver startup failure (exit 121) ends the guardian.
 
 A guardian that stops is gone with its key, and its file is gone after a reboot. Do not let
 guardian hosts reboot or update themselves. [Startup refusals](cli-reference.md#startup-refusals)
@@ -462,11 +464,11 @@ that arrived meanwhile and checks each coin against its own block. A command tha
 `Bitcoin Core did not answer` is trying again. Ctrl-C during this step ends the command with exit 1
 and nothing composed or sent. Bitcoin Core may still finish that scan, and the next run waits for it.
 
-**A vault has room for a limited number of payments.** A guardian keeps a record of each request that it
-evaluated until it dies, and nothing empties that history. It has 4,096 records. A Hot spend takes three and
-a Refresh two, also when a later check refuses it: about 1,365 payments in the vault's life, or 2,048
-Refreshes. Very large transactions can fill the history's 128 MiB first. A full guardian refuses
-`HISTORY_CAPACITY` with check `retained_history_capacity`. Count the payments, and move to a new vault
+**A vault has room for a limited number of payments.** A guardian keeps a record of each request whose
+signatures it checked until it dies, and nothing empties that history. It has 4,096 records, which payments and
+Refreshes share. A Hot spend takes three and a Refresh two, also when a later check refuses it, and a request
+sent again takes none: 1,365 payments in the vault's life, or 2,048 Refreshes, or a mix. Very large transactions can fill the history's 128 MiB first. A full guardian refuses
+`HISTORY_CAPACITY` with check `retained_history_capacity`. Count both, and move to a new vault
 (section 10) in good time: its sweep is a Hot spend too.
 
 ### A Hot spend

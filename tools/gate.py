@@ -1701,7 +1701,7 @@ def node_controls(plant):
          "    match (.ok checked : Except IO.Error (Except StartupError _)) with",
          installed, "lifecycle: --start exited 141, not 143"),
         ("start-with-other-unsealed-values", "Node/Guardian.lean",
-         "      unless held.endorsed == some config.values do throw Error.unendorsed.diagnostic\n", "",
+         "      unless held.endorsed == stated do throw Error.unendorsed.diagnostic\n", "",
          installed, "lifecycle: --start exited 143, not 148"),
         ("endorse-credential-accepted", "Node/Config.lean", "  check doc.isPublic .templateSecret\n", "",
          installed, "lifecycle: --endorse exited 94, not 144"),

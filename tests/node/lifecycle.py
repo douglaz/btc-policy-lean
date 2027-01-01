@@ -733,11 +733,12 @@ def start_fault(root, inventory):
             c.insist(refused.stderr.startswith(b"start failed before the generation claim: ") and
                      (child.folder / "ceremony.sock").is_socket() and child.process.poll() is None and
                      GENERATION not in os.listxattr(path), "a fault raised during a start ended the guardian")
-            # `MAN-36`: no signature covers these values, so the guardian holds a start to the template it
-            # endorsed last.
+            # `MAN-36`: no signature covers the values outside the manifest hash, so the guardian holds a start
+            # to the template it endorsed last.
             template = next(child.folder.glob("unsigned-*.toml"))
-            for name in ("hold_secs", "duress_delay_secs", "max_attempts", "backoff_schedule"):
-                line = re.compile(rf"^{name} = (\[?)(\d+)", re.M)
+            for name in ("hold_secs", "duress_delay_secs", "max_attempts", "backoff_schedule", "rpc_addr"):
+                # Of the backend, the port.
+                line = re.compile(rf"^{name} = (\[?|\"[^:]*:)(\d+)", re.M)
                 changed = [line.sub(lambda found: f"{name} = {found[1]}{int(found[2]) + 1}", text, count=1)
                            for text in (path.read_text(), template.read_text())]
                 other, asked = child.folder / "other.toml", child.folder / "asked.toml"
@@ -747,7 +748,8 @@ def start_fault(root, inventory):
                 c.insist(b"this guardian endorsed last" in refusal.stderr, f"a start with another {name}")
                 child.call("--endorse", asked)
                 child.start(path, expect=148)
-                child.start(other, expect=143)
+                # Nothing listens on the other backend port.
+                child.start(other, expect=120 if name == "rpc_addr" else 143)
                 child.call("--endorse", template)
             backend.disable_wallet = False
             # The start's last read of the backend fails.

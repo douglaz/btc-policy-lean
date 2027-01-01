@@ -28,8 +28,8 @@ structure Held where
   overridden : Bool
   /-- The backend's timing. Only a test names another. -/
   limits : Rpc.Limits
-  /-- What the last endorsed template says outside the manifest hash (`MAN-30`). -/
-  endorsed : Option Configuration.Local := none
+  /-- The last template that this guardian endorsed (`MAN-30`). It names no secret. -/
+  endorsed : Option Toml.Document := none
 
 /-- A request on the ceremony socket. `pilot` is the mainnet pilot setting the operator typed
     with it. A start names the sealed configuration by its absolute path, so no configuration
@@ -109,7 +109,9 @@ def validate (held : Held) (path : String) (pilot : Bool) : ExceptT StartupError
     | .error 2 => throw Error.durableStorage.diagnostic
     | .error _ => throw Error.configRead.diagnostic
   onFailure (Secret.closeConfigFile file) do
-    let (config, sealed) ← try checked (Configuration.parseRevisionFive bytes held.pinSlots)
+    let (config, sealed, stated) ← try
+        let (config, sealed) ← checked (Configuration.parseRevisionFive bytes held.pinSlots)
+        pure (config, sealed, (Toml.parse bytes).toOption.map (·.publicForm))
       finally Secret.wipe bytes
     onFailure (wipeCredentials config) do
       unless isVolatile do IO.eprintln "WARNING: configuration filesystem is not tmpfs or ramfs"
@@ -121,7 +123,7 @@ def validate (held : Held) (path : String) (pilot : Bool) : ExceptT StartupError
       unless config.vault.signingKeys.contains held.signingPublic do throw Error.signingMembership.diagnostic
       unless prepared.own.signing == held.signingPublic do throw Error.ownSigning.diagnostic
       checked (config.checkChannelKey prepared held.channelPublic)
-      unless held.endorsed == some config.values do throw Error.unendorsed.diagnostic
+      unless held.endorsed == stated do throw Error.unendorsed.diagnostic
       let crypto := S25Config.nodeCrypto held.signing (Verifier.Encoding.bigValue held.signingPublic)
         config.vault.user
       let s25 ← checked (S25Config.fromValidated config sealed crypto)
@@ -253,11 +255,11 @@ private partial def answer (held : Held) (listener : Secret.CeremonyListener) : 
   | some (.endorse pilot template) =>
     match ← (Enroll.endorse held.signing held.signingPublic held.channelPublic template pilot
         held.overridden).run with
-    | .ok (signature, values) =>
+    | .ok (signature, template) =>
       -- The Operator compares this line with what they chose: no signature covers it.
-      discard <| (IO.eprintln s!"endorsed with {values.line}").toBaseIO
+      discard <| (IO.eprintln s!"endorsed with {template.values.line}").toBaseIO
       discard <| Secret.ceremonyReply connection (replyBytes 0 signature)
-      return ← answer { held with endorsed := some values } listener
+      return ← answer { held with endorsed := some template.stated } listener
     | .error error => refuse connection error.diagnostic
   | some (.start pilot path) =>
     -- `MAN-36`: a start refused at any step up to the generation claim, including a fault the

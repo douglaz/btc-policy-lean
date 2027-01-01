@@ -421,11 +421,11 @@ class Vault:
 
 
 def create(root, inventory, *, backends=(), listen_ports=None, refresh_interval=None,
-           recovery_lock=RECOVERY_LOCK, hosts=("127.0.0.1",) * 5, spawn=None, people=None, timing=None):
+           recovery_lock=RECOVERY_LOCK, hosts=("127.0.0.1",) * 5, spawn=None, people=None):
     """Birth, assemble, endorse and seal one fixture. `spawn(index, pins)` gives each member:
     by default a key the test holds; a test that starts nodes gives guardian processes, which
     enroll the two PINs and endorse their own entries. `people` is the user's secret and the three
-    recovery ones, which are drawn without it. `timing` is node-local timing over the fixture's."""
+    recovery ones, which are drawn without it."""
     insist(filesystem(root) in ("tmpfs", "ramfs"), "ceremony requires volatile storage")
     listen_ports = (19000, 19001, 19002, 19003, 19004) if listen_ports is None else listen_ports
     normal, duress = b"1" + secret(inventory, 8).hex().encode(), b"9" + secret(inventory, 8).hex().encode()
@@ -486,7 +486,7 @@ def create(root, inventory, *, backends=(), listen_ports=None, refresh_interval=
         f"fixture:{backend_password}".encode()).decode()}
     configs = []
     for node, member in zip(nodes, members, strict=True):
-        top = fixture | (timing or {}) | {"descriptor": vault_desc, "escape_descriptor": escape.descriptor,
+        top = fixture | {"descriptor": vault_desc, "escape_descriptor": escape.descriptor,
             "allowlist": [hot.descriptor, escape.descriptor], "coordinator_auth_pubkey": coordinator_point.hex(),
             "listen_port": int(node["transport_endpoints"][0].rsplit(":", 1)[1])}
         configs.append([top, {"node_id": node["node_id"], "expected_manifest_hash": manifest["manifest_hash"],
@@ -553,6 +553,15 @@ def endorse(members, manifest, nodes, configs):
                                backend and backend | {"auth": RPC_PLACEHOLDER})
         node["channel_endorsement"] = member.endorse(manifest, node, template)
         verify_endorsement(manifest, node)
+
+
+def template_of(config):
+    """The public unsigned template of a configuration."""
+    for name, hole in (("auth", RPC_PLACEHOLDER), ("bearer_hex", "REPLACE-ON-THE-GUARDIAN:64-hex-read-credential"),
+                       ("credential_hex", "REPLACE-ON-THE-GUARDIAN:64-hex-shared-with-the-escape-wallet"),
+                       ("channel_endorsement", "")):
+        config = re.sub(rf'^{name} = ".*"$', f'{name} = "{hole}"', config, flags=re.M)
+    return config
 
 
 def startups(vault):

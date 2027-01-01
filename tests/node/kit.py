@@ -264,6 +264,12 @@ def refusals(root, node, operator, inventory):
         refused = guardian.start(pilot.configs[0], "--pilot-mainnet", expect=120)
         c.insist(refused.stderr.startswith(b"backend check failed"), "mainnet start with the pilot setting")
         c.insist(guardian.process.poll() is None, "a refused start ended the guardian")
+        # Each override alone keeps a guardian off mainnet, at both requests.
+        for name, flags, env in (("weak", ("--allow-weak-kdf",), {}),
+                                 ("durable", (), {"BTC_POLICY_ALLOW_DURABLE_STORAGE": "1"})):
+            other = l.Guardian(node, mainnet / name, pilot.pins, flags=flags, env=env)
+            for mode, path in (("--endorse", guardian.folder / "unsigned.toml"), ("--start", pilot.configs[0])):
+                other.call(mode, path, "--pilot-mainnet", expect=149)
 
     # V9: the built-in signer has no setting that makes it sign for mainnet.
     c.write_private(mainnet / "user.key", pilot.user.hex() + "\n")

@@ -5,6 +5,7 @@ inductive Value where
   | number (value : Int)
   | array (values : List Value)
   | boolean (value : Bool)
+  deriving BEq
 
 abbrev Table := List (String × Value)
 
@@ -18,6 +19,7 @@ structure Document where
   nodes : List Table := []
   /-- The `[[pin_slots]]` tables in file order. -/
   pinSlots : List Table := []
+  deriving BEq
 
 inductive Error where
   | syntax | duplicate | unknownTable
@@ -198,5 +200,17 @@ def Document.isPublic (doc : Document) : Bool :=
     | none, _ => true
     | some placeholder, .text actual => actual == placeholder
     | some _, _ => false
+
+/-- A document without what may differ between the template that a guardian endorsed and the configuration
+    that it starts on (`MAN-36`): the value of each credential and the endorsements. The order of the keys
+    in a table says nothing. -/
+def Document.publicForm (doc : Document) : Document :=
+  let clear := fun (table : Table) =>
+    (table.filter (·.1 != "channel_endorsement")).map (fun (name, value) =>
+      (name, if (placeholders.lookup name).isSome then .boolean true else value))
+      |>.mergeSort (fun a b => a.1 ≤ b.1)
+  { top := clear doc.top, chainBackend := doc.chainBackend.map clear, pinBudget := doc.pinBudget.map clear
+    channel := doc.channel.map clear, escapeOperator := doc.escapeOperator.map clear
+    readAuth := doc.readAuth.map clear, nodes := doc.nodes.map clear, pinSlots := doc.pinSlots.map clear }
 
 end Node.Toml

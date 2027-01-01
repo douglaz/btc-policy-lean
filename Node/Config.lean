@@ -240,7 +240,7 @@ def Error.diagnostic : Error → UInt32 × String
   | .duressZero => (146, "duress delay must be at least one second")
   | .operatorMainnet => (147, "escape operator is for test networks only")
   | .unendorsed =>
-    (148, "a timing value or the PIN attempt budget differs from the template this guardian endorsed last")
+    (148, "a value other than a credential differs from the template this guardian endorsed last")
   | .mainnetOverride =>
     (149, "network bitcoin takes no guardian whose ceremony had a test override: " ++
       "a weak PIN digest cost or durable storage")
@@ -638,9 +638,8 @@ def templateFault (input : ByteArray) : Option Error :=
     | .error error => some error
     | .ok () => none
 
-/-- The values of a configuration that the manifest hash does not cover and that the guardian binds
-    to the template it endorsed (`MAN-30`, `MAN-36`): the six timing values of `MAN-7` and the PIN
-    attempt budget. -/
+/-- The values that a guardian shows when it endorses a template, because the manifest hash does not cover
+    them (`MAN-30`): the six timing values of `MAN-7` and the PIN attempt budget. -/
 structure Local where
   holdSecs : Nat
   maxAge : Nat
@@ -649,7 +648,6 @@ structure Local where
   epsilon : Nat
   deliveryHorizon : Nat
   pinBudget : Budget.Config
-  deriving BEq
 
 /-- The one line that shows these values to the Operator. -/
 def Local.line (values : Local) : String :=
@@ -669,10 +667,6 @@ private def readLocal (doc : Toml.Document) : Except Error Local := do
            epsilon := ← uint 64 top "epsilon_secs" (some 60)
            deliveryHorizon := ← uint 64 top "delivery_horizon_secs" (some S25.Figures.defaultDeliveryHorizon)
            pinBudget := ← attemptBudget (doc.pinBudget.getD []) }
-
-def Loaded.values (config : Loaded) : Local :=
-  let { holdSecs, maxAge, combineSlack, duressDelay, epsilon, deliveryHorizon, pinBudget, .. } := config
-  { holdSecs, maxAge, combineSlack, duressDelay, epsilon, deliveryHorizon, pinBudget }
 
 /-- The node's local checks of one document. The PIN slots are never in it. -/
 private def parseDocument (doc : Toml.Document) (expected : Nat) : Except Error (PinSlots → Loaded) := do
@@ -805,14 +799,15 @@ private def publicSeal (doc : Toml.Document) : Except Error LiveVault := do
     (Error.sharedManifest ∘ Verifier.Refusal.code)
 
 /-- What a member needs from its unsigned template to endorse: its own public keys as the
-    manifest states them, the digest the manifest fixes for its own entry, and the values that
-    digest does not cover. -/
+    manifest states them, the digest the manifest fixes for its own entry, the values that it shows,
+    and what its start is held to. -/
 structure Unsigned where
   network : Network
   signing : String
   channelKey : String
   digest : ByteArray
   values : Local
+  stated : Toml.Document
 
 /-- The assembly-phase checks of the shared validator on a template without endorsements.
     The stated manifest hash must be the one the template's own fields give. -/
@@ -829,7 +824,8 @@ def parseUnsigned (input : ByteArray) : Except Error Unsigned := do
   let own ← require (manifest.nodes.toList.find? (·.nodeId == Int.ofNat id)) .ownId
   let digest ← require (Seal.endorsement checked.walletId checked.manifestHash own) .ownId
   return { network := ← readNetwork (← str top "network")
-           signing := own.signingPubkey, channelKey := own.channelPubkey, digest, values := ← readLocal doc }
+           signing := own.signingPubkey, channelKey := own.channelPubkey, digest, values := ← readLocal doc
+           stated := doc.publicForm }
 
 /-- The endorsed public seal is checked before the local checks. The PIN slots are the ones the
     guardian holds in memory. -/

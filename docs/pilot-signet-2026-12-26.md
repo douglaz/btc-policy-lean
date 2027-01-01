@@ -47,7 +47,7 @@ The kit wrote the tables below, and some of their words say more than it measure
 - In drill 10 the checks lasted 10 s, with one more just before the freeze.
 - In drill 11, "no PIN in any capture" means that the scan of the captures found no PIN marker.
 - Drill 11 did not test the timing. With four pairs no gap of any size could have failed its check. Duress took
-  longer than Normal in all four pairs of set B, which happens by luck one time in eight. Whether the two differ
+  longer than Normal in all four pairs of set B, which happens by luck one time in sixteen. Whether the two differ
   is open until a run of at least 30 pairs on current builds.
 
 ### Set A

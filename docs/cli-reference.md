@@ -129,8 +129,8 @@ addresses between network namespaces, and five KVM guests on one host.
 The six timing values (`hold_secs`, `duress_delay_secs`, `epsilon_secs`,
 `combine_slack_secs`, `delivery_horizon_secs` and `max_commitment_age_secs`) are node-local.
 They sit outside the sealed manifest hash, and so does the PIN attempt budget. Each node checks their ranges
-at startup and takes only the values of the template it endorsed last, which it shows at the endorsement
-(exit 148).
+at startup and shows them when it endorses a template. It starts only on the template that it endorsed last,
+with nothing but the credentials and the endorsements filled in (exit 148).
 `duress_delay_secs` has no default and is at least 1: with no delay the vault would lock in front of
 the coercer.
 
@@ -368,7 +368,7 @@ Each refusal prints the listed message on standard error and exits with the list
 | 145 | `oversized` | a configuration or template holds at most 262144 bytes | Take the template from the ceremony again. |
 | 146 | `duressZero` | duress delay must be at least one second | Set `duress_delay_secs` to at least 1 in the ceremony's `policy`, the same on every guardian. |
 | 147 | `operatorMainnet` | escape operator is for test networks only | Leave `escape_operator` out of the ceremony of a `bitcoin` vault. Its Escape has only its own fee. |
-| 148 | `unendorsed` | a timing value or the PIN attempt budget differs from the template this guardian endorsed last | Find out who changed the file, or the ceremony's folder, after the endorsement. If the change is wanted, have this guardian endorse a template with the new values, then start again. |
+| 148 | `unendorsed` | a value other than a credential differs from the template this guardian endorsed last | Find out who changed the file, or the ceremony's folder, after the endorsement. If the change is wanted, have this guardian endorse a template with the new values, then start again. |
 | 149 | `mainnetOverride` | network bitcoin takes no guardian whose ceremony had a test override: a weak PIN digest cost or durable storage | Hold the ceremony again without `--allow-weak-kdf`, `BTC_POLICY_ALLOW_WEAK_KDF` and `BTC_POLICY_ALLOW_DURABLE_STORAGE`. |
 
 ## Operator kit

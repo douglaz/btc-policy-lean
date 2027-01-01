@@ -397,18 +397,20 @@ class Vault:
             listen += [candidate] if candidate not in listen else []
         spawn = l.guardians(folder, binary, inventory, held=self.held, env=self.env, wrap=self.wrap,
                             flags=self.flags, limits=self.limits)
-        written = {key: value for key, value in self.timing.items() if key not in self.unset}
         self.v = c.create(folder, inventory, backends=backends, listen_ports=listen, refresh_interval=60,
-                          spawn=spawn, timing=written, **create)
+                          spawn=spawn, **create)
         # Node i is the guardian spawned spawned[i]-th; the test holds the keys of nodes `held_nodes`.
         self.spawned = [member.spawn_index for member in self.v.members]
         self.held_nodes = [i for i, member in enumerate(self.v.members) if hasattr(member, "scalar")]
         for index, (top, local, peers, backend) in enumerate(self.v.configs):
+            written = {key: value for key, value in self.timing.items() if key not in self.unset}
             keys, tables = self.local(index, top)
-            text = c.config_text(top | keys, local, peers, backend) + tables
+            text = c.config_text(top | written | keys, local, peers, backend) + tables
             if operator is not None and index == 0:
                 text += operator.table
             c.write_private(self.v.sealed / f"node-{index}.toml", text)
+            # The guardian starts only on the template that it endorsed last.
+            self.v.members[index].endorse(None, None, c.template_of(text))
         # Node i listens on its own sealed endpoint; the ceremony numbers nodes by signing key.
         self.ports = [int(node["transport_endpoints"][0].rsplit(":", 1)[1]) for node in self.v.manifest["nodes"]]
 
