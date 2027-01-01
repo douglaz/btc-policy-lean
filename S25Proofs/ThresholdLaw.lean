@@ -319,7 +319,7 @@ theorem classifiedExternalIsHot (policy : Policy) (tx : UnsignedTx) (role : Role
       · contradiction
 
 theorem law3 (cfg : FederationConfig) : Law3 cfg := by
-  intro trace tx facts crypto world positive nonempty external sms injective uncovered
+  intro trace tx facts crypto world positive nonempty complete external sms binds uncovered
   have inv := thresholdInv cfg crypto.signingMessage sms trace
   refine ⟨?_, ?_⟩
   · rintro ⟨fact, idx⟩ pair ⟨signers, nodup, enough, counted⟩
@@ -332,7 +332,8 @@ theorem law3 (cfg : FederationConfig) : Law3 cfg := by
       · subst checked
         exact uncovered ⟨node, c, opening, (fact, idx), pair, origin, originMem, index, message⟩
       · rw [index] at message
-        rw [injective _ _ _ _ _ message] at classified
+        have inside : idx < tx.inputs.length := by simpa [complete] using List.snd_lt_of_mem_zipIdx pair
+        rw [binds _ _ _ _ inside message] at classified
         exact notHot (classifiedExternalIsHot cfg.policy tx role external classified)
     · have absent : ∀ signer ∈ signers,
           Authority.mk (crypto.signingMessage tx fact idx) idx signer ∉ world.exposedAuthority :=

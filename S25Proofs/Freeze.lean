@@ -836,8 +836,7 @@ theorem FreezeInv.step {cfg : FederationConfig} {blocking : List Digest} {tx : U
     (sound : ∀ p ∈ world.states, ∀ c ∈ p.2.candidates, c.Sound cfg.policy sm)
     (signers : SignerInv cfg world)
     (external : (cfg.policy.destinations tx).any (fun o => !cfg.policy.escape o) = true)
-    (injective : ∀ target other targetFact otherFact idx,
-      sm target targetFact idx = sm other otherFact idx → target = other)
+    (inside : index < tx.inputs.length) (binds : BindsInputs sm tx)
     (shape : StepShape cfg world next) :
     FreezeInv cfg blocking (sm tx fact index) index tx base next := by
   cases shape with
@@ -879,7 +878,7 @@ theorem FreezeInv.step {cfg : FederationConfig} {blocking : List Digest} {tx : U
         obtain ⟨classified, shares⟩ := sound _ stateMem c cMem
         obtain ⟨origin, _, here, message⟩ := shares row.share share
         rw [here.trans byIndex.symm] at message
-        rw [injective _ _ _ _ _ (message.trans byMessage.symm)] at classified
+        rw [binds _ _ _ _ inside (message.trans byMessage.symm)] at classified
         exact armedNotHot config state _ c armedNow eligible
           (classifiedExternalIsHot cfg.policy tx c.role external classified)
     · intro sent mem isTx
@@ -902,8 +901,7 @@ theorem freezeInv (cfg : FederationConfig) (crypto : Crypto) (pre post : List Fe
     (blocking : List Digest) (tx : UnsignedTx) (fact : InputFact) (index : Nat)
     (external : (cfg.policy.destinations tx).any (fun o => !cfg.policy.escape o) = true)
     (sms : ∀ localCfg ∈ cfg.nodes, localCfg.crypto.signingMessage = crypto.signingMessage)
-    (injective : ∀ target other targetFact otherFact idx,
-      crypto.signingMessage target targetFact idx = crypto.signingMessage other otherFact idx → target = other)
+    (inside : index < tx.inputs.length) (binds : BindsInputs crypto.signingMessage tx)
     (armed : ∀ config ∈ cfg.nodes, config.member.signer ∈ blocking →
       ∀ p ∈ (Federation.run cfg pre).states, p.1 = config.member.node → p.2.armed = true) :
     FreezeInv cfg blocking (crypto.signingMessage tx fact index) index tx (Federation.run cfg pre)
@@ -917,7 +915,7 @@ theorem freezeInv (cfg : FederationConfig) (crypto : Crypto) (pre post : List Fe
   | cons next rest ih =>
     rw [List.reverse_cons, ← List.append_assoc, runSnoc]
     exact ih.step (thresholdInv cfg crypto.signingMessage sms _).sound (signerInv cfg _) external
-      injective (stepShape cfg _ next)
+      inside binds (stepShape cfg _ next)
 
 /-- The freeze holds across the federation. Split a schedule into `pre ++ post` and take a
 duplicate-free set `blocking` of members so large that the rest of the federation is below the
@@ -933,15 +931,14 @@ already signed. The handoff clause speaks for the blocking set alone. For a node
 core has no premise that a share verifying under a member key was made with that key, so
 "no node hands the transaction off" would need an unforgeability premise the core does not
 state; what is proved for them is the counting bound. The theorem is about the executable core
-under the premises of `Law3` (one signing-message function, injective in the transaction); the
+under the premises of `Law3` (one signing-message function that binds the inputs of `tx`); the
 installed node is tied to the core by `Node.S25Agreement`. Timing and resource side channels
 stay empirical. -/
 theorem duressFreezeBlocksQuorum (cfg : FederationConfig) (pre post : List FederationAction)
     (blocking : List Member) (tx : UnsignedTx) (fact : InputFact) (index : Nat) (crypto : Crypto)
     (external : (cfg.policy.destinations tx).any (fun o => !cfg.policy.escape o) = true)
     (sms : ∀ localCfg ∈ cfg.nodes, localCfg.crypto.signingMessage = crypto.signingMessage)
-    (injective : ∀ target other targetFact otherFact idx,
-      crypto.signingMessage target targetFact idx = crypto.signingMessage other otherFact idx → target = other)
+    (inside : index < tx.inputs.length) (binds : BindsInputs crypto.signingMessage tx)
     (members : ∀ b ∈ blocking, b ∈ cfg.policy.members)
     (distinct : (blocking.map Member.signer).Nodup)
     (size : cfg.policy.members.length < blocking.length + cfg.policy.threshold)
@@ -960,7 +957,7 @@ theorem duressFreezeBlocksQuorum (cfg : FederationConfig) (pre post : List Feder
         config.member.signer ∉ blocking.map Member.signer := by
   intro world
   have inv := freezeInv cfg crypto pre post (blocking.map Member.signer) tx fact index external sms
-    injective armed
+    inside binds armed
   have keys := signerInv cfg (pre ++ post)
   refine ⟨?_, inv.handed⟩
   intro signers nodup counted
@@ -990,8 +987,7 @@ theorem holderQuorumBlocks (cfg : FederationConfig) (pre post : List FederationA
     (valid : cfg.policy.valid = true) (quorum : blocking.length = cfg.policy.threshold)
     (external : (cfg.policy.destinations tx).any (fun o => !cfg.policy.escape o) = true)
     (sms : ∀ localCfg ∈ cfg.nodes, localCfg.crypto.signingMessage = crypto.signingMessage)
-    (injective : ∀ target other targetFact otherFact idx,
-      crypto.signingMessage target targetFact idx = crypto.signingMessage other otherFact idx → target = other)
+    (inside : index < tx.inputs.length) (binds : BindsInputs crypto.signingMessage tx)
     (members : ∀ b ∈ blocking, b ∈ cfg.policy.members)
     (distinct : (blocking.map Member.signer).Nodup)
     (armed : ∀ config ∈ cfg.nodes, config.member.signer ∈ blocking.map Member.signer →
@@ -1007,7 +1003,7 @@ theorem holderQuorumBlocks (cfg : FederationConfig) (pre post : List FederationA
     ∀ sent ∈ world.handoffs, sent.2.member.tx = tx → sent ∈ (Federation.run cfg pre).handoffs ∨
       ∀ config, cfg.nodes.find? (fun c => c.member.node == sent.1) = some config →
         config.member.signer ∉ blocking.map Member.signer := by
-  refine duressFreezeBlocksQuorum cfg pre post blocking tx fact index crypto external sms injective
+  refine duressFreezeBlocksQuorum cfg pre post blocking tx fact index crypto external sms inside binds
     members distinct ?_ armed honest unexposed
   simp only [Policy.valid, decide_eq_true_eq] at valid
   obtain ⟨_, _, two, length, _⟩ := valid
@@ -1854,8 +1850,7 @@ theorem duressFreezeBlocksHandoff (cfg : FederationConfig) (pre post : List Fede
     (blocking : List Member) (tx : UnsignedTx) (fact : InputFact) (index : Nat) (crypto : Crypto)
     (external : (cfg.policy.destinations tx).any (fun o => !cfg.policy.escape o) = true)
     (sms : ∀ localCfg ∈ cfg.nodes, localCfg.crypto.signingMessage = crypto.signingMessage)
-    (injective : ∀ target other targetFact otherFact idx,
-      crypto.signingMessage target targetFact idx = crypto.signingMessage other otherFact idx → target = other)
+    (inside : index < tx.inputs.length) (binds : BindsInputs crypto.signingMessage tx)
     (members : ∀ b ∈ blocking, b ∈ cfg.policy.members)
     (distinct : (blocking.map Member.signer).Nodup)
     (size : cfg.policy.members.length < blocking.length + cfg.policy.threshold)
@@ -1877,7 +1872,7 @@ theorem duressFreezeBlocksHandoff (cfg : FederationConfig) (pre post : List Fede
       (fact, index) input
   rw [sameTx] at counted
   have small := (duressFreezeBlocksQuorum cfg pre post blocking tx fact index crypto external sms
-    injective members distinct size armed honest unexposed).1 signers nodup counted
+    inside binds members distinct size armed honest unexposed).1 signers nodup counted
   omega
 
 end S25

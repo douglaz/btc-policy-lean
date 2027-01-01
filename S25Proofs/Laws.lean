@@ -84,14 +84,19 @@ def NormalOpeningCovers (cfg : FederationConfig) (trace : List FederationAction)
       origin.2 = pair.2 ∧ crypto.signingMessage c.checked.tx origin.1 origin.2 =
         crypto.signingMessage tx pair.1 pair.2
 
+/-- No other transaction has a signing message of `tx` at one of the inputs of `tx`. A premise that the function
+is injective on all transactions and indices would say nothing of a real one, which has one answer for every
+index beyond the last input. -/
+def BindsInputs (sm : UnsignedTx → InputFact → Nat → Digest) (tx : UnsignedTx) : Prop :=
+  ∀ other otherFact fact idx, idx < tx.inputs.length → sm other otherFact idx = sm tx fact idx → other = tx
+
 def Law3 (cfg : FederationConfig) : Prop :=
   ∀ (trace : List FederationAction) (tx : UnsignedTx) (facts : List InputFact) (crypto : Crypto),
     let world := Federation.run cfg trace
-    0 < cfg.policy.threshold → facts ≠ [] →
+    0 < cfg.policy.threshold → facts ≠ [] → facts.length = tx.inputs.length →
     (cfg.policy.destinations tx).any (fun o => !cfg.policy.escape o) = true →
     (∀ localCfg ∈ cfg.nodes, localCfg.crypto.signingMessage = crypto.signingMessage) →
-    (∀ target other targetFact otherFact idx,
-      crypto.signingMessage target targetFact idx = crypto.signingMessage other otherFact idx → target = other) →
+    BindsInputs crypto.signingMessage tx →
     ¬NormalOpeningCovers cfg trace crypto tx facts →
     (∀ pair ∈ facts.zipIdx, ¬∃ signers : List Digest,
       signers.Nodup ∧ cfg.policy.threshold ≤ signers.length ∧
