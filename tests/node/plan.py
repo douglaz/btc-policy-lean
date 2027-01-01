@@ -51,6 +51,18 @@ def size(inputs, *scripts):
     return (4 * base + 2 + 621 * inputs + 3) // 4
 
 
+def mainnet_address(point):
+    """BIP-173: the P2WPKH address of a public key on mainnet."""
+    letters, bits = "qpzry9x8gf2tvdw0s3jn54khce6mua7l", int.from_bytes(c.hash160(point), "big")
+    words = [0, *(bits >> shift & 31 for shift in range(155, -1, -5))]
+    check = 1
+    for value in (3, 3, 0, 2, 3, *words, *[0] * 6):  # "bc" spread as the BIP says.
+        top, check = check >> 25, (check & 0x1FFFFFF) << 5 ^ value
+        for index, part in enumerate((0x3B6A57B2, 0x26508E6D, 0x1EA119FA, 0x3D4233DD, 0x2A1462B3)):
+            check ^= part if top >> index & 1 else 0
+    return "bc1" + "".join(letters[word] for word in (*words, *((check ^ 1) >> shift & 31 for shift in range(25, -1, -5))))
+
+
 def answer(result):
     return b'[{"jsonrpc":"2.0","id":0,"result":' + result + b"}]"
 
@@ -501,6 +513,18 @@ def coverage(desk):
         insist((hot.fee, escape.fee) == (10 * size(1, bytes(22), bytes(34)), parent) and
                f"This Escape is CPFP and pays {parent} sat; its child needs about {child} sat." in run.out,
                f"an Escape for a child: {hot.fee} {escape.fee} {run.out}")
+
+
+    # On mainnet nobody pays for a child, so there the same vault plans nothing.
+    made = h.Desk(desk.root / "mainnet", desk.operator, desk.verifier, next(row for row in h.VAULTS if row["network"] == "bitcoin"))
+    made.root.mkdir()
+    vault = SimpleNamespace(folder=made.root, sealed=made.seal(made.spec(option=False))[0] / "sealed",
+                            payee=mainnet_address(c.public(c.child(made.hot.secret, made.hot.chain, 0)[0])))
+    desk.core("sendtoaddress", *desk.core("deriveaddresses", (vault.sealed / "descriptor.txt").read_text().strip()), 0.0004, wallet="miner")
+    desk.core.mine()
+    served = lambda method, params, data, more: data.replace(b'"chain":"regtest"', b'"chain":"main"') if method == "getblockchaininfo" else rule(method)
+    with Proxy(desk.core, served) as proxy:
+        desk.refused(desk.spend(vault, 10_000, core=proxy), "this search found no covering set", "an Escape for a child on mainnet", False)
 
 
 def early(desk):

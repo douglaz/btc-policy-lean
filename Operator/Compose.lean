@@ -167,10 +167,11 @@ def Terms.most (t : Terms) : Nat :=
 
 /-- The form of the Escape and the coins of the Spend in canonical order, or why there are none. `OPR-38`
     leaves the form open: an Escape goes out alone, unless no set passes every check in that form and one
-    does in the other. -/
+    does in the other. On mainnet nobody pays for a child (`MAN-42`), so there it goes out alone or not at all. -/
 def Terms.choose (t : Terms) : Except String (Form × Pick) := do
   let candidates := t.candidates
-  let form : Form := if !candidates.any (t.passes .standalone) && candidates.any (t.passes .package) then .package else .standalone
+  let form : Form := if t.vault.network != "bitcoin" && !candidates.any (t.passes .standalone) &&
+    candidates.any (t.passes .package) then .package else .standalone
   let best := (candidates.filter (t.passes form)).foldl (init := none) fun best pick =>
     if best.all (t.better form pick) then some pick else best
   if let some pick := best then return (form, { pick with coins := canonical pick.coins })

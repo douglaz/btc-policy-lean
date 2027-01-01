@@ -701,6 +701,8 @@ def reseal_local(vault, node_changes, endpoints=(), **manifest_changes):
         row["transport_endpoints"] = pinned
     manifest = vault.manifest | manifest_changes | {"nodes": nodes}
     manifest["manifest_hash"] = manifest_hash(manifest)
+    if hot := manifest_changes.pop("hot_allowlist", None):
+        manifest_changes["allowlist"] = [*hot, manifest["escape_descriptor"]]
     message = {key: manifest_changes.pop(key) for key in ("max_msg_bytes",) if key in manifest_changes}
     configs = [(top | manifest_changes, local | message, None, backend) for top, local, _, backend in vault.configs]
     endorse(vault.members, manifest, nodes, configs)
@@ -1025,10 +1027,11 @@ def config_cases(dirpath, vault, inventory):
     add("escape-wrong-main-network", 57, "escape descriptor requires xpub, found tpub", top_values=top | {"network": "bitcoin"})
     add("allowlist-wrong-main-network", 59, "allowlist descriptor requires xpub, found tpub", top_values=top | {
         "network": "bitcoin", "escape_descriptor": main_destination})
-    # Refused before the manifest is compared, so the vault's own sealed values may stay.
-    add("escape-operator-mainnet", 147, "escape operator is for test networks only", full=config_text(top | {
-        "network": "bitcoin", "escape_descriptor": main_destination, "allowlist": [main_destination]},
-        local, nodes, backend) + operator)
+    main_hot = destination(inventory, FIXTURES["max_derivation_index"], testnet=False).descriptor
+    stated, own, rows, _ = reseal_local(vault, {}, network="bitcoin", escape_descriptor=main_destination, hot_allowlist=[main_hot])
+    mainnet = config_text(stated, own, rows, backend)
+    add("mainnet", 0, "", full=mainnet)
+    add("escape-operator-mainnet", 147, "escape operator is for test networks only", full=mainnet + operator)
     body = top["descriptor"].split("#", 1)[0]
     oversized_keys = sorted([peer["signing_pubkey"] for peer in nodes] +
                             [public(secret(inventory)).hex() for _ in range(12)])

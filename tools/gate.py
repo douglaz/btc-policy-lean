@@ -78,6 +78,7 @@ NODE_CONTROLS = {
     "test-sign-group-unchecked", "watch-hook-inherits-streams", "watch-hook-killed-unchecked", "backup-retired-member-admitted",
     "plan-null-ignored", "plan-close-skipped", "plan-mempool-unread", "plan-network-unchecked", "plan-rows-unbounded",
     "plan-parent-unsigned", "plan-recovery-as-parent", "plan-second-parent-ignored", "plan-change-confirmed",
+    "plan-child-on-mainnet",
     "plan-change-optional", "plan-floor-without-left-out", "plan-floor-without-immature", "plan-preview-unchecked",
     "refresh-age-without-margin", "refresh-aside-over-cap", "refresh-aside-parents-counted", "refresh-old-coin-silent",
     "plan-write-unflushed", "plan-write-left", "operator-reply-end-awaited", "sign-reply-at-length",
@@ -1968,7 +1969,7 @@ def node_controls(plant):
                      "  check (doc.escapeOperator.isNone || network != .bitcoin) .operatorMainnet", "  pure ()")
         command(("lake", "build", "node-test"), scratch)
         expect_failure(node_config_command(scratch / ".lake/config-evidence"), scratch,
-                       "config escape-operator-mainnet: expected 147 escape operator is for test networks only, got 115",
+                       "config escape-operator-mainnet: expected 147 escape operator is for test networks only, got 0",
                        exact=True)
 
     @plant("config-zero-duress-delay")
@@ -2509,6 +2510,8 @@ def node_controls(plant):
              "  unless inputs.length ≤ gone.length do throw unavailable\n", "unsupported", "plan: a second pending parent"),
             ("plan-change-confirmed", "Plan", "unless depth == 0 && output ==", "unless output ==",
              "parents", "plan: a confirmed change output"),
+            ("plan-child-on-mainnet", "Compose", "t.vault.network != \"bitcoin\" && ", "", "coverage",
+             "plan: an Escape for a child on mainnet: exit 0"),
             ("plan-change-optional", "Compose", "let first := t.pending.elim ({} : Pick) ({} : Pick).add", "let first : Pick := {}",
              "parents", "plan: a small unconfirmed change was left out"),
             ("plan-floor-without-left-out", "Compose", "total (t.pending.toList ++ t.coins) + t.young",

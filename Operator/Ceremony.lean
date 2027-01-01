@@ -524,7 +524,7 @@ private def advice (spec : Spec) : List String :=
       "not yet broadcast and with its fire window still open when the node arms, brings Lockdown forward to its " ++
       s!"fire time less epsilon_secs, or to that moment if later. Without such a spend, and absent a backward " ++
       s!"clock step, Lockdown comes no earlier than {min duress (hold - epsilon)} s after the first duress PIN " ++
-      "takes effect: the smaller of duress_delay_secs and hold_secs - epsilon_secs.",
+      "arrives: the smaller of duress_delay_secs and hold_secs - epsilon_secs.",
     lockLine spec.lock]
 
 /-- Round one: the unsigned manifest with its hash, the independence evidence and each member's

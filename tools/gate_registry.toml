@@ -902,7 +902,7 @@ patterns = ["Operator/Plan.lean", "Operator/Compose.lean", "Operator/Inventory.l
             "Operator/Recovery.lean", "Operator/Funding.lean", "Verifier/Payee.lean", "tests/node/plan.py"]
 controls = ["plan-null-ignored", "plan-close-skipped", "plan-mempool-unread", "plan-network-unchecked",
             "plan-header-unchecked", "plan-rows-unbounded", "plan-parent-unsigned", "plan-recovery-as-parent", "plan-second-parent-ignored",
-            "plan-change-confirmed", "plan-change-optional", "plan-floor-without-left-out",
+            "plan-change-confirmed", "plan-child-on-mainnet", "plan-change-optional", "plan-floor-without-left-out",
             "plan-floor-without-immature", "plan-preview-unchecked", "refresh-age-without-margin",
             "refresh-aside-over-cap", "refresh-aside-parents-counted", "refresh-old-coin-silent",
             "plan-write-unflushed", "plan-write-left",
