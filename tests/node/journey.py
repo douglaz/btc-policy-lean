@@ -308,13 +308,7 @@ def pair(vault, coin, hot_amount, escape_fee, hot_fee=5000, rest=()):
 
 
 def sign(port, body):
-    status, answer = l.request(port, "POST", "/sign", body, {"Content-Type": "text/plain"})
-    end = time.monotonic() + 60
-    while status in (408, 429) and time.monotonic() < end:
-        # API-4: the node goes on with a request that outlived the handler's deadline, and holds its permit. The
-        # same request again gets its answer. A busy machine needs this for a request of many inputs.
-        time.sleep(1)
-        status, answer = l.request(port, "POST", "/sign", body, {"Content-Type": "text/plain"})
+    status, answer = l.sign(port, body)
     insist(status == 200, f"/sign HTTP status {status}")
     return json.loads(answer)
 

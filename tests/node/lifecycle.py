@@ -315,8 +315,19 @@ def signed(vault, kind, *, nonce=None, expiry=None, version=1, primary="", escap
     return json.dumps({kind: fields}, separators=(",", ":")).encode()
 
 
+def sign(port_number, body):
+    """The node's answer to a /sign request. `API-4`: the node goes on with a request that outlived the handler's
+    deadline, and holds its permit. The same request again gets its answer, which a busy machine needs."""
+    end = monotonic() + 60
+    while True:
+        status, answer = request(port_number, "POST", "/sign", body, {"Content-Type": "text/plain"})
+        if status not in (408, 429) or monotonic() >= end:
+            return status, answer
+        sleep(1)
+
+
 def verdict(port_number, body, code, check, detail=None):
-    status, answer = request(port_number, "POST", "/sign", body, {"Content-Type": "text/plain"})
+    status, answer = sign(port_number, body)
     c.insist(status == 200, f"policy reply had the wrong HTTP status: {status}")
     policy = json.loads(answer).get("refusal", {})
     c.insist((policy.get("code"), policy.get("check")) == (code, check),
