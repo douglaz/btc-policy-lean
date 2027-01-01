@@ -497,6 +497,11 @@ patterns = ["tools/check-spec-pin.sh", "tools/check-model-core.py", "conformance
 checks = ["registry"]
 
 [[entry]]
+patterns = ["conformance/spec-behind.txt"]
+optional = true
+checks = ["registry"]
+
+[[entry]]
 patterns = ["tools/check_validator_record.py"]
 targets = ["Verifier"]
 checks = ["validator-record"]
