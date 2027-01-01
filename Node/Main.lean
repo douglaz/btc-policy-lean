@@ -4,24 +4,21 @@ namespace Node.Main
 
 /-- The modes after `--help`, one usage line each. -/
 private def modes : String :=
-  "\n       btc-policy-node --ceremony DIR [--allow-weak-kdf]" ++
+  "\n       btc-policy-node --ceremony DIR [--allow-weak-kdf] [--allow-durable-config]" ++
   "\n       btc-policy-node --endorse DIR FILE [--pilot-mainnet]" ++
   "\n       btc-policy-node --start DIR FILE [--pilot-mainnet]"
 
 def usage : String := "Usage: btc-policy-node --help" ++ modes
 
-private def setting (name : String) : IO Bool := return (← IO.getEnv name) == some "1"
-
-/-- The guardian's own process: a weak PIN cost for tests is a flag or its environment
-    variable, and so is the durable-storage override. -/
-private def ceremony (folder : String) : List String → IO UInt32
-  | flags =>
-    if flags.all (· == "--allow-weak-kdf") && flags.length ≤ 1 then do
-      let weak := !flags.isEmpty || (← setting "BTC_POLICY_ALLOW_WEAK_KDF")
-      Guardian.ceremony folder Keys.generate weak (← setting "BTC_POLICY_ALLOW_DURABLE_STORAGE")
-    else do
-      IO.eprintln usage
-      return 2
+/-- The guardian's own process. Each override for tests is a flag only (`MAN-38`): a variable that
+    the process inherits is no explicit choice. -/
+private def ceremony (folder : String) (flags : List String) : IO UInt32 := do
+  if flags.all fun flag => flag == "--allow-weak-kdf" || flag == "--allow-durable-config" then
+    Guardian.ceremony folder Keys.generate (flags.contains "--allow-weak-kdf")
+      (flags.contains "--allow-durable-config")
+  else
+    IO.eprintln usage
+    return 2
 
 /-- The mainnet pilot setting is a flag only: it is typed with each endorsement and start. -/
 private def pilot : List String → Option Bool

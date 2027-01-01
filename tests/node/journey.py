@@ -45,7 +45,6 @@ COIN = 100_000_000
 # horizon sits below the slack, as an escape operator requires.
 TIMING = {"hold_secs": 15, "combine_slack_secs": 30, "duress_delay_secs": 12, "epsilon_secs": 0,
           "delivery_horizon_secs": 5}
-ENV = {"BTC_POLICY_ALLOW_WEAK_KDF": "1"}
 STARTED = time.monotonic()
 
 
@@ -381,7 +380,6 @@ class Vault:
     # Spawn indexes whose guardians run on keys the test holds, for a test that signs as them.
     held = ()
     limits = ()
-    env = ENV
     flags = ("--allow-weak-kdf",)
 
     def wrap(self, spawned):
@@ -395,7 +393,7 @@ class Vault:
         while len(listen) < 5:
             candidate = l.port()
             listen += [candidate] if candidate not in listen else []
-        spawn = l.guardians(folder, binary, inventory, held=self.held, env=self.env, wrap=self.wrap,
+        spawn = l.guardians(folder, binary, inventory, held=self.held, wrap=self.wrap,
                             flags=self.flags, limits=self.limits)
         self.v = c.create(folder, inventory, backends=backends, listen_ports=listen, refresh_interval=60,
                           spawn=spawn, **create)
@@ -428,7 +426,7 @@ class Vault:
 
     def guardian(self, name, index, pins=None):
         """A new guardian process on the host of node `index`: a new key, not a member's."""
-        return l.Guardian(self.binary, self.folder / name, pins or self.v.pins, env=self.env,
+        return l.Guardian(self.binary, self.folder / name, pins or self.v.pins,
                           wrap=self.wrap(self.spawned[index]), flags=self.flags)
 
     def endorse(self):

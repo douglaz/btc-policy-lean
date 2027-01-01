@@ -354,7 +354,6 @@ class Vault(j.Vault):
 
     def __init__(self, name, root, backend, inventory, production, net=None, *, binary):
         self.timing = PRODUCTION_TIMING if production else TIMING
-        self.env = {} if production else j.ENV
         self.flags = () if production else ("--allow-weak-kdf",)
         self.net = net
         super().__init__(name, root, [backend] * 5, inventory, binary=binary,

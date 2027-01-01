@@ -27,7 +27,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parent))
 import ceremony as c
 
 HOST = "127.0.0.1"
-WEAK_COST_WARNING = (b"WARNING: weak PIN digest cost (--allow-weak-kdf or BTC_POLICY_ALLOW_WEAK_KDF=1): "
+WEAK_COST_WARNING = (b"WARNING: weak PIN digest cost (--allow-weak-kdf): "
                      b"test guardians only\n")
 
 
@@ -166,12 +166,12 @@ class Guardian(Node):
     key and its two PIN slots exist in that process alone: the test never sees them, and a
     guardian that stops is gone. `wrap` gives every command its host and namespaces."""
 
-    def __init__(self, binary, folder, pins, *, flags=("--allow-weak-kdf",), env=None, wrap=list, command=None,
+    def __init__(self, binary, folder, pins, *, flags=("--allow-weak-kdf",), wrap=list, command=None,
                  stderr=subprocess.PIPE):
         folder.mkdir(mode=0o700, exist_ok=True)
         self.binary, self.folder, self.wrap = binary, folder, wrap
         typed = b"".join(pin + b"\n" for pin in pins)
-        super().__init__(wrap(command or [binary, "--ceremony", folder, *flags]), folder, typed, env, stderr)
+        super().__init__(wrap(command or [binary, "--ceremony", folder, *flags]), folder, typed, stderr=stderr)
         LIVE_GUARDIANS.add(self)
         lines = [self.line()]
         while lines[-1] != b"}\n":
@@ -235,16 +235,16 @@ class HeldGuardian(Guardian):
             *map(str, limits)], **options)
 
 
-def guardians(root, binary, inventory, *, held=(), env=None, wrap=lambda index: list, name="guardian",
+def guardians(root, binary, inventory, *, held=(), wrap=lambda index: list, name="guardian",
               flags=("--allow-weak-kdf",), limits=()):
     """`spawn` for `ceremony.create`: guardian processes in folders of their own. Spawn index
     `held` members run on keys the test holds."""
     def spawn(index, pins):
         folder = root / f"{name}-{index}"
         if index in held:
-            return HeldGuardian(folder, c.held_parent(inventory), pins, binary=binary, env=env, wrap=wrap(index), weak=bool(flags),
+            return HeldGuardian(folder, c.held_parent(inventory), pins, binary=binary, wrap=wrap(index), weak=bool(flags),
                                 limits=limits)
-        return Guardian(binary, folder, pins, env=env, wrap=wrap(index), flags=flags)
+        return Guardian(binary, folder, pins, wrap=wrap(index), flags=flags)
     return spawn
 
 
@@ -578,7 +578,7 @@ def installed(root, count, inventory, surfaces=False, limits=False):
         backend.disable_wallet = surfaces
         auth = base64.b64encode(b"fixture:" + c.secret(inventory, 16)).decode()
         config = {"rpc_addr": f"{HOST}:{backend.server_port}", "auth": auth}
-        spawn = guardians(root, binary, inventory, env={"BTC_POLICY_ALLOW_WEAK_KDF": "1"})
+        spawn = guardians(root, binary, inventory)
         vault = c.create(root, inventory, backends=[config]*5, listen_ports=ports, spawn=spawn)
         port_of = [vault.configs[i][0]["listen_port"] for i in range(5)]
         with ExitStack() as nodes, fake(vault, backend) as txid:
@@ -661,7 +661,7 @@ def installed(root, count, inventory, surfaces=False, limits=False):
             # A guardian that stopped is gone, and so is its key: a new guardian process is a new
             # key, and its start on the configuration of the one before is refused.
             for i, path, _, _ in setups:
-                again = Guardian(binary, root / f"again-{i}", vault.pins, env={"BTC_POLICY_ALLOW_WEAK_KDF": "1"})
+                again = Guardian(binary, root / f"again-{i}", vault.pins)
                 with again:
                     descriptors = Path(f"/proc/{again.process.pid}/fd")
                     held = len(os.listdir(descriptors))
@@ -705,16 +705,15 @@ def installed(root, count, inventory, surfaces=False, limits=False):
                                     input=b"1234\n5678\n", stdout=full, stderr=subprocess.PIPE, timeout=5)
         c.insist(failed.returncode == 136 and not (failed_output / "ceremony.sock").exists(),
                  "bundle output failure did not report 136 and remove the socket")
-        # The weak PIN cost announces itself once on each ceremony it lowers, by flag or by
-        # environment. A ceremony at the real cost says nothing of it.
+        # The weak PIN cost announces itself once on each ceremony it lowers. A ceremony
+        # at the real cost says nothing of it, and an inherited variable lowers nothing.
         c.insist(failed.stderr.count(WEAK_COST_WARNING) == 1, "the weak PIN cost flag was not announced once")
-        for name, env, announced in (("weak-env", {"BTC_POLICY_ALLOW_WEAK_KDF": "1"}, 1), ("real-cost", {}, 0)):
-            folder = root / name
-            folder.mkdir(mode=0o700)
-            equal = subprocess.run([binary, "--ceremony", folder], input=b"1234\n1234\n", env=env,
-                                   capture_output=True, timeout=5)
-            c.insist(equal.returncode == 137 and equal.stderr.count(WEAK_COST_WARNING) == announced,
-                     "the weak PIN cost announcement differs")
+        folder = root / "real-cost"
+        folder.mkdir(mode=0o700)
+        equal = subprocess.run([binary, "--ceremony", folder], input=b"1234\n1234\n",
+                               env={"BTC_POLICY_ALLOW_WEAK_KDF": "1"}, capture_output=True, timeout=5)
+        c.insist(equal.returncode == 137 and WEAK_COST_WARNING not in equal.stderr,
+                 "the weak PIN cost announcement differs")
 
 
 def start_fault(root, inventory):
@@ -728,7 +727,7 @@ def start_fault(root, inventory):
         backend.disable_wallet = True
         auth = base64.b64encode(b"fixture:" + c.secret(inventory, 16)).decode()
         config = {"rpc_addr": f"{HOST}:{backend.server_port}", "auth": auth}
-        others = guardians(root, binary, inventory, env={"BTC_POLICY_ALLOW_WEAK_KDF": "1"})
+        others = guardians(root, binary, inventory)
 
         def spawn(index, pins):
             # The first guardian runs at the real PIN cost, which prints nothing to its full stream.

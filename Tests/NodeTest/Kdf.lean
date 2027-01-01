@@ -229,8 +229,6 @@ def guardian (folder keyFile : String) (weak : Bool) (limits : Rpc.Limits := {})
     Secret.wipe text
     let some scalar := scalar | throw .keyLock
     parentOf scalar
-  let setting := fun name => return (← IO.getEnv name) == some "1"
-  Guardian.ceremony folder held (weak || (← setting "BTC_POLICY_ALLOW_WEAK_KDF"))
-    (← setting "BTC_POLICY_ALLOW_DURABLE_STORAGE") limits
+  Guardian.ceremony folder held weak false limits
 
 end Tests.NodeTest.Kdf

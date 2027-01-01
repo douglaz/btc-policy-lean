@@ -315,7 +315,7 @@ def enroll (draw : ExceptT Error IO Secret.Key) (cost : Argon2.Params) :
 
 /-- `MAN-38`: the weak PIN digest cost announces itself on every ceremony it lowers. -/
 def weakCostWarning : String :=
-  "WARNING: weak PIN digest cost (--allow-weak-kdf or BTC_POLICY_ALLOW_WEAK_KDF=1): test guardians only"
+  "WARNING: weak PIN digest cost (--allow-weak-kdf): test guardians only"
 
 /-- `btc-policy-node --ceremony DIR`: the socket first, so that a folder another guardian uses
     is refused before any PIN is typed; then the keys and the PIN slots; then the public bundle

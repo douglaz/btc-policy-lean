@@ -49,7 +49,7 @@ standard error and exit 2.
 
 ```text
 Usage: btc-policy-node --help
-       btc-policy-node --ceremony DIR [--allow-weak-kdf]
+       btc-policy-node --ceremony DIR [--allow-weak-kdf] [--allow-durable-config]
        btc-policy-node --endorse DIR FILE [--pilot-mainnet]
        btc-policy-node --start DIR FILE [--pilot-mainnet]
 ```
@@ -61,8 +61,8 @@ terminal suppresses echo) and hashes them into two PIN slots it keeps in locked 
 public bundle, `{"parent_pubkey", "signing_pubkey", "channel_pubkey"}`, writes the
 same to `DIR/bundle.json`, and then answers requests on the owner-only Unix socket
 `DIR/ceremony.sock`. No private key and no PIN slot is ever written anywhere, and the process
-allows no core dump. `DIR` must be an owner-only (0700) folder on tmpfs or ramfs. An explicit
-`BTC_POLICY_ALLOW_DURABLE_STORAGE=1` permits another filesystem. The guardian then prints one
+allows no core dump. `DIR` must be an owner-only (0700) folder on tmpfs or ramfs. `--allow-durable-config`
+permits another filesystem, for throwaway test guardians only. The guardian then prints one
 warning for the folder and one for each configuration it opens there, on standard error.
 
 `--endorse DIR FILE` and `--start DIR FILE` are requests to the guardian running in `DIR`; the
@@ -75,8 +75,7 @@ guardian waiting for another request. [Operator guide](operator-guide.md#2-start
 
 A configuration with `network = "bitcoin"` exits 135 at start and at endorsement unless the
 request carries `--pilot-mainnet`. The built-in test signer of the operator kit has no such
-setting: it never signs for `bitcoin`. `--allow-weak-kdf`, or `BTC_POLICY_ALLOW_WEAK_KDF=1` in
-the ceremony's environment, hashes the PIN slots at a cost below the production floor and is
+setting: it never signs for `bitcoin`. `--allow-weak-kdf` hashes the PIN slots at a cost below the production floor and is
 for throwaway test guardians only. The ceremony then prints one warning on standard error, and the
 guardian takes no `bitcoin` configuration (exit 149).
 
@@ -332,7 +331,7 @@ Each refusal prints the listed message on standard error and exits with the list
 | 99 | `ownEndpoint` | local endpoints omit the listen port | Set `listen_port` to the port of one of this node's sealed endpoints. |
 | 100 | `ownFirstEndpoint` | first local endpoint does not match the listen port | Set `listen_port` to the port of this node's first sealed endpoint. |
 | 101 | `configRead` | configuration file open or read failed | Check the path. The file must belong to the user that runs the guardian and grant its group and others nothing: `chmod 600`. |
-| 102 | `durableStorage` | configuration filesystem must be tmpfs or ramfs | Put the ceremony folder and the file on tmpfs or ramfs, such as a folder under `/dev/shm`. Only a throwaway regtest guardian may set `BTC_POLICY_ALLOW_DURABLE_STORAGE=1`. |
+| 102 | `durableStorage` | configuration filesystem must be tmpfs or ramfs | Put the ceremony folder and the file on tmpfs or ramfs, such as a folder under `/dev/shm`. Only a throwaway test guardian may have `--allow-durable-config`. |
 | 103 | `hardening` | process hardening failed | The process could not switch off core dumps. Run the node as an ordinary service user without a wrapper that forbids `prctl` or `setrlimit`. |
 | 110 | `keyLock` | allocating or locking a key failed | Raise the memory-lock limit for the service and start the ceremony again. |
 | 111 | `keyPublic` | public key derivation failed | Start again. If it repeats, the build is faulty: reinstall the binary from a verified build. |
@@ -369,7 +368,7 @@ Each refusal prints the listed message on standard error and exits with the list
 | 146 | `duressZero` | duress delay must be at least one second | Set `duress_delay_secs` to at least 1 in the ceremony's `policy`, the same on every guardian. |
 | 147 | `operatorMainnet` | escape operator is for test networks only | Leave `escape_operator` out of the ceremony of a `bitcoin` vault. Its Escape has only its own fee. |
 | 148 | `unendorsed` | a value other than a credential differs from the template this guardian endorsed last | Find out who changed the file, or the ceremony's folder, after the endorsement. If the change is wanted, have this guardian endorse a template with the new values, then start again. |
-| 149 | `mainnetOverride` | network bitcoin takes no guardian whose ceremony had a test override: a weak PIN digest cost or durable storage | Hold the ceremony again without `--allow-weak-kdf`, `BTC_POLICY_ALLOW_WEAK_KDF` and `BTC_POLICY_ALLOW_DURABLE_STORAGE`. |
+| 149 | `mainnetOverride` | network bitcoin takes no guardian whose ceremony had a test override: a weak PIN digest cost or durable storage | Hold the ceremony again without `--allow-weak-kdf` and `--allow-durable-config`. |
 
 ## Operator kit
 

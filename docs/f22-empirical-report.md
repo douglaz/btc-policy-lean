@@ -121,7 +121,7 @@ bound does not estimate the run's actual false-positive rate.
 
 | Setting | Test-cost series | Production verification |
 |---|---|---|
-| Node-key Argon2id | 1 pass, 32 KiB (`BTC_POLICY_ALLOW_WEAK_KDF=1`) | 4 passes, 262,144 KiB (the floor; no override) |
+| Node-key Argon2id | 1 pass, 32 KiB (an override that no longer exists) | 4 passes, 262,144 KiB (the floor; no override) |
 | Normal PIN digest | Argon2id v16, 1 pass, 32 KiB, 1 lane | Argon2id v19, 3 passes, 65,536 KiB, 4 lanes |
 | Duress PIN digest | Argon2id v19, 2 passes, 48 KiB, 2 lanes | Argon2id v19, 3 passes, 65,536 KiB, 4 lanes |
 | Carrier stretch | v19, 2 passes, 48 KiB, 2 lanes | v19, 3 passes, 65,536 KiB, 4 lanes |

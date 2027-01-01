@@ -494,6 +494,10 @@ patterns = ["conformance/offline-ceremony-verifier.yml"]
 full = "These documents describe coverage across multiple stages."
 
 [[entry]]
+patterns = ["tools/check-spec-pin.sh"]
+checks = ["registry"]
+
+[[entry]]
 patterns = ["tools/check_validator_record.py"]
 targets = ["Verifier"]
 checks = ["validator-record"]

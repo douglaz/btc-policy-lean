@@ -9,7 +9,7 @@ one `S25Core` state and steps it through thin adapters for
 HTTP, the authenticated channel, its clocks and Bitcoin Core. The conformance record maps
 each specification requirement to the runtime assertions, planted controls and theorems that
 check it against specification commit
-[`50c4c39`](https://github.com/douglaz/btc-policy-spec/tree/50c4c39a93ec4d10cec54bc52d41e5f361ba3655).
+[`927eed0`](https://github.com/douglaz/btc-policy-spec/tree/927eed0766820313249f6d6239cfd57b24d79249).
 [Node conformance record](../conformance/minimal-node.yml)
 
 ## Build and run
@@ -332,7 +332,7 @@ through the role mask, its role, and with it the role of the other slot. Such a 
 holds the guardian's key.
 
 A guardian hashes both slots with Argon2id v19, 3 passes, 65,536 KiB and 4 lanes;
-`--allow-weak-kdf`, or `BTC_POLICY_ALLOW_WEAK_KDF=1`, lowers that for throwaway test guardians
+`--allow-weak-kdf` lowers that for throwaway test guardians
 only: every ceremony it lowers prints one warning on standard error, and its guardian takes no `bitcoin`
 configuration. Each guess in flight holds 64 MiB. Measured with `argon2-cffi`
 25.1.0 (the reference C implementation) on an Intel Core i9-14900HX, over 30 seconds a row:

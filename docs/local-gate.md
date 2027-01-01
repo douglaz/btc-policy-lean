@@ -120,6 +120,14 @@ The full gate validates the locks, builds all targets and runs all case suites,
 regeneration checks, conformance checks, and planted controls in isolated copies.
 The repository-wide declaration walk and both kernel replays run in the full gate.
 
+## Before publishing
+
+The gate runs offline, so it cannot see that the public specification moved. Run
+`tools/check-spec-pin.sh` before you push: it fails when the chapters of the specification's
+public head differ from the ones at the commit that the records under `conformance/` name. To
+publish behind the specification on purpose, write the public head's commit ID on the first
+line of `conformance/spec-behind.txt` and the reason below it. The file covers that head only.
+
 ## Regtest ceremony and checks
 
 The configuration suite generates a throwaway regtest vault on tmpfs and checks the resulting
