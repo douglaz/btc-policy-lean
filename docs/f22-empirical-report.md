@@ -24,10 +24,10 @@ of Carrier connections, under either PIN. The cause was the relay's first pass a
 The series after that change recorded equal lengths and counts again
 ([Relay revision series](#relay-revision-series)).
 
-Four later series cover the two unlabelled PIN slots that replaced the labelled digests, one of
+Five later series cover the two unlabelled PIN slots that replaced the labelled digests, one of
 them at the production cost ([PIN slot series](#pin-slot-series)). All compared lengths were equal
-and no latency test crossed the threshold. Two of the four had a slower tail under Duress, which a
-later and larger series did not repeat.
+and no latency test crossed the threshold. The first two had a slower tail under Duress. Two larger
+series, each with a criterion fixed before it, did not confirm it, and a small one is not excluded.
 
 ## Method
 
@@ -419,8 +419,8 @@ those rulings.
 
 ### PIN slot series
 
-On 2027-01-01 the audit ran four times over TLS on the two unlabelled PIN slots, on a host that
-other work shared. Series A and B are of commit `771831d`, C and D of `3b8292e`. Every series
+On 2027-01-01 the audit ran five times over TLS on the two unlabelled PIN slots, on a host that
+other work shared. Series A and B are of commit `771831d`, C and D of `3b8292e`, E of `14c1b7c`. Every series
 passed: every compared request and reply length on the eight surfaces and on the Carriers was
 equal, and no latency test came below p < 0.001. Each also ran two more pairs at the production cost for the byte assertion.
 
@@ -430,6 +430,7 @@ equal, and no latency test came below p < 0.001. Each also ran two more pairs at
 | B | 30 | test | 0.0495 | 9.779 / 11.012 ms | 17.725 / 16.979 ms |
 | C | 30 | production | 0.2927 | 644.323 / 641.879 ms | 656.213 / 649.378 ms |
 | D | 60 | test | 0.1138 | 8.558 / 8.550 ms | 14.607 / 15.039 ms |
+| E | 160 | test | 0.0376 | 7.863 / 8.300 ms | 13.926 / 14.479 ms |
 
 Series C answers a drill of an earlier pilot, whose four pairs had medians of 739.9 ms for the
 Normal PIN and 1,621.4 ms for the Duress PIN. Four pairs cannot reach p < 0.001 whatever the
@@ -443,8 +444,17 @@ in the slowest tenth of each surface, Duress less Normal, and flip signs by bloc
 neighbouring pairs. It gave p = 0.76 on D, 0.50 on C, and 0.06 on A and B together. So D does not
 repeat the pattern in the number of slow arms. Its 95th percentiles were higher under Duress on
 five surfaces and lower on the three read routes, for example 60.7 against 35.2 ms on
-`sign-accepted` and 3.2 against 6.2 ms on `/healthz`. A difference in the tail that is smaller than
-these series can show is not excluded.
+`sign-accepted` and 3.2 against 6.2 ms on `/healthz`.
+
+A second look at A, B and D, over the signing and Carrier surfaces alone, found more Duress arms in
+the slowest twentieth (p = 0.014, one of twelve ways to cut the same data). Series E was run to
+decide that one. Its criterion was fixed first and applies to E alone: that count over the five
+surfaces, with signs flipped in the same blocks. Below 0.01 would have been a defect to trace, and
+between 0.01 and 0.05 a reason to repeat. It gave p = 0.42, so the pattern is not confirmed.
+
+The direction stayed the same, though. In E the slowest twentieth holds 46 Duress and 34 Normal
+arms, and the 95th percentile of `sign-accepted` was 45.4 against 18.7 ms. A difference in the tail
+that is smaller than these series can show is not excluded.
 
 ### Planted controls
 
