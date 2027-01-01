@@ -980,6 +980,7 @@ def main():
     parser.add_argument("bindir", type=Path, help="directory holding the built binaries")
     args = parser.parse_args()
     insist(os.getpid() == 1, "the journey requires its own PID namespace")
+    l.loopback_up()
     try:
         journey(install_binaries(args.bindir))
     except (ValueError, OSError, subprocess.SubprocessError) as error:

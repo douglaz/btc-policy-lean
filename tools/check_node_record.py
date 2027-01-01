@@ -206,7 +206,7 @@ def plant_strings(tree):
 
 def registered_runs(root, tree):
     runs = {"journey", "chain-sync", "multihost", "run"}
-    for run, script, flags, shell in (("journey", "tests/node/journey", "", "tests/node/journey.sh"),
+    for run, script, flags, shell in (("journey", "tests/node/journey", "--net ", "tests/node/journey.sh"),
                                       ("chain-sync", "tests/node/chain_sync", "--net ", "tests/node/chain_sync.sh"),
                                       ("multihost", "tests/regtest/multihost", "--net ", "tests/regtest/multihost.sh"),
                                       ("run", "tests/regtest/federation", "--net ", "tests/regtest/run.sh")):

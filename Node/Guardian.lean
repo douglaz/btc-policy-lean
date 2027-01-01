@@ -24,6 +24,8 @@ structure Held where
   channelPublic : ByteArray
   pinSlots : Configuration.PinSlots
   allowDurable : Bool
+  /-- Whether the ceremony had a test override, that one or the weak PIN digest cost (`MAN-38`). -/
+  overridden : Bool
   /-- The backend's timing. Only a test names another. -/
   limits : Rpc.Limits
   /-- What the last endorsed template says outside the manifest hash (`MAN-30`). -/
@@ -112,7 +114,7 @@ def validate (held : Held) (path : String) (pilot : Bool) : ExceptT StartupError
     onFailure (wipeCredentials config) do
       unless isVolatile do IO.eprintln "WARNING: configuration filesystem is not tmpfs or ramfs"
       let prepared ← checked config.prepare
-      checked (Configuration.checkPilot config.network pilot)
+      checked (Configuration.checkPilot config.network pilot held.overridden)
       checked (← (Keys.checkReadCredential config).run)
       let lifecycle ← liftExcept ((← Lifecycle.load file).mapError Lifecycle.Error.diagnostic)
       liftExcept ((← lifecycle.checkFresh).mapError Lifecycle.Error.diagnostic)
@@ -249,7 +251,8 @@ private partial def answer (held : Held) (listener : Secret.CeremonyListener) : 
   match Request.decode bytes with
   | none => refuse connection Error.ceremonyRequest.diagnostic
   | some (.endorse pilot template) =>
-    match ← (Enroll.endorse held.signing held.signingPublic held.channelPublic template pilot).run with
+    match ← (Enroll.endorse held.signing held.signingPublic held.channelPublic template pilot
+        held.overridden).run with
     | .ok (signature, values) =>
       -- The Operator compares this line with what they chose: no signature covers it.
       discard <| (IO.eprintln s!"endorsed with {values.line}").toBaseIO
@@ -339,7 +342,8 @@ def ceremony (folder : String) (draw : ExceptT Error IO Secret.Key) (weak allowD
         IO.println text
         (← IO.getStdout).flush
       let .ok () ← writeBundle.toBaseIO | throw .bundleFile
-      return { signing, channel, signingPublic, channelPublic, pinSlots, allowDurable, limits }
+      return { signing, channel, signingPublic, channelPublic, pinSlots, allowDurable,
+               overridden := weak || allowDurable, limits }
     match ← prepared.run with
     | .error error => fail error
     | .ok held => try answer held listener finally Secret.wipeSlots held.pinSlots.first.store

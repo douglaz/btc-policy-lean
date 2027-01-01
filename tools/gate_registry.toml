@@ -989,7 +989,7 @@ checks = ["node-kit"]
 
 [[entry]]
 patterns = ["Node/Config.lean", "Node/Enroll.lean", "Operator/Vault.lean", "tests/node/kit.py"]
-controls = ["node-mainnet-without-pilot", "operator-test-signer-signs-mainnet"]
+controls = ["node-mainnet-without-pilot", "node-mainnet-with-test-override", "operator-test-signer-signs-mainnet"]
 full = "The mainnet refusal controls rebuild the installed programs in isolation."
 
 [[entry]]

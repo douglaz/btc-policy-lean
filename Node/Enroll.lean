@@ -71,9 +71,9 @@ def publicKeys (signing : Secret.Key) : ExceptT Error IO (ByteArray × ByteArray
     of this member's own entry, signed with the key the guardian holds, with the values of the
     template that the signature does not cover. -/
 def endorse (signing : Secret.Key) (signingPublic channelPublic : ByteArray) (template : ByteArray)
-    (pilot : Bool) : ExceptT Error IO (String × Configuration.Local) := do
+    (pilot overridden : Bool) : ExceptT Error IO (String × Configuration.Local) := do
   let unsigned ← liftExcept (Configuration.parseUnsigned template)
-  liftExcept (Configuration.checkPilot unsigned.network pilot)
+  liftExcept (Configuration.checkPilot unsigned.network pilot overridden)
   unless hexEncode signingPublic == unsigned.signing do throw .ownSigning
   unless hexEncode channelPublic == unsigned.channelKey do throw .ownChannel
   let some signature ← Secret.signDigest signing unsigned.digest | throw .keyLock

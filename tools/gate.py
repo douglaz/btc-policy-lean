@@ -65,7 +65,7 @@ NODE_CONTROLS = {
     "guardian-clone-accepted", "guardian-parent-outlives-bundle", "guardian-wrong-child", "key-draw-unwiped", "key-load-shared", "key-scalar-reduced", "lifecycle-latch-first", "lifecycle-marker-before-bind",
     "lifecycle-non-loopback", "lifecycle-outer-poison", "lifecycle-replay-file", "lifecycle-shed-pin",
     "node-handle-alias", "node-handle-inductive", "node-linked-hook", "node-panic-accessor", "node-reached-hook", "node-walk-core-override", "operator-panic-accessor",
-    "node-mainnet-without-pilot", "operator-test-signer-signs-mainnet", "escape-wallet-admits-unbound",
+    "node-mainnet-without-pilot", "node-mainnet-with-test-override", "operator-test-signer-signs-mainnet", "escape-wallet-admits-unbound",
     "escape-child-fee-unbounded", "escape-package-floor-unread", "escape-package-feerate-bounded",
     "escape-package-weight-unbounded", "escape-child-kept-too-cheap", "escape-child-size-fixed",
     "sign-pin-bound-widened", "ceremony-seal-fixed-staging",
@@ -996,8 +996,8 @@ def node_record_controls(plant):
     @plant("node-record-missing-journey")
     def run(scratch):
         replace_once(scratch / "tests/node/journey.sh",
-                     'sh tests/node/live-ram.sh python3 -I tests/node/journey.py "$bin"',
-                     '# sh tests/node/live-ram.sh python3 -I tests/node/journey.py "$bin"')
+                     'sh tests/node/live-ram.sh --net python3 -I tests/node/journey.py "$bin"',
+                     '# sh tests/node/live-ram.sh --net python3 -I tests/node/journey.py "$bin"')
         expect_failure(checker, scratch, "journey does not execute tests/node/journey.py")
 
 
@@ -2122,10 +2122,17 @@ def node_controls(plant):
 
     @plant("node-mainnet-without-pilot")
     def run(scratch):
-        replace_once(scratch / "Node/Config.lean", "| .bitcoin => check pilot .mainnetPilot", "| .bitcoin => pure ()")
+        replace_once(scratch / "Node/Config.lean", "    check pilot .mainnetPilot\n", "")
         command(("lake", "build", "btc-policy-node", "btc-policy-operator", "btc-policy-verify"), scratch)
         expect_failure((sys.executable, "-I", "tests/node/kit.py"), scratch,
-                       "kit: mainnet endorsement: a mainnet template was endorsed without the pilot setting", exact=True)
+                       "kit: mainnet endorsement: --endorse exited 149, not 0")
+
+    @plant("node-mainnet-with-test-override")
+    def run(scratch):
+        replace_once(scratch / "Node/Config.lean", "    check (!overridden) .mainnetOverride\n", "    let _ := overridden\n")
+        command(("lake", "build", "btc-policy-node", "btc-policy-operator", "btc-policy-verify"), scratch)
+        expect_failure((sys.executable, "-I", "tests/node/kit.py"), scratch,
+                       "kit: mainnet endorsement: a mainnet template was endorsed, not refused with 149", exact=True)
 
     @plant("operator-test-signer-signs-mainnet")
     def run(scratch):

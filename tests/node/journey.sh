@@ -8,5 +8,6 @@ if [[ -z ${IN_NIX_SHELL:-} ]]; then
 fi
 lake build btc-policy-node btc-policy-verify btc-policy-operator
 bin=.lake/build/bin
-# A private PID and mount namespace: its tmpfs and every process die with the journey.
-exec sh tests/node/live-ram.sh python3 -I tests/node/journey.py "$bin"
+# A private PID, mount and network namespace: its tmpfs and every process die with the journey, and no
+# other program takes a port that it drew.
+exec sh tests/node/live-ram.sh --net python3 -I tests/node/journey.py "$bin"

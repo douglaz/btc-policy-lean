@@ -462,6 +462,13 @@ that arrived meanwhile and checks each coin against its own block. A command tha
 `Bitcoin Core did not answer` is trying again. Ctrl-C during this step ends the command with exit 1
 and nothing composed or sent. Bitcoin Core may still finish that scan, and the next run waits for it.
 
+**A vault has room for a limited number of payments.** A guardian keeps a record of each request that it
+evaluated until it dies, and nothing empties that history. It has 4,096 records. A Hot spend takes three and
+a Refresh two, also when a later check refuses it: about 1,365 payments in the vault's life, or 2,048
+Refreshes. Very large transactions can fill the history's 128 MiB first. A full guardian refuses
+`HISTORY_CAPACITY` with check `retained_history_capacity`. Count the payments, and move to a new vault
+(section 10) in good time: its sweep is a Hot spend too.
+
 ### A Hot spend
 
 1. Plan. You give the address, the amount and a new folder. The address must be one of a sealed Hot

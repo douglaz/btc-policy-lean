@@ -77,7 +77,8 @@ A configuration with `network = "bitcoin"` exits 135 at start and at endorsement
 request carries `--pilot-mainnet`. The built-in test signer of the operator kit has no such
 setting: it never signs for `bitcoin`. `--allow-weak-kdf`, or `BTC_POLICY_ALLOW_WEAK_KDF=1` in
 the ceremony's environment, hashes the PIN slots at a cost below the production floor and is
-for throwaway regtest guardians only. The ceremony then prints one warning on standard error.
+for throwaway test guardians only. The ceremony then prints one warning on standard error, and the
+guardian takes no `bitcoin` configuration (exit 149).
 
 The started guardian serves the configuration on `listen_port`: in plaintext on `127.0.0.1`
 when the manifest pins loopback endpoints, and over TLS 1.3 when it pins routable ones. The
@@ -368,6 +369,7 @@ Each refusal prints the listed message on standard error and exits with the list
 | 146 | `duressZero` | duress delay must be at least one second | Set `duress_delay_secs` to at least 1 in the ceremony's `policy`, the same on every guardian. |
 | 147 | `operatorMainnet` | escape operator is for test networks only | Leave `escape_operator` out of the ceremony of a `bitcoin` vault. Its Escape has only its own fee. |
 | 148 | `unendorsed` | a timing value or the PIN attempt budget differs from the template this guardian endorsed last | Find out who changed the file, or the ceremony's folder, after the endorsement. If the change is wanted, have this guardian endorse a template with the new values, then start again. |
+| 149 | `mainnetOverride` | network bitcoin takes no guardian whose ceremony had a test override: a weak PIN digest cost or durable storage | Hold the ceremony again without `--allow-weak-kdf`, `BTC_POLICY_ALLOW_WEAK_KDF` and `BTC_POLICY_ALLOW_DURABLE_STORAGE`. |
 
 ## Operator kit
 

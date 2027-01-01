@@ -125,6 +125,7 @@ inductive Error where
   | duressZero
   | operatorMainnet
   | unendorsed
+  | mainnetOverride
   deriving Repr, BEq
 
 def Error.diagnostic : Error → UInt32 × String
@@ -240,6 +241,9 @@ def Error.diagnostic : Error → UInt32 × String
   | .operatorMainnet => (147, "escape operator is for test networks only")
   | .unendorsed =>
     (148, "a timing value or the PIN attempt budget differs from the template this guardian endorsed last")
+  | .mainnetOverride =>
+    (149, "network bitcoin takes no guardian whose ceremony had a test override: " ++
+      "a weak PIN digest cost or durable storage")
 
 private def check (test : Bool) (reason : Error) : Except Error Unit :=
   unless test do throw reason
@@ -908,10 +912,13 @@ def Loaded.prepare (cfg : Loaded) : Except Error Prepared := do
   let listenHost ← listenHost routable own.peer.endpoints cfg.listenPort cfg.listenAddr cfg.readCredential.isSome
   return { channel, members, own, routable, listenHost }
 
-/-- V9: a mainnet configuration runs only under the explicit pilot setting. -/
-def checkPilot (network : Network) (pilot : Bool) : Except Error Unit :=
+/-- V9: a mainnet configuration runs only under the explicit pilot setting, and under no test override of
+    the guardian's ceremony (`MAN-38`). -/
+def checkPilot (network : Network) (pilot overridden : Bool) : Except Error Unit :=
   match network with
-  | .bitcoin => check pilot .mainnetPilot
+  | .bitcoin => do
+    check pilot .mainnetPilot
+    check (!overridden) .mainnetOverride
   | _ => pure ()
 
 def Loaded.checkChannelKey (cfg : Loaded) (prepared : Prepared) (localChannel : ByteArray) :

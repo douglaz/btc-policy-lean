@@ -331,8 +331,9 @@ through the role mask, its role, and with it the role of the other slot. Such a 
 holds the guardian's key.
 
 A guardian hashes both slots with Argon2id v19, 3 passes, 65,536 KiB and 4 lanes;
-`--allow-weak-kdf`, or `BTC_POLICY_ALLOW_WEAK_KDF=1`, lowers that for throwaway regtest guardians
-only, and every ceremony it lowers prints one warning on standard error. Each guess in flight holds 64 MiB. Measured with `argon2-cffi`
+`--allow-weak-kdf`, or `BTC_POLICY_ALLOW_WEAK_KDF=1`, lowers that for throwaway test guardians
+only: every ceremony it lowers prints one warning on standard error, and its guardian takes no `bitcoin`
+configuration. Each guess in flight holds 64 MiB. Measured with `argon2-cffi`
 25.1.0 (the reference C implementation) on an Intel Core i9-14900HX, over 30 seconds a row:
 
 | Arrangement | Guesses per second | Memory |

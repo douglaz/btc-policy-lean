@@ -240,19 +240,21 @@ def refusals(root, node, operator, inventory):
     backends = ["127.0.0.1:8332"] * 5
     auth = {"auth": base64.b64encode(b"fixture:" + c.secret(inventory, 16)).decode()}
     mainnet = root / "mainnet"
-    mainnet.mkdir()
-    try:
-        ceremony(mainnet, node, operator, inventory, ports=ports, backends=backends, network="bitcoin",
-                 secrets_for=lambda _: auth)
-        raise ValueError("a mainnet template was endorsed without the pilot setting")
-    except ValueError as error:
-        c.insist("exited 135" in str(error) and "--pilot-mainnet" in str(error), f"mainnet endorsement: {error}")
-    finally:
-        l.stop_guardians()
-    shutil.rmtree(mainnet)
+    # A guardian at the weak PIN cost is for tests, so it takes no mainnet template with the setting either.
+    for flags, status, reason in (((), 135, "--pilot-mainnet"), (("--pilot-mainnet",), 149, "test override")):
+        mainnet.mkdir()
+        try:
+            ceremony(mainnet, node, operator, inventory, ports=ports, backends=backends, network="bitcoin",
+                     flags=("--allow-weak-kdf", *flags), secrets_for=lambda _: auth)
+            raise ValueError(f"a mainnet template was endorsed, not refused with {status}")
+        except ValueError as error:
+            c.insist(f"exited {status}" in str(error) and reason in str(error), f"mainnet endorsement: {error}")
+        finally:
+            l.stop_guardians()
+        shutil.rmtree(mainnet)
     mainnet.mkdir()
     with ceremony(mainnet, node, operator, inventory, ports=ports, backends=backends, network="bitcoin",
-                  flags=("--allow-weak-kdf", "--pilot-mainnet"), secrets_for=lambda _: auth) as pilot:
+                  flags=("--pilot-mainnet",), secrets_for=lambda _: auth) as pilot:
         guardian = pilot.guardians[0]
         refused = guardian.start(pilot.configs[0], expect=135)
         c.insist(refused.stderr == b"network bitcoin needs the explicit pilot setting --pilot-mainnet\n"
