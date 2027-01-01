@@ -5,7 +5,8 @@ The specification proves its laws over `tools/formal/S25Core`, and this program 
 definition that differs must stand in `conformance/model-differences.txt` as `NAME DIGEST REASON`. The
 digest covers both texts, so a later change on either side needs its reason read again. `Figures` is one
 entry, since a change of any number there concerns each definition that states it. Comments, `@[req]` tags
-and layout are not compared.
+and blank lines are not compared. An entry is the text from one declaration to the next. The check cannot
+tell whether a reason is true.
 
 `check-model-core.py [SPECIFICATION]` reads a local checkout. Without it, it fetches the commit that
 `conformance/minimal-node.yml` names, so it needs the network and is not part of the gate.
@@ -21,32 +22,43 @@ from tempfile import TemporaryDirectory
 ROOT = Path(__file__).resolve().parents[1]
 RECORD = ROOT / "conformance/model-differences.txt"
 SPEC = "https://github.com/douglaz/btc-policy-spec"
+# A string, a character, a line comment, or either end of a block comment.
+TOKEN = re.compile(r'(?<!\w)r(#*)".*?"\1|"(?:\\.|[^"\\])*"|(?<![\w\'])\'(?:\\.[^\']*|[^\\\'])\'|--[^\n]*|/-|-/', re.S)
 START = re.compile(r"(?:@\[[^]]*\] )?(?:(?:private|protected|noncomputable|unsafe|partial) )*"
                    r"(def|abbrev|theorem|structure|inductive|instance|class|opaque|axiom|mutual)\b ?([^\s:({\[]*)")
 
 
-def definitions(core):
+def uncommented(text):
+    kept, depth, end = [], 0, 0
+    while token := (TOKEN if depth == 0 else re.compile("/-|-/")).search(text, end):
+        if depth == 0:
+            kept.append(text[end:token.start()])
+            kept.append(token[0] if token[0][0] in "r\"'" else " ")
+        depth += (token[0] == "/-") - (token[0] == "-/")
+        end = token.end()
+    if depth:
+        raise SystemExit("a block comment has no end")
+    return "".join(kept) + text[end:]
+
+
+def definitions(root):
     found = {}
-    for path in sorted(core.glob("*.lean")):
-        text, depth = "", 0
-        for part in re.split(r"(/-|-/)", path.read_text(encoding="utf-8")):
-            depth += (part == "/-") - (part == "-/")
-            text += part if depth == 0 and part != "-/" else ""
-        text = re.sub(r"--.*", "", re.sub(r'@\[req "[^"]*"\]\s*', "", text))
-        name = path.stem
+    for path in [root / "S25Core.lean", *sorted((root / "S25Core").rglob("*.lean"))]:
+        text = re.sub(r'@\[req "[^"]*"\]\s*', "", uncommented(path.read_text(encoding="utf-8")))
+        module = ".".join(path.relative_to(root).with_suffix("").parts).removeprefix("S25Core.")
+        name = module
         for line in text.splitlines():
-            if path.stem != "Figures" and (start := START.match(line)):
-                name = f"{path.stem}:{start[2] or start[1]}"
+            if module != "Figures" and (start := START.match(line)):
+                name = f"{module}:{start[2] or start[1]}"
                 while name in found:
                     name += "'"
-            found[name] = " ".join((found.get(name, "") + " " + line).split())
+            if line.strip():
+                found[name] = found.get(name, "") + line.rstrip() + "\n"
     return found
 
 
 def differences(model):
-    ours, theirs = definitions(ROOT / "S25Core"), definitions(model / "tools/formal/S25Core")
-    if not ours or not theirs:
-        raise SystemExit("no S25Core found")
+    ours, theirs = definitions(ROOT), definitions(model / "tools/formal")
     return {name: hashlib.sha256(f"{ours.get(name)}\n{theirs.get(name)}".encode()).hexdigest()[:12]
             for name in sorted(ours | theirs) if ours.get(name) != theirs.get(name)}
 
@@ -64,7 +76,9 @@ def main():
     recorded = {}
     for line in RECORD.read_text(encoding="utf-8").splitlines():
         if line and not line.startswith("#"):
-            name, digest, reason = line.split(" ", 2)
+            name, digest, reason = (line + "  ").split(" ", 2)
+            if name in recorded or not reason.strip():
+                raise SystemExit(f"{name} is recorded twice or without a reason")
             recorded[name] = digest
     with TemporaryDirectory() as directory:
         found = differences(Path(sys.argv[1]) if len(sys.argv) > 1 else fetch(directory))

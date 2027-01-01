@@ -9,7 +9,7 @@
 # gate stage. Every row was read against the pinned commit.
 schema_version: 2
 specification: "Protocol v2 clean architecture specification, numeric schema revision 5"
-specification_commit: 927eed0766820313249f6d6239cfd57b24d79249
+specification_commit: 40fe75e87225ab93bb4b323191dae645662b8065
 profile: loopback-and-routable-regtest
 
 # Each entry names a failure message, the file that raises it, the run that

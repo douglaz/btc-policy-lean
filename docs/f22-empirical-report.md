@@ -27,7 +27,8 @@ The series after that change recorded equal lengths and counts again
 Five later series cover the two unlabelled PIN slots that replaced the labelled digests, one of
 them at the production cost ([PIN slot series](#pin-slot-series)). All compared lengths were equal
 and no latency test crossed the threshold. The first two had a slower tail under Duress. Two larger
-series, each with a criterion fixed before it, did not confirm it, and a small one is not excluded.
+series, each with a criterion fixed before it, did not confirm more slow arms, but the 95th percentile
+stayed higher under Duress on the `/sign` Spend surfaces. The tail is not resolved.
 
 ## Method
 
@@ -450,11 +451,22 @@ A second look at A, B and D, over the signing and Carrier surfaces alone, found 
 the slowest twentieth (p = 0.014, one of twelve ways to cut the same data). Series E was run to
 decide that one. Its criterion was fixed first and applies to E alone: that count over the five
 surfaces, with signs flipped in the same blocks. Below 0.01 would have been a defect to trace, and
-between 0.01 and 0.05 a reason to repeat. It gave p = 0.42, so the pattern is not confirmed.
+between 0.01 and 0.05 a reason to repeat. The two-sided test gave p = 0.42, so the pattern is not
+confirmed.
 
-The direction stayed the same, though. In E the slowest twentieth holds 46 Duress and 34 Normal
-arms, and the 95th percentile of `sign-accepted` was 45.4 against 18.7 ms. A difference in the tail
-that is smaller than these series can show is not excluded.
+The direction stayed the same, though. Summed over the five surfaces of E, the slowest twentieth holds
+46 Duress and 34 Normal medians, and one arm can count on more than one surface. The 95th percentile
+of `sign-accepted` was 45.4 against 18.7 ms. The criterion counts slow arms and does not weigh how
+slow they are, and its sensitivity was not measured. So these series give no upper bound for a
+difference in the tail. Neither criterion is part of `tests/regtest/f22_audit.py`.
+
+A third look, after E, asked how slow the arms are. In each of A, B, D and E the 95th percentile of
+`sign-accepted` was 1.7 to 2.4 times as high under Duress, and over the four together the 90th was 1.53
+times as high (p = 0.011, one of some 50 cuts). Against a real difference stands that the slow arms come in bursts of
+up to ten neighbouring trials, as the load of the host does, and that reading the code shows no work
+that only an armed node does before `T`. The core reads the armed state in the holder decision, in
+pruning and in the release rules, and each is a comparison. The question is open, and a series with this statistic as
+its one criterion is to decide it (`bps-f22t`).
 
 ### Planted controls
 
