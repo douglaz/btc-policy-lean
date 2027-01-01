@@ -102,6 +102,15 @@ def byte_count(folder):
         insist("is not a pcap file" in str(error), f"pcap refusal: {error}")
 
 
+def timing():
+    for pairs, flagged, word in ((4, False, "timing NOT TESTED"), (f22_pilot.TIMED_PAIRS, True, "timing tested")):
+        # Each Duress answer takes twice as long as the Normal one beside it.
+        normal = [700.0 + n for n in range(pairs)]
+        stats = f22_pilot.audit_stats.compare(normal, [2 * value for value in normal], 22)
+        low = [stats[name] < f22_pilot.audit_stats.ALPHA for name in ("mann_whitney_p", "ks_p", "permutation_p")]
+        insist(any(low) == flagged and f22_pilot.timing(pairs, stats).startswith(word), f"{pairs} pairs: {stats}")
+
+
 def report(folder):
     record = {"network": "regtest", "steps": [
         {"drill": 1, "step": 1, "name": "hot-spend", "outcome": "ok", "detail": "mined", "at": 1800000000},
@@ -485,6 +494,7 @@ def main():
         folder = Path(directory)
         names()
         byte_count(folder)
+        timing()
         report(folder)
         mixed_members(folder)
         mixed_status()

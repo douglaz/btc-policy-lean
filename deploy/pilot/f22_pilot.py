@@ -36,6 +36,7 @@ from ceremony import insist  # noqa: E402
 from journey import until  # noqa: E402
 
 GUARDIANS = "10.77.0.1"
+TIMED_PAIRS = 30
 
 
 def packets(path):
@@ -170,6 +171,16 @@ def shortened(user, path):
     return len(raw) - len(b"\1\0" + l.blob(row[b"\0"]))
 
 
+def timing(pairs, stats):
+    """What the round trips of a run prove. With a few pairs no gap of any size is improbable enough for the
+    tests: four pairs of one direction alone have a permutation p of 1/8."""
+    medians = f"round-trip medians {stats['normal']['median']:.1f} and {stats['duress']['median']:.1f} ms"
+    if pairs < TIMED_PAIRS:
+        return f"timing NOT TESTED, {TIMED_PAIRS} pairs are the fewest that can show a gap; {medians}"
+    return (f"timing tested: {medians}, Mann-Whitney p {stats['mann_whitney_p']:.3f}, KS p {stats['ks_p']:.3f}, "
+            f"permutation p {stats['permutation_p']:.3f}")
+
+
 def audit(pilot, chain, Vault):
     pairs = int(os.environ.get("F22_PILOT_PAIRS", "4"))
     insist(pairs >= 2, "F22_PILOT_PAIRS must be at least 2")
@@ -196,6 +207,4 @@ def audit(pilot, chain, Vault):
     insist(not flagged, f"the round trip separates the arms: {flagged} {stats}")
     pilot.step("f22-wire", f"{pairs} Normal/Duress pairs across the five VMs: paired serialized PSBT lengths match; "
                f"guardian-to-guardian bytes equal per "
-               f"link in every pair; round-trip medians {stats['normal']['median']:.1f} and "
-               f"{stats['duress']['median']:.1f} ms, Mann-Whitney p {stats['mann_whitney_p']:.3f}, KS p "
-               f"{stats['ks_p']:.3f}, permutation p {stats['permutation_p']:.3f}; no PIN in any capture")
+               f"link in every pair; no PIN in any capture; {timing(pairs, stats)}")

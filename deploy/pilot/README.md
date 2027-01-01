@@ -152,17 +152,18 @@ its drill, outcome and detail; `--report` writes the same rows as the markdown t
 | 8 | A pending spend the journal does not hold: `watch` alerts in Hold, `freeze` stops it |
 | 9 | A guardian VM rebooted: its configuration refuses a second start (exit 123), and the reboot wipes it |
 | 10 | One guardian's clock stepped: freshness rejects, a `watch` burst alert, no early release, Lockdown lands |
-| 11 | Equal serialized PSBT lengths and TCP payload bytes per link, paired timing, and a PIN-marker scan of the captures |
+| 11 | Equal serialized PSBT lengths and TCP payload bytes per link, and a PIN-marker scan of the captures. Timing only with `F22_PILOT_PAIRS=30` or more |
 
 Each step of the record and each checkpoint of the soak carries the host's load averages, because a
 loaded host stretches every time it measures. When the bytes of a pair differ, drill 11 names the
 links that opened more than one connection in each arm.
 
-Drill 11's default four pairs exercise the capture and byte comparisons and provide a small
-timing sample. With `--rust-members` the second arm of a pair redraws its keys until each node runs
-the same guardian program as in the first, about ten draws a pair with two Rust members, because
-the two programs frame their messages in different lengths. Use the 32-pair mTLS audit in
-`tests/regtest/f22.sh` for the timing gate.
+Drill 11's default four pairs exercise the capture and byte comparisons. They cannot test the
+timing: with so few, no gap of any size is improbable enough to fail the check, so the record says
+`timing NOT TESTED` and only gives the medians. With `--rust-members` the second arm of a pair
+redraws its keys until each node runs the same guardian program as in the first, about ten draws a
+pair with two Rust members, because the two programs frame their messages in different lengths. For
+the timing, set `F22_PILOT_PAIRS=30` or run the 32-pair mTLS audit in `tests/regtest/f22.sh`.
 
 ## The Survivor soak
 
