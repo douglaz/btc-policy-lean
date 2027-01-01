@@ -24,11 +24,11 @@ of Carrier connections, under either PIN. The cause was the relay's first pass a
 The series after that change recorded equal lengths and counts again
 ([Relay revision series](#relay-revision-series)).
 
-Five later series cover the two unlabelled PIN slots that replaced the labelled digests, one of
+Six later series cover the two unlabelled PIN slots that replaced the labelled digests, one of
 them at the production cost ([PIN slot series](#pin-slot-series)). All compared lengths were equal
-and no latency test crossed the threshold. The first two had a slower tail under Duress. Two larger
-series, each with a criterion fixed before it, did not confirm more slow arms, but the 95th percentile
-stayed higher under Duress on the `/sign` Spend surfaces. The tail is not resolved.
+and no latency test crossed the threshold. The first two had a slower tail under Duress. Three larger
+series, each with a criterion fixed before it, did not confirm it: in the last one, of 160 pairs, the
+slow accepted payments were as slow under either PIN. That sets no upper bound.
 
 ## Method
 
@@ -420,8 +420,8 @@ those rulings.
 
 ### PIN slot series
 
-On 2027-01-01 the audit ran five times over TLS on the two unlabelled PIN slots, on a host that
-other work shared. Series A and B are of commit `771831d`, C and D of `3b8292e`, E of `14c1b7c`. Every series
+On 2027-01-01 the audit ran six times over TLS on the two unlabelled PIN slots, on a host that
+other work shared. Series A and B are of commit `771831d`, C and D of `3b8292e`, E of `14c1b7c`, F of `2a82bf3`. Every series
 passed: every compared request and reply length on the eight surfaces and on the Carriers was
 equal, and no latency test came below p < 0.001. Each also ran two more pairs at the production cost for the byte assertion.
 
@@ -432,6 +432,7 @@ equal, and no latency test came below p < 0.001. Each also ran two more pairs at
 | C | 30 | production | 0.2927 | 644.323 / 641.879 ms | 656.213 / 649.378 ms |
 | D | 60 | test | 0.1138 | 8.558 / 8.550 ms | 14.607 / 15.039 ms |
 | E | 160 | test | 0.0376 | 7.863 / 8.300 ms | 13.926 / 14.479 ms |
+| F | 160 | test | 0.1957 | 9.788 / 9.574 ms | 20.887 / 19.220 ms |
 
 Series C answers a drill of an earlier pilot, whose four pairs had medians of 739.9 ms for the
 Normal PIN and 1,621.4 ms for the Duress PIN. Four pairs cannot reach p < 0.001 whatever the
@@ -465,8 +466,12 @@ A third look, after E, asked how slow the arms are. In each of A, B, D and E the
 times as high (p = 0.011, one of some 50 cuts). Against a real difference stands that the slow arms come in bursts of
 up to ten neighbouring trials, as the load of the host does, and that reading the code shows no work
 that only an armed node does before `T`. The core reads the armed state in the holder decision, in
-pruning and in the release rules, and each is a comparison. The question is open, and a series with this statistic as
-its one criterion is to decide it (`bps-f22t`).
+pruning and in the release rules, and each is a comparison. Series F was run to decide the question, with this
+statistic as its one criterion, fixed before it ran and applied to F alone: the ratio of the two 90th
+percentiles of `sign-accepted`, with arms swapped in blocks of two pairs. Below 0.01 would have been a
+defect to trace, and between 0.01 and 0.05 a reason to repeat. It gave a ratio of 0.94 and p = 0.94, and
+the 95th percentile was 32.6 ms under the Normal PIN and 25.4 ms under the Duress PIN. So the pattern of the
+first series is not confirmed (`bps-f22t`). The criterion's sensitivity was not measured either.
 
 ### Planted controls
 
