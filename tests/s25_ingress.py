@@ -28,7 +28,7 @@ MANIFEST = bytes([0x88]) * 32
 PIN_NORMAL = b"fixture-normal-7h5k-dv40-h76e-n9x2"
 PIN_DURESS = b"fixture-duress-4sm1-snr5-9mhc-w91q"
 PIN_INVALID = b"fixture-invalid-k8f5-817s-p8mn-061j"
-PSBT_MARKER = b"fixture-unknown-psbt-value-5cfo3zwdrqg5zzb42p31"
+UNKNOWN_FIELD = b"fixture-unknown-psbt-value-5cfo3zwdrqg5zzb42p31"
 
 
 def encode_field(key, value):
@@ -57,7 +57,7 @@ OUTPUT_FIELDS = {"key-65": (b"\4" + POINT[1:] * 2, bytes(4)), "no-point": (b"\2"
                  "value-3": (POINT, bytes(3)), "value-5": (POINT, bytes(5))}
 
 
-def psbt(outputs, extra=PSBT_MARKER, field=None, valued=True, coin=0x11, derivation=None):
+def psbt(outputs, extra=UNKNOWN_FIELD, field=None, valued=True, coin=0x11, derivation=None):
     """Without `valued` the input states no `witness_utxo`, and its signature is one over no value."""
     tx, _, _, digest = member_bytes(outputs, 10000 if valued else 0, coin)
     user = c.public((1).to_bytes(32, "big"))
@@ -241,8 +241,10 @@ def fixtures(root):
     transient = [stretch(pin, byte) for pin in pins for byte in (1, 2)]
     transient.extend(c.hash_secret_raw(digest, b"\x90" * 16, 1, 32, 1, 32, c.Type.ID)
                      for digest in (normal_digest, duress_digest))
+    # The PSBT is not searched for: it is no secret of `STO-11`, and the history keeps it exactly as it came.
+    # The body buffer it came in carries the PIN and the signature, which are.
     return {
-        "PIN": pins, "boxed PIN": [boxed(pin) for pin in pins], "decoded PSBT field": [PSBT_MARKER],
+        "PIN": pins, "boxed PIN": [boxed(pin) for pin in pins],
         "coordinator signature": signatures + [bytes.fromhex(sig.decode()) for sig in signatures],
         "boxed coordinator signature": [boxed(sig) for sig in signatures],
         "transient Argon2id digest": transient + [boxed(digest) for digest in transient],
