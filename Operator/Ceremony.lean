@@ -509,9 +509,11 @@ private def confirmLock (spec : Spec) : Run (List (String × String)) := do
 /-- `MAN-26`: the escape wallet's custody, on standard error as every warning (`OPR-4`). -/
 private def custody : String :=
   "an escape wallet that shares a seed with another wallet of this vault turns duress into theft. " ++
-    "It has to be a multisig, with its keys made and kept apart from every other key. No single key, and not you " ++
-    "alone, may be able to spend from it, even over several days: a coercer who holds you can have whatever you " ++
-    "can reach. This program does not check that."
+    "It has to be a multisig, with its keys made and kept apart from every other key, each in a different place and " ++
+    "none at home. No single key may be able to spend from it, and every way to spend from it has to wait for a " ++
+    "relative lock of at least 2016 blocks, about fourteen days (less is allowed on a test network): a coercer who " ++
+    "holds you can have whatever you can reach, and " ++
+    "the lock gives help the time to come. This program does not check that."
 
 /-- What `MAN-29` has the assembly tell the Operator beside `custody`: the duress delay as a ceiling
     (`DUR-14`) with its floor (`SEC-37`), and the recovery timelock. -/

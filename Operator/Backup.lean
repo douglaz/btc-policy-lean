@@ -2,13 +2,12 @@ import Operator.Recovery
 import Operator.Ceremony
 
 /-! The backup check: the saved public set is whole and of one generation, the cold keys in
-    hand are the recovery branch's, and the escape wallet holds the sealed escape addresses.
+    hand are the recovery branch's, and the escape keys in hand can spend what an Escape pays.
     Every refusal names the file and the fix. -/
 
 namespace Operator.Backup
 
 open Verifier
-open Node.BackendJson (field str bool)
 open Psbt (Coin Packet)
 
 /-- The challenge is a Recovery-shaped transaction over a coin that does not exist: its
@@ -19,14 +18,67 @@ def challengeTx (vault : Sealed) (nonce : ByteArray) (stamp : Nat) : Run S25.Uns
     [⟨vault.script.data.toList, 546⟩]) "the descriptor's lock is not a relative time lock"
   return { tx with locktime := stamp }
 
-def challenge (vault : Sealed) (out : String) : Run String := do
+/-- What an escape challenge is made of (`OPR-92`): the transaction, the coin its input states, the witness script, and
+    each key expression of the sealed escape descriptor with its public key there. -/
+private structure EscapeChallenge where
+  tx : S25.UnsignedTx
+  coin : Coin
+  witness : ByteArray
+  keys : List (DescriptorGrammar.Key × ByteArray)
+  script : DescriptorGrammar.Script
+
+/-- The path that leads a signer to an escape key, as BIP-174 writes it. -/
+private def derivation (index : Nat) (key : DescriptorGrammar.Key) (path : DestinationScript.Path) : Option ByteArray := do
+  let origin ← key.origin
+  let steps := (origin.path.map (·.number)).toArray ++ (← path.steps key) ++
+    (if key.wildcard == .none then #[] else #[index.toUInt32])
+  return steps.foldl (fun bytes step => bytes ++ Encoding.le 4 step.toNat) ⟨origin.fingerprint⟩
+
+/-- Nothing for an escape descriptor that is not `wsh`. The nonce, which takes the place of a transaction id, picks the
+    address. -/
+private def escapeChallenge (vault : Sealed) (nonce : ByteArray) (stamp : Nat) : Run (Option (EscapeChallenge × Psbt.Signers)) := do
+  let parsed ← need (DestinationScan.Descriptor.parse vault.vault.escapeDescriptor).toOption "the escape descriptor does not parse"
+  let path ← need parsed.paths[0]? "the escape descriptor has no path"
+  let .wsh script := path.output | return none
+  let pick := ((Psbt.reversed nonce).extract 0 4).data.foldl (fun value byte => value * 256 + byte.toNat) 0
+  let index := pick % (vault.vault.maxDerivationIndex + 1)
+  let .ok (some (witness, keys)) := path.witness index | throw s!"the escape descriptor has no script at index {index}"
+  let fields ← need (keys.mapM fun (key, point) => return (point, ← derivation index key path)) "an escape key has no origin"
+  -- A script can name a key twice, and a PSBT cannot.
+  let fields := fields.foldl (fun seen field => if seen.any (·.1 == field.1) then seen else seen ++ [field]) []
+  let wait := script.longestWait
+  let tx : S25.UnsignedTx := {
+    version := 2, locktime := stamp,
+    inputs := [⟨⟨CoreTransaction.txidNumber nonce, 0⟩, if wait == 0 then 0xfffffffe else wait⟩],
+    outputs := [⟨(p2wsh witness).data.toList, 546⟩] }
+  return some (⟨tx, { txid := nonce, vout := 0, amount := 1000 }, witness, keys, script⟩, fields)
+
+def challenge (vault : Sealed) (out : String) (escapeOut : Option String) : Run String := do
+  if escapeOut == some out then misuse "--out and --escape-out name one file"
+  if let some path := escapeOut then newFile path
   let some nonce ← Node.Secret.randomBytes 32 | throw "no randomness"
   let stamp ← Coordinator.unixNow
   let coin : Coin := { txid := nonce, vout := 0, amount := 1000, height := 0 }
   let packet ← need (Packet.build (← challengeTx vault nonce stamp) [coin] vault.witness (← vault.recoverySigners))
     "the challenge does not encode"
-  writeText out (packet.text ++ "\n")
-  return s!"challenge {packet.txid} made at {stamp}: two recovery keys sign {out}, then backup verify --cold-proof {out}"
+  let escape ← escapeOut.mapM fun path => do
+    let some nonce ← Node.Secret.randomBytes 32 | throw "no randomness"
+    let some (made, fields) ← escapeChallenge vault nonce stamp
+      | throw "--escape-out: the escape descriptor is not wsh, and there is no challenge for it. Fix: leave it out"
+    return (path, ← need (Packet.build made.tx [made.coin] made.witness fields) "the escape challenge does not encode")
+  writeNew out (packet.text ++ "\n")
+  let first := s!"challenge {packet.txid} made at {stamp}: two recovery keys sign {out}, then backup verify --cold-proof {out}"
+  let some (path, packet) := escape | return first
+  writeNew path (packet.text ++ "\n")
+  return first ++ s!"\nescape challenge {packet.txid} made at {stamp}: as many escape keys as it takes to spend sign {path}, " ++
+    s!"then backup verify --escape-proof {path}"
+
+/-- How old a challenge is, if its age is allowed. -/
+private def age (path : String) (stamp maxAge : Nat) : Run Nat := do
+  let now ← Coordinator.unixNow
+  unless stamp ≤ now + 300 && now ≤ stamp + maxAge do
+    throw s!"{path}: the challenge is older than {maxAge} s. Fix: make a fresh one with backup challenge and sign it again"
+  return now - stamp
 
 private def coldProof (vault : Sealed) (path : String) (maxAge : Nat) : Run String := do
   let packet ← Packet.read path
@@ -34,34 +86,39 @@ private def coldProof (vault : Sealed) (path : String) (maxAge : Nat) : Run Stri
   let input ← need packet.tx.inputs[0]? s!"{path}: not a cold-key challenge. Fix: make one with backup challenge"
   unless tx == (← challengeTx vault input.txid tx.locktime) do
     throw s!"{path}: not a cold-key challenge of this vault. Fix: make one with backup challenge for this sealed set"
-  let now ← Coordinator.unixNow
-  unless tx.locktime ≤ now + 300 && now ≤ tx.locktime + maxAge do
-    throw s!"{path}: the challenge is older than {maxAge} s. Fix: make a fresh one with backup challenge and sign it again"
+  unless (packet.signing 0).any (·.1 == 1000) && packet.inputs.all (!·.any (·.type == 0)) do
+    throw s!"{path}: its input states another coin than a challenge. Fix: make one with backup challenge for this sealed set"
+  let age ← age path tx.locktime maxAge
   let mut signers := []
   for (key, position) in vault.vault.template.recoveryKeys.zipIdx do
     if ← packet.signedBy 0 (← hexBytes key 33 "recovery key") then signers := signers ++ [position]
   unless signers.length ≥ 2 do
     throw (s!"{path}: {signers.length} of the recovery branch's three keys signed the challenge; two must. " ++
       "Fix: the cold keys in hand are not this vault's recovery keys, or one did not sign: find the right backups before relying on Recovery")
-  return s!"ok: recovery keys at positions {signers} signed a challenge made {now - tx.locktime} s ago"
+  return s!"ok: recovery keys at positions {signers} signed a challenge made {age} s ago"
 
-/-- The escape wallet must own the address of the sealed escape descriptor at every index a
-    guardian admits. -/
-private def escapeWallet (vault : Sealed) (core : Core) (wallet : String) (count : Nat) : Run String := do
-  -- A watch-only wallet owns the addresses and cannot spend from them.
-  let info ← core.call "getwalletinfo" "" wallet
-  unless (← read (field info "private_keys_enabled" >>= bool) "private_keys_enabled") do
-    throw (s!"escape wallet {wallet}: it is watch-only and holds no private key. " ++
-      "Fix: point at the wallet that holds the escape descriptor's private keys")
-  for index in [:count] do
-    let script ← scriptAt vault.vault.escapeDescriptor index
-    let decoded ← core.call "decodescript" s!"\"{hexEncode script}\""
-    let address ← read (field decoded "address" >>= str) "address"
-    let info ← core.call "getaddressinfo" (Json.quote address) wallet
-    unless (← read (field info "ismine" >>= bool) "ismine") do
-      throw (s!"escape wallet {wallet}: it does not hold the sealed escape address {address} (index {index}). " ++
-        "Fix: import the escape descriptor's private keys into that wallet, or point at the wallet that holds them")
-  return s!"ok: escape wallet {wallet} holds the sealed escape addresses at indexes 0 to {count - 1}"
+/-- The keys that signed an escape challenge of this vault can together spend what an Escape pays. -/
+private def escapeProof (vault : Sealed) (path : String) (maxAge : Nat) : Run String := do
+  let packet ← Packet.read path
+  let tx := CoreTransaction.unpack packet.tx
+  let fresh := "Fix: make one with backup challenge --escape-out for this sealed set"
+  let input ← need packet.tx.inputs[0]? s!"{path}: not an escape challenge. {fresh}"
+  let some (made, _) ← escapeChallenge vault input.txid tx.locktime
+    | throw "--escape-proof: the escape descriptor is not wsh. Fix: leave it out"
+  unless tx == made.tx do throw s!"{path}: not an escape challenge of this vault. {fresh}"
+  let some (amount, witness, _) := packet.signing 0
+    | throw s!"{path}: its input lacks the coin or the script of an escape challenge. {fresh}"
+  unless amount == made.coin.amount && witness == made.witness && packet.inputs.all (!·.any (·.type == 0)) do
+    throw s!"{path}: its input states another coin than an escape challenge. {fresh}"
+  let age ← age path tx.locktime maxAge
+  let mut signers := []
+  for (key, point) in made.keys do
+    if ← packet.signedBy 0 point then signers := signers ++ [key]
+  let names := ", ".intercalate (signers.filterMap fun key => key.origin.map (hexEncode ⟨·.fingerprint⟩)).eraseDups
+  unless !signers.isEmpty && made.script.satisfied (fun key => signers.any (·.spelling == key.spelling)) do
+    throw (s!"{path}: the escape keys that signed the challenge are [{names}], and they cannot spend from the escape wallet. " ++
+      "Fix: get the missing signature. If a key did sign, it is not one of the sealed escape descriptor: find the right one before relying on it")
+  return s!"ok: the escape keys [{names}] signed a challenge made {age} s ago, and together they can spend once the wallet's lock has passed"
 
 private def sha (bytes : ByteArray) : String := hexEncode (sha256 bytes)
 
@@ -130,17 +187,19 @@ def publicSet (directory : String) (expected : Option String) : Run (Sealed × L
     else s!"no wallet policy file: this set has no {policyName}. If the ceremony took wallet_policy, this copy lost the file and " ++
       "its index entry: restore both from another copy"])
 
-def verify (directory : String) (expected proof : Option String) (maxAge : Nat)
-    (escape : Option (Core × String)) : Run (String × Bool) := do
+def verify (directory : String) (expected proof escape : Option String) (maxAge : Nat) : Run (String × Bool) := do
   let (vault, lines) ← publicSet directory expected
   let cold ← match proof with
     | some path => coldProof vault path maxAge
     | none => pure "NOT CHECKED: the cold keys (backup challenge, two recovery signatures, then --cold-proof FILE)"
-  let wallet ← match escape with
-    | some (core, name) => escapeWallet vault core name (vault.vault.maxDerivationIndex + 1)
-    | none => pure "NOT CHECKED: the escape wallet (--core, --core-auth and --escape-wallet NAME)"
+  let keys ← match escape with
+    | some path => escapeProof vault path maxAge
+    | none =>
+      pure (if "wsh(".toList.isPrefixOf vault.vault.escapeDescriptor.toList then
+        "NOT CHECKED: the escape keys (backup challenge --escape-out, enough signatures, then --escape-proof FILE)"
+      else "NOT CHECKED: the escape keys. The escape descriptor is not wsh, and no challenge exists for it")
   let complete := proof.isSome && escape.isSome
-  return ("\n".intercalate (lines ++ [cold, wallet,
+  return ("\n".intercalate (lines ++ [cold, keys,
     if complete then "backup: verified" else "backup: INCOMPLETE, the public set verifies and the checks above were not run"]),
     complete)
 

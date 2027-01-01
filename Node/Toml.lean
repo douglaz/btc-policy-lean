@@ -5,7 +5,23 @@ inductive Value where
   | number (value : Int)
   | array (values : List Value)
   | boolean (value : Bool)
-  deriving BEq
+
+mutual
+/-- Written out, because the kernel does not unfold the equality that Lean derives for a nested type. -/
+def Value.same : Value → Value → Bool
+  | .text a, .text b => a == b
+  | .number a, .number b => a == b
+  | .array a, .array b => Value.sameAll a b
+  | .boolean a, .boolean b => a == b
+  | _, _ => false
+
+def Value.sameAll : List Value → List Value → Bool
+  | [], [] => true
+  | a :: as, b :: bs => a.same b && Value.sameAll as bs
+  | _, _ => false
+end
+
+instance : BEq Value := ⟨Value.same⟩
 
 abbrev Table := List (String × Value)
 

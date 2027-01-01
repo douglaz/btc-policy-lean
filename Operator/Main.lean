@@ -35,9 +35,9 @@ private def modes : String :=
   "\n       btc-policy-operator watch --sealed DIR [--key FILE] [--bearers FILE] [--journal FILE]" ++
   "\n           [--interval SECS] [--once | --count N] [--log FILE] [--on-alert PROGRAM] [--stale-secs N]" ++
   "\n           [--burst N] [--burst-secs SECS] [--hook-secs SECS]" ++
-  "\n       btc-policy-operator backup challenge --sealed DIR --out FILE" ++
+  "\n       btc-policy-operator backup challenge --sealed DIR --out FILE [--escape-out FILE]" ++
   "\n       btc-policy-operator backup verify DIR [--expect-generation HASH] [--cold-proof FILE]" ++
-  "\n           [--max-age-secs N] [--core HOST:PORT --core-auth FILE --escape-wallet NAME]" ++
+  "\n           [--escape-proof FILE] [--max-age-secs N]" ++
   "\n       btc-policy-operator retire plan --sealed DIR [--balance SATS] [--successor DIR] [--record FILE]" ++
   "\n       btc-policy-operator rotate plan --sealed DIR --trigger TRIGGER --record FILE --core HOST:PORT" ++
   "\n           --core-auth FILE [--successor DIR] [--sweep NEW_DIR]" ++
@@ -169,11 +169,12 @@ private def watch (args : Args) : Run (String × Bool) := do
   return ("", ← reading args (Watch.run · · · settings) (first := (Watch.checkLog · journal log)))
 
 private def backupVerify (args : Args) : Run (String × Bool) := do
-  args.only 3 ["expect-generation", "cold-proof", "max-age-secs", "core", "core-auth", "escape-wallet"]
+  args.only 3 ["expect-generation", "cold-proof", "escape-proof", "max-age-secs"]
   let directory ← (item? args.words 2).getDM (misuse "backup verify needs the backup folder")
-  let escape ← (← args.opt "escape-wallet").mapM fun name => return (← Core.open args, name)
-  Backup.verify directory (← args.opt "expect-generation") (← args.opt "cold-proof")
-    ((← args.optNat "max-age-secs").getD 86400) escape
+  let maxAge := (← args.optNat "max-age-secs").getD 86400
+  unless 0 < maxAge && maxAge < 2 ^ 64 do
+    misuse "--max-age-secs is a number of seconds from 1 to 18446744073709551615"
+  Backup.verify directory (← args.opt "expect-generation") (← args.opt "cold-proof") (← args.opt "escape-proof") maxAge
 
 /-- The commands that send a request, and the end of a rotation. Each is true only when its own Bitcoin Core showed
     the effect. -/
@@ -256,8 +257,8 @@ private def dispatch (args : Args) : Run String := do
       (← args.one "credential") (← args.opt "tls-seed") (← args.opt "listen") (← args.nat "package-feerate")
       (← args.nat "max-child-fee") (← args.optNat "connections")
   | ["backup", "challenge"] =>
-    args.only 2 ["sealed", "out"]
-    Backup.challenge (← Sealed.load (← args.one "sealed")) (← args.one "out")
+    args.only 2 ["sealed", "out", "escape-out"]
+    Backup.challenge (← Sealed.load (← args.one "sealed")) (← args.one "out") (← args.opt "escape-out")
   | ["retire", "plan"] =>
     args.only 2 ["sealed", "balance", "successor", "record"]
     Retire.plan (← Sealed.load (← args.one "sealed")) (← args.optNat "balance")

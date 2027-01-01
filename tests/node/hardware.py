@@ -471,6 +471,7 @@ def challenged(desk):
     (plain / POLICY).unlink()
     (plain / "backup-index.json").unlink()
     for folder, given in ((plain, {}), (desk.sealed, hints(*vault["recovery"]))):
+        proof.unlink(missing_ok=True)
         says(desk.run(desk.operator, "backup", "challenge", "--sealed", folder, "--out", proof), 0, "challenge ", "a challenge")
         top, (row,), outputs = j.psbt_maps(proof.read_text())
         fields = {key[1:]: value for key, value in row.items() if key[:1] == b"\x06"}

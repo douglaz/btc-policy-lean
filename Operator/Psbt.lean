@@ -74,6 +74,7 @@ def Packet.decode (bytes : ByteArray) : Except String Packet := do
     let global ← readMap
     let some unsigned := (global.find? (·.type == 0)).map (·.value) | Binary.fail
     let .ok tx := Transaction.parseUnsigned unsigned | Binary.fail
+    unless tx.inputs.all (·.scriptSig.isEmpty) do Binary.fail
     let mut inputs := #[]
     for _ in [:tx.inputs.size] do inputs := inputs.push (← readMap)
     let mut outputs := #[]

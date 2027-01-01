@@ -95,7 +95,7 @@ def published(desk):
     insist(made.returncode == 0 and (out / "node-2.unsigned.toml").read_bytes() == template,
            f"WIR-14's input did not assemble into WIR-15's template: {made.stderr[:300]!r}")
     custody = "WARNING: an escape wallet that shares a seed with another wallet"
-    insist(custody in made.stderr.decode() and "shares a seed" not in made.stdout.decode(), f"the custody warning: {made}")
+    insist(custody in made.stderr.decode() and "a relative lock of at least 2016 blocks" in made.stderr.decode() and "shares a seed" not in made.stdout.decode(), f"the custody warning: {made}")
     for line in ("duress_delay_secs 43200 is a ceiling",
                  "Lockdown comes no earlier than 43200 s", "recovery timelock: 180.00 days"):
         says(made, 0, line, "the assembly did not state MAN-29's advice")

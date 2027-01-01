@@ -135,6 +135,8 @@ ceremony needs that wallet's public values.
    `escape_descriptor` is the receiving descriptor of the escape wallet, and each entry of
    `hot_allowlist` that of a wallet the Hot spends may pay. From a Bitcoin Core wallet it is
    the `wpkh` entry of `bitcoin-cli -rpcwallet=NAME listdescriptors` with `"internal": false`.
+   The escape wallet of a real vault is a multisig with a lock, as step 3 of section 13 builds it: any two of three keys
+   that are in different places, and no spend before the coin is fourteen days old (`DOM-11`).
    A `bitcoin` vault takes `xpub` keys and a test network `tpub` keys. The sealed set spells
    them in its own canonical form, `'` for `h` and a new checksum, and lists the escape
    descriptor after the Hot ones in the guardians' `allowlist`: the keys are the same.
@@ -1224,7 +1226,7 @@ leave the flag out: the transaction is the same, for a signer that does not need
 ## 9. Check a backup
 
 What must survive is small: the sealed folder (public), two of the three cold keys (with
-their holders), and the escape wallet's keys (in its Bitcoin Core wallet). A guardian keeps no
+their holders), and enough of the escape wallet's keys to spend from it (with theirs). A guardian keeps no
 backup: its key lives in its process alone (section 1). Run this check after the seal and before the first deposit,
 and again whenever a copy is moved.
 
@@ -1243,31 +1245,47 @@ and again whenever a copy is moved.
    age -d vault-backup.tar.age | tar -C /dev/shm/restore -xf -
    ```
 
-3. Prove the cold keys without bringing them here. Make a challenge, and have two cold key
-   holders sign it as they would sign a Recovery. It spends a coin that does not exist.
+3. Prove the cold keys and the escape keys without bringing them here. Make the two challenges. Two cold key
+   holders sign the first as they would sign a Recovery. The holders of the escape keys sign the second, one after the
+   other, as many as it takes to spend. Each challenge spends a coin that does not exist.
+
+   Before signing either one, each holder sees on a machine of their own that its one input is output 0 of its
+   transaction, states **1000 sats** and has no `non_witness_utxo` (a signer would take the amount from there), that
+   its one output is **546 sats** (`bitcoin-cli decodepsbt "$(cat FILE)"` shows both), and that `bitcoin-cli gettxout
+   TXID 0 false` finds nothing for the input. Anything else is no challenge: refuse it. An empty answer alone is not
+   enough, because the coin of a transaction that is not sent yet is not there either. A signature over 1000 sats fits
+   no coin of another amount.
 
    ```sh
-   btc-policy-operator backup challenge --sealed /dev/shm/restore/sealed --out desk/challenge.psbt
+   btc-policy-operator backup challenge --sealed /dev/shm/restore/sealed --out desk/challenge.psbt \
+       --escape-out desk/escape-challenge.psbt
    ```
 
    ```text
    challenge 8de3aed8452ce1883f7b557a5bb5ed4271360714b8c9213dd1b4782a2cac6a11 made at 1797604715: two recovery keys sign desk/challenge.psbt, then backup verify --cold-proof desk/challenge.psbt
+   escape challenge 88e00543d93e5f7a438548b70e9de58eadce85194dfbebe1184bfe8727ee63d5 made at 1797604715: as many escape keys as it takes to spend sign desk/escape-challenge.psbt, then backup verify --escape-proof desk/escape-challenge.psbt
    ```
 
+   The escape challenge names every escape key with its path, and carries the script and the amount. A key in a
+   Bitcoin Core wallet of its own signs it with
+   `bitcoin-cli -rpcwallet=NAME walletprocesspsbt "$(cat desk/escape-challenge.psbt)" true ALL true false`: save the
+   `psbt` of the answer in the file, and give that to the next holder. `--escape-out` refuses an escape descriptor that is
+   not `wsh`, for which no challenge exists.
+
    A BitBox02 cannot sign it: the challenge spends a coin of no transaction, and that device's host library wants the
-   whole previous transaction. Prove such a key with a Recovery on `signet` ([section 11](#11-mainnet)), or use two holders with other devices here.
+   whole previous transaction. Prove such a cold key with a Recovery on `signet`
+   ([section 11](#11-mainnet)), or use holders with other devices here. An escape key on such a device cannot sign the
+   escape challenge either: show that the device signs for this form of wallet with a spend from an escape wallet on
+   `signet` once its lock has passed. That does not show that it holds the key of this vault.
 
 4. Verify. `--expect-generation` is the manifest hash everyone confirmed at the seal.
-   `--escape-wallet` names the Bitcoin Core wallet that holds the escape keys, so run this
-   step on the escape wallet's host, with the restored folder and the signed challenge copied
-   there, and that host's own `--core` and `--core-auth`. The wallet must hold every escape
-   address a guardian admits: indexes 0 to `max_derivation_index`.
+   The step needs no Bitcoin Core, no network and no private key: the restored folder and the two signed
+   challenges are enough.
 
    ```sh
    btc-policy-operator backup verify /dev/shm/restore/sealed \
        --expect-generation ef2d68818dc886457cd346f9f2ac97327fef932a8e85158f6e268be9232a14b7 \
-       --cold-proof desk/challenge.psbt --core 127.0.0.1:8332 --core-auth desk/core.auth \
-       --escape-wallet escape
+       --cold-proof desk/challenge.psbt --escape-proof desk/escape-challenge.psbt
    ```
 
    ```text
@@ -1277,9 +1295,12 @@ and again whenever a copy is moved.
    ok: 5 guardian templates hold no secret and match the manifest; the escape and Hot descriptors derive
    no wallet policy file: this set has no wallet-policy.json. If the ceremony took wallet_policy, this copy lost the file and its index entry: restore both from another copy
    ok: recovery keys at positions [0, 1] signed a challenge made 0 s ago
-   ok: escape wallet escape holds the sealed escape addresses at indexes 0 to 8
+   ok: the escape keys [a8ae86ae, c57c4f49] signed a challenge made 0 s ago, and together they can spend once the wallet's lock has passed
    backup: verified
    ```
+
+   The escape line names each key that signed by its master fingerprint. Compare them with your own record of who
+   holds which key. Keys 1 and 2 prove nothing about key 3, so let another pair sign the next time.
 
    A set cannot show that it lost its wallet policy file. If the vault was made for hardware signers, the
    fifth line must be `ok: wallet-policy.json is this vault's wallet policy, for the devices that sign with it`.
@@ -1288,7 +1309,7 @@ and again whenever a copy is moved.
    copy of the assembly folder that has no `sealed` in it. It is public, but it names every person's device and account, so spread it no further.
 
    Only `backup: verified` with exit 0 is a verified backup. Without `--cold-proof` or
-   `--escape-wallet` the unrun checks are listed as `NOT CHECKED`, the last line is
+   `--escape-proof` the unrun checks are listed as `NOT CHECKED`, the last line is
    `backup: INCOMPLETE, the public set verifies and the checks above were not run`, and the
    exit status is 3. A challenge older than a day is refused: `--max-age-secs` changes that.
 
@@ -1309,8 +1330,8 @@ A failed check exits 1 and names the file and the fix:
 | `descriptor-backup.json: it has the member …` or `its vault_descriptor is not the manifest's` | Restore it from a copy of this generation |
 | `<file>: N of the recovery branch's three keys signed the challenge; two must` | The cold keys in hand are not this vault's, or one did not sign. Find the right ones before relying on Recovery |
 | `<file>: the challenge is older than … s` | Make a fresh challenge and sign it again |
-| `escape wallet <name>: it is watch-only and holds no private key` | Name the wallet that holds the escape descriptor's private keys. A watch-only wallet sees the coins and cannot move them |
-| `escape wallet <name>: it does not hold the sealed escape address …` | Import the escape descriptor's private keys into that wallet, or name the wallet that holds them |
+| `<file>: the escape keys that signed the challenge are […], and they cannot spend from the escape wallet` | Get the missing signature. If a key did sign and is not named, it is not a key of the sealed escape descriptor: find the right one before you rely on it |
+| `<file>: not an escape challenge of this vault` or `its input states another coin than an escape challenge` | The file was changed, or belongs to another vault. Make a new one with `backup challenge --escape-out` and sign that |
 | `node-<id>.toml: the endorsement template holds a credential: …` | Remove it from the backup, restore the template from another copy of the same generation, and replace the secret it exposed |
 | `node-<id>.toml: it is not the canonical template of this manifest for this member (WIR-15)` | The template was edited, saved with other line ends or belongs to another vault. Restore it from another copy of the same generation |
 | `<file>: larger than the … bytes MAN-33 allows` | It is not the file the ceremony wrote. Restore it from another copy of the same generation |
@@ -1475,6 +1496,7 @@ this on `signet`, with the models and firmware versions you will use, on a vault
 2. Sign a Spend, reading both reviews. Every guardian accepts it, and it confirms.
 3. Sign a Refresh. It confirms.
 4. Sign a Recovery that `recover finalize` accepts, or a challenge that `backup verify --cold-proof` accepts.
+5. With as many escape keys as it takes to spend, sign a challenge that `backup verify --escape-proof` accepts.
 
 Write down each model with its firmware version. After a firmware change, do it again.
 
@@ -1549,7 +1571,7 @@ runs the first three, over TLS between separate hosts.
    cli() { bitcoin-cli -regtest -datadir="$PWD/core" -rpcport=$RPC -rpcuser=vault \
        -rpcpassword="$(cut -d: -f2 desk/core.auth)" "$@"; }
    cli -rpcwait getblockcount
-   for w in miner hot escape; do cli createwallet $w > /dev/null; done
+   for w in miner hot escape-0 escape-1 escape-2; do cli createwallet $w > /dev/null; done
    MINER=$(cli -rpcwallet=miner getnewaddress)
    cli generatetoaddress 101 "$MINER" > /dev/null
    CORE="--core 127.0.0.1:$RPC --core-auth desk/core.auth"
@@ -1560,18 +1582,22 @@ runs the first three, over TLS between separate hosts.
 
 3. Keys. On regtest the user key and the cold keys are throwaway files for the test signer.
    A real user or recovery key is never made this way: it comes from the signer that holds
-   it.
+   it. The escape wallet is any two of three keys, each in a Bitcoin Core wallet of its own, and its coins wait
+   `older(2016)`, which is fourteen days of blocks.
 
    ```sh
    pub() { awk '/^pubkey/ {print $2}' "$1"; }
    btc-policy-operator key new --out desk/coordinator.key > desk/coordinator.pub
    for k in user cold-0 cold-1 cold-2; do btc-policy-operator key new --out keys/$k.key > keys/$k.pub; done
    desc() { cli -rpcwallet=$1 listdescriptors | jq -r '.descriptors[] | select(.internal == false) | select(.desc | startswith("wpkh(")) | .desc'; }
-   ESCAPE=$(desc escape); HOT=$(desc hot)
+   HOT=$(desc hot)
+   key() { desc $1 | sed 's/^wpkh(//; s/)#.*$//'; }
+   ESCAPE="wsh(and_v(v:multi(2,$(key escape-0),$(key escape-1),$(key escape-2)),older(2016)))"
+   ESCAPE="$ESCAPE#$(cli getdescriptorinfo "$ESCAPE" | jq -r .checksum)"
    echo "$ESCAPE"; echo "$HOT"
    ```
 
-   It prints the two `wpkh([…]tpub…/0/*)#…` descriptors.
+   It prints one `wsh(and_v(v:multi(2,[…]tpub…/0/*,…),older(2016)))#…` descriptor and one `wpkh([…]tpub…/0/*)#…`.
 
 4. Start five guardians' ceremonies (section 2). Here the shell types the two PINs, `correct
    horse` and `battery staple`, so that the steps can be pasted, and each guardian runs in the
@@ -1726,11 +1752,15 @@ runs the first three, over TLS between separate hosts.
 11. Check the backup and print the retirement plan (sections 9 and 10).
 
     ```sh
-    btc-policy-operator backup challenge --sealed $S --out desk/challenge.psbt
+    btc-policy-operator backup challenge --sealed $S --out desk/challenge.psbt --escape-out desk/escape.psbt
     btc-policy-operator test-sign --sealed $S --key keys/cold-0.key --psbt desk/challenge.psbt
     btc-policy-operator test-sign --sealed $S --key keys/cold-1.key --psbt desk/challenge.psbt
+    for w in escape-0 escape-2; do
+        SIGNED=$(cli -rpcwallet=$w walletprocesspsbt "$(cat desk/escape.psbt)" true ALL true false | jq -r .psbt)
+        echo "$SIGNED" > desk/escape.psbt
+    done
     btc-policy-operator backup verify $S --expect-generation "$(cat $S/manifest-hash.txt)" \
-        --cold-proof desk/challenge.psbt $CORE --escape-wallet escape
+        --cold-proof desk/challenge.psbt --escape-proof desk/escape.psbt
     btc-policy-operator retire plan --sealed $S --balance 69989719 --record desk/retire-record.json
     ```
 

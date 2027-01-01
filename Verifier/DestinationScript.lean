@@ -126,14 +126,24 @@ def Path.prepare (path : Path) : Except Error (Option Prepared) := do
     if key.wildcard == .hardened || steps.any (· ≥ 0x80000000) then return none
   path.preparePrefix.run
 
+private def Prepared.key (prepared : Prepared) (index : Nat) (key : Key) : Derive ByteArray := do
+  match ← requireValue (prepared.keys.get? key.spelling) .missingKey with
+  | .fixed bytes => pure bytes
+  | .ranged parent =>
+    if index ≥ 0x80000000 then unavailable
+    else (·.key) <$> bip32 (parent.deriveChild index.toUInt32)
+
 def Prepared.derive (prepared : Prepared) (index : Nat) : Except Error (Option ByteArray) :=
-  let resolve (key : Key) : Derive ByteArray := do
-    match ← requireValue (prepared.keys.get? key.spelling) .missingKey with
-    | .fixed bytes => pure bytes
-    | .ranged parent =>
-      if index ≥ 0x80000000 then unavailable
-      else (·.key) <$> bip32 (parent.deriveChild index.toUInt32)
-  (compile resolve prepared.output).run
+  (compile (prepared.key index) prepared.output).run
+
+/-- The witness script of a `wsh` output at an index, and the public key of each key expression in it. -/
+def Path.witness (path : Path) (index : Nat) : Except Error (Option (ByteArray × List (Key × ByteArray))) := do
+  let .wsh body := path.output | return none
+  let some prepared ← path.prepare | return none
+  let parts : Derive (ByteArray × List (Key × ByteArray)) := do
+    let keys ← body.keys.mapM fun key => return (key, ← prepared.key index key)
+    return (← script (prepared.key index) body, keys)
+  parts.run
 
 def Path.derive (path : Path) (index : Nat) : Except Error (Option ByteArray) := do
   if (!path.wildcard && index != 0) || index ≥ 0x80000000 then return none

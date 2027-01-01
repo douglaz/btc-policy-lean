@@ -10,7 +10,7 @@ import yaml
 
 RECORD = "conformance/minimal-node.yml"
 REFERENCE = "docs/node.md"
-SPECIFICATION_COMMIT = "37648c3f91dcf7d1924589c5c439381bcdbf3189"
+SPECIFICATION_COMMIT = "50c4c39a93ec4d10cec54bc52d41e5f361ba3655"
 REQUIRED = ({f"L{i}" for i in range(1, 7)} | {"routes", "bounds"} |
             {f"{area}-{number}" for area, numbers in {
                 "CHN": (2, 4, 9, 11, 12, 23, 24, 29, 30, 31),
@@ -25,7 +25,7 @@ REQUIRED = ({f"L{i}" for i in range(1, 7)} | {"routes", "bounds"} |
                 "OPS": (2, 30, 59),
                 "SEC": (37,),
                 "STO": (3, 4, 9, 10, 11, 13, 14, 15, 16),
-                "CNF": (18, 30, 42, 48, 84, 85, 89, 91, 92, 102, 109, 114, 116, *range(119, 125), 126, 151, 158, 159, 162, 166, *range(169, 178), 179, 180, 181, 183, 185, *range(186, 193)),
+                "CNF": (18, 30, 42, 48, 84, 85, 89, 91, 92, 102, 109, 114, 116, *range(119, 125), 126, 151, 158, 159, 162, 166, *range(169, 178), 179, 180, 181, *range(183, 193)),
             }.items() for number in numbers})
 UNSUPPORTED = {"F22", "live-recovery", "live-faults", "separate-backends", "public-networks"}
 # The files each run executes. journey is tests/node/journey.sh, chain-sync is

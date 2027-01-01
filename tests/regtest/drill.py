@@ -146,7 +146,7 @@ class EscapeWallet:
 
 
 class Vault:
-    def __init__(self, drill, name, *, lock=LOCK, wallet=None, recovery=None, network="regtest", flags=WEAK):
+    def __init__(self, drill, name, *, lock=LOCK, wallet=None, recovery=None, network="regtest", flags=WEAK, **more):
         self.drill, self.name, self.folder = drill, name, drill.root / name
         self.folder.mkdir()
         shared = {"credential_hex": wallet.credential} if wallet else {}
@@ -158,7 +158,7 @@ class Vault:
             escape_operator=wallet and wallet.public, flags=flags,
             secrets_for=lambda index: {"auth": daemons[index].auth, "bearer_hex": c.secret(drill.inventory, 32).hex()} | shared,
             inside=lambda index, folder, command: drill.net.hosts[index].wrap(drill.isolated(folder, command)),
-            recovery=recovery)
+            recovery=recovery, **more)
         self.sealed, self.desk = self.kit.sealed, self.folder / "coordinator"
         # Each key goes to its holder's folder. The coordinator keeps its own auth key.
         self.key = self.desk / "coordinator.key"
@@ -256,7 +256,7 @@ class Vault:
 
 
 def ceremonies(drill, wallet):
-    a = Vault(drill, "a")
+    a = Vault(drill, "a", escape_keys=3, escape_form=k.locked_multisig)
     b = Vault(drill, "b", wallet=wallet)
     cv = Vault(drill, "c")
     d = Vault(drill, "d")
@@ -419,22 +419,34 @@ def reindexed(folder):
 
 
 def backup(drill, a, b):
-    k.escape_keys(drill.desk, "escape-a", a.kit.destinations[0])
-    copy, proof = a.folder / "backup", a.desk / "challenge.psbt"
+    # Each escape key is in a Bitcoin Core wallet of its own, as on three devices in three places.
+    for place in range(3):
+        k.escape_keys(drill.desk, f"escape-a{place}", *a.kit.destinations[:3], held=(place,), form=k.locked_multisig)
+
+    def device(place):
+        signed = drill.desk("walletprocesspsbt", escape.read_text().strip(), True, "ALL", True, False, wallet=f"escape-a{place}")
+        insist(not signed["complete"], "one escape key completed the challenge")
+        escape.write_text(signed["psbt"] + "\n")
+
+    copy, proof, escape = a.folder / "backup", a.desk / "challenge.psbt", a.desk / "escape-challenge.psbt"
     shutil.copytree(a.sealed, copy)
     generation = a.kit.manifest["manifest_hash"]
-    a.op("backup challenge", "--out", proof)
+    a.op("backup challenge", "--out", proof, "--escape-out", escape)
     a.sign(a.cold[0], proof)
-    full = ("--expect-generation", generation, "--cold-proof", proof, *drill.desk.flags, "--escape-wallet")
-    one_key = drill.op("backup", "verify", copy, *full, "escape-a", expect=1)
+    full = ("--expect-generation", generation, "--cold-proof", proof, "--escape-proof", escape)
+    one_key = drill.op("backup", "verify", copy, *full, expect=1)
     a.sign(a.cold[1], proof)
-    verified = drill.op("backup", "verify", copy, *full, "escape-a")
+    device(0)
+    one_escape_key = drill.op("backup", "verify", copy, *full, expect=1)
+    insist("they cannot spend from the escape wallet" in one_escape_key and "Fix:" in one_escape_key, f"escape proof: {one_escape_key}")
+    device(2)
+    verified = drill.op("backup", "verify", copy, *full)
     insist(verified.endswith("backup: verified\n"), f"backup verify: {verified}")
     insist("INCOMPLETE" in drill.op("backup", "verify", copy, expect=3), "an unchecked backup was called verified")
-    drill.step("backup-verify", "the public set, two cold keys by a signed challenge and the escape wallet's "
-               "addresses verify; without the cold proof and the wallet the check reports INCOMPLETE (exit 3)")
+    drill.step("backup-verify", "the public set, two cold keys and two of the three escape keys, each in a wallet of its own, by "
+               "signed challenges verify; one escape key is refused, and without the proofs the check reports INCOMPLETE (exit 3)")
 
-    def broken(name, change, *words, args=(*full, "escape-a")):
+    def broken(name, change, *words, args=full):
         damaged = a.folder / f"backup-{name}"
         shutil.copytree(copy, damaged)
         change(damaged)
@@ -488,12 +500,12 @@ def backup(drill, a, b):
     shutil.rmtree(damaged)
     broken("stray", lambda folder: (folder / "notes.txt").write_text("x"), "notes.txt: not part of the sealed set")
     broken("filled", with_filled_template, "node-0.toml: the endorsement template holds a credential")
-    broken("wallet", lambda folder: None, "escape wallet escape-b", args=(*full, "escape-b"))
+    broken("other-proof", lambda folder: None, "not an escape challenge of this vault", args=("--escape-proof", proof))
     broken("generation", lambda folder: None, "not the expected", args=("--expect-generation", "00" * 32))
     drill.step("backup-refusals", "refused, naming the file and the fix: a missing, altered or truncated artifact, "
                "two generations mixed, a stray file, no network, the descriptor under descriptor rather than "
-               "vault_descriptor (also refused by recover plan and recover finalize), one cold key, a wallet without "
-               "the escape keys, another vault's backup", "refused-as-expected")
+               "vault_descriptor (also refused by recover plan and recover finalize), one cold key, one "
+               "escape key, a challenge of other keys, another vault's backup", "refused-as-expected")
 
 
 def retire(drill, a, cv, shorter, reused):

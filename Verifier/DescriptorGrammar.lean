@@ -349,6 +349,22 @@ def Script.keys : Script → List Key
   | .verify child => child.keys
   | .andV left right | .orI left right => left.keys ++ right.keys
 
+/-- Whether these keys can satisfy the script once every lock has passed (`OPR-92`). -/
+def Script.satisfied (signed : Key → Bool) : Script → Bool
+  | .pk key | .pkh key => signed key
+  | .multi threshold keys | .sortedmulti threshold keys => threshold ≤ (keys.filter signed).length
+  | .older _ | .after _ => true
+  | .verify child => child.satisfied signed
+  | .andV left right => left.satisfied signed && right.satisfied signed
+  | .orI left right => left.satisfied signed || right.satisfied signed
+
+/-- The largest argument of an `older`, or 0. -/
+def Script.longestWait : Script → Nat
+  | .older lock => lock
+  | .verify child => child.longestWait
+  | .andV left right | .orI left right => max left.longestWait right.longestWait
+  | _ => 0
+
 def Output.keys : Output → List Key
   | .bare script | .wsh script | .shWsh script => script.keys
   | .wpkh key | .shWpkh key => [key]

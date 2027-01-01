@@ -418,9 +418,9 @@ Usage: btc-policy-operator --help
        btc-policy-operator watch --sealed DIR [--key FILE] [--bearers FILE] [--journal FILE]
            [--interval SECS] [--once | --count N] [--log FILE] [--on-alert PROGRAM] [--stale-secs N]
            [--burst N] [--burst-secs SECS] [--hook-secs SECS]
-       btc-policy-operator backup challenge --sealed DIR --out FILE
+       btc-policy-operator backup challenge --sealed DIR --out FILE [--escape-out FILE]
        btc-policy-operator backup verify DIR [--expect-generation HASH] [--cold-proof FILE]
-           [--max-age-secs N] [--core HOST:PORT --core-auth FILE --escape-wallet NAME]
+           [--escape-proof FILE] [--max-age-secs N]
        btc-policy-operator retire plan --sealed DIR [--balance SATS] [--successor DIR] [--record FILE]
        btc-policy-operator rotate plan --sealed DIR --trigger TRIGGER --record FILE --core HOST:PORT
            --core-auth FILE [--successor DIR] [--sweep NEW_DIR]

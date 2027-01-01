@@ -216,9 +216,14 @@ def multisig(expressions):
     return c.checksum(f"wsh(sortedmulti(2,{','.join(expressions)}))")
 
 
-def escape_keys(core, wallet, *destinations):
+def locked_multisig(expressions):
+    """Any two of the keys, 14 days after the coin confirmed (`DOM-11`)."""
+    return c.checksum(f"wsh(and_v(v:multi(2,{','.join(expressions)}),older(2016)))")
+
+
+def escape_keys(core, wallet, *destinations, held=(0, 1), form=multisig):
     """A Core descriptor wallet that holds the private side of a sealed escape descriptor: of its one key, or
-    of two keys of three."""
+    of the `held` keys of several in this `form`."""
     def private(destination):
         number = 0
         for char in destination.expression.split("]")[1].split("/")[0]:
@@ -226,8 +231,8 @@ def escape_keys(core, wallet, *destinations):
         chain_code = number.to_bytes(82, "big")[13:45]
         return c.base58check(bytes.fromhex("04358394") + bytes(9) + chain_code + b"\x00" + destination.scalars[0]) + "/*"
 
-    held = [private(row) for row in destinations[:2]] + [row.expression for row in destinations[2:]]
-    descriptor = multisig(held) if destinations[1:] else c.checksum(f"wpkh({held[0]})")
+    keys = [private(row) if place in held else row.expression for place, row in enumerate(destinations)]
+    descriptor = form(keys) if destinations[1:] else c.checksum(f"wpkh({keys[0]})")
     core("createwallet", wallet, False, True)
     done = core("importdescriptors", [{"desc": descriptor, "timestamp": "now",
                                        "range": [0, 8], "active": True}], wallet=wallet)
