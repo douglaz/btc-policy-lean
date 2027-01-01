@@ -1187,7 +1187,13 @@ def node_controls(plant):
 
     @plant("s25-partial-envelope-unwiped")
     def run(scratch):
-        replace_once(scratch / "Node/S25/Partial.lean", "Secret.withBytes envelope send", "send envelope")
+        # The plant keeps the bytes, so that no later allocation can write over them before the scan.
+        path = scratch / "Node/S25/Partial.lean"
+        replace_once(path, "private def withEnvelope (key",
+                     "initialize retainedEnvelope : IO.Ref (Option ByteArray) ← IO.mkRef none\n\n"
+                     "private def withEnvelope (key")
+        replace_once(path, "        Secret.withBytes envelope send",
+                     "        retainedEnvelope.set (some envelope)\n        send envelope")
         s25_partial_failure(scratch, "--partial-dispatch-heap", "S25 partial dispatch heap retained outer envelope")
 
 
@@ -2000,7 +2006,8 @@ def node_controls(plant):
                      "  check (doc.escapeOperator.isNone || network != .bitcoin) .operatorMainnet", "  pure ()")
         command(("lake", "build", "node-test"), scratch)
         expect_failure(node_config_command(scratch / ".lake/config-evidence"), scratch,
-                       "config escape-operator-mainnet: expected 147 escape operator is for test networks only, got 0",
+                       "config escape-operator-mainnet: expected 147 escape operator is for test networks only, got 422 "
+                       "network bitcoin needs the explicit pilot setting --pilot-mainnet",
                        exact=True)
 
     @plant("config-zero-duress-delay")

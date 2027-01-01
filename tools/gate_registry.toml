@@ -298,7 +298,7 @@ full = "This control rebuilds the node and its test binary in isolation."
 
 [[entry]]
 patterns = ["Node/Guardian.lean"]
-controls = ["ceremony-weak-cost-silent", "start-with-other-unsealed-values",
+controls = ["config-backend-host-name", "ceremony-weak-cost-silent", "start-with-other-unsealed-values",
             "wallet-probe-reported-serving"]
 full = "These controls rebuild the node and its test binary in isolation."
 
@@ -835,8 +835,7 @@ controls = ["s25-partial-first-endpoint-only", "s25-partial-send-past-deadline",
 
 [[entry]]
 patterns = ["Node/Config.lean"]
-controls = ["config-accepts-revision-four", "config-operator-horizon", "config-operator-mainnet", "config-zero-duress-delay",
-            "config-backend-host-name"]
+controls = ["config-accepts-revision-four", "config-operator-horizon", "config-operator-mainnet", "config-zero-duress-delay"]
 
 [[entry]]
 patterns = ["Node/Budget.lean"]
