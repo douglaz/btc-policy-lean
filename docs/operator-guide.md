@@ -123,7 +123,7 @@ ceremony needs that wallet's public values.
        "max_derivation_index": 8, "hot_max_per_tx": 50000000, "hot_max_per_window": 100000000,
        "hot_window_secs": 172800, "refresh_min_interval_secs": 2592000, "refresh_max_feerate": 100,
        "escape_coverage_pct": 95, "escape_feerate_floor": 1, "policy_version": 1,
-       "max_msg_bytes": 1048576, "hold_secs": 120, "max_commitment_age_secs": 600
+       "max_msg_bytes": 1048576, "hold_secs": 120, "duress_delay_secs": 60, "max_commitment_age_secs": 600
      },
      "guardians": [
        {"signing_pubkey": "03f0…", "channel_pubkey": "0268…",
@@ -142,8 +142,8 @@ ceremony needs that wallet's public values.
    `recovery_timelock` is `4194304 + units`, each unit 512 seconds: 4224679 is 180 days.
    The `policy` members `hold_secs`, `max_commitment_age_secs`, `combine_slack_secs`,
    `duress_delay_secs`, `epsilon_secs` and `delivery_horizon_secs` are node-local. The
-   first two are required, and so is `duress_delay_secs`, which is at least 1. Three more members are
-   optional: `"read_auth": true` gives every guardian a read
+   first two are required, and so is `duress_delay_secs`, which is at least 1. The times above are for
+   a test: nobody stops a theft within a Hold of two minutes. Three more members are optional: `"read_auth": true` gives every guardian a read
    credential (a boolean; routable endpoints only, and refused with loopback ones),
    `"escape_operator"` names the escape wallet of a test network (section 6), and
    `"pin_attempt_budget"` sets any of `max_attempts`, `window_secs`, `backoff_schedule` and `lockout_secs`. Every
@@ -1586,7 +1586,7 @@ runs the first three, over TLS between separate hosts.
      policy: {max_derivation_index: 8, hot_max_per_tx: 50000000, hot_max_per_window: 100000000,
               hot_window_secs: 172800, refresh_min_interval_secs: 2592000, refresh_max_feerate: 100,
               escape_coverage_pct: 95, escape_feerate_floor: 1, policy_version: 1, max_msg_bytes: 1048576,
-              hold_secs: 15, max_commitment_age_secs: 600},
+              hold_secs: 15, duress_delay_secs: 5, max_commitment_age_secs: 600},
      guardians: $guardians[0]}' > desk/ceremony.json
    printf 'yes\n' | btc-policy-operator ceremony assemble --spec desk/ceremony.json --out desk/assembly
    ```
