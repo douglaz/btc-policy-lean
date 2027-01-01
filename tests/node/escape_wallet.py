@@ -437,13 +437,12 @@ def member_binding(operator, root, vault, credential, port, inventory):
     inventory.append(bytes.fromhex(seed.read_text().strip()))
     sealed = root / "tls-sealed"
     shutil.copytree(vault.sealed, sealed)
-    template = (sealed / "node-0.toml").read_text()
+    template = (sealed / "configuration.toml").read_text()
     start = template.index("[escape_operator]")
     end = template.index("\n[", start + 1)
     # The wallet reads its endpoint, recipient and pinned key from node 0's template alone.
-    (sealed / "node-0.toml").write_text(
+    (sealed / "configuration.toml").write_text(
         template[:start] + f'[escape_operator]\nrecipient = 1\nendpoint = "192.0.2.10:{port}"\n'
-        f'credential_hex = "REPLACE-ON-THE-GUARDIAN:64-hex-shared-with-the-escape-wallet"\n'
         f'tls_pubkey_hex = "{made[1].decode()}"\n' + template[end:])
     manifest = vault.manifest["manifest_hash"]
     callers = {
@@ -486,7 +485,7 @@ def check(root, node, operator, inventory):
     core.network += f"minrelaytxfee={(RATE + 10) / 100_000}\n"
     core.server_port = core.rpc
     c.write_private(root / "core.auth", f"fixture:{core.password}\n")
-    auth = {"auth": base64.b64encode(b"fixture:" + c.secret(inventory, 16)).decode(), "credential_hex": credential.hex()}
+    auth = {"auth": base64.b64encode(b"fixture:" + c.secret(inventory, 16).hex().encode()).decode(), "credential_hex": credential.hex()}
     (root / "vault").mkdir()
     vault = k.ceremony(root / "vault", node, operator, inventory, ports=l.available_ports(5),
                        backends=["127.0.0.1:8332"] * 5, secrets_for=lambda _: auth,

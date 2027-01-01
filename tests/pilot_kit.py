@@ -154,31 +154,35 @@ def mixed_members(folder):
     mixed = drills.Pilot(state, "regtest", [], False, desk=state / "desk", rust=(0, 1))
     commands = []
     mixed.ssh = lambda vm, command, **_: commands.append((vm, command))
-    for vm in (1, 2):
-        guardian = drills.Guardian.__new__(drills.Guardian)
-        guardian.vault, guardian.vm, guardian.folder = SimpleNamespace(pilot=mixed), vm, "/guardian/a"
-        guardian.call("--start", "/guardian/a/config.toml")
-    insist(commands == [(1, "/pilot/bin/btc-policy-node-rs --v2 --start /guardian/a /guardian/a/config.toml"),
-                        (2, "/pilot/bin/btc-policy-node --start /guardian/a /guardian/a/config.toml")],
-           f"guardian commands: {commands}")
+    insist(mixed.node(1).endswith("/btc-policy-node-rs --v2") and mixed.node(2).endswith("/btc-policy-node"),
+           "mixed setup selected the wrong guardian programs")
     # Two draws put the Rust guardians on nodes 0 and 1, the third on nodes 3 and 4.
     keys = iter([*range(5), *range(5), *(4, 3, 2, 1, 0)])
     killed = []
 
     class Drawn(drills.Vault):
         def guardian(self, _vault, vm):
-            return SimpleNamespace(vm=vm, bundle={"signing_pubkey": next(keys)}, kill=lambda: killed.append(vm))
+            return SimpleNamespace(vm=vm, code=str(next(keys)), kill=lambda: killed.append(vm))
+
+    class Paired:
+        def __init__(self, code, _):
+            self.code = code
+
+        def pair(self):
+            return {"signing_pubkey": self.code}
 
     vault = Drawn.__new__(Drawn)
-    vault.pilot, vault.remote, vault.secrets = mixed, "/guardian/a", folder
-    mixed.op = lambda *_, **__: (_ for _ in ()).throw(StopIteration)
-    try:
-        vault.ceremony(None, ["btc-policy-node"] * 3 + ["btc-policy-node-rs"] * 2)
-    except StopIteration:
-        pass
-    insist(vault.vms == [4, 3, 2, 1, 0] and killed == [*range(5)] * 2
-           and commands[2:] == [(vm, "rm -rf /guardian/a") for vm in range(5)] * 2,
-           f"the redraw for a node order: {vault.vms}, {killed}, {commands[2:]}")
+    vault.pilot, vault.remote = mixed, "/guardian/a"
+    programs = ["btc-policy-node"] * 3 + ["btc-policy-node-rs"] * 2
+    with patch.object(drills.setup, "Client", Paired):
+        for _ in range(3):
+            vault.draw(None, programs)
+            if vault.programs == programs:
+                break
+            for member in vault.members:
+                member.kill()
+    insist(vault.vms == [4, 3, 2, 1, 0] and killed == [*range(5)] * 2,
+           f"the redraw for a node order: {vault.vms}, {killed}")
     mixed.step("hot-spend", "mined")
     for pilot, name in ((mixed, "mixed"), (lean, "lean")):
         pilot.record = mixed.record
@@ -202,7 +206,7 @@ def mixed_members(folder):
 
 def mixed_status():
     """A mixed vault is well when only its Rust guardians lack a descriptor wallet, and in no other case."""
-    row = ("guardian {} 10.77.0.1:7001: serving, not locked down, heartbeat 5 s ago, generation claimed, {}, "
+    row = ("guardian {} 10.77.0.1:7001: serving, not locked down, heartbeat 5 s ago, {}, "
            "vault coins at the tip, pending 0")
     wallet, scan = "descriptor wallet serving", "VAULT SCAN FALLBACK"
 
@@ -451,7 +455,7 @@ def soak_secret_scan(folder):
         state = folder / name
         (state / "desk").mkdir(parents=True)
         survivor = soak.Soak(state)
-        sealed = survivor.folder / "survivor/ceremony/assembly/sealed"
+        sealed = survivor.folder / "survivor/setup/sealed"
         sealed.mkdir(parents=True)
         (survivor.folder / "core-desk").mkdir()
         (survivor.folder / "core-desk/bitcoin.conf").write_bytes(secret)
@@ -465,7 +469,7 @@ def soak_secret_scan(folder):
         survivor.save()
         survivor.ram.mkdir(mode=0o700)
         try:
-            survivor.secrets.write_text(json.dumps({"pins": ["1", "9"], "cores": ["00"] * 6} | (
+            survivor.secrets.write_text(json.dumps({"cores": ["00"] * 6} | (
                 {} if inventory is None else {"inventory": [value.hex() for value in inventory]})))
             with patch.object(soak.Soak, "cleanup"):
                 code = soak.stop(SimpleNamespace(state_dir=state))

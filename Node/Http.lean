@@ -47,6 +47,7 @@ opaque Listener : Type := Unit
     manifest position, or a certificate carrying one exact TLS key. -/
 inductive Proof where
   | plain
+  | backend
   | member (index : Nat)
   | key (tlsKey : ByteArray)
 
@@ -83,6 +84,19 @@ opaque Tls.create (sealed : @& Secret.Key) (manifest coordinator members : @& By
     A 32-byte seed fixes that key, an empty one draws a fresh key. -/
 @[extern "btc_policy_node_tls_unbound"]
 opaque Tls.unbound (seed manifest coordinator members : @& ByteArray) : BaseIO (Option Tls) := pure none
+
+/-- Present a proof provided by the caller, keeping the same peer verification profile. -/
+@[extern "btc_policy_node_tls_with_proof"]
+opaque Tls.withProof (seed der : @& ByteArray) (profile : @& Tls) : BaseIO (Option Tls) := pure none
+
+@[extern "btc_policy_node_link_presented"]
+opaque Link.presented (link : @& Link) : BaseIO ByteArray := pure .empty
+
+@[extern "btc_policy_node_listener_pending"]
+opaque Listener.pending (listener : @& Listener) (millis : UInt32) : BaseIO Bool := pure false
+
+@[extern "btc_policy_node_link_arm_from_arrival"]
+opaque Link.armFromArrival (link : @& Link) (millis : UInt64) : BaseIO Bool := pure false
 
 /-- The TLS public key of a 32-byte seed, as a configuration pins it. -/
 @[extern "btc_policy_node_tls_public"]
@@ -178,8 +192,11 @@ def loopback (endpoint : String) : Except Failure Std.Net.SocketAddress := do
     IP literal, or a host name the native dial resolves for routing. -/
 def Dial.to (endpoint : String) (proof : Proof := .plain) : Except Failure Dial := do
   if let .plain := proof then return ⟨"127.0.0.1", ← loopbackPort endpoint, .plain⟩
-  let (some .routable, some parsed) := (Verifier.SocketAddress.form endpoint, Verifier.SocketAddress.parse endpoint)
-    | throw .address
+  let some parsed := Verifier.SocketAddress.parse endpoint | throw .address
+  match proof with
+  | .backend => unless parsed.kind != .name do throw .address
+  | .key _ => unless parsed.form.isSome do throw .address
+  | _ => unless parsed.form == some .routable do throw .address
   return ⟨parsed.host, parsed.port.toUInt16, proof⟩
 
 def connectLink (link : Linker) (endpoint : String) (millis : Nat) (proof : Proof := .plain) :
@@ -269,6 +286,10 @@ structure Request where
   length : Nat
   /-- Exactly one `Authorization` header, and it carries the read credential. -/
   credential : Bool := false
+  hasLength : Bool := false
+  jsonType : Bool := false
+  validLength : Bool := true
+  http11 : Bool := true
 
 private def saturating (bytes : @& ByteArray) (start stop bound : Nat) : Option Nat := Id.run do
   if stop ≤ start then return none
@@ -288,7 +309,8 @@ private def prefixed (bytes : @& ByteArray) (start stop : Nat) (text : String) :
 /-- Unknown targets map to `/`, which no route serves. Only `/events?since=` followed
     by digits below 2^64 sets a cursor. -/
 private def target (bytes : @& ByteArray) (start stop : Nat) : String × Nat :=
-  match ["/sign", "/channel", "/events", "/healthz", "/pending"].find? (literal bytes start stop) with
+  match ["/sign", "/channel", "/events", "/healthz", "/pending",
+    "/setup/pair", "/setup/endorse", "/setup/prepare", "/setup/start"].find? (literal bytes start stop) with
   | some path => (path, 0)
   | none =>
     if !prefixed bytes start stop "/events?" then ("/", 0)
@@ -297,21 +319,22 @@ private def target (bytes : @& ByteArray) (start stop : Nat) : String × Nat :=
       | some value => ("/events", if value < UInt64.size then value else 0)
       | none => ("/events", 0)
 
-private def requestTarget (bytes : @& ByteArray) (first : Nat) : Option (String × String × Nat) := do
+private def requestTarget (bytes : @& ByteArray) (first : Nat) : Option (String × String × Nat × Bool) := do
   let mut spaces := []
   for index in [:first] do
     if Secret.byteAt bytes index == 32 then spaces := index :: spaces
   let [second, space] := spaces | none
   unless 0 < space && Secret.byteAt bytes (space + 1) == 47 do none
-  unless literal bytes (second + 1) first "HTTP/1.1" || literal bytes (second + 1) first "HTTP/1.0" do none
+  let http11 := literal bytes (second + 1) first "HTTP/1.1"
+  unless http11 || literal bytes (second + 1) first "HTTP/1.0" do none
   let method := if literal bytes 0 space "GET" then "GET"
     else if literal bytes 0 space "POST" then "POST" else "OTHER"
   let (path, since) := target bytes (space + 1) second
-  return (method, path, since)
+  return (method, path, since, http11)
 
 def requestLine (bytes : @& ByteArray) : Option (String × String) := do
   unless bytes.size ≥ 2 && bytes.validateUTF8 do none
-  let (method, path, _) ← requestTarget bytes (bytes.size - 2)
+  let (method, path, _, _) ← requestTarget bytes (bytes.size - 2)
   return (method, path)
 
 /-- Reads every byte of the credential whatever the first difference is. -/
@@ -326,13 +349,18 @@ private def sameSlice (bytes : @& ByteArray) (start stop : Nat) (text : @& ByteA
     directly before its colon, or with a bare line feed (RFC 9112 5), Transfer-Encoding and
     duplicate Content-Length are refused. The length saturates at `limit + 1`. `credential`
     is the exact `Authorization` value that authenticates a read; empty matches nothing. -/
-def request (bytes : @& ByteArray) (limit : Nat) (credential : @& ByteArray := .empty) : Option Request := do
+def request (bytes : @& ByteArray) (limit : Nat) (credential : @& ByteArray := .empty)
+    (setup := false) : Option Request := do
   unless bytes.size ≥ 4 && bytes.validateUTF8 do none
   let stop := bytes.size - 4
   let lineStop := fun index => min stop ((lineEnd bytes index).getD stop)
   let first := lineStop 0
-  let (method, path, since) ← requestTarget bytes first
+  let (method, path, since, http11) ← requestTarget bytes first
   let mut length := none
+  let mut lengthCount := 0
+  let mut validLength := true
+  let mut typeCount := 0
+  let mut jsonType := false
   let mut offered := 0
   let mut matched := false
   let mut index := first + 2
@@ -352,13 +380,19 @@ def request (bytes : @& ByteArray) (limit : Nat) (credential : @& ByteArray := .
     while start < end_ && blank (end_ - 1) do end_ := end_ - 1
     if nameIs "transfer-encoding" then none
     if nameIs "content-length" then
-      unless length.isNone do none
-      length := some (← saturating bytes start end_ (limit + 1))
+      lengthCount := lengthCount + 1
+      length := saturating bytes start end_ (limit + 1)
+      validLength := lengthCount == 1 && length.isSome
+      unless setup || validLength do none
+    if nameIs "content-type" then
+      typeCount := typeCount + 1
+      jsonType := literal bytes start end_ "application/json"
     if nameIs "authorization" then
       offered := offered + 1
       matched := sameSlice bytes start end_ credential
     index := finish + 2
-  return ⟨method, path, since, length.getD 0, offered == 1 && matched⟩
+  return ⟨method, path, since, length.getD 0, offered == 1 && matched,
+    lengthCount == 1, typeCount == 1 && jsonType, validLength, http11⟩
 
 def assemble (chunks : List ByteArray) (start size : Nat) : ByteArray := Id.run do
   let mut result := Secret.buffer size
@@ -549,11 +583,12 @@ private def exchange (endpoint path : String) (credential : Call ByteArray) (pay
   ExceptT.mk do
     try
       if let some linker := link then
-        let header ← match ← head.run with
-          | .ok header => pure header
-          | .error failure => return .error failure
         let some link ← linker dial (min millis (UInt64.size - 1)).toUInt64 | return .error .transport
-        try return ← (linkedExchange link header payload fence receive).run
+        try
+          return ← (do
+            let header ← head
+            try linkedExchange link header payload fence receive
+            finally Secret.wipe header).run
         finally link.close
       -- TLS runs only on a guard's link.
       let .plain := dial.proof | return .error .transport
@@ -587,6 +622,11 @@ def roundTrip (link : Link) (head payload : ByteArray) (limit : Nat) (toEnd := f
 def post (endpoint path auth : String) (payload : ByteArray) (limit millis : Nat) (fence : WriteFence)
     (link : Option Linker := none) (cut := false) : Call ByteArray :=
   exchange endpoint path (pure auth.toUTF8) payload millis (receive · limit cut) fence link
+
+/-- The guardian's numeric Bitcoin Core address and a credential copied for this exchange. -/
+def postBackend (endpoint path : String) (credential : Call ByteArray) (payload : ByteArray)
+    (limit millis : Nat) (fence : WriteFence) (link : Linker) (cut := false) : Call ByteArray :=
+  exchange endpoint path credential payload millis (receive · limit cut) fence (some link) .backend
 
 /-- `OPR-17`: `post` on this machine with a credential that is asked for in each exchange. -/
 def postWith (endpoint path : String) (credential : Call ByteArray) (payload : ByteArray) (limit millis : Nat)

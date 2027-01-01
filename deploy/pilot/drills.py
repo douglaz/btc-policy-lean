@@ -8,10 +8,9 @@ Runs inside the desk namespace of a pilot that deploy/pilot/up.sh booted:
 
 The desk is the coordinator's place on lan0 (10.77.0.2): its Bitcoin Core, the coordinator
 key, the journal, `watch` with its hook, and the escape wallet. Every guardian step runs on
-its own VM over SSH: each guardian is one process there, from its ceremony, which draws its key
-and reads the PINs, through its endorsement and its start to its end. Its key and PIN slots
-exist in that process alone, the filled configuration never leaves the VM's tmpfs, and the node
-serves there. The harness plays the people: it types the PINs, carries public files, kills
+its own VM over SSH. One process draws its key, pairs, endorses, prepares its PIN slots and serves
+on the same listener. Its key and PIN slots stay in that process. The harness plays the people:
+it types the PINs, carries pairing codes over pipes, kills
 processes, shapes and cuts links, steps clocks and reboots VMs.
 
 Each drill seals its own vault, because most of them end in Lockdown or in guardian deaths.
@@ -40,8 +39,8 @@ program and the SHA-256 of every program the run used.
   7  one, two and three guardians dead: `watch` alerts each, spends succeed at one and two
      lost, cold Recovery after the 2,048 s lock rescues the coins
   8  a pending spend the journal does not hold: `watch` alerts in Hold, `freeze` stops it
-  9  a guardian VM rebooted: a new guardian's start on the dead one's configuration is refused
-     (exit 123), and the reboot wipes it (ADR-0007)
+  9  a guardian VM rebooted: the key goes with the old process, and a replacement refuses to
+     endorse the original configuration
   10 one guardian's clock stepped: freshness rejects, a `watch` burst alert, no early release,
      Lockdown lands
   11 F22 across VMs: paired Normal and Duress timing and bytes, and no PIN on the wire
@@ -70,6 +69,7 @@ REPO = Path(__file__).resolve().parents[2]
 sys.dont_write_bytecode = True
 sys.path[:0] = [str(REPO / "deploy/pilot"), str(REPO / "tests/regtest"), str(REPO / "tests"), str(REPO / "tests/node")]
 import ceremony as c  # noqa: E402
+import setup_wire as setup  # noqa: E402
 import journey as j  # noqa: E402
 import kit as k  # noqa: E402
 import lifecycle as l  # noqa: E402
@@ -134,7 +134,7 @@ def rust_members(text):
 
 
 HEALTHY_ROW = re.compile(
-    r"guardian (\d) \S+: serving, not locked down, heartbeat \d+ s ago, generation claimed, "
+    r"guardian (\d) \S+: serving, not locked down, heartbeat \d+ s ago, "
     r"(descriptor wallet serving|VAULT SCAN FALLBACK), vault coins at the tip, pending \d+")
 
 
@@ -701,55 +701,33 @@ class Chain:
         return txid
 
 
-def check_bundle(bundle):
-    """MAN-17's three keys. The guardian of an earlier build, which a mixed run can hold, publishes no
-    parent key. These vaults do not ask for hardware signers, so their ceremony input never names it."""
-    insist(set(bundle) - {"parent_pubkey"} == {"signing_pubkey", "channel_pubkey"},
-           "the public bundle names more than its keys")
-
-
 class Guardian:
-    """One guardian process of a vault on its VM, from its ceremony to its end, behind the SSH
-    session that started it. Its key and PIN slots exist in that process alone."""
+    """One guardian on its VM, with host credentials on standard input and a pairing code on the display."""
+
+    def arguments(self):
+        vault, vm = self.vault, self.vm
+        backend = vault.chain.vms[vm].backend
+        command = [f"--endpoint {address(vm)}:{vault.port}", f"--backend {backend['rpc_addr']}", *vault.pilot.flags]
+        typed = base64.b64decode(backend["auth"]) + b"\n"
+        if vault.wallet is not None:
+            command.append("--escape-credential")
+            typed += vault.wallet.credential.encode() + b"\n"
+        return " ".join(command), typed
 
     def __init__(self, vault, vm):
         self.vault, self.vm, self.folder = vault, vm, vault.remote
         pilot = vault.pilot
+        args, typed = self.arguments()
         command = (REMOTE_IDENTITY + f"umask 077; mkdir -p {self.folder} && cd {self.folder} && "
                    'token "$$" > node.pid.start && echo $$ > node.pid && '
-                   f"exec {pilot.node(vm)} --ceremony {self.folder} {' '.join(pilot.flags)} 2> {self.folder}/node.err")
-        typed = b"".join(pin + b"\n" for pin in vault.pins)
+                   f"exec {pilot.node(vm)} {args} 2> {self.folder}/node.err")
         self.child = l.Node(pilot.ssh_args(vm, command), pilot.desk, typed, env=pilot.env)
-        lines = [self.child.line(120)]
-        while lines[-1] != b"}\n":
-            insist(len(lines) < 5, f"guardian-{vm} printed no public bundle")
-            lines.append(self.child.line(60))
-        self.bundle = json.loads(b"".join(lines))
-        check_bundle(self.bundle)
-
-    def call(self, mode, path, expect=0):
-        """`--endorse` or `--start` to this guardian, as its operator types it on its VM."""
-        pilot = self.vault.pilot
-        return pilot.ssh(self.vm, f"{pilot.node(self.vm)} {mode} {self.folder} {path}", expect=expect)
-
-    def start(self, node, expect=0):
-        result = self.call("--start", f"{self.folder}/config.toml", expect=expect)
-        if expect != 0:
-            return result
-        insist(result.stdout == b"serving point reached\n", f"node {node}: the start did not report its serving point")
-        lines = self.served(node)
-        insist(lines[0] == f"node_id {node}\n".encode(), "guardian startup identity")
-        socket = self.vault.pilot.ssh(self.vm, f"test -e {self.folder}/ceremony.sock", expect=None).returncode
-        insist(socket != 0, f"node {node}: the ceremony socket outlived the start")
-        return result
+        self.code = self.child.line(120).decode().strip()
+        setup.code_parts(self.code)
+        self.child.follow_display()
 
     def served(self, node):
-        """The lines the guardian printed at its serving point."""
-        lines = [self.child.line(120)]
-        while lines[-1] != b"serving point reached\n":
-            insist(len(lines) < 8, f"node {node} on guardian-{self.vm} did not reach its serving point")
-            lines.append(self.child.line(60))
-        return lines
+        self.child.serving_line(120)
 
     def kill(self):
         self.vault.pilot.ssh(self.vm, remote_process(f"{self.folder}/node.pid",
@@ -800,73 +778,63 @@ class Vault:
         pilot.vaults.append(self)
         self.ceremony(wallet, programs)
 
-    def draw(self):
-        """Five guardians draw their keys, whose order numbers the nodes."""
+    def draw(self, coordinator, programs):
+        """When a mixed drill requests node order, pair before setup to learn the signing keys."""
         self.members = []
         for vm in range(5):
             self.members.append(self.guardian(self, vm))
-        self.members.sort(key=lambda g: g.bundle["signing_pubkey"])
+        if programs is not None:
+            paired = [(setup.Client(member.code, coordinator).pair(), member) for member in self.members]
+            self.members = [member for _, member in sorted(paired, key=lambda pair: pair[0]["signing_pubkey"])]
         self.vms = [member.vm for member in self.members]
         self.programs = [self.pilot.program(vm) for vm in self.vms]
 
     def ceremony(self, wallet, programs):
         pilot, inventory = self.pilot, self.pilot.inventory
+        self.wallet = wallet
         self.pins = (b"1" + c.secret(inventory, 8).hex().encode(), b"9" + c.secret(inventory, 8).hex().encode())
         inventory.extend(self.pins)
-        self.draw()
-        while programs not in (None, self.programs):
-            for member in self.members:
-                member.kill()
-                pilot.ssh(member.vm, f"rm -rf {self.remote}")
-            self.draw()
-
         self.key = self.secrets / "coordinator.key"
         made = pilot.op("key", "new", "--out", self.key).split()
         coordinator = bytes.fromhex(self.key.read_text())
         inventory.append(coordinator)
         insist(made[:2] == ["pubkey", c.public(coordinator).hex()], "key new")
+        self.draw(coordinator, programs)
+        while programs not in (None, self.programs):
+            for member in self.members:
+                member.kill()
+                pilot.ssh(member.vm, f"rm -rf {self.remote}")
+            self.draw(coordinator, programs)
         self.user_scalar = c.secret(inventory)
         self.recovery = [c.secret(inventory) for _ in range(3)]
-        testnet = True
-        self.escape = c.destination(inventory, self.policy["max_derivation_index"], testnet)
-        hot = c.destination(inventory, self.policy["max_derivation_index"], testnet)
+        self.escape = c.destination(inventory, self.policy["max_derivation_index"])
+        hot = c.destination(inventory, self.policy["max_derivation_index"])
         spec = {"network": pilot.network, "user_pubkey": c.public(self.user_scalar).hex(),
-                "recovery_pubkeys": [c.public(s).hex() for s in self.recovery], "recovery_timelock": LOCK,
+                "recovery_pubkeys": [c.public(key).hex() for key in self.recovery], "recovery_timelock": LOCK,
                 "coordinator_auth_pubkey": c.public(coordinator).hex(), "escape_descriptor": self.escape.descriptor,
                 "hot_allowlist": [hot.descriptor], "policy": self.policy, "read_auth": True,
-                "guardians": [{name: member.bundle[name] for name in ("signing_pubkey", "channel_pubkey")} |
-                              {"endpoints": [f"{address(member.vm)}:{self.port}"],
-                               "chain_backend": self.chain.vms[member.vm].backend["rpc_addr"]}
-                              for member in self.members]}
+                "guardians": [member.code for member in self.members]}
         if wallet is not None:
             spec["escape_operator"] = wallet.public
-        desk = self.folder / "ceremony"
-        desk.mkdir(mode=0o700)
-        (desk / "ceremony.json").write_text(c.dump(spec))
-        pilot.op("ceremony", "assemble", "--spec", desk / "ceremony.json", "--out", desk / "assembly", stdin=b"yes\n")
-        for node, member in enumerate(self.members):
-            template = (desk / "assembly" / f"node-{node}.unsigned.toml").read_bytes()
-            pilot.ssh(member.vm, f"cat > {self.remote}/unsigned.toml", template)
-            endorsed = member.call("--endorse", f"{self.remote}/unsigned.toml").stdout
-            (desk / "assembly" / f"endorsement-{node}.txt").write_bytes(endorsed)
-        pilot.op("ceremony", "seal", "--assembly", desk / "assembly")
-        self.sealed = desk / "assembly" / "sealed"
+        output = self.folder / "setup"
+        read_credentials = self.secrets / "bearers"
+        typed = b"yes\nyes\n" + b"".join((pin + b"\n") * 2 for pin in self.pins)
+        result = k.setup_run(pilot.operator, pilot.desk, self.key, output, spec, typed,
+                             bearer_file=read_credentials, timeout=600)
+        insist(result.returncode == 0, f"setup failed: {result.stderr[-1200:]!r}")
+        self.sealed = output / "sealed"
         k.run([pilot.verifier, "verify", self.sealed], cwd=pilot.desk)
         self.manifest = json.loads((self.sealed / "manifest.json").read_text())
-        shared = {"credential_hex": wallet.credential} if wallet else {}
-        for node, vm in enumerate(self.vms):
-            template = (self.sealed / f"node-{node}.toml").read_text()
-            bearer = c.secret(inventory, 32).hex()
-            filled = k.fill(template, {"auth": self.chain.vms[vm].auth, "bearer_hex": bearer} | shared)
-            insist(not any(key in template for key in k.RETIRED), "a sealed template holds a retired secret key")
-            pilot.ssh(vm, f"umask 077; cat > {self.remote}/config.toml && rm {self.remote}/unsigned.toml", filled.encode())
+        by_endpoint = {f"{address(member.vm)}:{self.port}": member for member in self.members}
+        self.members = [by_endpoint[row["transport_endpoints"][0]] for row in self.manifest["nodes"]]
+        self.vms = [member.vm for member in self.members]
+        self.programs = [pilot.program(vm) for vm in self.vms]
+        for row in read_credentials.read_text().splitlines():
+            inventory.append(bytes.fromhex(row.split()[1]))
         self.user = self.holder("signer", self.user_scalar)
         self.cold = [self.holder(f"cold-{index}", scalar) for index, scalar in enumerate(self.recovery)]
-        rust = [node for node, vm in enumerate(self.vms) if vm in pilot.rust]
-        pilot.step("ceremony", f"vault {self.name}: five guardians drew their keys and PIN slots in memory and "
-                   f"endorsed on their own VMs (nodes on VMs {self.vms}{f'; nodes {rust} run {RUST_NODE}' if rust else ''}), "
-                   "sealed at the desk, btc-policy-verify "
-                   "accepts it; configurations stay on each VM's tmpfs")
+        pilot.step("setup", f"vault {self.name}: the coordinator saw all five guardians serving under one attempt "
+                   f"(nodes on VMs {self.vms}); btc-policy-verify accepts the public set")
 
     def holder(self, name, scalar):
         (self.secrets / name).mkdir(mode=0o700)
@@ -875,7 +843,7 @@ class Vault:
 
     def start(self, nodes=range(5)):
         for node in nodes:
-            self.members[node].start(node)
+            self.members[node].served(node)
             self.guardians[node] = self.members[node]
 
     def kill(self, *nodes):
@@ -1346,29 +1314,27 @@ def drill_9(pilot, chain):
     node = 2
     vm = r.vms[node]
     r.kill(node)
-    folder = r.remote
     again = Guardian(r, vm)
     try:
-        refused = again.start(node, expect=123)
+        paired = setup.Client(again.code, bytes.fromhex(r.key.read_text()))
+        paired.pair()
+        refused = paired.endorse((r.sealed / "configuration.toml").read_text(), expect=422)
+        insist(refused == {"error": "member"}, "replacement guardian endorsed the lost key's configuration")
     finally:
         again.kill()
-    insist(refused.stderr == b"configuration generation has already run\n", f"restart: {refused.stderr}")
-    pilot.step("restart-refused", f"node {node} killed on guardian-{vm}; a new guardian there, a new key, is refused "
-               "its configuration, the same inode on the VM's tmpfs (exit 123)", "refused-as-expected")
+    pilot.step("restart-refused", f"node {node} killed on guardian-{vm}; its replacement could not endorse its vault",
+               "refused-as-expected")
     booted = pilot.ssh(vm, "cat /proc/sys/kernel/random/boot_id").stdout
     pilot.ssh(vm, "systemctl reboot", expect=None)
     until(lambda: pilot.ssh(vm, "cat /proc/sys/kernel/random/boot_id", expect=None).stdout not in (b"", booted), 240,
           f"guardian-{vm} back from its reboot")
     pilot.prepare(vm)
-    gone = pilot.ssh(vm, f"test -e {folder}/config.toml", expect=None).returncode
-    insist(gone != 0, "the configuration survived the reboot")
     chain.vms[vm].running = False
     chain.vms[vm].start()
     lines = r.watch_until({"GUARDIAN_UNREACHABLE_OR_STALE": 1})
     insist(any(line["key"] == f"guardian {node}" for line in lines), f"the rebooted guardian: {lines}")
     r.stop()
-    pilot.step("reboot-death", f"guardian-{vm} rebooted: its tmpfs came back empty, so node {node}'s configuration "
-               "is gone, as its key went with its process, and the guardian is dead (ADR-0007); watch raised "
+    pilot.step("reboot-death", f"guardian-{vm} rebooted and node {node}'s key went with its process (ADR-0007); watch raised "
                "GUARDIAN_UNREACHABLE_OR_STALE",
                "fault-demonstrated")
 

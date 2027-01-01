@@ -95,7 +95,7 @@ let
               '';
             };
             services.openssh.authorizedKeysFiles = [ "/run/pilot-ssh/%u" ];
-            # The guardian's configuration and ceremony socket: tmpfs, so a reboot destroys them
+            # The pilot's process records and diagnostics are temporary
             # (ADR-0007). tmpfs keeps user extended attributes, which the node's one-shot
             # generation marker needs.
             # The qemu-vm module sets the VM's file systems from this option.

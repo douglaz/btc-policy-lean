@@ -55,9 +55,11 @@ private def className : PinClass → String
 
 private def checkConfig (file : ByteArray) (slots : PinSlots) (case : Case) :
     ExceptT Error IO (Loaded × Prepared) := do
-  let (cfg, _) ← liftExcept (parseRevisionFive file slots)
+  let (checkedConfig, _) ← liftExcept (parseEndorsed file)
+  let endpoints := (checkedConfig.manifest.nodes[0]?.map (·.endpoints.toList)).getD []
+  let port := ((endpoints.head?.bind Verifier.SocketAddress.parse).map (·.port)).getD 0
+  let cfg ← liftExcept (checkedConfig.load 0 port slots)
   let channel ← liftExcept cfg.prepare
-  Node.Keys.checkReadCredential cfg
   let some signing := Verifier.hexDecode case.signing | throw .keyPublic
   let some channelKey := Verifier.hexDecode case.channel | throw .keyPublic
   if !cfg.vault.signingKeys.contains signing then throw .signingMembership
@@ -178,30 +180,5 @@ def wipes : IO UInt32 := do
     throw (IO.userError "the PIN slot store kept a slot after its wipe")
   IO.println "config wipes: PASS (PIN hash input, Argon2id output, tagged hash output, shared scalar, PIN slot store)"
   return 0
-
-/-- The ceremony's PIN prompt alone: two different lines with the terminal echo off. -/
-def pins : IO UInt32 := do
-  -- As in the ceremony: a quit signal during the read must leave no core image of the buffer.
-  unless ← Node.Secret.hardenProcess do return Error.hardening.diagnostic.1
-  match ← Node.Enroll.readPins.run with
-  | .error failure =>
-    IO.eprintln failure.diagnostic.2
-    return failure.diagnostic.1
-  | .ok (normal, duress) =>
-    Node.Secret.wipe normal
-    Node.Secret.wipe duress
-    IO.println "PIN lines accepted"
-    return 0
-
-def storage (path : String) (allowDurable : Bool) : IO UInt32 := do
-  match ← Node.Secret.openConfig path allowDurable with
-  | .error code =>
-    let failure := if code == 2 then Error.durableStorage else Error.configRead
-    IO.eprintln failure.diagnostic.2
-    return failure.diagnostic.1
-  | .ok (bytes, isVolatile) =>
-    unless isVolatile do IO.eprintln "WARNING: configuration filesystem is not tmpfs or ramfs"
-    IO.println s!"configuration file read ({bytes.size} bytes)"
-    return 0
 
 end Tests.NodeTest.Config

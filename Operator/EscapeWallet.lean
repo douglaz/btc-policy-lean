@@ -317,11 +317,12 @@ private def exchange (wallet : Wallet) (link : Node.Http.Link) (owe : BaseIO Uni
     send link 503 "{}"
     throw s!"export not packaged: {reason}"
 
-/-- What the sealed templates tell every guardian about this wallet. -/
+/-- What the sealed configuration tells every guardian about this wallet. -/
 private def provisioned (vault : Sealed) : Run (String × Nat × Option String) := do
-  let bytes ← readArtifact s!"{vault.directory}/node-0.toml" "node-0.toml"
-  let doc ← need (Node.Toml.parse bytes).toOption "node-0.toml does not parse"
-  let table ← need doc.escapeOperator "the sealed templates provision no escape operator"
+  let bytes ← readArtifact s!"{vault.directory}/configuration.toml" "configuration.toml"
+  let (config, _) ← need (Node.Configuration.parseEndorsed bytes (some vault.manifest)).toOption
+    "configuration.toml does not validate against the manifest"
+  let table ← need config.doc.escapeOperator "the sealed configuration has no escape operator"
   let value : String → Option Node.Toml.Value := fun name => (table.find? (·.1 == name)).map (·.2)
   let (some (.text endpoint), some (.number recipient)) := (value "endpoint", value "recipient")
     | throw "the [escape_operator] table lacks its endpoint or recipient"
@@ -376,7 +377,7 @@ def serve (vault : Sealed) (core : Core) (name credentialPath : String) (seedPat
       let seed ← readSecret (← need seedPath "this endpoint needs --tls-seed") 32 "the TLS seed"
       let made ← try
           let some key ← Node.Http.Tls.seedPublic seed | throw "the TLS key could not be derived"
-          unless hexEncode key == pinned do throw "the TLS seed is not the one the sealed templates pin"
+          unless hexEncode key == pinned do throw "the TLS seed is not the one the sealed configuration pin"
           let members ← vault.nodes.foldlM (fun keys node => do
             return keys ++ (← hexBytes node.channelPubkey 33 "channel key")) ByteArray.empty
           let coordinator ← hexBytes vault.manifest.coordinatorAuthPubkey 33 "coordinator key"

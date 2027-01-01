@@ -43,7 +43,7 @@ with it, and the ports never meet the host's.
 | B | Wrong credential | The escape operator's listener proves another credential for at least two sessions. The node sends it no parent. Once the listener proves the configured credential, it takes the exact parent inside the same window. |
 | B | Invalid package | An underpaying child makes `submitpackage` report a relay-fee refusal for each exact transaction, and neither transaction enters a mempool. |
 | B | CPFP package | Parent below standalone relay (`testmempoolaccept`), child signed with the escape key; `submitpackage` accepts both; mined and synced on all five. |
-| C | Refused-but-staged freeze | `HOT_BUDGET_EXCEEDED` under the Duress PIN stages, arms and freezes a due Hot. No transaction enters a mempool through the combine window. The latch persists and restart on the same inode exits 123. |
+| C | Refused-but-staged freeze | `HOT_BUDGET_EXCEEDED` under the Duress PIN stages, arms and freezes a due Hot. No transaction enters a mempool through the combine window. The guardian latches Lockdown. A replacement at the same endpoint refuses to endorse the dead guardian's vault. |
 | R | Recovery before the lock | Every daemon refuses the cold 2-of-3 Recovery with `non-BIP68-final`. |
 | R | Recovery after the lock | The same signed transaction is broadcast after chain time passes the lock and confirmed on all five. Every watchtower posts a `RECOVERY_PATH_SPEND` alert for the spent outpoint and Recovery txid. |
 | R | Unavailable signers | A below-floor Duress pair is armed by all five, then nodes 2–4 are killed before `T`. Nodes 0 and 1 latch at `T`, but no Escape reaches a mempool or the operator; Recovery then rescues the coin and the survivors post the alert. |

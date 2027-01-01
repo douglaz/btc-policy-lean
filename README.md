@@ -15,7 +15,7 @@ a file, so a guardian that stops is lost for good. A 3-of-5 vault survives losin
 is a standard P2WSH script on Bitcoin L1 and needs no consensus change. The protocol is defined
 by [btc-policy-spec](https://github.com/douglaz/btc-policy-spec). This repository implements
 Protocol v2, schema revision 5, and is checked against that specification at commit
-[`5e4d4a7`](https://github.com/douglaz/btc-policy-spec/tree/5e4d4a7e03173f391b6536a8a3605444ba6c7e3e).
+[`9dc7cf1`](https://github.com/douglaz/btc-policy-spec/tree/9dc7cf121dcf1829b84551294344b6a60b8ffabe).
 
 ## Status
 
@@ -40,9 +40,9 @@ pilot. [SECURITY.md](SECURITY.md) has the scope of the evidence, and the
 
 | Target | What it is |
 | --- | --- |
-| `btc-policy-verify` | Offline verifier: checks the five public files of a sealed ceremony, and its wallet policy file if there is one, and validates signing requests against them |
-| `btc-policy-node` | One guardian of the federation, from its ceremony to its end |
-| `btc-policy-operator` | The operator's kit: ceremony, deposit address, balance, spends, Refresh, freeze, status, watch, escape wallet, cold Recovery, backup check, retirement plan and rotation. A vault can be [made for hardware signers](docs/operator-guide.md#signing-with-a-device) |
+| `btc-policy-verify` | Offline verifier: checks the public manifest and descriptor of a sealed set, and its wallet policy file if there is one, and validates signing requests against them |
+| `btc-policy-node` | One guardian of the federation, from pairing to the end of its process |
+| `btc-policy-operator` | The operator's kit: setup, deposit address, balance, spends, Refresh, freeze, status, watch, escape wallet, cold Recovery, backup check, retirement plan and rotation. A vault can be [made for hardware signers](docs/operator-guide.md#signing-with-a-device) |
 | `S25Core`, `S25Proofs`, `S25Exhibits` | The executable state machine the node runs, the proofs about it, and deterministic examples |
 
 Production code is Lean 4 plus a C shim in `c/` over libsecp256k1 and, for the node and the
@@ -59,7 +59,7 @@ cd btc-policy-lean
 nix develop --no-update-lock-file
 ```
 
-Inside that shell, build the three programs and verify a sample ceremony from the test fixtures.
+Inside that shell, build the three programs and verify a sample sealed vault from the test fixtures.
 The verifier prints a JSON report and exits 0.
 
 ```sh
@@ -74,7 +74,8 @@ lake build S25Core S25Proofs S25Exhibits
 lake env leanchecker --fresh S25Exhibits
 ```
 
-Next, try a whole vault on regtest with the
+Start the guardians on their own hosts, then run `btc-policy-operator setup` at the coordinator.
+Compare the guardians’ check codes before entering the PINs. Try a whole vault on regtest with the
 [one-machine rehearsal](docs/operator-guide.md#13-rehearsal-on-one-machine). To install one exact
 revision, follow [Build and run](docs/cli-reference.md#build-and-run). To check a change, run the
 [local gate](docs/local-gate.md).

@@ -179,34 +179,6 @@ private def dueEscape (dir : System.FilePath) (clock : IO.Ref (Nat × Nat))
     service.shared.deadlineTick worker
   return (service, c, deadline)
 
-private def escapeLatchFailure (dir : System.FilePath) (mode : String) : IO Unit := do
-  let loaded ← IO.mkRef (none : Option Lifecycle.Loaded)
-  let result ← IO.mkRef (none : Option Bool)
-  let clock ← IO.mkRef (1000, 10)
-  let (service, c, _) ← dueEscape dir clock
-    (do
-      let some lifecycle ← loaded.get | return false
-      let persisted ← lifecycle.persistLatch
-      result.set (some persisted)
-      return persisted)
-    (do
-      let .ok (file, _, _) ← Secret.openConfigFile (dir / mode).toString true
-        | throw (IO.userError "S25 latch fault fixture could not open its configuration")
-      let .ok lifecycle ← Lifecycle.load file | throw (IO.userError "S25 latch fault fixture could not load")
-      let .ok () ← lifecycle.claim | throw (IO.userError "S25 latch fault fixture could not claim")
-      loaded.set (some lifecycle))
-  let latch ← service.shared.latches
-  check ((← result.get) == some false && latch.locked && !latch.poisoned)
-    "S25 failed latch persistence did not leave ordinary Lockdown"
-  for name in ["normal.json", "refresh.json"] do
-    let reply ← send service dir name
-    check (reply.status == 200 && field (← json reply) ["refusal", "code"] == some (.str "FRAUD_SUSPECTED"))
-      "S25 failed latch persistence did not refuse new signing"
-  let probe ← Probe.new
-  let port := probe.port (some .accepted) .broadcast
-  let view ← escapeView service c
-  let some id ← propose service port c view | throw (IO.userError "S25 failed latch persistence blocked Escape combine")
-  check ((← handoff service port id view) == some .broadcast) "S25 failed latch persistence blocked Escape release"
 
 private def escape (dir : System.FilePath) : IO Unit := do
   let clock ← IO.mkRef (1000, 10)
@@ -859,10 +831,6 @@ private def watchReturn (dir : System.FilePath) : IO Unit := do
 /-- Every fixture in order, or only the one named. -/
 def run (directory : String) (only : Option String := none) : IO UInt32 := do
   let dir := System.FilePath.mk directory
-  if let some mode := only then
-    if mode == "latch-write" || mode == "latch-sync" then
-      escapeLatchFailure dir mode
-      return 0
   let fixtures : List (String × (System.FilePath → IO Unit)) := [
     ("hot", hot), ("stale", stale), ("escape", escape), ("settlement", settlement),
     ("watched-coverage", watchedCoverage), ("ancestry", ancestry), ("replacement", replacement), ("release", release),
@@ -879,7 +847,8 @@ def live (directory endpoint mode : String) : IO UInt32 := do
   let clock ← IO.mkRef (1000, 10)
   let (service, c, view) ← openHot (System.FilePath.mk directory) clock [(0, 15), (2, 14)]
   let client := Rpc.localCore endpoint ""
-  let base := S25Assembly.guarded service.shared client endpoint "" (fun _ => pure none)
+  let some auth ← Secret.lockBytes .empty | throw (IO.userError "fixture backend credential could not be locked")
+  let base := S25Assembly.guardedLocked service.shared client endpoint auth (fun _ => pure none)
   let race := mode == "race"
   let port := { base with
     submit := fun bytes fence => base.submit bytes fun write => fence do

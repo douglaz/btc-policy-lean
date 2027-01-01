@@ -310,19 +310,32 @@ def names_pin_role(text):
     return any(re.search("normal|duress", name, re.I) for name in names if name != "duress_delay_secs")
 
 
-def config_text(top, channel, nodes, backend, budget=ATTEMPT_BUDGET):
-    values = {name: value for name, value in top.items() if name != "pin_slots"}
-    text = "# The unlisted node-local options use their documented defaults.\n" + assignments(values)
+TOP_KEYS = """protocol_version network policy_version descriptor escape_descriptor allowlist
+coordinator_auth_pubkey max_derivation_index hot_max_per_tx hot_max_per_window hot_window_secs
+refresh_min_interval_secs refresh_max_feerate escape_coverage_pct escape_feerate_floor hold_secs
+max_commitment_age_secs combine_slack_secs duress_delay_secs epsilon_secs delivery_horizon_secs read_auth""".split()
+
+
+def config_text(top, channel, nodes, backend=None, budget=ATTEMPT_BUDGET, operator=None):
+    """Reference WIR-15 encoder. Host values in the test's metadata are never rendered."""
+    def ordered(values, keys):
+        return assignments({key: values[key] for key in keys if key in values} |
+                           {key: value for key, value in values.items() if key not in keys})
+
+    values = {name: value for name, value in top.items() if name not in ("pin_slots", "listen_port", "listen_addr")}
+    text = "# btc-policy vault configuration. It holds no secret.\n" + ordered(values, TOP_KEYS)
     for slot in top.get("pin_slots", ()):
         text += "\n[[pin_slots]]\n" + assignments(slot)
-    if backend is not None:
-        text += "\n[chain_backend]\n" + assignments(backend)
     if budget is not None:
-        text += "\n[pin_attempt_budget]\n" + assignments(budget)
+        text += "\n[pin_attempt_budget]\n" + ordered(budget, ATTEMPT_BUDGET)
+    if operator is not None:
+        text += "\n[escape_operator]\n" + ordered(operator, ("recipient", "endpoint", "tls_pubkey_hex"))
     if channel is not None:
-        text += "\n[channel]\n" + assignments(channel)
+        stated = {key: value for key, value in channel.items() if key != "node_id"}
+        text += "\n[channel]\n" + ordered(stated, ("expected_manifest_hash", "max_msg_bytes"))
         for node in nodes:
-            text += "\n[[channel.nodes]]\n" + assignments(node)
+            text += "\n[[channel.nodes]]\n" + ordered(node,
+                ("node_id", "signing_pubkey", "channel_pubkey", "channel_endorsement", "endpoints"))
     return text
 
 
@@ -392,7 +405,7 @@ def held_parent(inventory):
 
 def held_keys(inventory):
     """The default members: keys the test draws, for fixtures that start no guardian."""
-    def spawn(index, pins):
+    def spawn(index, pins, endpoints, backend, coordinator):
         return HeldKey(held_parent(inventory))
     return spawn
 
@@ -421,19 +434,23 @@ class Vault:
 
 
 def create(root, inventory, *, backends=(), listen_ports=None, refresh_interval=None,
-           recovery_lock=RECOVERY_LOCK, hosts=("127.0.0.1",) * 5, spawn=None, people=None):
+           recovery_lock=RECOVERY_LOCK, hosts=("127.0.0.1",) * 5, spawn=None, people=None,
+           timing=None, escape_operator=None, read_auth=False):
     """Birth, assemble, endorse and seal one fixture. `spawn(index, pins)` gives each member:
     by default a key the test holds; a test that starts nodes gives guardian processes, which
     enroll the two PINs and endorse their own entries. `people` is the user's secret and the three
     recovery ones, which are drawn without it."""
-    insist(filesystem(root) in ("tmpfs", "ramfs"), "ceremony requires volatile storage")
     listen_ports = (19000, 19001, 19002, 19003, 19004) if listen_ports is None else listen_ports
     normal, duress = b"1" + secret(inventory, 8).hex().encode(), b"9" + secret(inventory, 8).hex().encode()
     inventory.extend((normal, duress))
     spawn = spawn or held_keys(inventory)
+    coordinator = secret(inventory)
+    coordinator_point = public(coordinator)
+    backend = {"rpc_addr": "127.0.0.1:18443", "auth": base64.b64encode(b"fixture:" + secret(inventory, 16).hex().encode()).decode()}
     members = []
     for index in range(5):
-        member = spawn(index, (normal, duress))
+        member = spawn(index, (normal, duress), [f"{hosts[index]}:{listen_ports[index]}"],
+                       backends[index] if backends else backend, coordinator)
         member.spawn_index = index
         members.append(member)
     # Node ids follow the signing keys, which a guardian draws only once it runs on its host. So
@@ -457,8 +474,6 @@ def create(root, inventory, *, backends=(), listen_ports=None, refresh_interval=
     (root / "escape-public.json").write_text(dump({"role": "escape", "descriptor": escape.descriptor,
         "cosigners": [{"key": escape.expression, "master_fingerprint": escape.fingerprint}]}))
 
-    coordinator = secret(inventory)
-    coordinator_point = public(coordinator)
     nodes = [bundle | {"node_id": i} for i, bundle in enumerate(material)]
     node_points = [bytes.fromhex(node["signing_pubkey"]) for node in nodes]
     all_points = [user, *recover, *node_points, coordinator_point]
@@ -481,20 +496,19 @@ def create(root, inventory, *, backends=(), listen_ports=None, refresh_interval=
     report = independence(escape, hot, roles, FIXTURES["max_derivation_index"])
     manifest["manifest_hash"] = manifest_hash(manifest)
 
-    backend_password = secret(inventory, 16).hex()
-    backend = {"rpc_addr": "127.0.0.1:18443", "auth": base64.b64encode(
-        f"fixture:{backend_password}".encode()).decode()}
     configs = []
     for node, member in zip(nodes, members, strict=True):
         top = fixture | {"descriptor": vault_desc, "escape_descriptor": escape.descriptor,
             "allowlist": [hot.descriptor, escape.descriptor], "coordinator_auth_pubkey": coordinator_point.hex(),
             "listen_port": int(node["transport_endpoints"][0].rsplit(":", 1)[1])}
+        if timing is not None:
+            top.update(timing)
+        if read_auth:
+            top["read_auth"] = True
         configs.append([top, {"node_id": node["node_id"], "expected_manifest_hash": manifest["manifest_hash"],
                               "max_msg_bytes": MAX_MSG_BYTES}, None,
                         backends[member.spawn_index] if backends else backend])
-    endorse(members, manifest, nodes, configs)
-    for node in nodes:
-        (root / f"endorsement-{node['node_id']}.txt").write_text(node["channel_endorsement"] + "\n")
+    endorse(members, manifest, nodes, configs, escape_operator)
     peer_entries = peers(nodes)
     for config in configs:
         config[2] = peer_entries
@@ -511,27 +525,23 @@ def create(root, inventory, *, backends=(), listen_ports=None, refresh_interval=
              "manifest-hash.txt": manifest["manifest_hash"] + "\n",
              "coordinator-auth.pubkey": coordinator_point.hex() + "\n", "manifest.json": dump(manifest),
              "descriptor-backup.json": dump({"vault_descriptor": vault_desc, "network": "regtest"}),
-             "independence.txt": report}
+             "configuration.toml": config_text(*configs[0], operator=escape_operator)}
+    insist(not names_pin_role(files["configuration.toml"]), "node configuration names a PIN role")
+    index = {name: sha256(value.encode()).hex() for name, value in files.items()}
+    files["backup-index.json"] = dump({"generation": manifest["manifest_hash"], "files": index})
     sealed = root / "sealed"
     insist(not sealed.exists(), "sealed set already exists")
     stage = Path(tempfile.mkdtemp(prefix=".seal-", dir=root))
     try:
-        backup = stage / "backup"
-        backup.mkdir(mode=0o700)
         for name, value in files.items():
             (stage / name).write_text(value)
-            (backup / name).write_text(value)
-        (backup / "README.txt").write_text("Back up the coordinator secret separately. Losing it disables Normal spending.\n")
-        write_private(backup / "coordinator-auth.secret", coordinator.hex() + "\n")
-        for index, values in enumerate(configs):
-            text = config_text(*values)
-            insist(not names_pin_role(text), "node configuration names a PIN role")
-            write_private(stage / f"node-{index}.toml", text)
-        # The target is nonempty after any concurrent successful publication, so rename refuses it.
         stage.rename(sealed)
     finally:
         if stage.exists():
             wipe_tree(stage)
+    record = root / "record"
+    record.mkdir()
+    (record / "independence.txt").write_text(report)
     return Vault(sealed, manifest, members, configs, recovery, coordinator, user_scalar,
                  (normal, duress), (escape, hot))
 
@@ -542,38 +552,22 @@ def peers(nodes):
              "endpoints": node["transport_endpoints"]} for node in nodes]
 
 
-RPC_PLACEHOLDER = "REPLACE-ON-THE-GUARDIAN:base64-of-rpcuser:rpcpassword"
-
-
-def endorse(members, manifest, nodes, configs):
-    """Each member endorses its own entry of `manifest`, given its public unsigned template."""
+def endorse(members, manifest, nodes, configs, operator=None):
+    """Every fixture member endorses the identical unsigned configuration."""
     unsigned = peers([{key: value for key, value in node.items() if key != "channel_endorsement"} for node in nodes])
-    for member, node, (top, local, _, backend) in zip(members, nodes, configs, strict=True):
-        template = config_text(top, local | {"expected_manifest_hash": manifest["manifest_hash"]}, unsigned,
-                               backend and backend | {"auth": RPC_PLACEHOLDER})
-        node["channel_endorsement"] = member.endorse(manifest, node, template)
+    top, channel, _, _ = configs[0]
+    text = config_text(top, channel | {"expected_manifest_hash": manifest["manifest_hash"]}, unsigned, operator=operator)
+    for member, node in zip(members, nodes, strict=True):
+        node["channel_endorsement"] = member.endorse(manifest, node, text)
         verify_endorsement(manifest, node)
-
-
-def template_of(config):
-    """The public unsigned template of a configuration."""
-    for name, hole in (("auth", RPC_PLACEHOLDER), ("bearer_hex", "REPLACE-ON-THE-GUARDIAN:64-hex-read-credential"),
-                       ("credential_hex", "REPLACE-ON-THE-GUARDIAN:64-hex-shared-with-the-escape-wallet"),
-                       ("channel_endorsement", "")):
-        config = re.sub(rf'^{name} = ".*"$', f'{name} = "{hole}"', config, flags=re.M)
-    return config
 
 
 def startups(vault):
     manifest = json.loads((vault.sealed / "manifest.json").read_text())
+    configuration = (vault.sealed / "configuration.toml").read_text()
     for node_id, (peer, member) in enumerate(zip(manifest["nodes"], vault.members, strict=True)):
         insist(peer["node_id"] == node_id, "sealed manifest node order differs")
-        path = vault.sealed / f"node-{node_id}.toml"
-        insist(path.stat().st_mode & 0o777 == 0o600, "configuration is not owner-only")
-        output = (f"node_id {node_id}\nsigning_pubkey {peer['signing_pubkey']}\n"
-                  f"channel_pubkey {peer['channel_pubkey']}\n"
-                  "started deadline thread, release and watch drivers\nserving point reached\n").encode()
-        yield node_id, path, member, output
+        yield node_id, configuration, member
 
 
 class Termination:
@@ -688,8 +682,9 @@ def scan_evidence(folder, inventory, excluded=()):
 
 def public_evidence(folder, vault, allow_weak_kdf):
     for name in ("manifest.json", "descriptor.txt", "wallet-id.txt", "manifest-hash.txt",
-                 "coordinator-auth.pubkey", "independence.txt", "descriptor-backup.json"):
+                 "coordinator-auth.pubkey", "configuration.toml", "descriptor-backup.json", "backup-index.json"):
         shutil.copyfile(vault.sealed / name, folder / name)
+    shutil.copyfile(vault.sealed.parent / "record" / "independence.txt", folder / "independence.txt")
     cost = "WARNING: weak test KDF enabled" if allow_weak_kdf else "Production PIN slot KDF floor"
     fixtures = [cost, "Fixture hold, expiry and refresh values:", dump(FIXTURES).rstrip()]
     fixtures.extend(f"node {i}: signing key held by the test fixture" for i in range(len(vault.members)))
@@ -729,480 +724,79 @@ def nested(depth, points, checked=checksum):
 
 
 def config_cases(dirpath, vault, inventory):
-    insist(not names_pin_role('[chain_backend]\nauth = "AnormalA"\n'), "a value looks like a PIN role label")
-    insist(names_pin_role('pin_normal_hash = "00"\n') and names_pin_role('[[duress_slot]]\n'),
-           "a PIN role label was missed")
+    """Canonical configuration, timing boundaries, and the PIN slot reader."""
     dirpath.mkdir(mode=0o700)
-    top, local, nodes, backend = vault.configs[0]
-    signing = nodes[0]["signing_pubkey"]
-    channel_key = nodes[0]["channel_pubkey"]
-    manifest = vault.manifest
-    cases = []
-
-    # The guardian enrolls its slots in memory and hands them to the parser beside the file.
+    top, local, nodes, _ = vault.configs[0]
+    signing, channel_key = (nodes[0][key] for key in ("signing_pubkey", "channel_pubkey"))
     normal, duress = vault.pins
     slots = pin_slots((normal, duress), WEAK_PIN_COSTS, inventory)
+    cases = []
 
-    def add(name, status, diagnostic, *, full=None, top_values=top, channel=local,
-            peers=nodes, rpc=backend, budget=ATTEMPT_BUDGET, local_signing=signing,
-            local_channel=channel_key, held=slots, **loaded):
+    def add(name, status=0, diagnostic="", *, full=None, values=None, budget=ATTEMPT_BUDGET,
+            operator=None, held=slots, **loaded):
         filename = name + ".toml"
-        text = full if full is not None else config_text(top_values, channel, peers, rpc, budget)
-        write_private(dirpath / filename, text)
-        cases.append({"name": name, "file": filename, "signing": local_signing,
-                      "channel": local_channel, "status": status, "diagnostic": diagnostic,
-                      "slots": [slot_case(slot) for slot in held]} | loaded)
+        text = full if full is not None else config_text(top | (values or {}), local, nodes, budget=budget, operator=operator)
+        (dirpath / filename).write_text(text)
+        cases.append({"name": name, "file": filename, "signing": signing, "channel": channel_key,
+                      "status": status, "diagnostic": diagnostic, "slots": [slot_case(slot) for slot in held]} | loaded)
 
-    # A configuration that omits both timing keys leaves (T + 60, T + 180] for an Escape export.
     probes = [{"pin": pin.hex(), "verdict": verdict} for pin, verdict in (
         (normal, "normal"), (duress, "duress"), (normal + b"0", "invalid"), (b"", "invalid"))]
-    add("accepted", 0, "", horizon=60, slack=180, listenHost=nodes[0]["endpoints"][0].partition(":")[0], pins=probes)
-    valid = config_text(top, local, nodes, backend)
-    # MAN-7 and MAN-8: a sealed field with a default may be left out. It then counts as the
-    # default, so a manifest that seals another value is refused.
-    defaults = {"refresh_min_interval_secs": 2592000, "refresh_max_feerate": 100, "escape_coverage_pct": 95,
-                "escape_feerate_floor": 1, "max_msg_bytes": 1048576}
-    for name, value in defaults.items():
-        for kind, sealed in (("default", {}), ("override", {name: 80 if name == "escape_coverage_pct" else value + 1})):
-            stated, own, rows, _ = reseal_local(vault, {}, **defaults | sealed)
-            omitted = ({key: v for key, v in stated.items() if key != name},
-                       {key: v for key, v in own.items() if key != name}, rows, backend)
-            add(f"sealed-{kind}-{name.replace('_', '-')}", 0, "", full=config_text(stated, own, rows, backend))
-            add(f"omitted-{kind}-{name.replace('_', '-')}", *((0, "") if kind == "default" else
-                (115, "sealed public manifest refused: manifest-hash-mismatch")), full=config_text(*omitted))
-    stated, own, rows, _ = reseal_local(vault, {}, **defaults)
-    add("omitted-every-default", 0, "", full=config_text(
-        {key: v for key, v in stated.items() if key not in defaults},
-        {key: v for key, v in own.items() if key not in defaults}, rows, backend))
-    spaced = valid.replace("[chain_backend]", "[ chain_backend ]").replace(
-        "[channel]", "[ channel ]").replace("[[channel.nodes]]", "[[ channel . nodes ]]").replace(
-        "[pin_attempt_budget]", "[ pin_attempt_budget ]")
-    add("spaced-tables", 0, "", full=spaced)
-    add("duplicate-table", 11, "duplicate TOML key or table", full=valid + "\n[channel]\n")
-    add("duplicate-key", 11, "duplicate TOML key or table", full="listen_port = 1\n" + valid)
+    add("accepted", horizon=60, slack=180, listenHost="127.0.0.1", pins=probes)
+    good = config_text(top, local, nodes)
+    add("revision-four", 17, "unsupported protocol version (expected 5)", values={"protocol_version": 4})
+    add("duplicate-table", 11, "duplicate TOML key or table", full=good + "\n[channel]\n")
+    add("duplicate-key", 11, "duplicate TOML key or table", full="hold_secs = 1\n" + good)
     add("toml-syntax", 10, "invalid TOML configuration", full='allowlist = ["broken"\n')
-    add("unknown-table", 12, "unknown TOML table", full=valid + "\n[unknown]\n")
-    credential, tls_key = "5a" * 32, "3c" * 32
-    operator = f'\n[escape_operator]\nendpoint = "127.0.0.1:19700"\ncredential_hex = "{credential}"\nrecipient = 7\n'
-    remote = operator.replace("127.0.0.1:19700", "10.25.0.9:19700")
-    pinned = f'tls_pubkey_hex = "{tls_key}"\n'
-    # Export happens strictly past T + delivery_horizon_secs and within T + combine_slack_secs.
-    add("escape-operator", 0, "", full=valid + operator, horizon=60, slack=180)
-    for name, horizon, slack in (("horizon", 60, 60), ("horizon-above", 61, 60), ("horizon-default-slack", 180, None)):
-        timing = {"delivery_horizon_secs": horizon} | ({} if slack is None else {"combine_slack_secs": slack})
-        add(f"escape-operator-{name}", 118, "escape operator needs a delivery horizon below the combine slack",
-            full=config_text(top | timing, local, nodes, backend) + operator)
-    add("escape-operator-window", 0, "", horizon=59, slack=60,
-        full=config_text(top | {"delivery_horizon_secs": 59, "combine_slack_secs": 60}, local, nodes, backend) + operator)
-    endpoint_refusal = "escape operator endpoint must be 127.0.0.1 or a routable host, with a nonzero port"
-    for name, endpoint in (("loopback-other", "127.0.0.2:19700"), ("zero-port", "127.0.0.1:0"),
-                           ("unspecified", "0.0.0.0:19700"), ("name-localhost", "localhost:19700"),
-                           ("name-uppercase", "Custodian:19700"), ("ipv6-loopback", "[::1]:19700"),
-                           ("ipv6-noncanonical", "[fd00:0::9]:19700")):
-        add(f"escape-operator-endpoint-{name}", 116, endpoint_refusal,
-            full=valid + operator.replace("127.0.0.1:19700", endpoint))
-    for name, value in (("short", credential[2:]), ("uppercase", credential.upper()), ("base64", "b3BlcmF0b3I6c2VjcmV0")):
-        add(f"escape-operator-credential-{name}", 117, "escape operator credential_hex must be 64 lowercase hex characters",
-            full=valid + operator.replace(credential, value))
-    add("escape-operator-key", 14, "unknown configuration table key", full=valid + operator + "unknown = 1\n")
-    add("escape-operator-old-key", 14, "unknown configuration table key", full=valid + operator + 'auth = "b3A6cw=="\n')
-    for missing in ("endpoint", "credential_hex", "recipient"):
-        add(f"escape-operator-missing-{missing}", 15, "missing required configuration key", full=valid + "".join(
-            line + "\n" for line in operator.splitlines() if not line.startswith(missing)))
-    tls_refusal = "escape operator tls_pubkey_hex is 64 lowercase hex characters, required off loopback only"
-    add("escape-operator-remote", 0, "", full=valid + remote + pinned)
-    for name, endpoint in (("name", "custodian.vault.test:19700"), ("ipv6", "[fd00::9]:19700")):
-        add(f"escape-operator-remote-{name}", 0, "", full=valid + operator.replace("127.0.0.1:19700", endpoint) + pinned)
-        add(f"escape-operator-remote-{name}-unpinned", 119, tls_refusal,
-            full=valid + operator.replace("127.0.0.1:19700", endpoint))
-    add("escape-operator-remote-unpinned", 119, tls_refusal, full=valid + remote)
-    add("escape-operator-loopback-pinned", 119, tls_refusal, full=valid + operator + pinned)
-    add("escape-operator-tls-key", 119, tls_refusal, full=valid + remote + pinned.replace(tls_key, tls_key[2:]))
-
-    # The routable form: every node on its own address, all on the first node's port.
-    port = top["listen_port"]
-    hosts = [f"10.25.0.{index + 1}:{port}" for index in range(len(nodes))]
-    wide = reseal_local(vault, {}, [[host] for host in hosts])
-    routable = config_text(*wide)
-    bearer = "7c" * 32
-    read_auth = f'\n[read_auth]\nbearer_hex = "{bearer}"\n'
-    add("routable", 0, "", full=routable, listenHost="10.25.0.1")
-    add("routable-read-auth", 0, "", full=routable + read_auth)
-    add("routable-operator", 0, "", full=routable + remote + pinned + read_auth)
-    for name, value in (("short", bearer[2:]), ("uppercase", bearer.upper())):
-        add(f"read-auth-{name}", 126, "read_auth bearer_hex must be 64 lowercase hex characters",
-            full=routable + read_auth.replace(bearer, value))
-    add("read-auth-key", 14, "unknown configuration table key", full=routable + read_auth + "unknown = 1\n")
-    add("read-auth-missing", 15, "missing required configuration key", full=routable + "\n[read_auth]\n")
-    add("read-auth-duplicate", 11, "duplicate TOML key or table", full=routable + read_auth + read_auth)
-    reuse = "read credential repeats a key, a PIN, a PIN digest or another credential"
-    for name, value, extra in (("coordinator", top["coordinator_auth_pubkey"][2:], ""),
-                               ("coordinator-scalar", vault.coordinator.hex(), ""),
-                               *((f"pin-verifier-{index}", slot["verifier"], "") for index, slot in enumerate(slots)),
-                               ("operator", credential, remote + pinned)):
-        add(f"read-auth-{name}", 127, reuse, full=routable + extra + read_auth.replace(bearer, value))
-    pin_reuse = pin_slots((bearer.encode(), duress), WEAK_PIN_COSTS, inventory)
-    for index, order in enumerate((pin_reuse, pin_reuse[::-1])):
-        add(f"read-auth-pin-{index}", 127, reuse, full=routable + read_auth, held=order)
-    only_routable = "listen_addr and read_auth need routable endpoints"
-    add("read-auth-loopback", 128, only_routable, full=valid + read_auth)
-    add("listen-addr-loopback-form", 128, only_routable, top_values=top | {"listen_addr": f"0.0.0.0:{port}"})
-    add("listen-addr", 0, "", full=config_text(wide[0] | {"listen_addr": f"0.0.0.0:{port}"}, *wide[1:]),
-        listenHost="0.0.0.0")
-    for name, value, host in (("ipv6-wildcard", f"[::]:{port}", "::"), ("ipv6", f"[fd00::1]:{port}", "fd00::1"),
-                              ("ipv4", f"10.25.0.9:{port}", "10.25.0.9")):
-        add(f"listen-addr-{name}", 0, "", full=config_text(wide[0] | {"listen_addr": value}, *wide[1:]),
-            listenHost=host)
-    for name, value in (("port", f"10.25.0.1:{port + 1}"), ("loopback", f"127.0.0.1:{port}"),
-                        ("name", f"node0.vault.test:{port}"), ("ipv6-port", f"[::]:{port + 1}"),
-                        ("ipv6-loopback", f"[::1]:{port}"), ("ipv6-noncanonical", f"[FD00::1]:{port}"),
-                        ("ipv6-unbracketed", f"fd00::1:{port}"), ("ipv6-mapped-wildcard", f"[::ffff:0.0.0.0]:{port}")):
-        add(f"listen-addr-{name}", 125, "listen_addr must be 0.0.0.0, [::] or a routable IP literal, with the listen port",
-            full=config_text(wide[0] | {"listen_addr": value}, *wide[1:]))
-    # Every routable host form, pinned by the node itself and by its peers. The listener
-    # binds the node's own first host unless listen_addr names another.
-    others = [f"[fd00::2]:{port}", f"node2.vault.test:{port}", f"10.25.0.4:{port}", f"[::ffff:192.0.2.5]:{port}"]
-    for name, own, host in (("ipv6", f"[fd00::1]:{port}", "fd00::1"), ("name", f"node0.vault.test:{port}", "node0.vault.test"),
-                            ("ipv6-mapped", f"[::ffff:192.0.2.1]:{port}", "::ffff:192.0.2.1")):
-        forms = reseal_local(vault, {}, [[own, f"10.25.0.1:{port}"], *[[other] for other in others]])
-        add(f"routable-{name}", 0, "", full=config_text(*forms), listenHost=host)
-        add(f"routable-{name}-own-port", 99, "local endpoints omit the listen port",
-            full=config_text(forms[0] | {"listen_port": port + 1}, *forms[1:]))
-    for name, node, pinned_set in (
-        ("mixed", 1, [[hosts[0]]]), ("mixed-own", 0, [[hosts[0], nodes[0]["endpoints"][0]]]),
-        ("mixed-ipv6", 1, [[f"[fd00::1]:{port}"]]), ("mixed-name", 1, [[f"node0.vault.test:{port}"]]),
-        ("routable-shared", 1, [[hosts[0]], [hosts[0]], *[[host] for host in hosts[2:]]]),
-        ("routable-shared-ipv6", 1, [[f"[fd00::1]:{port}"], [f"[fd00::1]:{port}"], *[[host] for host in hosts[2:]]]),
-        ("routable-shared-name", 1, [[f"node0.vault.test:{port}"], [f"node0.vault.test:{port}"],
-                                     *[[host] for host in hosts[2:]]]),
-        *((name, 0, [[f"{host}:{port}"], *[[host] for host in hosts[1:]]]) for name, host in (
-            ("unspecified", "0.0.0.0"), ("loopback-net", "127.0.0.2"),
-            ("ipv6-loopback", "[::1]"), ("ipv6-unspecified", "[::]"), ("ipv6-mapped-loopback", "[::ffff:127.0.0.1]"),
-            ("ipv6-mapped-unspecified", "[::ffff:0.0.0.0]"), ("ipv6-uppercase", "[FD00::1]"),
-            ("ipv6-uncompressed", "[fd00:0:0:0:0:0:0:1]"), ("ipv6-zone", "[fe80::1%eth0]"),
-            ("ipv6-unbracketed", "fd00::1"), ("name-localhost", "localhost"), ("name-under-localhost", "node0.localhost"),
-            ("name-uppercase", "Node0.vault.test"), ("name-trailing-dot", "node0.vault.test."),
-            ("name-numeric", "256.1.1.1"), ("name-hyphen", "-node0.vault.test"))),
-        ("routable-zero-port", 0, [["node0.vault.test:0"], *[[host] for host in hosts[1:]]]),
-    ):
-        add(f"endpoint-{name}", 115, f"sealed public manifest refused: node-endpoint:{node}",
-            full=config_text(*reseal_local(vault, {}, pinned_set)))
-    add("routable-own-port", 99, "local endpoints omit the listen port",
-        full=config_text(wide[0] | {"listen_port": port + 1}, *wide[1:]))
-    add("protocol-before-unknown", 17, "unsupported protocol version (expected 5)", full=valid.replace("protocol_version = 5",
-        "protocol_version = 3\nunknown_key = 1"))
-    add("network-allow-set", 18, "allowed networks are bitcoin, signet and regtest", top_values=top | {"network": "testnet3"})
-    for name, status, diagnostic, field_name, value in (
-        ("unknownTopKey", 13, "unknown top-level configuration key", "unknown_key", "unknown"),
-        ("type", 16, "wrong configuration value type or integer width", "hold_secs", "wrong type"),
-        ("missing", 15, "missing required configuration key", "hold_secs", None),
-        ("version", 17, "unsupported protocol version (expected 5)", "protocol_version", 3),
-        ("revision-four", 17, "unsupported protocol version (expected 5)", "protocol_version", 4),
-        ("network", 18, "allowed networks are bitcoin, signet and regtest", "network", "testnet4"),
-        ("coordinatorKey", 115, "sealed public manifest refused: coordinator-point", "coordinator_auth_pubkey", "020000000000000000000000000000000000000000000000000000000000000000"),
-        ("descriptorSyntax", 24, "invalid vault descriptor", "descriptor", "this is invalid"),
-        ("holdAge", 39, "hold must be shorter than maximum commitment age", "hold_secs", 600),
-        ("windowAge", 40, "hot window must cover maximum commitment age", "max_commitment_age_secs", 172801),
-        ("zeroTxCap", 115, "sealed public manifest refused: policy-range:hot_max_per_tx", "hot_max_per_tx", 0),
-        ("zeroWindowCap", 115, "sealed public manifest refused: policy-range:hot_max_per_tx", "hot_max_per_window", 0),
-        ("hotCaps", 115, "sealed public manifest refused: policy-range:hot_max_per_tx", "hot_max_per_tx", 100000001),
-        ("combineSlack", 44, "combine slack must be at least 20 seconds", "combine_slack_secs", 19),
-        ("refreshInterval", 115, "sealed public manifest refused: policy-range:refresh_min_interval_secs", "refresh_min_interval_secs", 0),
-        ("refreshFee", 115, "sealed public manifest refused: policy-range:refresh_max_feerate", "refresh_max_feerate", 0),
-        ("epsilonAge", 47, "epsilon exceeds maximum commitment age", "epsilon_secs", 601),
-        ("duressZero", 146, "duress delay must be at least one second", "duress_delay_secs", 0),
-        ("duressMissing", 15, "missing required configuration key", "duress_delay_secs", None),
-        ("duressAge", 48, "duress delay exceeds maximum commitment age", "duress_delay_secs", 601),
-        ("deliveryZero", 49, "delivery horizon must be positive", "delivery_horizon_secs", 0),
-        ("deliveryAge", 50, "delivery horizon must be shorter than maximum commitment age", "delivery_horizon_secs", 600),
-        ("coverage", 115, "sealed public manifest refused: policy-range:escape_coverage_pct", "escape_coverage_pct", 50),
-        ("completeCoverage", 115, "sealed public manifest refused: policy-range:escape_feerate_floor", "escape_coverage_pct", 100),
-        ("holdSlack", 53, "hold and combine slack exceed maximum commitment age", "hold_secs", 550),
-        ("escapeAbsent", 54, "escape descriptor is absent from the allowlist", "allowlist", []),
-        ("escapeDescriptor", 55, "invalid escape destination descriptor", "escape_descriptor", "unknown()"),
-        ("allowDescriptor", 56, "invalid allowlist destination descriptor", "allowlist", ["unknown()"]),
-    ):
-        altered = top | {field_name: value}
-        if value is None:
-            del altered[field_name]
-        add(name, status, diagnostic, top_values=altered)
-    for name, status, diagnostic, field_name, value in (
-        ("concurrency", 81, "channel concurrency bound is unrepresentable", "max_concurrent_channel_requests", 18446744073709551616),
-        ("sendDeadline", 82, "channel send deadline must be positive", "per_send_deadline_secs", 0),
-        ("ownId", 93, "local channel node id is out of range", "node_id", 5),
-        ("manifestExpected", 115, "sealed public manifest refused: manifest-hash-mismatch", "expected_manifest_hash", "00"),
-        ("manifestMismatch", 115, "sealed public manifest refused: manifest-hash-mismatch", "expected_manifest_hash", "0000000000000000000000000000000000000000000000000000000000000000"),
-    ):
-        add(name, status, diagnostic, channel=local | {field_name: value})
-    for name, status, diagnostic, field_name, value in (
-        ("unknownTableKey", 14, "unknown configuration table key", "unknown_key", "unknown"),
-        ("backendAddress", 75, "invalid chain backend RPC socket address", "rpc_addr", "127.0.0.1:99999"),
-        ("backendAuth", 76, "chain backend auth must encode user:password in base64", "auth", "YQo="),
-    ):
-        add(name, status, diagnostic, rpc=backend | {field_name: value})
-    for name, status, diagnostic, field_name, value in (
-        ("attempts", 70, "PIN attempt limit must be 1 to 1024", "max_attempts", 0),
-        ("attemptWindow", 71, "PIN attempt window must be positive", "window_secs", 0),
-        ("attemptBackoff", 72, "PIN attempt backoff schedule must be nonempty", "backoff_schedule", []),
-        ("attemptLockout", 73, "PIN attempt lockout must be positive", "lockout_secs", 0),
-    ):
-        add(name, status, diagnostic, budget=ATTEMPT_BUDGET | {field_name: value})
-    add("channel-missing", 80, "channel configuration is required to reach the serving point", channel=None)
-    # WIR-14 and MAN-8: rpc_addr is the one spelling of an IP literal and a nonzero port.
-    for name, value in (("name", "localhost:8332"), ("host-name", "node0.vault.test:8332"), ("zero-port", "127.0.0.1:0"),
-                        ("port-zeros", "127.0.0.1:08332"), ("octet-zeros", "127.0.0.01:8332"), ("no-port", "127.0.0.1"),
-                        ("ipv6-uncompressed", "[fd00:0::9]:8332"), ("ipv6-uppercase", "[FD00::9]:8332"),
-                        ("ipv6-zone", "[fe80::1%eth0]:8332"), ("ipv6-unbracketed", "fd00::9:8332"),
-                        ("space", " 127.0.0.1:8332"), ("empty", "")):
-        add(f"backend-address-{name}", 75, "invalid chain backend RPC socket address", rpc=backend | {"rpc_addr": value})
-    for name, value in (("ipv6", "[fd00::9]:8332"), ("ipv6-loopback", "[::1]:65535"), ("ipv4", "10.25.0.9:1")):
-        add(f"backend-address-{name}", 0, "", rpc=backend | {"rpc_addr": value})
-    # WIR-1: a sealed integer is at most 2^53 - 1 here as in the manifest.
-    for field_name in ("hot_window_secs", "refresh_min_interval_secs"):
-        for value, outcome in ((2**53 - 1, (0, "")),
-                               (2**53, (115, f"sealed public manifest refused: policy-range:{field_name}"))):
-            add(f"{field_name.replace('_', '-')}-{value}", *outcome,
-                full=config_text(*reseal_local(vault, {}, **{field_name: value})))
-    # MAN-39: a destination 32 expressions deep parses, and a later rule of the sealed manifest refuses it.
-    points = [public(secret(inventory)).hex() for _ in range(3)]
-    for role, status, later in (("escape", 55, "independence:unranged-cosigner"),
-                                ("allowlist", 56, "manifest-hash-mismatch")):
-        for depth, outcome in ((32, (115, f"sealed public manifest refused: {later}")),
-                               (33, (status, f"invalid {role} destination descriptor"))):
-            deep = nested(depth, points)
-            add(f"{role}-nested-{depth}", *outcome, top_values=top | (
-                {"allowlist": [*top["allowlist"], deep]} if role == "allowlist" else
-                {"escape_descriptor": deep, "allowlist": [deep]}))
-    add("backend-missing", 74, "channel configuration requires a chain backend", rpc=None)
-    add("coordinator-node", 115, "sealed public manifest refused: coordinator-role-collision", top_values=top | {"coordinator_auth_pubkey": signing})
-    user_key = manifest["vault_descriptor"].split("pk(", 1)[1].split(")", 1)[0]
-    add("coordinator-user", 115, "sealed public manifest refused: coordinator-role-collision", top_values=top | {"coordinator_auth_pubkey": user_key})
-    add("node-count", 115, "sealed public manifest refused: template-claims-mismatch", peers=nodes[:-1])
-    add("node-order", 115, "sealed public manifest refused: node-id:0", peers=[nodes[1], nodes[0], *nodes[2:]])
-    add("listen-port", 83, "listen port must be nonzero", top_values=top | {"listen_port": 0})
-    for name, status, diagnostic, field_name, value in (
-        ("node-signing", 115, "sealed public manifest refused: node-signing-key:0", "signing_pubkey", nodes[1]["signing_pubkey"]),
-        ("node-channel-key", 115, "sealed public manifest refused: node-channel-point:0", "channel_pubkey", "02" + "00" * 32),
-        ("node-channel-coordinator", 115, "sealed public manifest refused: channel-coordinator:0", "channel_pubkey", top["coordinator_auth_pubkey"]),
-        ("endpoint-empty", 115, "sealed public manifest refused: node-endpoint:0", "endpoints", []),
-        ("endpoint-noncanonical", 115, "sealed public manifest refused: node-endpoint:0", "endpoints", ["127.0.0.1:019001"]),
-        ("endpoint-zero-port", 115, "sealed public manifest refused: node-endpoint:0", "endpoints", ["127.0.0.1:0"]),
-        ("endpoint-not-loopback", 115, "sealed public manifest refused: node-endpoint:0", "endpoints", ["127.0.0.2:19014"]),
-        ("endpoint-shared", 115, "sealed public manifest refused: node-endpoint:1", "endpoints", nodes[1]["endpoints"]),
-        ("endorsement-der", 115, "sealed public manifest refused: endorsement:der:0", "channel_endorsement", "00"),
-        ("endorsement-wrong-signer", 115, "sealed public manifest refused: endorsement:verification:0", "channel_endorsement", nodes[1]["channel_endorsement"]),
-    ):
-        add(name, status, diagnostic, peers=[nodes[0] | {field_name: value}, *nodes[1:]])
-    add("own-signing", 94, "local channel node id names a different signing key", local_signing=nodes[1]["signing_pubkey"])
-    add("signing-membership", 113, "guardian signing public key is absent from the vault descriptor", local_signing=user_key)
-    add("own-channel-key", 98, "derived local channel public key differs from the manifest", local_channel=nodes[1]["channel_pubkey"])
-    add("coordinator-channel", 79, "coordinator public key equals local channel public key", local_channel=top["coordinator_auth_pubkey"])
-    add("own-endpoint", 99, "local endpoints omit the listen port", top_values=top | {"listen_port": 19500})
-    _, own, reordered, _ = reseal_local(vault, {"transport_endpoints": ["127.0.0.1:19500", *nodes[0]["endpoints"]]})
-    add("own-first-endpoint", 100, "first local endpoint does not match the listen port",
-        channel=own, peers=reordered)
-    # The keys and the slot table that held a guardian's secrets in its file are refused by
-    # name, whatever their value: the guardian holds its keys and PIN slots in memory.
-    labelled = hash_secret(normal, secrets.token_bytes(16), 1, 32, 1, 32, Type.ID).decode()
-    for key, value in (("node_key_salt", "11" * 16), ("node_key_ops", 1), ("node_key_mem_kib", 32),
-                       ("pin_normal_hash", labelled), ("pin_duress_hash", labelled)):
-        add(key.replace("_", "-"), 138, f"configuration holds the retired key {key}: the guardian keeps its "
-            "keys and PIN slots in memory", top_values=top | {key: value})
+    add("unknown-table", 12, "unknown TOML table", full=good + "\n[unknown]\n")
+    add("oversize", 145, "a configuration holds at most 262144 bytes", full=good.ljust(262145))
+    add("spaced-tables", 149, "configuration is not the canonical text for this vault",
+        full=good.replace("[channel]", "[ channel ]"))
+    add("read-auth-loopback", 128, "listen_addr and read_auth need routable endpoints", values={"read_auth": True})
+    for name, status, diagnostic, bad, passed in (
+            ("holdAge", 39, "hold must be shorter than maximum commitment age", {"hold_secs": 600}, {"hold_secs": 599, "combine_slack_secs": 20, "max_commitment_age_secs": 619}),
+            ("combineSlack", 44, "combine slack must be at least 20 seconds", {"combine_slack_secs": 19}, {"combine_slack_secs": 20}),
+            ("epsilonAge", 47, "epsilon exceeds maximum commitment age", {"epsilon_secs": 601}, {"epsilon_secs": 600}),
+            ("duressZero", 146, "duress delay must be at least one second", {"duress_delay_secs": 0}, {"duress_delay_secs": 1}),
+            ("duressAge", 48, "duress delay exceeds maximum commitment age", {"duress_delay_secs": 601}, {"duress_delay_secs": 600}),
+            ("deliveryZero", 49, "delivery horizon must be positive", {"delivery_horizon_secs": 0}, {"delivery_horizon_secs": 1}),
+            ("deliveryAge", 50, "delivery horizon must be shorter than maximum commitment age", {"delivery_horizon_secs": 600}, {"delivery_horizon_secs": 599}),
+            ("holdSlack", 53, "hold and combine slack exceed maximum commitment age", {"hold_secs": 421}, {"hold_secs": 420})):
+        add(name, status, diagnostic, values=bad)
+        add(name + "-inside", values=passed)
+    escape = {"recipient": 7, "endpoint": "127.0.0.1:19700"}
+    add("escape-operator-horizon", 118, "escape operator needs a delivery horizon below the combine slack",
+        values={"combine_slack_secs": 60}, operator=escape)
+    add("escape-operator-window", operator=escape, values={"combine_slack_secs": 60, "delivery_horizon_secs": 59})
+    add("escape-operator-credential", 14, "unknown configuration table key", operator=escape | {"credential_hex": "00" * 32})
+    add("escape-operator-remote-unpinned", 119, "escape operator tls_pubkey_hex is 64 lowercase hex characters, required off loopback only",
+        operator=escape | {"endpoint": "192.0.2.1:19700"})
+    main_escape, main_hot = (destination(inventory, top["max_derivation_index"], testnet=False) for _ in range(2))
+    stated, own, rows, _ = reseal_local(vault, {}, network="bitcoin", escape_descriptor=main_escape.descriptor,
+                                       hot_allowlist=[main_hot.descriptor])
+    add("escape-operator-mainnet", 147, "escape operator is for test networks only", full=config_text(stated, own, rows, operator=escape))
+    for key, status, text, value in (("max_attempts", 70, "PIN attempt limit must be 1 to 1024", 0),
+            ("window_secs", 71, "PIN attempt window must be positive", 0),
+            ("backoff_schedule", 72, "PIN attempt backoff schedule must be nonempty", []),
+            ("lockout_secs", 73, "PIN attempt lockout must be positive", 0)):
+        add(key, status, text, budget=ATTEMPT_BUDGET | {key: value})
+    for name in ("node_key_salt", "node_key_ops", "node_key_mem_kib", "pin_normal_hash", "pin_duress_hash", "pin_slots"):
+        add(name.replace("_", "-"), 138, f"configuration holds the retired key {name}: the guardian keeps its "
+            "keys and PIN slots in memory", full=f"{name} = 1\n" + good)
     add("pin-slots-table", 138, "configuration holds the retired key pin_slots: the guardian keeps its keys "
-        "and PIN slots in memory", top_values=top | {"pin_slots": slots})
-    add("pin-slots-key", 138, "configuration holds the retired key pin_slots: the guardian keeps its keys "
-        "and PIN slots in memory", full="pin_slots = []\n" + valid)
-    # The order of the slots carries nothing: either order rules each PIN the same way.
-    add("pin-slots-swapped", 0, "", held=slots[::-1], pins=probes)
-    # The cost of a real ceremony, on both slots.
+        "and PIN slots in memory", full=good + "\n[[pin_slots]]\n")
+    add("pin-slots-swapped", held=slots[::-1], pins=probes)
     passes, memory, lanes, version = PIN_COST
-    real_slots = pin_slots(vault.pins, [PIN_COST] * 2, inventory)
-    add("pin-slots-real-cost", 0, "", held=real_slots, pins=probes[:2], carrier=[version, passes, memory, lanes])
-    # A role byte that unmasks to neither 0 nor 1 voids its PIN, though the verifier still matches.
-    # The Normal slot then unmasks to 2 and the Duress slot to 0x81.
+    add("pin-slots-real-cost", held=pin_slots(vault.pins, [PIN_COST] * 2, inventory),
+        pins=probes[:2], carrier=[version, passes, memory, lanes])
     flips = [0x02 if slot_reading(slot, normal)[0] else 0x80 for slot in slots]
     corrupt = [slot | {"role_mask": f"{int(slot['role_mask'], 16) ^ flip:02x}"} for slot, flip in zip(slots, flips)]
-    add("pin-role-mask", 0, "", held=corrupt,
-        pins=[{"pin": normal.hex(), "verdict": "invalid"}, {"pin": duress.hex(), "verdict": "invalid"}])
-    # A PIN that matches both slots fails closed to Duress, whatever the two roles unmask to.
-    # A ceremony refuses two equal PINs, so only slots built here can hold one PIN twice.
+    add("pin-role-mask", held=corrupt, pins=[{"pin": pin.hex(), "verdict": "invalid"} for pin in vault.pins])
     for name, roles in (("pin-double-match", (0, 1)), ("pin-double-normal", (0, 0))):
         twin = [pin_slot(normal, role, cost, inventory) for role, cost in zip(roles, WEAK_PIN_COSTS, strict=True)]
-        add(name, 0, "", held=twin,
-            pins=[{"pin": normal.hex(), "verdict": "duress"}, {"pin": duress.hex(), "verdict": "invalid"}])
-    main_destination = destination(inventory, FIXTURES["max_derivation_index"], testnet=False).descriptor
-    add("escape-wrong-network", 58, "escape descriptor requires tpub, found xpub", top_values=top | {"escape_descriptor": main_destination})
-    add("allowlist-wrong-network", 60, "allowlist descriptor requires tpub, found xpub", top_values=top | {"allowlist": [main_destination]})
-    add("escape-wrong-main-network", 57, "escape descriptor requires xpub, found tpub", top_values=top | {"network": "bitcoin"})
-    add("allowlist-wrong-main-network", 59, "allowlist descriptor requires xpub, found tpub", top_values=top | {
-        "network": "bitcoin", "escape_descriptor": main_destination})
-    main_hot = destination(inventory, FIXTURES["max_derivation_index"], testnet=False).descriptor
-    stated, own, rows, _ = reseal_local(vault, {}, network="bitcoin", escape_descriptor=main_destination, hot_allowlist=[main_hot])
-    mainnet = config_text(stated, own, rows, backend)
-    add("mainnet", 0, "", full=mainnet)
-    add("escape-operator-mainnet", 147, "escape operator is for test networks only", full=mainnet + operator)
-    body = top["descriptor"].split("#", 1)[0]
-    oversized_keys = sorted([peer["signing_pubkey"] for peer in nodes] +
-                            [public(secret(inventory)).hex() for _ in range(12)])
-    for name, status, diagnostic, altered in (
-        ("descriptor-wsh", 25, "vault descriptor must be wsh", f"wpkh({user_key})"),
-        ("descriptor-miniscript", 26, "vault descriptor must contain raw miniscript", f"wsh(sortedmulti(1,{signing}))"),
-        ("descriptor-or", 27, "vault descriptor must use or_i", f"wsh(pk({signing}))"),
-        ("descriptor-normal", 28, "invalid normal branch", body.replace("v:pk(", "v:pkh(", 1)),
-        ("descriptor-recovery", 29, "invalid recovery branch", body.replace("v:older(", "v:after(", 1)),
-        ("recovery-height", 30, "recovery timelock must be time-based", body.replace(str(RECOVERY_LOCK), "30375")),
-        ("recovery-width", 31, "recovery timelock exceeds its field width", body.replace(str(RECOVERY_LOCK), "4259840")),
-        ("recovery-multisig", 32, "recovery must be 2-of-3", body.replace("multi(2,", "multi(1,")),
-        ("descriptor-key", 33, "invalid definite compressed vault key", body.replace(signing, "02" + "00" * 32)),
-        ("descriptor-duplicate", 34, "duplicate vault key", body.replace(user_key, signing, 1)),
-        ("federation-threshold", 35, "normal threshold must be at least two", body.replace("multi(3,", "multi(1,")),
-        ("federation-size", 36, "normal federation size must be twice the threshold minus one", body.replace(f",{signing}", "", 1)),
-        ("federation-limit", 37, "normal federation exceeds 15 nodes",
-         body.replace("multi(3," + ",".join(peer["signing_pubkey"] for peer in nodes),
-                      "multi(9," + ",".join(oversized_keys))),
-        ("federation-order", 38, "vault node keys must be in canonical order", body.replace(
-            signing + "," + nodes[1]["signing_pubkey"], nodes[1]["signing_pubkey"] + "," + signing, 1)),
-    ):
-        add(name, status, diagnostic, top_values=top | {"descriptor": checksum(altered)})
+        add(name, held=twin, pins=[{"pin": normal.hex(), "verdict": "duress"}, {"pin": duress.hex(), "verdict": "invalid"}])
     (dirpath / "cases.json").write_text(dump(cases))
     return len(cases)
-
-
-def interrupted_echo(node_test):
-    """A signal that ends or stops the silenced read gives the terminal its echo back first."""
-    def silenced(slave, child):
-        until = monotonic() + 3
-        while termios.tcgetattr(slave)[3] & termios.ECHO and child.poll() is None and monotonic() < until:
-            sleep(0.005)
-        return not termios.tcgetattr(slave)[3] & termios.ECHO
-
-    guarded = (signal.SIGINT, signal.SIGTERM, signal.SIGHUP, signal.SIGQUIT, signal.SIGTSTP)
-
-    def defaults():
-        # A caller that ignores a signal hands that down, and the read leaves it ignored.
-        for number in guarded:
-            signal.signal(number, signal.SIG_DFL)
-
-    for number in guarded:
-        master, slave = pty.openpty()
-        try:
-            original = termios.tcgetattr(slave)
-            with subprocess.Popen([node_test, "pin-check"], stdin=slave, stdout=subprocess.DEVNULL,
-                                  stderr=subprocess.DEVNULL, preexec_fn=defaults) as child:
-                try:
-                    insist(silenced(slave, child), "terminal PIN echo was not suppressed")
-                    child.send_signal(number)
-                    if number == signal.SIGTSTP:
-                        _, status = os.waitpid(child.pid, os.WUNTRACED)
-                        insist(os.WIFSTOPPED(status), "the stop signal did not stop the read")
-                        insist(termios.tcgetattr(slave) == original, "a stopped read kept the echo off")
-                        child.send_signal(signal.SIGCONT)
-                        insist(silenced(slave, child), "a continued read did not silence the terminal again")
-                        child.send_signal(signal.SIGTERM)
-                        number = signal.SIGTERM
-                    insist(child.wait(timeout=3) == -number, "the interrupted read did not end by its signal")
-                    insist(termios.tcgetattr(slave) == original, f"signal {int(number)} left the terminal echo off")
-                finally:
-                    if child.poll() is None:
-                        child.kill()
-        finally:
-            os.close(master)
-            os.close(slave)
-
-
-def native_input_checks(node_test, root, evidence):
-    """The ceremony's only prompt: two different PIN lines of 1 to 63 bytes, each read to its
-    newline, with the terminal echo off. Nothing else is ever read from the operator."""
-    refused = b"the ceremony needs two different PIN lines of 1 to 63 bytes\n"
-    for sample, expected in (
-        (b"1234\n5678\n", 0),
-        (b"1234\r\n5678\r\n", 0),
-        (b"1234\n5678\nextra\n", 0),
-        (b"1234\n", 137),
-        (b"1234\n1234\n", 137),
-        (b"\n5678\n", 137),
-        (b"1234\n5678", 0),
-        (b"7" * 64 + b"\n5678\n", 137),
-        (b"7" * 63 + b"\n" + b"8" * 63 + b"\n", 0),
-    ):
-        run = subprocess.run([node_test, "pin-check"], input=sample, capture_output=True, timeout=10)
-        insist((run.returncode, run.stderr) == (expected, b"" if expected == 0 else refused),
-               f"PIN input refusal differs for {len(sample)} bytes")
-        insist(run.stdout == (b"PIN lines accepted\n" if expected == 0 else b""), "PIN input stdout differs")
-
-    # A line that is too long is read to its end, so that the shell does not get the rest of a PIN.
-    unread, typed = os.pipe()
-    with open(unread, "rb") as left:
-        os.write(typed, b"7" * 90 + b"\n5678\n")
-        os.close(typed)
-        run = subprocess.run([node_test, "pin-check"], stdin=left, capture_output=True, timeout=10)
-        insist(run.returncode == 137 and left.read() == b"5678\n", "the rest of an over-long PIN line was left unread")
-
-    master, slave = pty.openpty()
-    try:
-        original = termios.tcgetattr(slave)
-        with subprocess.Popen([node_test, "pin-check"], stdin=slave, stdout=subprocess.PIPE,
-                              stderr=subprocess.PIPE) as child:
-            try:
-                until = monotonic() + 3
-                while termios.tcgetattr(slave)[3] & termios.ECHO and child.poll() is None and monotonic() < until:
-                    sleep(0.005)
-                insist(not termios.tcgetattr(slave)[3] & termios.ECHO, "terminal PIN echo was not suppressed")
-                # Both lines typed at once: the second arrives before the first read returns.
-                os.write(master, b"1234\n5678\n")
-                out, err = child.communicate(timeout=3)
-                insist((child.returncode, out, err) == (0, b"PIN lines accepted\n", b""),
-                       "terminal PIN read differed")
-                insist(termios.tcgetattr(slave) == original, "terminal mode was not restored")
-                shown = b""
-                while select.select([master], [], [], 0.2)[0]:
-                    chunk = os.read(master, 4096)
-                    if not chunk:
-                        break
-                    shown += chunk
-                insist(b"1234" not in shown and b"5678" not in shown, "a PIN line typed ahead was echoed")
-            finally:
-                if child.poll() is None:
-                    child.kill()
-                termios.tcsetattr(slave, termios.TCSANOW, original)
-    finally:
-        os.close(master)
-        os.close(slave)
-
-    interrupted_echo(node_test)
-
-    with ExitStack() as stack:
-        durable_base = evidence
-        if filesystem(evidence) in ("tmpfs", "ramfs"):
-            # Keep the synthetic durable fixture separate from the volatile evidence.
-            durable_base = Path(stack.enter_context(tempfile.TemporaryDirectory(dir=node_test.parent)))
-        durable, volatile = durable_base / "storage-fixture.toml", root / "storage-fixture.toml"
-        payload = "protocol_version = 4\n"
-        for path in [durable, volatile]:
-            write_private(path, payload)
-        expected = f"configuration file read ({len(payload)} bytes)\n".encode()
-        # The file carries the backend credential: one that its group or others may read or write
-        # is refused before it is read, and the same file is read again once it is owner-only.
-        for mode in (0o640, 0o604, 0o620, 0o602, 0o600):
-            volatile.chmod(mode)
-            run = subprocess.run([node_test, "storage-check", volatile], capture_output=True, timeout=10)
-            refused = (101, b"", b"configuration file open or read failed\n")
-            insist((run.returncode, run.stdout, run.stderr) == ((0, expected, b"") if mode == 0o600 else refused),
-                   f"a configuration file with mode {mode:o} was not refused")
-        # MAN-33: a configuration of 262144 bytes is read, and one byte more is not.
-        for size, code, out in ((262144, 0, b"configuration file read (262144 bytes)\n"), (262145, 101, b"")):
-            write_private(volatile, "#" * size)
-            run = subprocess.run([node_test, "storage-check", volatile], capture_output=True, timeout=10)
-            insist((run.returncode, run.stdout) == (code, out), f"a configuration of {size} bytes: exit {run.returncode}")
-        write_private(volatile, payload)
-        for path, extra, code, out, warning in (
-            (volatile, [], 0, expected, b""),
-            (durable, [], 102, b"", b"configuration filesystem must be tmpfs or ramfs\n"),
-            (durable, ["--allow-durable-storage"], 0, expected, b"WARNING: configuration filesystem is not tmpfs or ramfs\n"),
-        ):
-            run = subprocess.run([node_test, "storage-check", path, *extra], capture_output=True, timeout=10)
-            insist((run.returncode, run.stdout, run.stderr) == (code, out, warning), "storage check result differs")
-    print("Native PIN prompt and storage checks: PASS")
 
 
 def public_check(evidence, verifier, node_test, allow_weak_kdf, prefix, termination, inventory):
@@ -1227,8 +821,6 @@ def public_check(evidence, verifier, node_test, allow_weak_kdf, prefix, terminat
                 (evidence / "config.err").write_bytes(result.stderr)
                 if result.returncode != 0:
                     config_error = evidence / "config.err"
-                else:
-                    native_input_checks(node_test, root, evidence)
         finally:
             termination.cleaning = True
             files, secrets_held = scan_evidence(evidence, inventory)

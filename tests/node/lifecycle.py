@@ -2,6 +2,7 @@
 import argparse
 import atexit
 import base64
+from collections import deque
 from concurrent.futures import ThreadPoolExecutor
 from contextlib import ExitStack, contextmanager, suppress
 import errno
@@ -25,6 +26,7 @@ from time import monotonic, sleep, time
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 import ceremony as c
+import setup_wire as setup
 
 HOST = "127.0.0.1"
 WEAK_COST_WARNING = (b"WARNING: weak PIN digest cost (--allow-weak-kdf): "
@@ -54,8 +56,6 @@ def txout(amount, script):
 def psbt_map(entries):
     return b"".join(blob(key) + blob(value) for key, value in entries) + b"\0"
 BIN = Path(__file__).resolve().parents[2] / ".lake/build/bin"
-GENERATION = "user.btc-policy.generation.v1"
-LATCH = "user.btc-policy.lockdown.v1"
 
 
 def available_ports(count):
@@ -89,11 +89,12 @@ class Node:
         self.process = subprocess.Popen(args, cwd=cwd, env=env or {}, bufsize=0,
                                         stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=stderr)
         self.output = bytearray()
+        self.display_thread = None
         if typed is not None:
             self.process.stdin.write(typed)
             self.process.stdin.close()
 
-    def line(self, deadline=30):
+    def line(self, deadline=30, report_failure=True):
         end = monotonic() + deadline
         while b"\n" not in self.output:
             ready, _, _ = select.select([self.process.stdout], [], [], max(0, end-monotonic()))
@@ -101,7 +102,7 @@ class Node:
             data = os.read(self.process.stdout.fileno(), 4096)
             if not data:
                 status = self.process.wait(timeout=5)
-                startup = self.process.stderr and re.fullmatch(
+                startup = report_failure and self.process.stderr and re.fullmatch(
                     rb"backend check failed Node\.Http\.Failure\.([a-z]+)\n", self.process.stderr.read(256))
                 detail = " at " + startup[1].decode() if startup else ""
                 raise ValueError(f"node exited {status} before expected readiness{detail}")
@@ -118,10 +119,37 @@ class Node:
             raise ValueError(line[len(failure):].decode().strip())
         c.insist(line == expected, "unexpected lifecycle fixture output")
 
+    def follow_display(self):
+        """Drain public output after the caller has taken the one-time pairing code."""
+        self.public_lines = deque(maxlen=1024)
+        self.display_ready = threading.Event()
+        self.display_serving = False
+
+        def follow():
+            try:
+                while True:
+                    line = self.line(3600, report_failure=False)
+                    self.public_lines.append(line)
+                    if line == b"serving point reached\n":
+                        self.display_serving = True
+                        self.display_ready.set()
+            except (ValueError, OSError):
+                pass
+            finally:
+                self.display_ready.set()
+
+        self.display_thread = threading.Thread(target=follow, daemon=True)
+        self.display_thread.start()
+
+    def serving_line(self, deadline=30):
+        c.insist(self.display_ready.wait(deadline) and self.display_serving, "guardian did not reach its serving point")
+
     def kill(self):
         if self.process.poll() is None:
             self.process.kill()
         self.process.wait(timeout=15)
+        if self.display_thread is not None:
+            self.display_thread.join(timeout=5)
         LIVE_GUARDIANS.discard(self)
         said = b""
         if self.process.stderr is not None and not self.process.stderr.closed:
@@ -162,89 +190,70 @@ atexit.register(stop_guardians)
 
 
 class Guardian(Node):
-    """One guardian process from `--ceremony` to its serving point. Its signing key, its channel
-    key and its two PIN slots exist in that process alone: the test never sees them, and a
-    guardian that stops is gone. `wrap` gives every command its host and namespaces."""
+    """A guardian from its pairing code to serving on the same port."""
 
-    def __init__(self, binary, folder, pins, *, flags=("--allow-weak-kdf",), wrap=list, command=None,
-                 stderr=subprocess.PIPE):
+    def __init__(self, binary, folder, endpoints, backend, *, flags=("--allow-weak-kdf",), wrap=list,
+                 command=None, extra_input=b"", escape=None, listen=None, stderr=subprocess.PIPE):
         folder.mkdir(mode=0o700, exist_ok=True)
         self.binary, self.folder, self.wrap = binary, folder, wrap
-        typed = b"".join(pin + b"\n" for pin in pins)
-        super().__init__(wrap(command or [binary, "--ceremony", folder, *flags]), folder, typed, stderr=stderr)
+        self.endpoints, self.backend, self.flags, self.escape, self.listen = endpoints, backend, flags, escape, listen
+        args = [*(command or [binary]), "--backend", backend["rpc_addr"], *flags]
+        for endpoint in endpoints:
+            args.extend(["--endpoint", endpoint])
+        if listen is not None:
+            args += ["--listen-addr", listen]
+        if escape is not None:
+            args += ["--escape-credential"]
+        typed = base64.b64decode(backend["auth"]) + b"\n"
+        if escape is not None:
+            typed += escape.encode() + b"\n"
+        super().__init__(wrap(args), folder, typed + extra_input, stderr=stderr)
         LIVE_GUARDIANS.add(self)
-        lines = [self.line()]
-        while lines[-1] != b"}\n":
-            c.insist(len(lines) < 5, "the guardian printed no public bundle")
-            lines.append(self.line())
-        bundle = json.loads(b"".join(lines))
-        c.insist(list(bundle) == ["parent_pubkey", "signing_pubkey", "channel_pubkey"],
-                 "the public bundle does not name exactly its three keys")
-        c.insist(json.loads((folder / "bundle.json").read_text()) == bundle, "bundle.json differs from the bundle printed")
-        c.insist(stat.S_IMODE((folder / "ceremony.sock").stat().st_mode) == 0o600, "ceremony socket mode")
-        self.parent_pubkey, self.signing_pubkey, self.channel_pubkey = bundle.values()
+        self.code = self.line(deadline=65).decode().strip()
+        setup.code_parts(self.code)
+        self.follow_display()
+        c.insist(not any(folder.iterdir()), "guardian wrote a file during setup")
 
-    def call(self, mode, path, *flags, expect=0, timeout=600):
-        """`--endorse` or `--start` for this guardian, as its operator types it on its host."""
-        result = subprocess.run(self.wrap([self.binary, mode, self.folder, path, *flags]), cwd=self.folder, env={},
-                                capture_output=True, timeout=timeout)
-        c.insist(expect is None or result.returncode == expect, f"{mode} exited {result.returncode}, not {expect}: "
-                 f"{result.stderr.decode()[:300]}")
-        return result
+    def pair(self, scalar):
+        self.setup = setup.Client(self.code, scalar)
+        bundle = self.setup.pair()
+        self.parent_pubkey, self.signing_pubkey, self.channel_pubkey = (
+            bundle[name] for name in ("parent_pubkey", "signing_pubkey", "channel_pubkey"))
+        return bundle
 
-    def request(self, data):
-        """One raw request on the ceremony socket, and the guardian's whole reply."""
-        with socket.socket(socket.AF_UNIX, socket.SOCK_STREAM) as client:
-            client.settimeout(30)
-            client.connect(str(self.folder / "ceremony.sock"))
-            client.sendall(data)
-            client.shutdown(socket.SHUT_WR)
-            reply = b""
-            while chunk := client.recv(4096):
-                reply += chunk
-        return reply
+    def endorse(self, manifest, node, configuration):
+        return self.setup.endorse(configuration)["endorsement"]
 
-    def endorse(self, manifest, node, unsigned):
-        path = self.folder / f"unsigned-{c.sha256(unsigned.encode()).hex()[:16]}.toml"
-        path.write_text(unsigned)
-        return self.call("--endorse", path).stdout.decode().strip()
+    def start(self, configuration, pins, attempt, bearer=None):
+        c.insist(self.setup.prepare(configuration, pins, attempt, bearer) == {"ready": attempt}, "prepare attempt differs")
+        c.insist(self.setup.start(attempt) == {"started": attempt}, "start attempt differs")
 
-    def start(self, config, *flags, expect=0):
-        """Starts this guardian on `config`. On success its own output goes on with the serving
-        lines; a refusal leaves it waiting for another start."""
-        result = self.call("--start", config, *flags, expect=expect)
-        if expect == 0:
-            c.insist(result.stdout == b"serving point reached\n", "the start did not report the serving point")
-            # The socket is gone before the guardian answers, so before anything reaches its listener.
-            c.insist(not (self.folder / "ceremony.sock").exists(), "the ceremony socket outlived the start")
-        return result
+    def replacement(self, folder):
+        return Guardian(self.binary, folder, self.endpoints, self.backend, flags=self.flags, wrap=self.wrap,
+                        escape=self.escape, listen=self.listen)
 
 
 class HeldGuardian(Guardian):
-    """A guardian run by the test binary on a parent secret the test holds, for a test that must also sign
-    as this member. The installed node has no such mode, and none that takes `limits`, the backend's
-    times in milliseconds."""
+    """A node-test guardian whose parent draw is known to its test."""
 
-    def __init__(self, folder, parent, pins, weak=True, limits=(), **options):
-        folder.mkdir(mode=0o700, exist_ok=True)
-        c.write_private(folder / "held.key", parent.hex() + "\n")
+    def __init__(self, folder, parent, *, limits=(), **options):
         self.scalar = c.guardian_steps(parent)[1]
-        test = options.pop("test", BIN / "node-test")
-        super().__init__(options.pop("binary"), folder, pins, command=[
-            test, "guardian", folder, folder / "held.key", *(["--allow-weak-kdf"] if weak else []),
-            *map(str, limits)], **options)
+        args = [options.pop("test", BIN / "node-test"), "guardian", str(len(limits)), *map(str, limits)]
+        super().__init__(folder=folder, command=args, extra_input=parent.hex().encode() + b"\n", **options)
 
 
 def guardians(root, binary, inventory, *, held=(), wrap=lambda index: list, name="guardian",
-              flags=("--allow-weak-kdf",), limits=()):
-    """`spawn` for `ceremony.create`: guardian processes in folders of their own. Spawn index
-    `held` members run on keys the test holds."""
-    def spawn(index, pins):
+              flags=("--allow-weak-kdf",), limits=(), escape=None, listen=lambda index, port: None):
+    def spawn(index, _, endpoints, backend, coordinator):
         folder = root / f"{name}-{index}"
+        options = dict(binary=binary, endpoints=endpoints, backend=backend, wrap=wrap(index), flags=flags,
+                       escape=escape, listen=listen(index, int(endpoints[0].rsplit(":", 1)[1])))
         if index in held:
-            return HeldGuardian(folder, c.held_parent(inventory), pins, binary=binary, wrap=wrap(index), weak=bool(flags),
-                                limits=limits)
-        return Guardian(binary, folder, pins, wrap=wrap(index), flags=flags)
+            guardian = HeldGuardian(folder, c.held_parent(inventory), limits=limits, **options)
+        else:
+            guardian = Guardian(folder=folder, **options)
+        guardian.pair(coordinator)
+        return guardian
     return spawn
 
 
@@ -271,13 +280,13 @@ def read_surface(port_number, path):
 
 
 # A routable node adds `peers`.
-HEALTH = {"serving", "locked_down", "last_deadline_tick", "generation_claimed", "vault_wallet_serving",
+HEALTH = {"serving", "locked_down", "last_deadline_tick", "setup_attempt", "vault_wallet_serving",
           "vault_chain_sync"}
 CHAIN_STATES = ("ready", "stalled", "scanning", "catching_up", "never_synced")
 
 
 def check_health(health, locked, wallet=None):
-    c.insist(set(health) == HEALTH and health["serving"] is True and health["generation_claimed"] is True,
+    c.insist(set(health) == HEALTH and health["serving"] is True and re.fullmatch("[0-9a-f]{64}", health["setup_attempt"]) is not None,
              "health serving fields")
     tick = health["last_deadline_tick"]
     c.insist(type(tick) is int and tick > 0 and tick % 10 == 0 and health["locked_down"] is locked,
@@ -488,7 +497,7 @@ class Fake(http.server.BaseHTTPRequestHandler):
             case "getblockchaininfo":
                 if next(getattr(state, "lost", iter(())), False):
                     raise KeyError(method)
-                return dict(chain="regtest", initialblockdownload=False, blocks=101, bestblockhash=tip)
+                return dict(chain=getattr(state, "chain", "regtest"), initialblockdownload=False, blocks=101, bestblockhash=tip)
             case "getindexinfo":
                 return dict(txindex=dict(synced=True))
             case "getnetworkinfo":
@@ -551,242 +560,73 @@ class Fake(http.server.BaseHTTPRequestHandler):
             pass
 
 
-@contextmanager
-def fake(vault, server):
+def attach(vault, server):
     server.now = int(time())
     server.broadcasts = 0
     server.script = b"\x00\x20" + c.sha256(witness(vault))
     server.parent = tx_bytes(secrets.token_bytes(32) + le(0, 4), le(0xFFFFFFFF, 4),
                              [txout(100000000, server.script)] * 25)
     server.txid = hash256(server.parent)[::-1].hex()
-    worker = threading.Thread(target=server.serve_forever)
+
+
+@contextmanager
+def backend_running(server):
+    server.now, server.broadcasts = int(time()), 0
+    worker = threading.Thread(target=server.serve_forever, kwargs={"poll_interval": .05})
     worker.start()
     try:
-        yield server.txid
+        yield server
     finally:
         server.shutdown()
         worker.join(timeout=5)
         c.insist(not worker.is_alive(), "fake backend failed to stop")
 
 
+@contextmanager
+def fake(vault, server):
+    attach(vault, server)
+    with backend_running(server):
+        yield server.txid
+
+
 def installed(root, count, inventory, surfaces=False, limits=False):
     binary = root / "btc-policy-node"
     shutil.copyfile(BIN / binary.name, binary)
     binary.chmod(0o755)
-    with http.server.ThreadingHTTPServer((HOST, 0), Fake) as backend:
+    with http.server.ThreadingHTTPServer((HOST, 0), Fake) as backend, backend_running(backend), ExitStack() as nodes:
         ports = available_ports(5)
         backend.disable_wallet = surfaces
-        auth = base64.b64encode(b"fixture:" + c.secret(inventory, 16)).decode()
+        backend.wallet_gate = threading.Event()
+        auth = base64.b64encode(b"fixture:" + c.secret(inventory, 16).hex().encode()).decode()
         config = {"rpc_addr": f"{HOST}:{backend.server_port}", "auth": auth}
-        spawn = guardians(root, binary, inventory)
-        vault = c.create(root, inventory, backends=[config]*5, listen_ports=ports, spawn=spawn)
-        port_of = [vault.configs[i][0]["listen_port"] for i in range(5)]
-        with ExitStack() as nodes, fake(vault, backend) as txid:
-            for member in vault.members:
-                nodes.enter_context(member)
-            setups = list(c.startups(vault))[:count]
-            if surfaces:
-                for _, path, child, expected in setups:
-                    child.start(path)
-                    c.insist(b"".join(child.line() for _ in expected.splitlines()) == expected,
-                             "surface fixture startup")
-                    stream = child.process.stderr
-                    c.insist(select.select([stream], [], [], 5)[0], "wallet boot warning missing")
-                    warning = os.read(stream.fileno(), 4096)
-                    c.insist(warning.count(b"WARNING: wallet RPC unavailable, using slow vault scans\n") == 1,
-                             "wallet boot warning")
-                for i, *_ in setups:
-                    check_health(read_surface(port_of[i], "/healthz"), False, wallet=False)
-                    c.insist(read_surface(port_of[i], "/pending") == {"pending": []}, "fresh pending")
-                    c.insist(read_surface(port_of[i], "/events?since=0") == {"alerts": [], "cursor": 0},
-                             "fresh events")
-                print(f"{count} installed nodes served health, pending and events without wallet RPC.")
-                return
-            # Isolate the local signing assertions from a live relay quorum.
-            for i, path, child, expected in setups:
-                with child:
-                    duplicate = subprocess.run([binary, "--ceremony", child.folder], input=b"", capture_output=True,
-                                               timeout=5)
-                    c.insist(duplicate.returncode == 140, "a second ceremony opened the guardian's folder")
-                    with socket.socket() as occupied:
-                        occupied.bind((HOST, port_of[i]))
-                        occupied.listen()
-                        child.start(path, expect=124)
-                        c.insist((child.folder / "ceremony.sock").is_socket() and child.process.poll() is None,
-                                 "a refused bind ended the ceremony")
-                        c.insist(GENERATION not in os.listxattr(path), "a refused bind claimed the configuration")
-                    # The claim itself fails after every check and the bind, as when another start
-                    # claims the inode first: the start is refused and the guardian keeps waiting.
-                    backend.on_call = lambda: os.setxattr(path, GENERATION, b"1")
-                    try:
-                        claimed = child.start(path, expect=123)
-                    finally:
-                        backend.on_call = None
-                    c.insist(claimed.stderr == b"configuration generation has already run\n" and
-                             (child.folder / "ceremony.sock").is_socket() and child.process.poll() is None,
-                             "a failed generation claim ended the ceremony")
-                    os.removexattr(path, GENERATION)
-                    checks = getattr(backend, "wallet_checks", 0)
-                    # The wallet driver's first read waits, so only the startup probe can have
-                    # set the flag before it.
-                    backend.wallet_gate = threading.Event()
-                    child.start(path)
-                    try:
-                        lines = b"".join(child.line() for _ in expected.splitlines())
-                    except ValueError as error:
-                        raise ValueError(f"{error}. Last fake method {getattr(backend, 'last_method', 'none')}") from None
-                    c.insist(lines == expected, f"installed node {i} startup identity")
-                    expected_port = vault.configs[i][0]["listen_port"]
-                    health = read_surface(expected_port, "/healthz")
-                    c.insist(health["vault_wallet_serving"] is False,
-                             "the node advertised a vault wallet after only a write probe")
-                    backend.wallet_gate.set()
-                    # The fake has no wallet RPC beyond createwallet, so the node's own wallet
-                    # driver fails its first check and the flag must stay false after it.
-                    deadline = monotonic() + 15
-                    while getattr(backend, "wallet_checks", 0) == checks and monotonic() < deadline:
-                        sleep(0.05)
-                    sleep(0.5)
-                    c.insist(getattr(backend, "wallet_checks", 0) > checks and
-                             read_surface(expected_port, "/healthz")["vault_wallet_serving"] is False,
-                             "the node advertised a vault wallet after its wallet failed")
-                    if limits:
-                        connection_limits(expected_port)
-                        return
+        vault = c.create(root, inventory, backends=[config]*5, listen_ports=ports, spawn=guardians(root, binary, inventory))
+        attach(vault, backend)
+        txid = backend.txid
+        for member in vault.members:
+            nodes.enter_context(member)
+        attempt = setup.attempt()
+        for i, configuration, child in list(c.startups(vault))[:count]:
+            # Ingress fixtures run without a live relay quorum.
+            with child:
+                child.start(configuration, vault.pins, attempt)
+                child.serving_line()
+                expected_port = vault.configs[i][0]["listen_port"]
+                health = read_surface(expected_port, "/healthz")
+                c.insist(not health["vault_wallet_serving"], "the node advertised a vault wallet after only a write probe")
+                backend.wallet_gate.set()
+                check_health(health, False, wallet=False)
+                c.insist(health["setup_attempt"] == c.tagged("btc-policy/setup-attempt/v0", bytes.fromhex(attempt)).hex(),
+                         "health does not identify the accepted setup attempt")
+                if limits:
+                    connection_limits(expected_port)
+                    return
+                if surfaces:
+                    c.insist(read_surface(expected_port, "/pending") == {"pending": []}, "fresh pending")
+                    c.insist(read_surface(expected_port, "/events?since=0") == {"alerts": [], "cursor": 0}, "fresh events")
+                else:
                     capped_refresh(expected_port, vault, txid)
                     refusal_checks(expected_port, vault, txid, 0, 100000000, refresh_signs=True)
-                    c.insist(os.getxattr(path, GENERATION) == b"1" and os.getxattr(path, LATCH) == b"",
-                             "installed configuration attributes")
-            c.insist(backend.broadcasts == 0, "installed node attempted broadcast")
-            # A guardian that stopped is gone, and so is its key: a new guardian process is a new
-            # key, and its start on the configuration of the one before is refused.
-            for i, path, _, _ in setups:
-                again = Guardian(binary, root / f"again-{i}", vault.pins)
-                with again:
-                    descriptors = Path(f"/proc/{again.process.pid}/fd")
-                    held = len(os.listdir(descriptors))
-                    restarted = again.start(path, expect=123)
-                    c.insist(restarted.stderr == b"configuration generation has already run\n",
-                             "installed generation refusal")
-                    copy = root / f"copy-{i}.toml"
-                    shutil.copyfile(path, copy)
-                    copy.chmod(0o600)
-                    cloned = again.call("--start", copy, expect=None)
-                    c.insist(cloned.returncode == 113 and cloned.stderr ==
-                             b"guardian signing public key is absent from the vault descriptor\n",
-                             "a guardian started on a copy of another guardian's configuration")
-                    # Only the public unsigned template crosses the socket: the requester sends no
-                    # credential, and the guardian refuses one sent past the requester.
-                    refusal = (b"the endorsement template holds a credential: it must be the public unsigned "
-                               b"template")
-                    leaked = again.call("--endorse", path, expect=144)
-                    c.insist(leaked.stderr == refusal + b"\n" and
-                             again.request(b"e\0" + path.read_bytes()) == b"144\n" + refusal,
-                             "a template that holds a backend credential was endorsed")
-                    malformed_template = root / "malformed-template.toml"
-                    malformed_template.write_bytes(b"[chain_backend]\nauth = \"public fixture\"\n[\n")
-                    refused = subprocess.run([binary, "--endorse", root / "absent", malformed_template],
-                                             capture_output=True, timeout=5)
-                    c.insist(refused.returncode == 10 and refused.stderr == b"invalid TOML configuration\n",
-                             "the endorsement requester sent a template it could not parse")
-                    # A start names an absolute path with no NUL byte; anything else is refused.
-                    for malformed in (b"s\0" + path.name.encode(), b"s\0" + bytes(path) + b"\0x", b"x\0/"):
-                        c.insist(again.request(malformed) == b"142\nmalformed ceremony request",
-                                 "a malformed ceremony request was not refused")
-                    # Each refusal closes the configuration it opened; the guardian keeps waiting.
-                    end = monotonic() + 5
-                    while len(os.listdir(descriptors)) != held and monotonic() < end:
-                        sleep(0.05)
-                    c.insist(len(os.listdir(descriptors)) == held, "a refused start kept its configuration open")
-        failed_output = root / "failed-output"
-        failed_output.mkdir(mode=0o700)
-        with open("/dev/full", "wb") as full:
-            failed = subprocess.run([binary, "--ceremony", failed_output, "--allow-weak-kdf"],
-                                    input=b"1234\n5678\n", stdout=full, stderr=subprocess.PIPE, timeout=5)
-        c.insist(failed.returncode == 136 and not (failed_output / "ceremony.sock").exists(),
-                 "bundle output failure did not report 136 and remove the socket")
-        # The weak PIN cost announces itself once on each ceremony it lowers. A ceremony
-        # at the real cost says nothing of it, and an inherited variable lowers nothing.
-        c.insist(failed.stderr.count(WEAK_COST_WARNING) == 1, "the weak PIN cost flag was not announced once")
-        folder = root / "real-cost"
-        folder.mkdir(mode=0o700)
-        equal = subprocess.run([binary, "--ceremony", folder], input=b"1234\n1234\n",
-                               env={"BTC_POLICY_ALLOW_WEAK_KDF": "1"}, capture_output=True, timeout=5)
-        c.insist(equal.returncode == 137 and WEAK_COST_WARNING not in equal.stderr,
-                 "the weak PIN cost announcement differs")
-
-
-def start_fault(root, inventory):
-    """A start whose checks raise a fault, rather than return a refusal, is refused like any step
-    before the claim, and the guardian waits for a corrected start. The fault: the guardian's
-    error stream is full when its start warns that the wallet RPC is unavailable."""
-    binary = root / "btc-policy-node"
-    shutil.copyfile(BIN / binary.name, binary)
-    binary.chmod(0o755)
-    with http.server.ThreadingHTTPServer((HOST, 0), Fake) as backend, open("/dev/full", "wb") as full:
-        backend.disable_wallet = True
-        auth = base64.b64encode(b"fixture:" + c.secret(inventory, 16)).decode()
-        config = {"rpc_addr": f"{HOST}:{backend.server_port}", "auth": auth}
-        others = guardians(root, binary, inventory)
-
-        def spawn(index, pins):
-            # The first guardian runs at the real PIN cost, which prints nothing to its full stream.
-            return Guardian(binary, root / "guardian-0", pins, flags=(), stderr=full) if index == 0 \
-                else others(index, pins)
-        vault = c.create(root, inventory, backends=[config]*5, listen_ports=available_ports(5), spawn=spawn)
-        with ExitStack() as nodes, fake(vault, backend):
-            for member in vault.members:
-                nodes.enter_context(member)
-            rows = list(c.startups(vault))
-            _, path, child, expected = next(row for row in rows if row[2].folder == root / "guardian-0")
-            refused = child.start(path, expect=143)
-            c.insist(refused.stderr.startswith(b"start failed before the generation claim: ") and
-                     (child.folder / "ceremony.sock").is_socket() and child.process.poll() is None and
-                     GENERATION not in os.listxattr(path), "a fault raised during a start ended the guardian")
-            # `MAN-36`: no signature covers the values outside the manifest hash, so the guardian holds a start
-            # to the template it endorsed last.
-            template = next(child.folder.glob("unsigned-*.toml"))
-            operator = '\n[escape_operator]\nendpoint = "127.0.0.1:19700"\nrecipient = 1\ncredential_hex = "{}"\n'
-            for name in ("hold_secs", "duress_delay_secs", "max_attempts", "backoff_schedule", "rpc_addr",
-                         "max_active_candidates", "escape_operator"):
-                texts = path.read_text(), template.read_text()
-                if name == "max_active_candidates":
-                    changed = [text.replace("\nmax_msg_bytes", f"\n{name} = 1\nmax_msg_bytes", 1) for text in texts]
-                elif name == "escape_operator":
-                    changed = [text + operator.format(held) for text, held in zip(texts, (
-                        c.secret(inventory, 32).hex(),
-                        "REPLACE-ON-THE-GUARDIAN:64-hex-shared-with-the-escape-wallet"))]
-                else:
-                    # Of the backend, the port.
-                    line = re.compile(rf"^{name} = (\[?|\"[^:]*:)(\d+)", re.M)
-                    changed = [line.sub(lambda found: f"{name} = {found[1]}{int(found[2]) + 1}", text, count=1)
-                               for text in texts]
-                other, asked = child.folder / "other.toml", child.folder / "asked.toml"
-                other.write_text(changed[0])
-                asked.write_text(changed[1])
-                refusal = child.start(other, expect=148)
-                c.insist(b"this guardian endorsed last" in refusal.stderr, f"a start with another {name}")
-                child.call("--endorse", asked)
-                child.start(path, expect=148)
-                # Nothing listens on the other backend port.
-                child.start(other, expect=120 if name == "rpc_addr" else 143)
-                child.call("--endorse", template)
-            backend.disable_wallet = False
-            # The start's last read of the backend fails.
-            backend.lost = iter((False, True))
-            child.start(path, expect=120)
-            c.insist(child.process.poll() is None and GENERATION not in os.listxattr(path), "one lost read ended the guardian")
-            child.start(path)
-            c.insist(b"".join(child.line() for _ in expected.splitlines()) == expected,
-                     "a corrected start after a fault did not serve")
-            node, path, child, _ = next(row for row in rows if row[2] is not child)
-            shown = os.read(child.process.stderr.fileno(), 4096)
-            c.insist(f"endorsed with hold_secs {c.FIXTURES['hold_secs']}, ".encode() in shown and
-                     shown.endswith(b"max_attempts 5, window_secs 3600, backoff_schedule [0], lockout_secs 900\n"),
-                     "the guardian did not show the values that no signature covers")
-            child.process.stdout.close()
-            child.start(path)
-            check_health(read_surface(vault.configs[node][0]["listen_port"], "/healthz"), False)
+        c.insist(backend.broadcasts == 0, "installed node attempted broadcast")
 
 
 def run_worker(root, path, endpoint, mode, *extra, wrap=()):
@@ -800,7 +640,7 @@ def thread_shortage(root):
     wrap = (shutil.which("strace"), "-f", "-qq", "-o", "/dev/null", "-e", "trace=clone3",
             "-e", "inject=clone3:error=EAGAIN:when=2..3")
     with run_worker(root, path, f"{HOST}:{endpoint}", "shed", wrap=wrap) as child:
-        c.insist(child.line() == b"adopted clear\n" and child.line() == b"ready\n", "thread fixture readiness")
+        c.insist(child.line() == b"fresh process\n" and child.line() == b"ready\n", "thread fixture readiness")
         for _ in range(3):
             c.insist(read_surface(endpoint, "/healthz")["serving"], "a refused thread ended the listener")
     path = root / "refused-start"
@@ -808,57 +648,9 @@ def thread_shortage(root):
     for name, mask in (("first.slot", 1), ("second.slot", 0)):
         (root / name).write_bytes(bytes(32) + bytes([mask]))
     with run_worker(root, path, f"{HOST}:{port()}", "refused-start", wrap=(*wrap[:-1], wrap[-1].replace("2..3", "2..50"))) as child:
-        c.insist(child.line() == b"adopted clear\n" and child.line() == b"deadline kept\n",
+        c.insist(child.line() == b"fresh process\n" and child.line() == b"deadline kept\n",
                  "the deadline stood still while a thread could not start")
 
-
-def checkpoints(root):
-    for mode in ("before-marker", "after-marker", "before-latch", "after-latch"):
-        path = root / mode
-        path.write_bytes(b"test fixture\n")
-        endpoint = f"{HOST}:{port()}"
-        before = set(root.iterdir())
-        with run_worker(root, path, endpoint, mode) as child:
-            c.insist(child.line() == b"adopted clear\n", "fresh latch not clear")
-            expected = {
-                "before-marker": b"bound before claim\n",
-                "after-marker": b"ready\n",
-            }.get(mode, b"latch checkpoint\n")
-            child.fixture_line(expected)
-        c.insist(set(root.iterdir()) == before and path.read_bytes() == b"test fixture\n", "persisted extra state")
-        expected = b"1" if mode == "after-latch" else b""
-        c.insist(os.getxattr(path, LATCH) == expected, "wrong latch after kill")
-        c.insist(set(os.listxattr(path)) == ({LATCH} if mode == "before-marker" else {LATCH, GENERATION}),
-                 "wrong attribute inventory")
-        alias = root / (mode + "-alias")
-        os.link(path, alias)
-        with run_worker(root, alias, endpoint, "load") as restarted:
-            actual = restarted.line()
-            c.insist(actual == (b"adopted locked\n" if expected else b"adopted clear\n"), "latch not adopted")
-            code = restarted.process.wait(timeout=10)
-            c.insist(code == (0 if mode == "before-marker" else 123), "generation refusal across hardlink")
-
-    path = root / "bind"
-    path.write_bytes(b"test fixture\n")
-    with socket.socket() as occupied:
-        occupied.bind((HOST, 0))
-        occupied.listen(1)
-        endpoint = f"{HOST}:{occupied.getsockname()[1]}"
-        with run_worker(root, path, endpoint, "after-marker") as child:
-            c.insist(child.line() == b"adopted clear\n", "bind fixture did not load")
-            c.insist(child.process.wait(timeout=10) == 124, "occupied listener did not refuse")
-        c.insist(GENERATION not in os.listxattr(path), "marker created before bind succeeded")
-    with run_worker(root, path, endpoint, "after-marker") as child:
-        c.insist(child.line() == b"adopted clear\n" and child.line() == b"ready\n", "bind retry failed")
-    path = root / "bind-address"
-    path.write_bytes(b"test fixture\n")
-    with run_worker(root, path, f"0.0.0.0:{port()}", "after-marker") as child:
-        c.insist(child.line() == b"adopted clear\n", "non-loopback fixture did not load")
-        try:
-            code = child.process.wait(timeout=2)
-        except subprocess.TimeoutExpired:
-            code = None
-        c.insist(code == 124, "non-loopback listener was accepted")
 
 
 def fault_checks(root, inventory):
@@ -869,15 +661,13 @@ def fault_checks(root, inventory):
         return (b'{"spend":{"spend":"cHNidP8=","escape":"cHNidP8=","pin":"' + pin +
                 b'","nonce":"00","expiry":1,"policy_version":1,"coord_sig":"00"}}')
 
-    for case in ("sign", "store", "outer", "late", "shed", "write-failed"):
+    for case in ("sign", "store", "outer", "late", "shed"):
         path = root / case
-        mode = "sign" if case == "write-failed" else case
+        mode = case
         path.write_bytes(b"test fixture\n")
         endpoint = port()
         with run_worker(root, path, f"{HOST}:{endpoint}", mode) as child:
-            c.insist(child.line() == b"adopted clear\n" and child.line() == b"ready\n", "fault worker readiness")
-            if case == "write-failed":
-                os.removexattr(path, LATCH)
+            c.insist(child.line() == b"fresh process\n" and child.line() == b"ready\n", "fault worker readiness")
             if mode == "shed":
                 with ThreadPoolExecutor(max_workers=2) as pool:
                     accepted = [pool.submit(request, endpoint, "POST", "/sign", body(pin)) for pin in (normal, duress)]
@@ -898,7 +688,6 @@ def fault_checks(root, inventory):
                         reply = response.read()
                     c.insist(reply.startswith(b"HTTP/1.1 408 ") and reply.count(b"HTTP/1.1 ") == 1,
                              "late fault did not yield exactly one deadline response")
-                c.insist(os.getxattr(path, LATCH) == b"", "late job failed before deadline")
                 child.process.stdin.write(b"continue\n")
             else:
                 c.insist(request(endpoint, "POST", "/sign", body(normal))[0] == 500, "fault HTTP status")
@@ -906,10 +695,6 @@ def fault_checks(root, inventory):
             check_health(read_surface(endpoint, "/healthz"), mode != "outer")
             pending = (200, b'{"pending":[]}') if mode == "outer" else (500, b'{"error":"pending snapshot failed"}')
             c.insist(request(endpoint, "GET", "/pending") == pending, "pending poison response")
-            if case == "write-failed":
-                c.insist(LATCH not in os.listxattr(path), "latch failure fixture wrote the attribute")
-            else:
-                c.insist(os.getxattr(path, LATCH) == (b"" if mode == "outer" else b"1"), "fault latch bytes")
 
 
 def raw_exchange(endpoint, data):
@@ -1010,7 +795,7 @@ def receive_heap(root, inventory):
     first, second, unframed, overflow, header, stalled = (c.secret(inventory, 24).hex().encode() for _ in range(6))
     inventory.extend((first, second, unframed, overflow, header, stalled))
     with run_worker(root, path, f"{HOST}:{endpoint}", "shed") as child:
-        c.insist(child.line() == b"adopted clear\n" and child.line() == b"ready\n", "heap worker readiness")
+        c.insist(child.line() == b"fresh process\n" and child.line() == b"ready\n", "heap worker readiness")
 
         def clear(markers):
             found, _ = scan(child.process.pid, markers)
@@ -1081,7 +866,7 @@ def main():
                                            "heap", "reply-heap", "connection-limits"))
     parser.add_argument("--ram-worker", action="store_true", help=argparse.SUPPRESS)
     args = parser.parse_args()
-    # The node reads its configuration, and the lifecycle fixtures, only from an owner-only file (MAN-33).
+    # The offline fixture files are scoped to this private run.
     os.umask(0o077)
     if not args.ram_worker:
         script = Path(__file__).resolve()
@@ -1098,14 +883,9 @@ def main():
                 print(f"Installed revision-5 node: {args.count} startup(s), refusals and acceptance passed")
                 (root / "surfaces").mkdir()
                 installed(root / "surfaces", 1, inventory, surfaces=True)
-                (root / "start-fault").mkdir()
-                start_fault(root / "start-fault", inventory)
-                print("Installed revision-5 node: a fault raised before the claim left the guardian waiting")
         if args.only in (None, "checkpoints"):
             (root / "checkpoints").mkdir()
-            checkpoints(root / "checkpoints")
             thread_shortage(root / "checkpoints")
-            print("Lifecycle checkpoints: marker, latch, bind and generation passed")
         if args.only in (None, "faults"):
             (root / "faults").mkdir()
             fault_checks(root / "faults", inventory)

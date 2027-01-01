@@ -96,9 +96,9 @@ def artifactLimit (name : String) : Option Nat :=
   match shared.find? (·.filename == name) with
   | some file => some file.limit
   | none =>
-    if name == "ceremony.json" || begins name "node-" then some Node.Configuration.maxBytes
+    if name == "configuration.toml" then some Node.Configuration.maxBytes
     else if name == "descriptor-backup.json" then some 16384
-    else if begins name "endorsement-" then some 256 else none
+    else none
 
 /-- Refuses the bytes of a listed artifact over its limit, before they are parsed or written. -/
 def withinLimit (name : String) (bytes : Option ByteArray) : Run ByteArray := do

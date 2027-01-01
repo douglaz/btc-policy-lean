@@ -10,12 +10,11 @@ Runs inside the desk namespace of a pilot that deploy/pilot/up.sh booted:
     deploy/pilot/desk.sh --state-dir DIR python3 -I deploy/pilot/soak.py status --state-dir DIR
     deploy/pilot/desk.sh --state-dir DIR python3 -I deploy/pilot/soak.py stop --state-dir DIR
 
-init starts and syncs the six Bitcoin Core instances, seals the vault on the five VMs with the
-single-session ceremony (each guardian draws its key and reads its PINs in one process, endorses
-its template and starts in that same process), funds it with three units and starts `watch`
-with its log and alert hook. A guardian reads its PINs from a FIFO on its VM's tmpfs, so they
-pass through no file, and it outlives the SSH session that started it. Everything init starts
-keeps running when it returns. --rust-members picks the VMs that run btc-policy-node-rs, as in
+init starts and syncs the six Bitcoin Core instances, sets up the vault on the five VMs, funds
+it with three units and starts `watch` with its log and alert hook. Each guardian draws its key
+and holds the PIN slots in the process that serves it. Host credentials and the pairing code
+pass through pipes on the VM. The guardian outlives the SSH session that started it. Everything
+init starts keeps running when it returns. --rust-members picks the VMs that run btc-policy-node-rs, as in
 drills.py; the soak's record keeps the choice for the other commands.
 
 check reads every guardian process, `status`, the chain and the `watch` log, and fails on any
@@ -113,30 +112,25 @@ class Recorded:
 
 
 class SoakGuardian(d.Guardian):
-    """A guardian that outlives the SSH session that started it. Its PINs reach its standard input
-    through a FIFO on the VM's tmpfs, and what it prints goes to node.out there."""
+    """A detached guardian whose pairing code crosses an SSH pipe without entering the log."""
 
     def __init__(self, vault, vm, attach=False):
         self.vault, self.vm, self.folder, self.child = vault, vm, vault.remote, None
         if attach:
             return
         pilot, folder = vault.pilot, vault.remote
-        typed = b"".join(pin + b"\n" for pin in vault.pins)
-        pilot.ssh(vm, d.REMOTE_IDENTITY +
-                  f"ulimit -c 0; umask 077; mkdir -p {folder} && cd {folder} && mkfifo pins || exit 1; "
-                  "trap 'rm -f pins' EXIT; "
-                  f"nohup {pilot.node(vm)} --ceremony {folder} {' '.join(pilot.flags)} < pins > node.out 2> node.err & "
-                  'pid=$!; token "$pid" > node.pid.start && printf "%s\\n" "$pid" > node.pid && '
-                  "timeout 30 sh -c 'cat > pins'", stdin=typed)
-        self.bundle = until(self.printed_bundle, 600, f"guardian-{vm}'s public bundle")
-        d.check_bundle(self.bundle)
-
-    def printed_bundle(self):
-        insist(self.alive(), f"the guardian on guardian-{self.vm} exited during the ceremony")
-        try:
-            return json.loads(self.text("bundle.json"))
-        except ValueError:
-            return None
+        args, typed = self.arguments()
+        display = "setup-display"
+        result = pilot.ssh(vm, d.REMOTE_IDENTITY +
+            f"ulimit -c 0; umask 077; mkdir -p {folder} && cd {folder} && mkfifo host-input {display} || exit 1; "
+            f"trap 'rm -f host-input {display}' EXIT; "
+            f"nohup {pilot.node(vm)} {args} < host-input > {display} 2> node.err & "
+            'pid=$!; token "$pid" > node.pid.start && printf "%s\n" "$pid" > node.pid && '
+            f"timeout 30 sh -c 'cat > host-input' && exec 3<{display} && "
+            'IFS= read -r code <&3 && printf "%s\n" "$code" || exit 1; '
+            'cat <&3 > node.out 2>/dev/null &', stdin=typed, timeout=180)
+        self.code = result.stdout.decode().strip()
+        d.setup.code_parts(self.code)
 
     def text(self, name):
         return self.vault.pilot.ssh(self.vm, f"cat {self.folder}/{name}", expect=None).stdout.decode(errors="replace")
@@ -144,7 +138,7 @@ class SoakGuardian(d.Guardian):
     def served(self, node):
         until(lambda: self.text("node.out").endswith("serving point reached\n"), 120,
               f"node {node} on guardian-{self.vm} to reach its serving point")
-        return [line.encode() + b"\n" for line in self.text("node.out").split("}\n", 1)[1].splitlines()]
+        return [line.encode() + b"\n" for line in self.text("node.out").splitlines()]
 
     def alive(self):
         return self.vault.pilot.ssh(self.vm, d.remote_process(f"{self.folder}/node.pid", "matches"),
@@ -234,12 +228,11 @@ class Soak:
         vault.folder = pilot.desk / vault.name
         vault.secrets = pilot.keys / vault.name
         vault.hook, vault.journal, vault.log = d.Hook(vault.folder), vault.folder / "journal", vault.folder / "watch.jsonl"
-        vault.sealed = vault.folder / "ceremony" / "assembly" / "sealed"
+        vault.sealed = vault.folder / "setup" / "sealed"
         vault.manifest = json.loads((vault.sealed / "manifest.json").read_text())
         vault.policy = facts["policy"]
         vault.key, vault.user = vault.secrets / "coordinator.key", vault.secrets / "signer" / "key"
         vault.cold = [vault.secrets / f"cold-{index}" / "key" for index in range(3)]
-        vault.pins = tuple(pin.encode() for pin in secrets["pins"])
         vault.vms = facts["vms"]
         vault.members = [SoakGuardian(vault, vm, attach=True) for vm in vault.vms]
         vault.guardians, vault.watching = dict(enumerate(vault.members)), {}
@@ -348,7 +341,9 @@ def spend(soak):
     name = f"spend-{facts['spends'] + 1}-{int(time.time())}"
     planned = vault.plan(name, pilot.unit // 20)
     begin_transaction(soak, "spend", planned[1]["hot.psbt"])
-    reply, hot, _ = vault.spend(name, pilot.unit // 20, vault.pins[0], node=node, planned=planned)
+    from getpass import getpass
+    pin = getpass("Normal PIN for the soak spend: ").encode()
+    reply, hot, _ = vault.spend(name, pilot.unit // 20, pin, node=node, planned=planned)
     insist(reply.startswith(f"node {node} accepted"), f"the soak's Hot spend: {reply}")
     absent = vault.silent(hot, vault.policy["hold_secs"] - 5, "the soak's Hot spend")
     vault.released(hot, 120, "the soak's Hot spend")
@@ -426,9 +421,8 @@ def init(args):
         vault = SoakVault(pilot, chain, args.name, port=PORT)
         soak.facts.update({"vms": vault.vms, "policy": vault.policy, "wallet_id": vault.manifest.get("wallet_id", ""),
                            "desk_rpc": chain.desk.rpc, "miner": chain.address if chain.regtest else None})
-        d.c.write_private(soak.secrets, json.dumps({"pins": [pin.decode() for pin in vault.pins],
-                                                   "cores": [core.password for core in chain.daemons],
-                                                   "inventory": [value.hex() for value in pilot.inventory]}) + "\n")
+        d.c.write_private(soak.secrets, json.dumps({"cores": [core.password for core in chain.daemons],
+                                                   "inventory": [value.hex() for value in pilot.inventory if value not in vault.pins]}) + "\n")
         soak.facts["funding"] = funding = []
         # Persist the metadata before the first wallet call. Its response can be lost after broadcast.
         soak.save()

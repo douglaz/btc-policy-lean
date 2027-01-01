@@ -92,7 +92,7 @@ class Guardian(http.server.BaseHTTPRequestHandler):
         if self.path == "/healthz":
             tick = int(time.time()) - step["age"]
             return self.reply(200, {"serving": True, "locked_down": step["locked"], "last_deadline_tick": tick,
-                                    "generation_claimed": True, "vault_wallet_serving": True, **step["chain"]})
+                                    "setup_attempt": "aa" * 32, "vault_wallet_serving": True, **step["chain"]})
         if self.path == "/pending":
             if server.turned_away < step["busy"]:
                 server.turned_away += 1
@@ -312,7 +312,7 @@ def crowded(ports, operator, sealed, desk, journal, healthy, spent):
 def stage(root, node, operator, inventory):
     """A sealed vault, the ports where its guardians would serve, and a desk whose record holds one commitment."""
     ports = l.available_ports(5)
-    auth = {"auth": base64.b64encode(b"fixture:" + c.secret(inventory, 16)).decode()}
+    auth = {"auth": base64.b64encode(b"fixture:" + c.secret(inventory, 16).hex().encode()).decode()}
     (root / "vault").mkdir()
     vault = k.ceremony(root / "vault", node, operator, inventory, ports=ports, backends=["127.0.0.1:8332"] * 5,
                        secrets_for=lambda _: auth)

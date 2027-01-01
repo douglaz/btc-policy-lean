@@ -37,8 +37,8 @@ ABSENT, LOST, FOREIGN, ACCEPT, LONGER = object(), object(), object(), object(), 
 NULL, ERROR = object(), object()
 # The shortest watch of a run that must end by its deadline: a loaded machine still reaches every guardian in it.
 TTL, GRACE = 6, 1
-# The templates of these guardians state no combine slack, so it is the default of 180 seconds.
-SHORT = (f"warning: --watch-grace-secs {GRACE} is below 240, the longest combine_slack_secs of the sealed templates (180) and "
+# The common configuration leaves combine slack at its default of 180 seconds.
+SHORT = (f"warning: --watch-grace-secs {GRACE} is below 240, the combine_slack_secs in configuration.toml (180) and "
          "the 60 s between two polls: the watch can end before a late broadcast\n")
 
 
@@ -469,7 +469,7 @@ def check(bindir, only):
     with c.ram_folder("policy-submit-") as root, l.stopping_guardians():
         operator = bindir / "btc-policy-operator"
         *ports, spare = l.available_ports(6)
-        auth = {"auth": base64.b64encode(b"fixture:" + c.secret(inventory, 16)).decode()}
+        auth = {"auth": base64.b64encode(b"fixture:" + c.secret(inventory, 16).hex().encode()).decode()}
         (root / "vault").mkdir()
         vault = k.ceremony(root / "vault", bindir / "btc-policy-node", operator, inventory, ports=ports,
                            backends=["127.0.0.1:8332"] * 5, secrets_for=lambda _: auth, more=[f"{l.HOST}:{spare}"])

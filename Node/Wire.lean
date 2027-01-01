@@ -285,22 +285,45 @@ private def materialize (body : @& ByteArray) (span : Span) : ByteArray := Id.ru
 inductive FieldKind where
   | string (maxBytes : Nat)
   | uint (exclusiveMax : Nat)
+  | strings
+  | boolean
 
 inductive Field where
   | string (start stop size : Nat)
   | uint (value : Nat)
+  | strings (spans : Array (Nat × Nat × Nat))
+  | boolean (value : Bool)
 
 def Field.bytes (body : @& ByteArray) : Field → ByteArray
   | .string start stop size => materialize body ⟨start, stop, size⟩
-  | .uint _ => .empty
+  | _ => .empty
 
 def Field.matches (body : @& ByteArray) (text : String) : Field → Bool
   | .string start stop size => equalsName body ⟨start, stop, size⟩ text
-  | .uint _ => false
+  | _ => false
 
-private def Field.width : Field → Nat
+def Field.width : Field → Nat
   | .string _ _ size => size
-  | .uint _ => 0
+  | _ => 0
+
+def Field.texts (body : @& ByteArray) : Field → Option (List String)
+  | .strings spans => spans.toList.mapM fun (start, stop, size) =>
+    String.fromUTF8? (materialize body ⟨start, stop, size⟩)
+  | _ => none
+
+private def stringsField : Parser Field := do
+  expect 91
+  whitespace
+  let mut spans := #[]
+  unless ← take 93 do
+    repeat
+      let span ← quoted
+      spans := spans.push (span.start, span.stop, span.size)
+      whitespace
+      if ← take 93 then break
+      expect 44
+      whitespace
+  return .strings spans
 
 /-- A value of its kind. A plain string holds no escape. -/
 private def fieldValue (kind : FieldKind) (plain : Bool) : Parser Field := do
@@ -310,6 +333,14 @@ private def fieldValue (kind : FieldKind) (plain : Bool) : Parser Field := do
     if span.size > bound || (plain && span.stop - span.start != span.size) then malformed
     else pure (.string span.start span.stop span.size)
   | .uint bound => Field.uint <$> uint bound
+  | .strings => stringsField
+  | .boolean =>
+    if ← take 116 then
+      expect 114; expect 117; expect 101
+      return .boolean true
+    else
+      expect 102; expect 97; expect 108; expect 115; expect 101
+      return .boolean false
 
 /-- The members `schema` names in a response object, each at most once. A member it does not
     name is skipped, whatever its value (`WIR-4`). -/
@@ -380,6 +411,37 @@ def fields (body : ByteArray) (schema : List (String × FieldKind))
       whitespace
     unless (← get) == body.size do malformed
     return values.filterMap id
+  return (← (parse body).run 0).1
+
+/-- Locate a top-level array of strings for removal before the public JSON parser runs. -/
+def stringListField (body : ByteArray) (key : String) :
+    Except BodyError (Array Field × Nat × Nat) := do
+  let parse : Parser (Array Field × Nat × Nat) := do
+    whitespace
+    expect 123
+    whitespace
+    let mut result := none
+    unless ← take 125 do
+      repeat
+        let name ← quoted
+        whitespace
+        expect 58
+        whitespace
+        if equalsName body name key then
+          unless result.isNone do malformed
+          let start ← get
+          let .strings spans ← stringsField | malformed
+          let stop ← get
+          result := some (spans.map (fun (a, b, c) => .string a b c), start, stop)
+        else skipValue 63
+        whitespace
+        if ← take 125 then break
+        expect 44
+        whitespace
+    whitespace
+    unless (← get) == body.size do malformed
+    let some found := result | malformed
+    return found
   return (← (parse body).run 0).1
 
 structure Body where

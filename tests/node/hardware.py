@@ -1,13 +1,4 @@
-"""The hardware-signer option of the ceremony (`MAN-47`, `MAN-48`), on vaults whose every key is a published
-constant. No guardian process and no backend runs.
-
-`WIR-44`: the two published inputs seal the published wallet policy file, descriptor and `wallet_id`.
-`CNF-186`: without the option the ceremony writes the bytes that the program published before it wrote
-(`tests/vectors/ceremony/without-option.json`), and a half-given option is refused. `CNF-187`: the offline
-verifier, `backup verify` and `backup challenge` refuse every other text of the file, and hold the index to
-it. `CNF-114`: `ceremony assemble` writes nothing before the recovery timelock is confirmed. `CNF-188`: the option's
-comparisons. `CNF-189`: the challenge's derivation fields. `CNF-190`, `CNF-191`: the pairs and outputs that a
-device cannot refuse, given to the offline validator and to `spend submit`."""
+"""Hardware-signer setup, wallet policy artifacts and derivation fields for published vaults."""
 
 import argparse
 from concurrent.futures import ThreadPoolExecutor
@@ -29,10 +20,12 @@ import ceremony as c
 from ceremony import insist
 import journey as j
 import lifecycle as l
+import kit as k
+import setup_wire as setup
+from contextlib import ExitStack
 
 ROOT = Path(__file__).resolve().parents[2]
 VAULTS = json.loads((ROOT / "tests/vectors/protocol-vectors.json").read_text())["wallet_policy"]
-BEFORE = ROOT / "tests/vectors/ceremony/without-option.json"
 POLICY = "wallet-policy.json"
 VERSIONS = {"bitcoin": 0x0488B21E, "signet": 0x043587CF, "regtest": 0x043587CF}
 HARD = 1 << 31
@@ -121,8 +114,7 @@ class Desk:
                 "hot_allowlist": [single(self.hot)],
                 "policy": policy | {"max_derivation_index": 20, "max_msg_bytes": c.MAX_MSG_BYTES},
                 "guardians": [{"signing_pubkey": held.signing_pubkey, "channel_pubkey": held.channel_pubkey,
-                               "endpoints": [f"10.0.0.{index + 1}:9000"], "chain_backend": "127.0.0.1:8332"} |
-                              ({"parent_pubkey": held.parent_pubkey} if option else {})
+                               "parent_pubkey": held.parent_pubkey}
                               for index, held in enumerate(self.guardians)]}
         if option:
             return spec | {"wallet_policy": True, "user_xpub": self.user.text(),
@@ -140,23 +132,39 @@ class Desk:
         self.count += 1
         return self.root / f"case-{self.count}"
 
-    def assemble(self, spec, typed="yes\n"):
-        given, out = self.root / "ceremony.json", self.fresh()
-        given.write_text(c.dump(spec))
-        return out, self.run(self.operator, "ceremony", "assemble", "--spec", given, "--out", out, typed=typed)
+    def setup(self, spec, typed="yes\n"):
+        output = self.fresh()
+        candidates = (seed("coordinator"), seed("next coordinator"), self.user.secret,
+                      *(bytes.fromhex(row["parent_secret"]) for row in self.vault["guardians"]))
+        coordinator = next(scalar for scalar in candidates
+                           if c.public(scalar).hex() == spec["coordinator_auth_pubkey"])
+        key_file = self.root / "setup.key"
+        if key_file.exists():
+            key_file.unlink()
+        c.write_private(key_file, coordinator.hex() + "\n")
+        with ExitStack() as stack:
+            peers = []
+            for member, row in zip(self.guardians, spec["guardians"], strict=True):
+                def bundle(peer, route, body, row=row):
+                    return (200, row) if route == "pair" else NotImplemented
+                peers.append(stack.enter_context(setup.Stub(member, change=bundle)))
+            given = spec | {"guardians": [peer.code for peer in peers]}
+            if typed.endswith("\n") and typed not in ("\n",) and typed.strip() == typed[:-1]:
+                typed += "yes\n190725\n190725\n837516\n837516\n"
+            made = k.setup_run(self.operator, self.root, key_file, output, given, typed.encode())
+            self.paired = any(peer.calls for peer in peers)
+        made.stdout, made.stderr = made.stdout.decode(), made.stderr.decode()
+        return output, made
 
-    def seal(self, spec):
-        """The endorsed and sealed assembly of `spec`, and what both steps said."""
-        folder, made = self.assemble(spec)
-        insist(made.returncode == 0, f"assembly refused: {made.stderr}")
-        manifest = json.loads((folder / "manifest.json").read_text())
-        held = {member.signing_pubkey: member for member in self.guardians}
-        for node in manifest["nodes"]:
-            endorsement = held[node["signing_pubkey"]].endorse(manifest, node, None)
-            (folder / f"endorsement-{node['node_id']}.txt").write_text(endorsement + "\n")
-        done = self.run(self.operator, "ceremony", "seal", "--assembly", folder)
-        insist(done.returncode == 0, f"seal refused: {done.stderr}")
-        return folder, made.stdout.replace(str(folder), "FOLDER") + done.stdout.replace(str(folder), "FOLDER")
+    def make(self, spec):
+        lock = spec["recovery_timelock"]
+        seconds = (lock - (1 << 22)) * 512
+        days = seconds * 100 // 86400
+        answer = ("yes" if self.network != "bitcoin" or lock >= c.RECOVERY_LOCK else
+                  f"{seconds} seconds" if seconds < 86400 else f"{days // 100}.{days % 100:02} days")
+        folder, made = self.setup(spec, f"{answer}\n")
+        insist(made.returncode == 0, f"setup refused: {made.stderr}")
+        return folder, made.stdout.replace(str(folder), "FOLDER")
 
     def edited(self, edit):
         """A copy of the sealed set with `wallet-policy.json` changed and its index entry refreshed."""
@@ -178,13 +186,6 @@ def name(vault):
     return f"{vault['threshold']}-of-{len(vault['guardians'])}"
 
 
-def table(folder, said):
-    """What the ceremony left: the SHA-256 of each file of the assembly and the sealed set, and of its words."""
-    hashes = {str(path.relative_to(folder)): c.sha256(path.read_bytes()).hex()
-              for path in sorted(folder.rglob("*")) if path.is_file()}
-    return hashes | {"output": c.sha256(said.encode()).hex()}
-
-
 def published(desk):
     """WIR-44 and CNF-186: the published file, and nothing else changed by the option."""
     vault = desk.vault
@@ -192,7 +193,7 @@ def published(desk):
     for account, row in zip([desk.user, *desk.recovery], rows, strict=True):
         insist((account.text(), c.public(account.definite).hex(), account.derivation.hex()) ==
                (row["xpub"], row["pubkey"], row["derivation"]), "the harness derives another published account")
-    folder, _ = desk.seal(desk.spec())
+    folder, _ = desk.make(desk.spec())
     desk.sealed = sealed = folder / "sealed"
     manifest = json.loads((sealed / "manifest.json").read_text())
     insist((sealed / POLICY).read_bytes() == vault["wallet_policy_json"].encode(),
@@ -200,14 +201,9 @@ def published(desk):
     insist((manifest["vault_descriptor"], manifest["wallet_id"]) == (vault["vault_descriptor"], vault["wallet_id"]),
            "the ceremony sealed another descriptor or wallet_id than the published ones")
     insist(not (folder / POLICY).exists(), "the assembly wrote a copy of the wallet policy file")
-    plain, said = desk.seal(desk.spec(option=False))
-    before = json.loads(BEFORE.read_text())[name(vault)]
-    now = table(plain, said)
-    changed = sorted(path for path in before.keys() | now.keys() if before.get(path) != now.get(path))
-    insist(not changed, f"without the option the ceremony wrote other bytes than the published program: {changed}")
-    for path in plain.glob("sealed/*"):
-        insist(path.name == "backup-index.json" or path.read_bytes() == (sealed / path.name).read_bytes(),
-               f"the option changed {path.name}")
+    plain, _ = desk.make(desk.spec(option=False))
+    for name in ("descriptor.txt", "wallet-id.txt", "coordinator-auth.pubkey", "descriptor-backup.json"):
+        insist((plain / "sealed" / name).read_bytes() == (sealed / name).read_bytes(), f"the option changed {name}")
     insist({path.name for path in sealed.iterdir()} == {path.name for path in plain.glob("sealed/*")} | {POLICY},
            "the option added another file than the wallet policy")
     says(desk.run(desk.verifier, "verify", sealed), 0, vault["wallet_id"], "offline verification")
@@ -232,19 +228,20 @@ def confirmed(desk):
         answer = value if mainnet and value else "yes"
         fixed = [] if answer == "yes" else ["yes\n", f"{units}\n", f"{1 << 22 | units}\n"]
         for typed in ("", answer, "\n", f"{answer} \n", f"{answer.upper()}\n", *fixed):
-            out, made = desk.assemble(spec, typed)
+            out, made = desk.setup(spec, typed)
             insist(made.returncode == 1 and not out.exists(), f"the assembly of a lock of {days} was written after {typed!r}")
+            insist(not desk.paired, "a guardian was paired before the timelock confirmation")
             says(made, 1, "was not confirmed: nothing was written", f"a lock of {days} answered {typed!r}")
         before = int(time.time())
-        out, made = desk.assemble(spec, f"{answer}\n")
-        says(made, 0, f"recovery timelock: {lock}", f"a lock of {days} confirmed with {answer!r}")
+        out, made = desk.setup(spec, f"{answer}\n")
+        insist(made.returncode == 0, f"a lock of {days} confirmed with {answer!r} was refused")
         due = [time.strftime("%Y-%m-%d %H:%M UTC", time.gmtime(at + units * 512)) for at in (before, int(time.time()))]
         shown = [f"recovery timelock: {lock}, raw value {1 << 22 | units}\nearliest maturity for coins confirmed now: {at}\n"
                  for at in due]
         insist(any(text in made.stderr for text in shown) and f"Type {answer} to confirm:\n" in made.stderr and
                ("below the default of 180.00 days" in made.stderr) == (value is not None),
                f"the question about a lock of {days} lacks a form, its maturity or its warning: {made.stderr!r}")
-        kept = (out / record).read_text() if (out / record).exists() else None
+        kept = (out / "record" / record).read_text() if (out / "record" / record).exists() else None
         insist(kept is None if answer == "yes" else f"typed: {answer}\n" in kept and any(text in kept for text in shown),
                f"the assembly folder's record of a lock of {days}: {kept!r}")
 
@@ -262,11 +259,11 @@ def refused(desk):
     foreign = Account(bytes.fromhex(desk.vault["user"]["seed"]), user.path, other)
     not_key = "not an extended public key with its origin and nothing after it"
     cases = [
-        ("another parent", first(parent_pubkey=desk.guardians[1].parent_pubkey), "its /0/0 child is another key"),
-        ("the signing key as parent", first(parent_pubkey=desk.guardians[0].signing_pubkey), "its /0/0 child is another key"),
-        ("a parent off the curve", first(parent_pubkey="02" + "ff" * 32), "not a compressed public key"),
+        ("another parent", first(parent_pubkey=desk.guardians[1].parent_pubkey), "gave an unrecognized pairing reply"),
+        ("the signing key as parent", first(parent_pubkey=desk.guardians[0].signing_pubkey), "gave an unrecognized pairing reply"),
+        ("a parent off the curve", first(parent_pubkey="02" + "ff" * 32), "gave an unrecognized pairing reply"),
         ("one guardian without a parent", spec | {"guardians": [without(spec["guardians"][0], "parent_pubkey"),
-                                                              *spec["guardians"][1:]]}, "missing text member parent_pubkey"),
+                                                              *spec["guardians"][1:]]}, "gave an unrecognized pairing reply"),
         ("no user_xpub", without(spec, "user_xpub"), "missing text member user_xpub"),
         ("no recovery_xpubs", without(spec, "recovery_xpubs"), "missing array member recovery_xpubs"),
         ("two recovery_xpubs", spec | {"recovery_xpubs": spec["recovery_xpubs"][:2]}, "recovery-multisig"),
@@ -280,8 +277,6 @@ def refused(desk):
     for flag in ({}, {"wallet_policy": False}):
         cases += [(f"{name} with {flag or 'no wallet_policy'}", plain | flag | {name: spec[name]},
                    f"{name} is refused without wallet_policy true") for name in ("user_xpub", "recovery_xpubs")]
-        cases.append((f"parent_pubkey with {flag or 'no wallet_policy'}", plain | flag | {"guardians": spec["guardians"]},
-                      "parent_pubkey is refused without wallet_policy true"))
     for where, name, put in ((user, "user_xpub", keyed), (cold, "recovery_xpubs[1]", chilled)):
         text = where.text()
         hidden = where.private()
@@ -289,7 +284,7 @@ def refused(desk):
             ("escape_descriptor", f"wpkh({hidden}/0/*)#aaaaaaaa", "escape_descriptor: the descriptor does not parse\n"),
             ("hot_allowlist", [hidden], "hot_allowlist[0]: the descriptor does not parse\n"),
             ("guardians", [spec["guardians"][0] | {"signing_pubkey": hidden}, *spec["guardians"][1:]],
-             "guardians[0] parent_pubkey: its /0/0 child is another key\n"))]
+             "guardian 0 gave an unrecognized pairing reply"))]
         cases += [(f"{name}: {what}", put(changed), f"refused: {name}: {reason}\n") for what, changed, reason in (
             ("a private key", text.split("]")[0] + "]" + where.private(), not_key),
             ("another network", foreign.text(), "it is an extended key of another network"),
@@ -305,12 +300,12 @@ def refused(desk):
             ("a path after it", text + "/0", not_key), ("a wildcard after it", text + "/*", not_key),
             ("a branch after it", text + "/<0;1>/*", not_key))]
     for what, given, needle in cases:
-        out, made = desk.assemble(given)
+        out, made = desk.setup(given)
         says(made, 1, needle, f"the ceremony took {what}")
         insist(not out.exists(), "a refused assembly left its folder")
         insist("prv" not in made.stdout + made.stderr, "a refusal shows the private key it was given")
     # An equivalent spelling of the origin gives the same file.
-    spelled = desk.seal(keyed(user.text(fingerprint=user.fingerprint.upper(), path="/" + user.path.replace("'", "h"))))[0]
+    spelled = desk.make(keyed(user.text(fingerprint=user.fingerprint.upper(), path="/" + user.path.replace("'", "h"))))[0]
     insist((spelled / "sealed" / POLICY).read_bytes() == (desk.sealed / POLICY).read_bytes(),
            "another spelling of the user's origin gave another file")
     return len(cases)
@@ -447,12 +442,12 @@ def independence(desk):
         "the coordinator key is a parent key": (spec | {"coordinator_auth_pubkey": c.public(user.secret).hex()}, cross),
         "the coordinator key is a guardian's parent key": (spec | {"coordinator_auth_pubkey": held.parent_pubkey}, cross)}
     for what, (given, needle) in cases.items():
-        out, made = desk.assemble(given)
+        out, made = desk.setup(given)
         says(made, 1, needle, f"the ceremony took this input: {what}")
         insist(not out.exists(), "a refused assembly left its folder")
-    out, made = desk.assemble(hot(named(desk.hot, user.fingerprint)))
-    says(made, 0, "manifest_hash", "the user key and the Hot wallet on one device")
-    evidence = (out / "independence.txt").read_text().splitlines()
+    out, made = desk.setup(hot(named(desk.hot, user.fingerprint)))
+    says(made, 0, "Vault ready", "the user key and the Hot wallet on one device")
+    evidence = (out / "record" / "independence.txt").read_text().splitlines()
     insist("user shares its master fingerprint with hot_allowlist[0]: recorded, not refused" in evidence,
            "independence.txt does not record the fingerprint that the user key shares with the Hot wallet")
     insist(all(f"{role} ancestor_key {c.public(secret).hex()}" in evidence and f"{role} master_fingerprint {account.fingerprint}" in evidence
@@ -600,12 +595,13 @@ def successors(desk):
     new = old | {"coordinator_auth_pubkey": point(seed("next coordinator")), "user_pubkey": point(seed("next user")),
                  "recovery_pubkeys": [point(seed(f"next {index}")) for index in range(3)],
                  "escape_descriptor": wallet(fresh("escape")), "hot_allowlist": [wallet(fresh("hot"))],
-                 "guardians": [row | {"signing_pubkey": key.signing_pubkey, "channel_pubkey": key.channel_pubkey}
+                 "guardians": [row | {"signing_pubkey": key.signing_pubkey, "channel_pubkey": key.channel_pubkey,
+                                      "parent_pubkey": key.parent_pubkey}
                                for row, key in zip(old["guardians"], own, strict=True)]}
     colds = lambda key: {"recovery_pubkeys": [*new["recovery_pubkeys"][:2], key]}
     same = {name: old[name] for name in ("hot_allowlist", "escape_descriptor")}
     plan = lambda *words, **options: desk.run(desk.operator, "retire", "plan", "--sealed", first, *words, **options)
-    first, whole = desk.seal(old)[0] / "sealed", "none of its 15 keys appears in this vault"
+    first, whole = desk.make(old)[0] / "sealed", "none of its 15 keys appears in this vault"
     for what, change, code, reason in (
             ("new keys alone", {}, 0, whole + ", nor does a key of its Hot and escape wallets\n"),
             ("both wallets again", same, 0, whole + ". The keys of its Hot wallet 0 and escape wallet are not compared"),
@@ -618,37 +614,35 @@ def successors(desk):
             ("a cold key as the user key", {"user_pubkey": old["recovery_pubkeys"][1]}, 1, "user key is this vault's recovery key 1"),
             ("a shorter lock", {"recovery_timelock": old["recovery_timelock"] - 1}, 1, "is shorter than this vault's")):
         desk.guardians = own
-        folder, record = desk.seal(new | change)[0] / "sealed", desk.fresh()
+        folder, record = desk.make(new | change)[0] / "sealed", desk.fresh()
         says(plan("--successor", folder, "--record", record), code, reason, f"a successor with {what}")
         insist(record.exists() is not bool(code), f"the record of a plan: {what}")
     desk.guardians = held
-    twice = desk.seal(old | {"user_pubkey": last})[0] / "sealed"
+    twice = desk.make(old | {"user_pubkey": last})[0] / "sealed"
     desk.guardians = own
-    next_ = desk.seal(new | {"hot_allowlist": old["hot_allowlist"]})[0] / "sealed"
+    next_ = desk.make(new | {"hot_allowlist": old["hot_allowlist"]})[0] / "sealed"
     desk.guardians = held
     says(desk.run(desk.operator, "retire", "plan", "--sealed", twice, "--successor", next_), 1, "is this vault's user key",
          "a successor whose Hot wallet, which stays, has the user key of this vault")
-    (folder / "node-3.toml").unlink()
-    says(plan("--successor", folder), 1, "node-3.toml: missing", "a successor without one of its files")
+    (folder / "configuration.toml").unlink()
+    says(plan("--successor", folder), 1, "configuration.toml: missing", "a successor without one of its files")
     record = desk.fresh()
     says(plan("--record", record, largest=100), 1, "cannot write", "a record cut short")
     insist(not record.exists(), "a plan left a part of its record")
 
 
-def run(root, bin, vault, write_before):
-    """One published vault's checks. With `write_before`, the table of its ceremony without the option."""
+def run(root, bin, vault):
+    """Run the published vault and its corresponding definite-key setup."""
     folder = root / vault["network"]
     folder.mkdir(mode=0o700)
     desk = Desk(folder, (bin / "btc-policy-operator").resolve(), (bin / "btc-policy-verify").resolve(), vault)
-    if write_before:
-        return table(*desk.seal(desk.spec(option=False)))
     published(desk)
     confirmed(desk)
     counts = refused(desk), corpus(desk), independence(desk), unshown(desk)
     challenged(desk)
     if desk.network == "signet":
         successors(desk)
-    print(f"{vault['network']}: the published file, the bytes of the ceremony without the option, the confirmed "
+    print(f"{vault['network']}: the published file, the shared descriptor artifacts without the option, the confirmed "
           f"timelock, {counts[0]} refused "
           f"inputs, {counts[1]} refused files and {counts[2]} shared keys or fingerprints, "
           f"the challenge's fields and {counts[3]} files that a device could sign: PASS")
@@ -657,15 +651,10 @@ def run(root, bin, vault, write_before):
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--bin", type=Path, default=ROOT / ".lake/build/bin")
-    parser.add_argument("--write-before", action="store_true",
-                        help="write the table of the ceremony without the option, from the programs in --bin")
     args = parser.parse_args()
     with c.ram_folder("btc-policy-hardware-") as root, ThreadPoolExecutor(len(VAULTS)) as pool:
-        done = list(pool.map(lambda vault: run(root, args.bin, vault, args.write_before), VAULTS))
-    if args.write_before:
-        BEFORE.write_text(c.dump({name(vault): row for vault, row in zip(VAULTS, done, strict=True)}))
-    else:
-        print("hardware: PASS")
+        list(pool.map(lambda vault: run(root, args.bin, vault), VAULTS))
+    print("hardware: PASS")
 
 
 if __name__ == "__main__":

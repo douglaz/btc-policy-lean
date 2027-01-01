@@ -358,6 +358,13 @@ def Script.satisfied (signed : Key → Bool) : Script → Bool
   | .andV left right => left.satisfied signed && right.satisfied signed
   | .orI left right => left.satisfied signed || right.satisfied signed
 
+/-- Every relative lock in script order. BIP-68's interpretation belongs to the caller. -/
+def Script.relativeLocks : Script → List Nat
+  | .older lock => [lock]
+  | .andV left right | .orI left right => left.relativeLocks ++ right.relativeLocks
+  | .verify child => child.relativeLocks
+  | _ => []
+
 /-- The largest argument of an `older`, or 0. -/
 def Script.longestWait : Script → Nat
   | .older lock => lock

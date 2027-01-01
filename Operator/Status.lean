@@ -70,7 +70,6 @@ private def chainSync (health : StrictJson.Value) : String × String := Id.run d
 private structure Health where
   serving : Bool
   locked : Bool
-  claimed : Bool
   wallet : Bool
   tick : Option Nat
   chain : String × String
@@ -97,8 +96,10 @@ private def readHealth (vault : Sealed) (index : Nat) (answer : StrictJson.Value
   let tick ← match ← Json.field answer "last_deadline_tick" with
     | .null => some none
     | tick => (Json.nat tick).map some
+  let attempt ← (Json.field answer "setup_attempt").bind Json.text
+  guard ((Node.Secret.decodeHex attempt.toUTF8 32).isSome)
   return { serving := ← flag answer "serving", locked := ← flag answer "locked_down", tick, links,
-           claimed := ← flag answer "generation_claimed", wallet := ← flag answer "vault_wallet_serving",
+           wallet := ← flag answer "vault_wallet_serving",
            chain := chainSync answer }
 
 private abbrev Answer := Except String StrictJson.Value
@@ -253,7 +254,6 @@ private def guardian (net : Net) (reads : Reads) (stale : Nat) : Row := Id.run d
   let (level, chain) := health.chain
   let parts := [if health.serving then "serving" else "NOT SERVING",
     if health.locked then "LOCKED DOWN" else "not locked down", beat,
-    if health.claimed then "generation claimed" else "GENERATION UNCLAIMED",
     if health.wallet then "descriptor wallet serving" else "VAULT SCAN FALLBACK", chain, pendingText] ++ events ++ alerted ++
     (if failing.isEmpty then [] else [s!"DELIVERY FAILING to members {failing}"])
   let live := health.serving && !unread && !old

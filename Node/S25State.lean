@@ -2,7 +2,6 @@ import Node.S25.Config
 import Node.S25.Clock
 import Node.Drivers
 import Node.Locks
-import Node.Lifecycle
 import Node.Budget
 
 namespace Node.S25State
@@ -28,8 +27,7 @@ structure Shared where
 
 private def Shared.guard (shared : Shared) : Poison.State := shared.gates.guard
 
-/-- Fresh process state. The retained lifecycle contributes only its latch and
-    its persistence action. -/
+/-- Fresh process state, with an injectable latch publication action for the fixtures. -/
 def create (config : S25.Config) (clock : Clock.Source) (persist : BaseIO Bool)
     (locked := false) (serving := true) (generationClaimed := false) (tls : Option Http.Tls := none)
     (book : Share.Book := {}) : BaseIO Shared := do
@@ -37,11 +35,6 @@ def create (config : S25.Config) (clock : Clock.Source) (persist : BaseIO Bool)
   let initial := S25Config.initial config
   return ⟨gates, ← IO.mkRef initial, ← Std.Mutex.new (initial.alerts, initial.alertCursor), ← Std.Mutex.new (0, []), ← IO.mkRef {}, ← IO.mkRef [], ← IO.mkRef [], ← IO.mkRef [],
     clock, config, serving, generationClaimed, tls, book⟩
-
-def start (config : S25.Config) (clock : Clock.Source) (lifecycle : Lifecycle.Loaded)
-    (tls : Option Http.Tls := none) (book : Share.Book := {}) : IO Shared := do
-  unless ← lifecycle.generationClaimed do throw (IO.userError "generation claim required")
-  create config clock lifecycle.persistLatch lifecycle.locked true true tls book
 
 def Shared.latches (shared : Shared) : BaseIO Poison.Snapshot := shared.guard.snapshot
 

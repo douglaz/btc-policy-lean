@@ -518,7 +518,7 @@ def coverage(desk):
     # On mainnet nobody pays for a child, so there the same vault plans nothing.
     made = h.Desk(desk.root / "mainnet", desk.operator, desk.verifier, next(row for row in h.VAULTS if row["network"] == "bitcoin"))
     made.root.mkdir()
-    vault = SimpleNamespace(folder=made.root, sealed=made.seal(made.spec(option=False))[0] / "sealed",
+    vault = SimpleNamespace(folder=made.root, sealed=made.make(made.spec(option=False))[0] / "sealed",
                             payee=mainnet_address(c.public(c.child(made.hot.secret, made.hot.chain, 0)[0])))
     desk.core("sendtoaddress", *desk.core("deriveaddresses", (vault.sealed / "descriptor.txt").read_text().strip()), 0.0004, wallet="miner")
     desk.core.mine()
@@ -862,7 +862,7 @@ def devices(desk):
     The vault has the keys and the lock of a published one, so its fields are the published values (OPR-94)."""
     core, row = desk.core, next(vault for vault in h.VAULTS if vault["network"] == "signet")
     user, cold, guardians = h.people(row)
-    vault, coins = desk.vault(40_000_000, 30_000_000, spawn=lambda index, _: guardians[index], recovery_lock=row["recovery_timelock"],
+    vault, coins = desk.vault(40_000_000, 30_000_000, spawn=lambda index, *_: guardians[index], recovery_lock=row["recovery_timelock"],
                               people=[account.definite for account in (user, *cold)])
     insist(vault.manifest["vault_descriptor"] == row["vault_descriptor"], "the vault is not the published one")
     policy, own, theirs = vault.sealed / h.POLICY, h.hints(row["user"]), h.hints(*row["recovery"])
@@ -1181,7 +1181,7 @@ def next_vault(desk, **changed):
     root = desk.root / f"next-{desk.named}"
     root.mkdir()
     made = h.Desk(root, desk.operator, desk.verifier, next(row for row in h.VAULTS if row["threshold"] == 3) | {"network": "regtest"})
-    return made.seal(made.spec(option=False) | changed)[0] / "sealed"
+    return made.make(made.spec(option=False) | changed)[0] / "sealed"
 
 
 def rotates(desk):

@@ -67,11 +67,11 @@ def challenge (vault : Sealed) (out : String) (escapeOut : Option String) : Run 
       | throw "--escape-out: the escape descriptor is not wsh, and there is no challenge for it. Fix: leave it out"
     return (path, ← need (Packet.build made.tx [made.coin] made.witness fields) "the escape challenge does not encode")
   writeNew out (packet.text ++ "\n")
-  let first := s!"challenge {packet.txid} made at {stamp}: two recovery keys sign {out}, then backup verify --cold-proof {out}"
+  let first := s!"challenge {packet.txid} made at {stamp}: two recovery keys sign {out}, then backup verify --cold-proof {out} and compare its transaction id"
   let some (path, packet) := escape | return first
   writeNew path (packet.text ++ "\n")
   return first ++ s!"\nescape challenge {packet.txid} made at {stamp}: as many escape keys as it takes to spend sign {path}, " ++
-    s!"then backup verify --escape-proof {path}"
+    s!"then backup verify --escape-proof {path}. Compare both proof transaction ids to the challenges above."
 
 /-- How old a challenge is, if its age is allowed. -/
 private def age (path : String) (stamp maxAge : Nat) : Run Nat := do
@@ -80,22 +80,38 @@ private def age (path : String) (stamp maxAge : Nat) : Run Nat := do
     throw s!"{path}: the challenge is older than {maxAge} s. Fix: make a fresh one with backup challenge and sign it again"
   return now - stamp
 
+/-- The descriptor determines the challenge script. A returned PSBT may omit that script,
+    and any supplied script must match. Never take a previous transaction from the proof. -/
+private def proofDigest (packet : Packet) (witness : ByteArray) : Option ByteArray := do
+  let entry ← packet.tx.inputs[0]?
+  let output ← packet.utxo 0
+  let fields ← packet.inputs[0]?
+  guard (output.amount == 1000 && output.script == p2wsh witness && !fields.any (·.type == 0))
+  let supplied := fields.filter (·.type == 5)
+  guard (supplied.isEmpty || (supplied.size == 1 &&
+    supplied.all (fun field => field.keyData.isEmpty && field.value == witness)))
+  return (Sighash.prepare packet.tx).digest entry witness output.amount
+
+private def signedProof (packet : Packet) (key digest : ByteArray) : BaseIO Bool := do
+  let some signature := packet.signature 0 key | return false
+  return (← Node.Secret.verifySignature key signature digest) matches .valid
+
 private def coldProof (vault : Sealed) (path : String) (maxAge : Nat) : Run String := do
   let packet ← Packet.read path
   let tx := CoreTransaction.unpack packet.tx
   let input ← need packet.tx.inputs[0]? s!"{path}: not a cold-key challenge. Fix: make one with backup challenge"
   unless tx == (← challengeTx vault input.txid tx.locktime) do
     throw s!"{path}: not a cold-key challenge of this vault. Fix: make one with backup challenge for this sealed set"
-  unless (packet.signing 0).any (·.1 == 1000) && packet.inputs.all (!·.any (·.type == 0)) do
-    throw s!"{path}: its input states another coin than a challenge. Fix: make one with backup challenge for this sealed set"
+  let digest ← need (proofDigest packet vault.witness)
+    s!"{path}: its input states another coin or script than a challenge. Fix: make one with backup challenge for this sealed set"
   let age ← age path tx.locktime maxAge
   let mut signers := []
   for (key, position) in vault.vault.template.recoveryKeys.zipIdx do
-    if ← packet.signedBy 0 (← hexBytes key 33 "recovery key") then signers := signers ++ [position]
+    if ← signedProof packet (← hexBytes key 33 "recovery key") digest then signers := signers ++ [position]
   unless signers.length ≥ 2 do
     throw (s!"{path}: {signers.length} of the recovery branch's three keys signed the challenge; two must. " ++
       "Fix: the cold keys in hand are not this vault's recovery keys, or one did not sign: find the right backups before relying on Recovery")
-  return s!"ok: recovery keys at positions {signers} signed a challenge made {age} s ago"
+  return s!"ok: recovery keys at positions {signers} signed a challenge made {age} s ago, cold proof transaction id {packet.txid}"
 
 /-- The keys that signed an escape challenge of this vault can together spend what an Escape pays. -/
 private def escapeProof (vault : Sealed) (path : String) (maxAge : Nat) : Run String := do
@@ -106,19 +122,17 @@ private def escapeProof (vault : Sealed) (path : String) (maxAge : Nat) : Run St
   let some (made, _) ← escapeChallenge vault input.txid tx.locktime
     | throw "--escape-proof: the escape descriptor is not wsh. Fix: leave it out"
   unless tx == made.tx do throw s!"{path}: not an escape challenge of this vault. {fresh}"
-  let some (amount, witness, _) := packet.signing 0
-    | throw s!"{path}: its input lacks the coin or the script of an escape challenge. {fresh}"
-  unless amount == made.coin.amount && witness == made.witness && packet.inputs.all (!·.any (·.type == 0)) do
-    throw s!"{path}: its input states another coin than an escape challenge. {fresh}"
+  let digest ← need (proofDigest packet made.witness)
+    s!"{path}: its input states another coin or script than an escape challenge. {fresh}"
   let age ← age path tx.locktime maxAge
   let mut signers := []
   for (key, point) in made.keys do
-    if ← packet.signedBy 0 point then signers := signers ++ [key]
+    if ← signedProof packet point digest then signers := signers ++ [key]
   let names := ", ".intercalate (signers.filterMap fun key => key.origin.map (hexEncode ⟨·.fingerprint⟩)).eraseDups
   unless !signers.isEmpty && made.script.satisfied (fun key => signers.any (·.spelling == key.spelling)) do
     throw (s!"{path}: the escape keys that signed the challenge are [{names}], and they cannot spend from the escape wallet. " ++
       "Fix: get the missing signature. If a key did sign, it is not one of the sealed escape descriptor: find the right one before relying on it")
-  return s!"ok: the escape keys [{names}] signed a challenge made {age} s ago, and together they can spend once the wallet's lock has passed"
+  return s!"ok: the escape keys [{names}] signed a challenge made {age} s ago, and together they can spend once the wallet's lock has passed, escape proof transaction id {packet.txid}"
 
 private def sha (bytes : ByteArray) : String := hexEncode (sha256 bytes)
 
@@ -127,7 +141,7 @@ private def sha (bytes : ByteArray) : String := hexEncode (sha256 bytes)
 def publicSet (directory : String) (expected : Option String) : Run (Sealed × List String) := do
   let indexName := "backup-index.json"
   let indexBytes ← readRegular s!"{directory}/{indexName}" indexName
-    s!"{indexName}: missing. Fix: copy the whole sealed folder again; the index is written by ceremony seal"
+    s!"{indexName}: missing. Fix: copy the whole sealed folder again; the index is written by setup"
     s!"{indexName}: not a regular file. Fix: copy the whole sealed folder again"
   let index ← Json.parse (← need (String.fromUTF8? indexBytes) s!"{indexName} is not UTF-8 text") indexName
   let .object top := index | throw s!"{indexName}: it is not a JSON object. Fix: copy the sealed folder again"
@@ -137,20 +151,19 @@ def publicSet (directory : String) (expected : Option String) : Run (Sealed × L
   let generation ← Json.str index "generation"
   let (some (.object listed)) := Json.field index "files" | throw s!"{indexName}: lists no files. Fix: copy the sealed folder again"
   let again := s!"Fix: restore it from another copy of generation {generation}"
-  for name in Ceremony.artifactNames ++ ["descriptor-backup.json"] do
+  for name in Ceremony.artifactNames do
     unless listed.any (·.1 == name) do throw s!"{indexName}: does not list {name}. {again}"
   let policyName := Artifact.walletPolicy.filename
-  let mut templates := []
+  let mut configuration := ByteArray.empty
   for (name, digest) in listed.toList do
     if name.contains '/' || begins name "." then throw s!"{indexName}: lists the unsafe name {name}. {again}"
-    let member := (List.range Ceremony.maxGuardians).find? (s!"node-{·}.toml" == name)
-    unless member.isSome || (Ceremony.artifactNames ++ ["descriptor-backup.json", policyName]).contains name do
+    unless (Ceremony.artifactNames ++ [policyName]).contains name do
       throw s!"{indexName}: lists {name}, which is no other file of the sealed set. {again}"
     let bytes ← readRegular s!"{directory}/{name}" name s!"{name}: missing from the backup. {again}"
       s!"{name}: not a regular file. {again}"
     unless Json.text digest == some (sha bytes) do
       throw s!"{name}: altered or truncated: its SHA-256 is not the one {indexName} records. {again}"
-    if let some id := member then templates := (id, bytes) :: templates
+    if name == "configuration.toml" then configuration := bytes
   for entry in ← attempt (System.FilePath.readDir directory) s!"cannot list {directory}" do
     unless entry.fileName == indexName || listed.any (·.1 == entry.fileName) do
       throw s!"{entry.fileName}: not part of the sealed set. Fix: keep only the sealed files in the backup folder"
@@ -164,14 +177,8 @@ def publicSet (directory : String) (expected : Option String) : Run (Sealed × L
       throw s!"manifest.json: this backup is generation {hash}, not the expected {expected}. Fix: find the backup of the vault that is funded"
   let network ← vault.descriptorBackup
   let count := vault.nodes.length
-  if let some (id, _) := templates.find? (·.1 ≥ count) then
-    throw s!"{indexName}: lists node-{id}.toml, and the manifest has {count} members. {again}"
-  for id in [:count] do
-    let name := s!"node-{id}.toml"
-    let some (_, bytes) := templates.find? (·.1 == id) | throw s!"{indexName}: does not list {name}. {again}"
-    tryCatch (Ceremony.checkTemplate vault.manifest id bytes) fun reason =>
-      throw (s!"{name}: {reason}. {again}. If it held a secret or a retired key-derivation or PIN slot field, " ++
-        "remove it from the backup and replace the secret it exposed")
+  tryCatch (Ceremony.checkConfiguration vault.manifest configuration) fun reason =>
+    throw s!"configuration.toml: {reason}. {again}"
   let policy := listed.any (·.1 == policyName)
   if policy then
     if let .error refusal := vault.vault.checkPolicy (← readArtifactText s!"{directory}/{policyName}" policyName) then
@@ -182,7 +189,7 @@ def publicSet (directory : String) (expected : Option String) : Run (Sealed × L
   return (vault, [s!"ok: {listed.size} files match {indexName}, generation {hash}",
     s!"ok: the public artifacts verify as one {vault.threshold}-of-{count} vault on network {network}",
     s!"ok: descriptor-backup.json names the vault_descriptor and network {network}",
-    s!"ok: {count} guardian templates hold no secret and match the manifest; the escape and Hot descriptors derive",
+    s!"ok: configuration.toml is public and matches the manifest, and the escape and Hot descriptors derive",
     if policy then s!"ok: {policyName} is this vault's wallet policy, for the devices that sign with it"
     else s!"no wallet policy file: this set has no {policyName}. If the ceremony took wallet_policy, this copy lost the file and " ++
       "its index entry: restore both from another copy"])
@@ -199,7 +206,8 @@ def verify (directory : String) (expected proof escape : Option String) (maxAge 
         "NOT CHECKED: the escape keys (backup challenge --escape-out, enough signatures, then --escape-proof FILE)"
       else "NOT CHECKED: the escape keys. The escape descriptor is not wsh, and no challenge exists for it")
   let complete := proof.isSome && escape.isSome
-  return ("\n".intercalate (lines ++ [cold, keys,
+  let comparison := if proof.isSome || escape.isSome then ["Compare each proof transaction id with the one printed by backup challenge."] else []
+  return ("\n".intercalate (lines ++ [cold, keys] ++ comparison ++ [
     if complete then "backup: verified" else "backup: INCOMPLETE, the public set verifies and the checks above were not run"]),
     complete)
 

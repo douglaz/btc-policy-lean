@@ -99,10 +99,7 @@ blocks the next merge. Pass the candidate commit and a result file. The gate
 clones the source with `--no-local` into a new work directory,
 checks out the commit detached and enters that clone's pinned shell. The source
 defaults to this checkout and the work directory defaults to a fresh directory
-under the system temporary directory. The configuration stage reads a file that is not in
-memory, so the work directory must be on a disk: the gate refuses a `tmpfs` or `ramfs` one
-before it clones. Where the system temporary directory is in memory, name another with
-`--work`. Keep its path short: a Unix socket path under it may have at most 107 bytes.
+under the system temporary directory. Use a work folder with space for the cloned checkout and isolated builds.
 
 ```sh
 nix develop --no-update-lock-file --command python3 -I tools/gate.py full \
@@ -132,49 +129,29 @@ Run `python3 tools/check-model-core.py` as well. It compares `S25Core` with the 
 commit that the records name, because the specification's theorems are about the model. Each
 definition that differs stands in `conformance/model-differences.txt` with a reason.
 
-## Regtest ceremony and checks
+## Regtest setup and checks
 
-The configuration suite generates a throwaway regtest vault on tmpfs and checks the resulting
-TOML files with `node-test`, against PIN slots it builds at the small test cost; the test-only
-weak KDF flag keeps these checks fast. A guardian's ceremony without the flag hashes both PIN
-slots with three Argon2id passes, 65,536 KiB and four lanes.
-`--verify` independently checks the public artifacts with the offline verifier.
-
-From the repository root, enter `nix develop --no-update-lock-file` for the test Python
-environment, then run `lake build node-test` before running the configuration checks.
+Run the setup transcript, pairing and check-code vectors with the installed programs and
+local endpoints. Run the configuration and key checks in the pinned development shell.
 
 ```sh
-python3 -I tests/node/ceremony.py EVIDENCE --allow-weak-kdf --verify "$INSTALL/bin/btc-policy-verify"
+python3 -I tools/gate.py --node-stage node-setup
 python3 -I tools/gate.py --node-stage node-config
 python3 -I tools/gate.py --node-stage node-kdf-vectors
 python3 -I tools/gate.py --node-stage node-key-heap
 ```
 
-`$INSTALL` is the install folder of the [build recipe](cli-reference.md#build-and-run).
-The ceremony writes public evidence to `EVIDENCE`, scans it for its own generated secrets and
-removes the temporary configurations at exit. Use `--allow-weak-kdf`, here and on a
-guardian, only for throwaway regtest fixtures.
+The setup stage checks real guardian transport, refused preparations, fresh attempts and
+replacement guardians. Scripted local guardians exercise the coordinator's publication
+and retry behavior. The configuration stage checks canonical text, timing ranges and PIN
+slot selection. The vector stage checks BLAKE2b, Argon2id, scalar boundaries and key
+derivation against the published vectors. The memory stage scans selected writable
+mappings for retained test keys and PIN state. Use the weak KDF override for disposable
+fixtures only.
 
-The configuration stage covers the load refusals and the scalar boundaries 0, 1, q − 1, q
-and 2²⁵⁶ − 1. The vector stage checks BLAKE2b, Argon2id, the PIN slot vectors and the
-published node-key vector from its parent secret, including the three native public keys, and that a
-child BIP-32 calls invalid makes the guardian draw again. The key heap stage runs a
-guardian ceremony on a known test draw and two known PINs, scans every writable mapping of
-the waiting process for the draw, the keys derived from it, both PINs and their Argon2id states,
-and checks that it detects a deliberately retained draw. It then scans a whole guardian whose bundle
-is out, from a user namespace that may read a hardened process.
-
-The `node-plan` stage runs `tests/node/plan.py`: `spend plan`, `refresh plan`, both `recover` commands, `receive`, `balance` and the three
-steps of `rotate` on throwaway vaults against a real Bitcoin Core on regtest, with no guardian. Stand-ins take the requests of
-`rotate sweep`. It signs the planned files, lets
-Core judge and mine them, and puts a proxy in front of Core for the replies that must refuse a plan. Its cases
-run four at a time, each with its own Core, in about 40 seconds.
-
-The `node-hardware` stage runs `tests/node/hardware.py`: the two published vaults for hardware signers are assembled,
-endorsed and sealed, then altered one value at a time. The same vaults without the option must give the bytes
-in `tests/vectors/ceremony/without-option.json`, which `--write-before` wrote with the programs built before the option existed.
-It also gives the validator, the test signer and both submissions files as a device returns them, outputs to addresses
-that a device takes for its own included. It takes about ten seconds and needs no backend.
+The `node-plan` stage drives the composer, Recovery and rotation against Bitcoin Core on
+regtest. `node-hardware` exercises both published hardware vaults through setup, alters
+one wallet policy value at a time and checks the derivation fields supplied to a signer.
 
 ## Live regtest suites
 

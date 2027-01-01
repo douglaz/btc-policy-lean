@@ -46,7 +46,7 @@ take 7.5 GiB. It mounts the host's `/nix/store` read-only over 9p, the binaries 
 folder read-only, and keeps a qcow2 root for Bitcoin Core: 4 GiB by default, `--disk MIB` up
 to 65,536. The image is thin, so the host pays only for what the VM writes. Use `--disk 49152`
 for public signet with its transaction index. A disk kept across
-`down.sh` keeps its size: `up.sh` refuses another `--disk` until `down.sh --purge`. The guardian's configuration
+`down.sh` keeps its size: `up.sh` refuses another `--disk` until `down.sh --purge`. The pilot’s process evidence
 lives on `/guardian`, a tmpfs, and its key and PIN slots in the guardian process alone: a
 reboot wipes both, which is how the drills show that a guardian whose VM restarts is dead
 (ADR-0007).
@@ -150,7 +150,7 @@ its drill, outcome and detail; `--report` writes the same rows as the markdown t
 | 6 | One guardian's Bitcoin Core down across T: it latches, the other four complete the Escape |
 | 7 | One, two and three guardians dead: `watch` alerts each, spends succeed at one and two lost, cold Recovery after the lock |
 | 8 | A pending spend the journal does not hold: `watch` alerts in Hold, `freeze` stops it |
-| 9 | A guardian VM rebooted: its configuration refuses a second start (exit 123), and the reboot wipes it |
+| 9 | A guardian VM rebooted: a replacement guardian draws a new key and refuses to endorse the lost member’s configuration |
 | 10 | One guardian's clock stepped: freshness rejects, a `watch` burst alert, no early release, Lockdown lands |
 | 11 | Equal serialized PSBT lengths and TCP payload bytes per link, and a PIN-marker scan of the captures. Timing only with `F22_PILOT_PAIRS=30` or more |
 
@@ -183,7 +183,7 @@ soak stop                           # the retirement plan, then stop everything 
 ```
 
 `init` takes `--unit-sats` and `--name` (default `survivor`) and needs three units plus fees
-in the desk wallet on signet. It seals the vault with the single-session ceremony on the five
+in the desk wallet on signet. It sets up the vault through the coordinator over TLS to the five
 VMs: each guardian draws its key and reads its PINs in one process, which then endorses and
 starts. A guardian reads its PINs from a FIFO on its VM's tmpfs, so they pass through no file,
 and outlives the SSH session that started it. `watch` polls every 30 seconds with its log and
@@ -203,9 +203,9 @@ stopped. The scan leaves out what the drills' scan does; if it finds a secret, `
 sealed, has no record of its secrets: `stop` ends it, scans nothing, records `NOT SCANNED` and exits 1.
 `drills.py` refuses to run while a soak serves.
 
-The coordinator, user and cold keys, PINs and RPC configuration live on tmpfs in
+The temporary test key files and Core RPC credentials live on tmpfs in
 `/dev/shm` on the desk and on the guardians' own tmpfs. Use a host with RAM-backed swap or
-swap disabled. A restart of a guardian loses its ceremony key, and a host reboot loses the
+swap disabled. A restart of a guardian loses its signing key, and a host reboot loses the
 soak's operator keys. `check` reports the failure in the checkpoint. `stop` releases the
 temporary keys once it has stopped every process. The desk's signet chain and its separate
 funding wallet persist between runs. Keep the soak record before `down.sh --purge`.

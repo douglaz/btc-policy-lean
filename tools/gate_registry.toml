@@ -104,7 +104,7 @@ controls = ["s25-handoff-skips-recheck"]
 full = "The handoff fence control rebuilds the test executable in isolation."
 
 [[entry]]
-patterns = ["Node/Rpc.lean"]
+patterns = ["Node/S25/Assembly.lean"]
 controls = ["s25-handoff-unlinked-rpc"]
 full = "The linked submission control rebuilds the test executable in isolation."
 
@@ -283,13 +283,12 @@ controls = ["wipe-constant-unseen"]
 patterns = ["Node/Config.lean"]
 controls = ["config-short-combine-slack", "config-default-combine-slack",
             "config-retired-pin-table", "config-pin-role-unchecked", "config-pin-first-match-returns",
-            "config-pin-input-unwiped", "config-double-match-normal", "config-omitted-default-required",
-            "endorse-credential-accepted"]
+            "config-pin-input-unwiped", "config-double-match-normal", "endorse-credential-accepted"]
 full = "These controls rebuild the node configuration tests in isolation."
 
 [[entry]]
 patterns = ["c/node.c"]
-controls = ["config-mode-unchecked", "pin-slots-unlocked", "thread-shortage-fatal"]
+controls = ["pin-slots-unlocked", "thread-shortage-fatal"]
 full = "These controls rebuild the node and its test binary in isolation."
 
 [[entry]]
@@ -299,8 +298,8 @@ full = "This control rebuilds the node and its test binary in isolation."
 
 [[entry]]
 patterns = ["Node/Guardian.lean"]
-controls = ["ceremony-weak-cost-silent", "ceremony-start-fault-escapes", "start-with-other-unsealed-values",
-            "wallet-probe-reported-serving", "start-output-required"]
+controls = ["ceremony-weak-cost-silent", "start-with-other-unsealed-values",
+            "wallet-probe-reported-serving"]
 full = "These controls rebuild the node and its test binary in isolation."
 
 [[entry]]
@@ -369,16 +368,8 @@ controls = ["key-load-shared", "key-scalar-reduced", "wipe-constant-admitted"]
 [[entry]]
 patterns = ["c/node.c"]
 functions = ["btc_policy_node_read_secret_line", "btc_policy_node_read_pin_lines", "read_pin_line",
-             "prompt_write", "btc_policy_node_confirm_line", "read_pins", "btc_policy_node_open_config", "btc_policy_node_key_generate", "random_bytes"]
+             "prompt_write", "btc_policy_node_confirm_line", "read_pins", "btc_policy_node_key_generate", "random_bytes"]
 checks = ["node-config", "node-key-heap"]
-
-[[entry]]
-patterns = ["c/node.c"]
-functions = ["btc_policy_node_ceremony_listen", "btc_policy_node_ceremony_accept", "btc_policy_node_ceremony_reply",
-             "btc_policy_node_ceremony_close", "btc_policy_node_ceremony_call", "ceremony_address", "ceremony_stale",
-             "ceremony_receive", "ceremony_send", "ceremony_same_user", "ceremony_on_signal", "ceremony_guard"]
-targets = ["btc-policy-node", "btc-policy-operator", "btc-policy-verify", "node-test"]
-checks = ["node-lifecycle", "node-kit"]
 
 [[entry]]
 patterns = [
@@ -396,16 +387,12 @@ patterns = ["Node/Keys.lean", "tests/node/kdf_vectors.py", "Tests/NodeTest/Kdf.l
 controls = ["guardian-wrong-child"]
 
 [[entry]]
-patterns = ["Node/Keys.lean", "tests/node/ceremony.py"]
-controls = ["read-credential-scalar-wiped-early"]
-
-[[entry]]
-patterns = ["Node/Guardian.lean", "tests/node/scan_key_heap.py"]
+patterns = ["Node/Guardian.lean", "Tests/NodeTest/Kdf.lean", "tests/node/scan_key_heap.py"]
 controls = ["ceremony-pins-unwiped"]
 
 [[entry]]
 patterns = ["Node/Guardian.lean", "tests/node/lifecycle.py"]
-controls = ["ceremony-socket-outlives-start", "guardian-clone-accepted"]
+controls = ["guardian-clone-accepted"]
 full = "The guardian start controls rebuild the installed node in isolation."
 
 [[entry]]
@@ -426,7 +413,7 @@ targets = ["btc-policy-node", "node-test", "btc-policy-verify"]
 checks = ["node-elf"]
 
 [[entry]]
-patterns = ["Node/Drivers.lean", "Node/Envelope.lean", "Node/Lifecycle.lean", "Node/Locks.lean",
+patterns = ["Node/Drivers.lean", "Node/Envelope.lean", "Node/Locks.lean",
             "Node/Main.lean", "Node/Guardian.lean", "Node/Enroll.lean", "Node/Poison.lean", "Node/Request.lean",
             "Node/Routes.lean", "Node/Server.lean", "Node/Wire.lean", "Tests/NodeTest.lean", "Tests/NodeTest/Lifecycle.lean",
             "tests/node/ceremony.py", "tests/node/lifecycle.py"]
@@ -452,22 +439,17 @@ controls = ["watch-hook-killed-unchecked"]
 
 [[entry]]
 patterns = ["c/node.c"]
-functions = ["btc_policy_node_open_config", "btc_policy_node_close_config", "btc_policy_node_xattr_create",
-             "btc_policy_node_xattr_read", "btc_policy_node_latch_sync"]
-checks = ["node-lifecycle"]
+functions = ["btc_policy_node_listener_pending", "btc_policy_node_link_arm_from_arrival",
+             "btc_policy_node_link_presented", "btc_policy_node_read_locked_line"]
+checks = ["node-setup"]
 
 [[entry]]
 patterns = ["Node/Server.lean"]
 checks = ["node-connection-limits"]
 
 [[entry]]
-patterns = ["Node/Server.lean"]
-controls = ["lifecycle-marker-before-bind", "lifecycle-non-loopback", "lifecycle-replay-file"]
-full = "Lifecycle controls rebuild and run isolated socket and inode fixtures."
-
-[[entry]]
 patterns = ["Node/Poison.lean"]
-controls = ["lifecycle-latch-first", "node-handle-alias", "node-handle-inductive"]
+controls = ["node-handle-alias", "node-handle-inductive"]
 full = "The crash and walk controls must run on an isolated build."
 
 [[entry]]
@@ -636,7 +618,7 @@ controls = ["independence-shared-origin-admitted"]
 patterns = ["Verifier/WalletPolicy.lean", "Verifier/ManifestIndependence.lean", "Verifier/Reader.lean", "Verifier/BIP32.lean", "Main.lean",
             "Operator/Ceremony.lean", "Operator/Backup.lean", "Operator/Common.lean", "Operator/Psbt.lean", "Operator/Vault.lean",
             "Operator/Coordinator.lean", "Operator/TestSign.lean", "Verifier/Validate.lean", "Verifier/Psbt.lean",
-            "tests/node/hardware.py", "tests/node/ceremony.py", "tests/node/journey.py", "tests/node/lifecycle.py", "tests/vectors/protocol-vectors.json", "tests/vectors/ceremony/**"]
+            "tests/node/hardware.py", "tests/node/ceremony.py", "tests/node/journey.py", "tests/node/lifecycle.py", "tests/vectors/protocol-vectors.json"]
 targets = ["btc-policy-operator", "btc-policy-verify"]
 checks = ["node-hardware"]
 
@@ -987,7 +969,7 @@ full = "These controls rebuild the operator and run the watch over scripted aler
 patterns = ["Node/Enroll.lean", "Node/Guardian.lean", "Node/Main.lean", "Node/Config.lean", "tests/node/kit.py",
             "tests/node/watch.py", "tests/node/watch_queue.py", "tests/node/submit.py", "tests/node/escape_wallet.py",
             "tests/node/ceremony_desk.py",
-            "tests/node/ceremony_files.py", "tests/vectors/ceremony/**", "Operator/EscapeWallet.lean", "Operator/Ceremony.lean", "Operator/TestSign.lean", "Operator/Watch.lean"]
+            "tests/node/ceremony_files.py", "Operator/EscapeWallet.lean", "Operator/Ceremony.lean", "Operator/TestSign.lean", "Operator/Watch.lean"]
 targets = ["btc-policy-operator", "btc-policy-node", "btc-policy-verify"]
 checks = ["node-kit"]
 
@@ -1009,7 +991,7 @@ full = "The escape wallet controls rebuild the installed programs in isolation."
 [[entry]]
 patterns = ["Operator/Ceremony.lean", "Operator/TestSign.lean", "Operator/Watch.lean", "tests/node/ceremony_desk.py",
             "tests/node/watch.py", "tests/node/kit.py"]
-controls = ["ceremony-seal-fixed-staging", "ceremony-shared-parent-admitted", "ceremony-read-auth-not-boolean",
+controls = ["ceremony-shared-parent-admitted", "ceremony-read-auth-not-boolean",
             "ceremony-budget-ignored", "custody-on-stdout", "test-sign-group-unchecked", "watch-hook-inherits-streams"]
 full = "The ceremony desk, test signer and watch hook controls rebuild the installed programs in isolation."
 
@@ -1059,3 +1041,14 @@ patterns = ["Tests/FedTraceReplay.lean", "tests/traces/**", "tools/S25Audit.lean
 controls = ["federation-zero-amount", "federation-add-charge", "federation-insufficient-signers",
             "federation-early-eviction"]
 full = "Replay the federation and audit its signing, accounting and quorum proofs."
+
+
+[[entry]]
+patterns = ["Node/SetupWire.lean", "Node/Guardian.lean", "Node/Server.lean", "Node/Config.lean",
+            "Operator/Setup.lean", "Operator/Ceremony.lean", "Tests/NodeTest/Setup.lean",
+            "tests/node/setup_checks.py", "tests/node/setup_wire.py", "tests/vectors/setup/**"]
+targets = ["btc-policy-node", "btc-policy-operator", "node-test"]
+checks = ["node-setup", "node-record"]
+controls = ["guardian-clone-accepted", "ceremony-weak-cost-silent", "start-with-other-unsealed-values",
+            "assembly-before-confirmation", "independence-record-unwritten", "custody-on-stdout"]
+full = "The setup transcript, TLS checks and lifecycle changes run against the exact candidate."

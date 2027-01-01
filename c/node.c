@@ -23,7 +23,6 @@
 #include <stdlib.h>
 #include <string.h>
 #include <sys/eventfd.h>
-#include <sys/file.h>
 #include <sys/mman.h>
 #include <sys/pidfd.h>
 #include <sys/prctl.h>
@@ -31,10 +30,8 @@
 #include <sys/socket.h>
 #include <sys/stat.h>
 #include <sys/syscall.h>
-#include <sys/un.h>
 #include <sys/vfs.h>
 #include <sys/wait.h>
-#include <sys/xattr.h>
 #include <termios.h>
 #include <time.h>
 #include <unistd.h>
@@ -316,6 +313,7 @@ struct link {
     int fd;
     int slot;
     uint64_t deadline;
+    uint64_t arrived;
     lean_object *header;
     lean_object *payload;
     size_t sent;
@@ -326,6 +324,8 @@ struct link {
     uint32_t peer;
     char source[INET6_ADDRSTRLEN];
     size_t certificate_size;
+    unsigned char presented[96];
+    size_t presented_size;
     unsigned char pin[32];
 };
 
@@ -1274,34 +1274,48 @@ static bool der_certificate(const unsigned char *der, size_t size)
     return same;
 }
 
-/* Which sealed key, if any, a certificate of `der_size` bytes is bound to: 0 when it is not
- * usable, a size of 0 marking one that is not DER. `tls_key` receives its Ed25519 key. */
-static uint32_t tls_classify(const struct tls *tls, X509 *cert, size_t der_size, unsigned char tls_key[32])
+static bool tls_leaf_key(X509 *cert, size_t der_size, unsigned char tls_key[32])
 {
     if (der_size == 0)
-        return 0;
+        return false;
     X509_ALGOR *algorithm = NULL;
     int parameter_type;
     if (!X509_PUBKEY_get0_param(NULL, NULL, NULL, &algorithm, X509_get_X509_PUBKEY(cert)))
-        return 0;
+        return false;
     X509_ALGOR_get0(NULL, &parameter_type, NULL, algorithm);
     EVP_PKEY *key = X509_get0_pubkey(cert);
     size_t size = 32;
     if (parameter_type != V_ASN1_UNDEF || key == NULL || EVP_PKEY_get_base_id(key) != EVP_PKEY_ED25519 ||
         !EVP_PKEY_get_raw_public_key(key, tls_key, &size) || size != 32)
-        return 0;
+        return false;
+    return true;
+}
+
+static const unsigned char *tls_proof(const struct tls *tls, X509 *cert, size_t der_size)
+{
     int at = X509_get_ext_by_OBJ(cert, tls->binding, -1);
     if (at < 0)
-        return TLS_ANONYMOUS;
+        return NULL;
     X509_EXTENSION *extension = X509_get_ext(cert, at);
     if (der_size != TLS_BINDING_CERT_BYTES || X509_get_version(cert) != X509_VERSION_3 ||
         X509_get_ext_count(cert) != 1 || X509_EXTENSION_get_critical(extension))
-        return TLS_ANONYMOUS;
+        return NULL;
     const ASN1_OCTET_STRING *value = X509_EXTENSION_get_data(extension);
+    return ASN1_STRING_length(value) == 64 ? ASN1_STRING_get0_data(value) : NULL;
+}
+
+/* Which sealed key, if any, a certificate of `der_size` bytes is bound to: 0 when it is not
+ * usable, a size of 0 marking one that is not DER. `tls_key` receives its Ed25519 key. */
+static uint32_t tls_classify(const struct tls *tls, X509 *cert, size_t der_size, unsigned char tls_key[32])
+{
+    if (!tls_leaf_key(cert, der_size, tls_key))
+        return 0;
+    const unsigned char *value = tls_proof(tls, cert, der_size);
+    if (value == NULL)
+        return TLS_ANONYMOUS;
     secp256k1_ecdsa_signature proof;
     unsigned char digest[32];
-    if (ASN1_STRING_length(value) != 64 ||
-        !secp256k1_ecdsa_signature_parse_compact(secp256k1_context_static, &proof, ASN1_STRING_get0_data(value)) ||
+    if (!secp256k1_ecdsa_signature_parse_compact(secp256k1_context_static, &proof, value) ||
         !tls_binding_digest(tls, tls_channel_tag, sizeof(tls_channel_tag) - 1, tls_key, digest))
         return TLS_ANONYMOUS;
     for (size_t i = 0; i < tls->members; ++i)
@@ -1361,6 +1375,13 @@ static int tls_verify(X509_STORE_CTX *store, void *arg)
     unsigned char tls_key[32];
     uint32_t found = cert == NULL ? 0 : tls_classify(tls, cert, link->certificate_size, tls_key);
     ERR_clear_error();
+    if (found != 0) {
+        const unsigned char *proof = tls_proof(tls, cert, link->certificate_size);
+        memcpy(link->presented, tls_key, 32);
+        link->presented_size = proof == NULL ? 32 : 96;
+        if (proof != NULL)
+            memcpy(link->presented + 32, proof, 64);
+    }
     if (link->expect == TLS_PINNED && found != 0 && CRYPTO_memcmp(tls_key, link->pin, 32) == 0)
         found = TLS_PINNED;
     link->peer = found == 0 ? TLS_ANONYMOUS : found;
@@ -1606,6 +1627,43 @@ LEAN_EXPORT lean_obj_res btc_policy_node_tls_unbound(b_lean_obj_arg seed, b_lean
     return tls_finish(tls, cert, key);
 }
 
+/* Builds the same certificate from a supplied proof over the seed's public key. */
+LEAN_EXPORT lean_obj_res btc_policy_node_tls_with_proof(b_lean_obj_arg seed, b_lean_obj_arg der,
+                                                       b_lean_obj_arg context)
+{
+    const struct tls *profile = lean_get_external_data(context);
+    struct tls *tls = calloc(1, sizeof(*tls) + 33 * profile->members);
+    if (tls == NULL)
+        abort();
+    tls->members = profile->members;
+    memcpy(tls->manifest, profile->manifest, 32);
+    memcpy(tls->coordinator, profile->coordinator, 33);
+    memcpy(tls->keys, profile->keys, 33 * profile->members);
+    tls->binding = OBJ_dup(profile->binding);
+    EVP_PKEY *key = tls_seeded(seed);
+    X509 *cert = tls->binding != NULL && key != NULL
+        ? tls_certificate(key, tls->binding, lean_sarray_cptr(der), lean_sarray_size(der)) : NULL;
+    return tls_finish(tls, cert, key);
+}
+
+LEAN_EXPORT uint8_t btc_policy_node_verify_compact(b_lean_obj_arg key, b_lean_obj_arg digest,
+                                                    b_lean_obj_arg signature)
+{
+    secp256k1_ecdsa_signature proof;
+    return lean_sarray_size(key) == 33 && lean_sarray_size(digest) == 32 &&
+        lean_sarray_size(signature) == 64 &&
+        secp256k1_ecdsa_signature_parse_compact(secp256k1_context_static, &proof, lean_sarray_cptr(signature)) &&
+        tls_binding_valid(lean_sarray_cptr(key), lean_sarray_cptr(digest), &proof);
+}
+
+LEAN_EXPORT lean_obj_res btc_policy_node_link_presented(b_lean_obj_arg handle)
+{
+    const struct link *link = lean_get_external_data(handle);
+    lean_object *bytes = lean_alloc_sarray(1, link->presented_size, link->presented_size);
+    memcpy(lean_sarray_cptr(bytes), link->presented, link->presented_size);
+    return bytes;
+}
+
 /* The Ed25519 public key a seed stands for. */
 LEAN_EXPORT lean_obj_res btc_policy_node_tls_public(b_lean_obj_arg seed)
 {
@@ -1824,6 +1882,29 @@ static bool link_reach(struct link *link, struct guard *guard, const struct addr
     return false;
 }
 
+LEAN_EXPORT lean_obj_res btc_policy_node_link_address(b_lean_obj_arg state, b_lean_obj_arg host,
+                                                      uint16_t port, uint64_t millis)
+{
+    struct addrinfo *found = resolve_host(host, port);
+    if (found == NULL)
+        return lean_box(0);
+    struct link *link = malloc(sizeof(*link));
+    if (link == NULL)
+        abort();
+    *link = (struct link){.guard = state, .fd = -1, .slot = -1,
+                          .deadline = deadline_after(monotonic_ms(), millis)};
+    lean_inc(state);
+    lean_object *handle = lean_alloc_external(&link_class, link);
+    bool reached = link_reach(link, lean_get_external_data(state), found);
+    freeaddrinfo(found);
+    if (!reached) {
+        lean_dec(handle);
+        return lean_box(0);
+    }
+    RESULT(some, 1, handle);
+    return some;
+}
+
 /* Dials one static host over TLS 1.3: an IPv4 or IPv6 literal, or a host name resolved for
  * this dial, with addresses tried in resolver order until one authenticates. One deadline
  * covers waiting for the resolver, every connect and the handshakes. The link enters the
@@ -1921,11 +2002,26 @@ LEAN_EXPORT lean_obj_res btc_policy_node_tls_accept(b_lean_obj_arg listener)
     struct link *link = malloc(sizeof(*link));
     if (link == NULL)
         abort();
-    *link = (struct link){.fd = fd, .slot = -1, .deadline = UINT64_MAX};
+    uint64_t arrived = monotonic_ms();
+    *link = (struct link){.fd = fd, .slot = -1, .arrived = arrived, .deadline = deadline_after(arrived, 5000)};
     if (!address_text((const struct sockaddr *)&source, link->source))
         link->source[0] = '\0';
     RESULT(some, 1, lean_alloc_external(&link_class, link));
     return some;
+}
+
+/* A bounded wait lets the caller change the protocol on this same listener. */
+LEAN_EXPORT uint8_t btc_policy_node_listener_pending(b_lean_obj_arg listener, uint32_t millis)
+{
+    struct pollfd event = {*(int *)lean_get_external_data(listener), POLLIN, 0};
+    return poll(&event, 1, (int)millis) > 0 && (event.revents & POLLIN) != 0;
+}
+
+LEAN_EXPORT uint8_t btc_policy_node_link_arm_from_arrival(b_lean_obj_arg handle, uint64_t millis)
+{
+    struct link *link = lean_get_external_data(handle);
+    link->deadline = deadline_after(link->arrived, millis);
+    return monotonic_ms() < link->deadline;
 }
 
 LEAN_EXPORT lean_obj_res btc_policy_node_link_source(b_lean_obj_arg handle)
@@ -1977,7 +2073,7 @@ LEAN_EXPORT uint32_t btc_policy_node_link_admit(b_lean_obj_arg context, b_lean_o
 LEAN_EXPORT uint8_t btc_policy_node_link_reply(b_lean_obj_arg handle, b_lean_obj_arg header, b_lean_obj_arg body)
 {
     struct link *link = lean_get_external_data(handle);
-    if (link->guard != NULL || link->ssl == NULL || link->header != NULL)
+    if (link->guard != NULL || link->fd < 0 || link->header != NULL)
         return 0;
     int cork = 1;
     (void)setsockopt(link->fd, IPPROTO_TCP, TCP_CORK, &cork, sizeof(cork));
@@ -1986,7 +2082,7 @@ LEAN_EXPORT uint8_t btc_policy_node_link_reply(b_lean_obj_arg handle, b_lean_obj
     link->sent = 0;
     bool written = link_send(link, true);
     link->header = link->payload = NULL;
-    if (written) {
+    if (written && link->ssl != NULL) {
         for (;;) {
             ERR_clear_error();
             int done = SSL_shutdown(link->ssl);
@@ -2044,7 +2140,7 @@ static bool modeless(int fd)
 }
 
 /* Write a new owner-only file, whatever the umask, without following links or replacing names. */
-static uint8_t write_new_file(b_lean_obj_arg path, b_lean_obj_arg bytes)
+static uint8_t write_new_file(b_lean_obj_arg path, b_lean_obj_arg bytes, bool public_artifact)
 {
     const char *name = lean_string_cstr(path);
     int fd = open(name, O_WRONLY | O_CREAT | O_EXCL | O_NOFOLLOW | O_CLOEXEC,
@@ -2053,7 +2149,12 @@ static uint8_t write_new_file(b_lean_obj_arg path, b_lean_obj_arg bytes)
         return 0;
     const unsigned char *data = lean_sarray_cptr(bytes);
     size_t size = lean_sarray_size(bytes), written = 0;
-    bool owned = fchmod(fd, S_IRUSR | S_IWUSR) == 0 || modeless(fd);
+    bool owned = fchmod(fd, S_IRUSR | S_IWUSR) == 0 || (public_artifact && modeless(fd));
+    if (owned && !public_artifact) {
+        struct stat info;
+        owned = fstat(fd, &info) == 0 && info.st_uid == geteuid() &&
+                (info.st_mode & 0777) == (S_IRUSR | S_IWUSR);
+    }
     while (owned && written < size) {
         ssize_t count = write(fd, data + written, size - written);
         if (count < 0 && errno == EINTR)
@@ -2070,9 +2171,10 @@ static uint8_t write_new_file(b_lean_obj_arg path, b_lean_obj_arg bytes)
     return (uint8_t)done;
 }
 
-LEAN_EXPORT uint8_t btc_policy_node_write_private(b_lean_obj_arg path, b_lean_obj_arg bytes)
+LEAN_EXPORT uint8_t btc_policy_node_write_private(b_lean_obj_arg path, b_lean_obj_arg bytes,
+                                                  uint8_t public_artifact)
 {
-    return write_new_file(path, bytes);
+    return write_new_file(path, bytes, public_artifact);
 }
 
 static bool secret_space(unsigned char c)
@@ -2343,115 +2445,6 @@ LEAN_EXPORT uint8_t btc_policy_operator_sync_path(b_lean_obj_arg path)
     return status == 0;
 }
 
-/* A refused start's configuration descriptor: the guardian waits for another start, so it
-   closes the one it opened rather than keep it until the process exits. */
-LEAN_EXPORT lean_obj_res btc_policy_node_close_config(b_lean_obj_arg file)
-{
-    close((int)lean_unbox(file));
-    return lean_box(0);
-}
-
-/* MAN-33: the most bytes a node configuration or its template may hold. */
-enum { CONFIG_MAX = 256 * 1024 };
-
-LEAN_EXPORT lean_obj_res btc_policy_node_open_config(b_lean_obj_arg path, uint8_t allow_durable)
-{
-    unsigned status = 1;
-    lean_object *bytes = NULL;
-    int fd = open(lean_string_cstr(path), O_RDONLY | O_CLOEXEC | O_NONBLOCK);
-    if (fd < 0)
-        goto fail;
-
-    struct statfs fs;
-    bool is_volatile = fstatfs(fd, &fs) == 0 &&
-        (fs.f_type == TMPFS_MAGIC || fs.f_type == RAMFS_MAGIC);
-    if (!is_volatile && !allow_durable) {
-        status = 2;
-        goto fail;
-    }
-
-    /* MAN-33: the file carries the backend credential, so it must be owner-only and this user's. */
-    struct stat info;
-    if (fstat(fd, &info) != 0 || !S_ISREG(info.st_mode) ||
-        info.st_size < 0 || info.st_size > CONFIG_MAX)
-        goto fail;
-    if ((info.st_mode & 077) != 0 || info.st_uid != geteuid())
-        goto fail;
-    size_t size = (size_t)info.st_size;
-    bytes = lean_alloc_sarray(1, size, size);
-    unsigned char *data = lean_sarray_cptr(bytes);
-    size_t offset = 0;
-    while (offset < size) {
-        ssize_t count = read(fd, data + offset, size - offset);
-        if (count < 0 && errno == EINTR)
-            continue;
-        if (count <= 0)
-            goto fail;
-        offset += (size_t)count;
-    }
-    unsigned char extra;
-    ssize_t count;
-    do {
-        count = read(fd, &extra, 1);
-    } while (count < 0 && errno == EINTR);
-    WIPE(&extra, sizeof(extra));
-    if (count != 0)
-        goto fail;
-
-    /* Keep the original descriptor open until the process exits. */
-    lean_object *pair = lean_alloc_ctor(0, 2, 0);
-    lean_ctor_set(pair, 0, bytes);
-    lean_ctor_set(pair, 1, lean_box(is_volatile));
-    lean_object *opened = lean_alloc_ctor(0, 2, 0);
-    lean_ctor_set(opened, 0, lean_box((unsigned)fd));
-    lean_ctor_set(opened, 1, pair);
-    RESULT(ok, 1, opened);
-    return ok;
-
-fail:
-    if (fd >= 0)
-        close(fd);
-    if (bytes != NULL) {
-        WIPE(lean_sarray_cptr(bytes), lean_sarray_size(bytes));
-        lean_dec(bytes);
-    }
-    RESULT(error, 0, lean_box(status));
-    return error;
-}
-
-static const char *const attributes[] = {
-    "user.btc-policy.lockdown.v1", "user.btc-policy.generation.v1"
-};
-
-LEAN_EXPORT uint8_t btc_policy_node_xattr_create(b_lean_obj_arg file, uint8_t generation)
-{
-    int fd = (int)lean_unbox(file);
-    if (fsetxattr(fd, attributes[generation], "1", generation, XATTR_CREATE) == 0)
-        return 0;
-    return errno == EEXIST ? 1 : 2;
-}
-
-LEAN_EXPORT uint8_t btc_policy_node_xattr_read(b_lean_obj_arg file, uint8_t generation)
-{
-    int fd = (int)lean_unbox(file);
-    ssize_t size = fgetxattr(fd, attributes[generation], NULL, 0);
-    if (size < 0)
-        return errno == ENODATA ? 0 : 3;
-    return size == 0 ? 1 : 2;
-}
-
-LEAN_EXPORT uint8_t btc_policy_node_latch_sync(b_lean_obj_arg file)
-{
-    int fd = (int)lean_unbox(file);
-    if (fsetxattr(fd, attributes[0], "1", 1, XATTR_REPLACE) != 0)
-        return false;
-    int status;
-    do {
-        status = fsync(fd);
-    } while (status < 0 && errno == EINTR);
-    return status == 0;
-}
-
 /* The terminal mode a silenced read must give back, and the signals that could end the
    process while the echo is off. */
 static struct termios echo_saved;
@@ -2652,295 +2645,124 @@ LEAN_EXPORT lean_obj_res btc_policy_node_read_pin_lines(void)
     return read_pins(true, NULL);
 }
 
-/* The ceremony socket: one owner-only Unix stream socket, DIR/ceremony.sock, through which the
-   guardian that holds its keys in this process takes endorsement and start requests. Its name
-   is removed when the guardian closes it, and also when a signal ends the process first. */
-enum { CEREMONY_REQUEST_MAX = CONFIG_MAX + 2, CEREMONY_REPLY_MAX = 64 * 1024 };
-static char ceremony_path[sizeof(((struct sockaddr_un *)0)->sun_path)];
-static volatile sig_atomic_t ceremony_bound;
-static int ceremony_fd = -1;
-static int ceremony_dir = -1;
-static const int ceremony_signals[] = { SIGINT, SIGTERM, SIGHUP, SIGQUIT };
-enum { CEREMONY_SIGNALS = sizeof(ceremony_signals) / sizeof(ceremony_signals[0]) };
-static struct sigaction ceremony_previous[CEREMONY_SIGNALS];
+struct locked_buffer {
+    size_t capacity;
+    size_t length;
+    unsigned char bytes[];
+};
 
-static void ceremony_on_signal(int number)
+static void locked_buffer_destroy(void *data)
 {
-    int saved = errno;
-    if (ceremony_bound)
-        unlink(ceremony_path);
-    for (size_t i = 0; i < CEREMONY_SIGNALS; ++i)
-        if (ceremony_signals[i] == number)
-            sigaction(number, &ceremony_previous[i], NULL);
-    raise(number);
-    errno = saved;
+    struct locked_buffer *buffer = data;
+    size_t size = sizeof(*buffer) + buffer->capacity;
+    WIPE(buffer, size);
+    munmap(buffer, size);
 }
 
-/* An ignored signal stays ignored. */
-static void ceremony_guard(bool install)
-{
-    for (size_t i = 0; i < CEREMONY_SIGNALS; ++i) {
-        if (!install) {
-            sigaction(ceremony_signals[i], &ceremony_previous[i], NULL);
-            continue;
-        }
-        struct sigaction action;
-        memset(&action, 0, sizeof action);
-        action.sa_handler = ceremony_on_signal;
-        sigemptyset(&action.sa_mask);
-        sigaction(ceremony_signals[i], NULL, &ceremony_previous[i]);
-        if (ceremony_previous[i].sa_handler != SIG_IGN)
-            sigaction(ceremony_signals[i], &action, NULL);
-    }
-}
+static lean_external_class locked_buffer_class = {locked_buffer_destroy, node_key_foreach};
 
-static bool ceremony_address(b_lean_obj_arg folder, struct sockaddr_un *address)
+static struct locked_buffer *locked_buffer_new(size_t capacity)
 {
-    memset(address, 0, sizeof *address);
-    address->sun_family = AF_UNIX;
-    int length = snprintf(address->sun_path, sizeof address->sun_path, "%s/ceremony.sock",
-                          lean_string_cstr(folder));
-    return length > 0 && (size_t)length < sizeof address->sun_path;
-}
-
-/* A socket name nobody accepts on is what a killed guardian leaves behind. */
-static bool ceremony_stale(const struct sockaddr_un *address)
-{
-    struct stat info;
-    if (lstat(address->sun_path, &info) != 0 || !S_ISSOCK(info.st_mode))
-        return false;
-    int probe = socket(AF_UNIX, SOCK_STREAM | SOCK_CLOEXEC | SOCK_NONBLOCK, 0);
-    if (probe < 0)
-        return false;
-    bool refused = connect(probe, (const struct sockaddr *)address, sizeof *address) != 0 &&
-                   errno == ECONNREFUSED;
-    close(probe);
-    return refused;
-}
-
-/* The listener for an owner-only directory on tmpfs or ramfs, or on any file system when
-   `allow_durable`. Errors: 2 durable storage, 3 not an owner-only directory, 4 socket. */
-LEAN_EXPORT lean_obj_res btc_policy_node_ceremony_listen(b_lean_obj_arg folder, uint8_t allow_durable)
-{
-    unsigned status = 3;
-    struct stat info;
-    struct statfs fs;
-    struct sockaddr_un address;
-    const char *dir = lean_string_cstr(folder);
-    int folder_fd = open(dir, O_RDONLY | O_DIRECTORY | O_NOFOLLOW | O_CLOEXEC);
-    if (folder_fd < 0 || fstat(folder_fd, &info) != 0 || info.st_uid != geteuid() ||
-        (info.st_mode & 07777) != 0700)
-        goto fail;
-    bool is_volatile = fstatfs(folder_fd, &fs) == 0 && (fs.f_type == TMPFS_MAGIC || fs.f_type == RAMFS_MAGIC);
-    if (!is_volatile && !allow_durable) {
-        status = 2;
-        goto fail;
-    }
-    status = 4;
-    /* Serialize stale-name checks with bind and listen, including a second start in this folder. */
-    if (ceremony_fd >= 0 || ceremony_bound || !ceremony_address(folder, &address) ||
-        flock(folder_fd, LOCK_EX | LOCK_NB) != 0)
-        goto fail;
-    int fd = socket(AF_UNIX, SOCK_STREAM | SOCK_CLOEXEC, 0);
-    if (fd < 0)
-        goto fail;
-    memcpy(ceremony_path, address.sun_path, sizeof ceremony_path);
-    ceremony_guard(true);
-    mode_t mask = umask(0177);
-    int bound = bind(fd, (const struct sockaddr *)&address, sizeof address);
-    if (bound != 0 && errno == EADDRINUSE && ceremony_stale(&address) && unlink(address.sun_path) == 0)
-        bound = bind(fd, (const struct sockaddr *)&address, sizeof address);
-    umask(mask);
-    if (bound == 0)
-        ceremony_bound = 1;
-    if (bound != 0 || chmod(address.sun_path, S_IRUSR | S_IWUSR) != 0 || listen(fd, 4) != 0) {
-        if (ceremony_bound)
-            unlink(ceremony_path);
-        ceremony_bound = 0;
-        ceremony_guard(false);
-        close(fd);
-        goto fail;
-    }
-    ceremony_fd = fd;
-    ceremony_dir = folder_fd;
-    lean_object *opened = lean_alloc_ctor(0, 2, 0);
-    lean_ctor_set(opened, 0, lean_box((unsigned)fd));
-    lean_ctor_set(opened, 1, lean_box(is_volatile));
-    RESULT(ok, 1, opened);
-    return ok;
-
-fail:;
-    if (folder_fd >= 0)
-        close(folder_fd);
-    RESULT(error, 0, lean_box(status));
-    return error;
-}
-
-/* Everything one side sent before it shut its writing half, up to `limit` bytes, in one new
-   array. More than `limit` bytes, which sets `too_large`, or a failed read gives NULL. */
-static lean_object *ceremony_receive(int fd, size_t limit, uint64_t deadline, bool *too_large)
-{
-    *too_large = false;
-    size_t capacity = 4096, size = 0;
-    unsigned char *buffer = malloc(capacity);
-    if (buffer == NULL)
+    size_t size = sizeof(struct locked_buffer) + capacity;
+    struct locked_buffer *buffer = mmap(NULL, size, PROT_READ | PROT_WRITE,
+                                         MAP_PRIVATE | MAP_ANONYMOUS, -1, 0);
+    if (buffer == MAP_FAILED)
         return NULL;
-    for (;;) {
-        if (size == capacity) {
-            size_t grown = capacity * 2 > limit + 1 ? limit + 1 : capacity * 2;
-            unsigned char *larger = grown > capacity ? malloc(grown) : NULL;
-            if (larger == NULL)
-                break;
-            memcpy(larger, buffer, size);
-            WIPE(buffer, capacity);
-            free(buffer);
-            buffer = larger;
-            capacity = grown;
-        }
-        if (deadline != 0) {
-            uint64_t now = monotonic_ms();
-            if (now >= deadline)
-                break;
-            struct pollfd waiter = {.fd = fd, .events = POLLIN};
-            int ready = poll(&waiter, 1, (int)(deadline - now));
-            if (ready < 0 && errno == EINTR)
-                continue;
-            if (ready <= 0 || monotonic_ms() >= deadline)
-                break;
-        }
-        ssize_t count = recv(fd, buffer + size, capacity - size, deadline ? MSG_DONTWAIT : 0);
-        if (count < 0 && (errno == EINTR || errno == EAGAIN))
-            continue;
-        if (count < 0)
-            break;
-        if (count == 0) {
-            lean_object *bytes = lean_alloc_sarray(1, size, size);
-            memcpy(lean_sarray_cptr(bytes), buffer, size);
-            WIPE(buffer, capacity);
-            free(buffer);
-            return bytes;
-        }
-        size += (size_t)count;
-        if (size > limit) {
-            *too_large = true;
-            break;
-        }
+    if (mlock(buffer, size) != 0) {
+        munmap(buffer, size);
+        return NULL;
     }
-    WIPE(buffer, capacity);
-    free(buffer);
-    return NULL;
+    buffer->capacity = capacity;
+    return buffer;
 }
 
-static bool ceremony_send(int fd, b_lean_obj_arg bytes)
+LEAN_EXPORT lean_obj_res btc_policy_node_lock_bytes(b_lean_obj_arg bytes)
 {
-    const unsigned char *data = lean_sarray_cptr(bytes);
-    size_t size = lean_sarray_size(bytes), written = 0;
-    while (written < size) {
-        ssize_t count = send(fd, data + written, size - written, MSG_NOSIGNAL);
-        if (count < 0 && errno == EINTR)
-            continue;
-        if (count <= 0)
-            return false;
-        written += (size_t)count;
-    }
-    return true;
-}
-
-static bool ceremony_same_user(int fd)
-{
-    struct ucred peer;
-    socklen_t size = sizeof peer;
-    return getsockopt(fd, SOL_SOCKET, SO_PEERCRED, &peer, &size) == 0 &&
-           size == sizeof peer && peer.uid == geteuid();
-}
-
-/* The next request from a process of this user. A caller that sends too much gets an empty
-   request, so the guardian can refuse it; one that stalls for 30 seconds is dropped. Only a
-   listener that can no longer accept ends the wait. */
-LEAN_EXPORT lean_obj_res btc_policy_node_ceremony_accept(b_lean_obj_arg listener)
-{
-    int server = (int)lean_unbox(listener);
-    for (;;) {
-        int fd = accept4(server, NULL, NULL, SOCK_CLOEXEC);
-        if (fd < 0) {
-            if (errno == EBADF || errno == EINVAL || errno == ENOTSOCK || errno == EOPNOTSUPP ||
-                errno == EFAULT)
-                return lean_box(0);
-            /* Out of descriptors or memory for now: the guardian keeps its key and waits. */
-            if (errno != EINTR && errno != ECONNABORTED) {
-                struct timespec pause = {0, 100000000};
-                nanosleep(&pause, NULL);
-            }
-            continue;
-        }
-        struct timeval limit = {30, 0};
-        if (!ceremony_same_user(fd) ||
-            setsockopt(fd, SOL_SOCKET, SO_SNDTIMEO, &limit, sizeof limit) != 0) {
-            close(fd);
-            continue;
-        }
-        bool too_large;
-        uint64_t deadline = deadline_after(monotonic_ms(), 30000);
-        lean_object *request = ceremony_receive(fd, CEREMONY_REQUEST_MAX, deadline, &too_large);
-        if (request == NULL && !too_large) {
-            close(fd);
-            continue;
-        }
-        if (request == NULL)
-            request = lean_alloc_sarray(1, 0, 0);
-        lean_object *pair = lean_alloc_ctor(0, 2, 0);
-        lean_ctor_set(pair, 0, lean_box((unsigned)fd));
-        lean_ctor_set(pair, 1, request);
-        RESULT(some, 1, pair);
-        return some;
-    }
-}
-
-/* Answers one request and ends its connection. */
-LEAN_EXPORT uint8_t btc_policy_node_ceremony_reply(b_lean_obj_arg connection, b_lean_obj_arg reply)
-{
-    int fd = (int)lean_unbox(connection);
-    bool sent = ceremony_send(fd, reply);
-    return (uint8_t)(close(fd) == 0 && sent);
-}
-
-/* Stops taking requests: the socket is closed and its name removed. A second call does
-   nothing, so it can never close a descriptor the node opened later under the same number. */
-LEAN_EXPORT lean_obj_res btc_policy_node_ceremony_close(b_lean_obj_arg listener)
-{
-    int fd = (int)lean_unbox(listener);
-    if (fd < 0 || fd != ceremony_fd)
+    size_t size = lean_sarray_size(bytes);
+    if (size > 1048576)
         return lean_box(0);
-    close(fd);
-    ceremony_fd = -1;
-    if (ceremony_bound) {
-        unlink(ceremony_path);
-        ceremony_bound = 0;
-        ceremony_guard(false);
-    }
-    close(ceremony_dir);
-    ceremony_dir = -1;
+    struct locked_buffer *buffer = locked_buffer_new(size);
+    if (buffer == NULL)
+        return lean_box(0);
+    buffer->length = size;
+    memcpy(buffer->bytes, lean_sarray_cptr(bytes), size);
+    RESULT(some, 1, lean_alloc_external(&locked_buffer_class, buffer));
+    return some;
+}
+
+LEAN_EXPORT lean_obj_res btc_policy_node_locked_copy(b_lean_obj_arg value)
+{
+    const struct locked_buffer *buffer = lean_get_external_data(value);
+    lean_object *bytes = lean_alloc_sarray(1, buffer->length, buffer->length);
+    memcpy(lean_sarray_cptr(bytes), buffer->bytes, buffer->length);
+    return bytes;
+}
+
+LEAN_EXPORT lean_obj_res btc_policy_node_locked_wipe(b_lean_obj_arg value)
+{
+    struct locked_buffer *buffer = lean_get_external_data(value);
+    WIPE(buffer->bytes, buffer->capacity);
     return lean_box(0);
 }
 
-/* The client: one request to the guardian listening in `folder`, and its whole answer. */
-LEAN_EXPORT lean_obj_res btc_policy_node_ceremony_call(b_lean_obj_arg folder, b_lean_obj_arg request)
+LEAN_EXPORT uint8_t btc_policy_node_locked_equal(b_lean_obj_arg left, b_lean_obj_arg right)
 {
-    struct sockaddr_un address;
-    if (!ceremony_address(folder, &address))
+    const struct locked_buffer *a = lean_get_external_data(left);
+    const struct locked_buffer *b = lean_get_external_data(right);
+    return a->length == b->length && CRYPTO_memcmp(a->bytes, b->bytes, a->length) == 0;
+}
+
+/* One bounded line, with optional echo suppression. The read never takes a subsequent line. */
+LEAN_EXPORT lean_obj_res btc_policy_node_read_locked_line(b_lean_obj_arg prompt, uint32_t limit, uint8_t silent)
+{
+    if (limit > 1048576)
         return lean_box(0);
-    int fd = socket(AF_UNIX, SOCK_STREAM | SOCK_CLOEXEC, 0);
-    if (fd < 0)
+    struct locked_buffer *buffer = locked_buffer_new((size_t)limit + 2);
+    if (buffer == NULL)
         return lean_box(0);
-    lean_object *reply = NULL;
-    bool too_large;
-    if (connect(fd, (const struct sockaddr *)&address, sizeof address) == 0 &&
-        ceremony_same_user(fd) && ceremony_send(fd, request) && shutdown(fd, SHUT_WR) == 0)
-        reply = ceremony_receive(fd, CEREMONY_REPLY_MAX, 0, &too_large);
-    close(fd);
-    if (reply == NULL)
+    bool changed = silent && isatty(STDIN_FILENO);
+    bool ready = !changed || tcgetattr(STDIN_FILENO, &echo_saved) == 0;
+    changed = changed && ready;
+    if (changed) {
+        echo_guard(true);
+        echo_silenced = 1;
+        ready = echo_apply(true) == 0;
+    }
+    ready = ready && prompt_write(lean_string_cstr(prompt));
+    size_t at = 0;
+    bool overflow = false;
+    if (ready) {
+        for (;;) {
+            unsigned char *next = &buffer->bytes[at];
+            ssize_t count = read(STDIN_FILENO, next, 1);
+            if (count < 0 && errno == EINTR)
+                continue;
+            if (count != 1) {
+                ready = false;
+                break;
+            }
+            if (*next == '\n')
+                break;
+            if (at <= limit)
+                ++at;
+            else
+                overflow = true;
+        }
+        if (at > 0 && buffer->bytes[at - 1] == '\r')
+            --at;
+    }
+    if (changed) {
+        int rc = echo_apply(false);
+        echo_silenced = 0;
+        echo_guard(false);
+        ready = ready && rc == 0 && prompt_write("\n");
+    }
+    if (!ready || overflow || at > limit) {
+        locked_buffer_destroy(buffer);
         return lean_box(0);
-    RESULT(some, 1, reply);
+    }
+    buffer->length = at;
+    RESULT(some, 1, lean_alloc_external(&locked_buffer_class, buffer));
     return some;
 }
 
@@ -2948,4 +2770,11 @@ LEAN_EXPORT lean_obj_res btc_policy_node_abort_on_panic(void)
 {
     lean_set_exit_on_panic(true);
     return lean_box(0);
+}
+
+/* A dangling symlink occupies its name too. Inaccessible names are refused. */
+LEAN_EXPORT uint8_t btc_policy_node_path_absent(b_lean_obj_arg path)
+{
+    struct stat info;
+    return lstat(lean_string_cstr(path), &info) != 0 && errno == ENOENT;
 }

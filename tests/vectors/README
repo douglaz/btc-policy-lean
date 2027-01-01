@@ -1,1 +1,3 @@
-protocol-vectors.json: tools/protocol-vectors.json of github.com/douglaz/btc-policy-spec at 18cccb78b24e0991fe7e8a457f8f948f408ff581, unchanged.
+protocol-vectors.json is tools/protocol-vectors.json from btc-policy-spec commit
+9dc7cf121dcf1829b84551294344b6a60b8ffabe. The setup/ examples are the WIR-14 input
+and the WIR-15 configuration from that commit.

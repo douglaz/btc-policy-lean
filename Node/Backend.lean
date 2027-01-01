@@ -43,9 +43,10 @@ private def probe (c : Client) : Call Bool := do
     return true
   catch _ => return false
 
-def startup (c : Client) (network : Configuration.Network) : Call Bool := do
+def startup (c : Client) (network : Option Configuration.Network) : Call Bool := do
   let info ← call c "getblockchaininfo"
-  unless ← liftExcept (identity network info) do throw .chain
+  if let some network := network then
+    unless ← liftExcept (identity network info) do throw .chain
   if ← liftExcept (field info "initialblockdownload" >>= bool) then throw .downloading
   let indexes ← call c "getindexinfo" "\"txindex\""
   unless ((field indexes "txindex" >>= (field · "synced") >>= bool).toOption == some true) do throw .index

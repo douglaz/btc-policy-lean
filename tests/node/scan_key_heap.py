@@ -6,6 +6,7 @@ channel key, in locked pages, and neither the parent secret nor the first step's
 import argparse
 from hashlib import blake2b
 import json
+import http.server
 from pathlib import Path
 import runpy
 import secrets
@@ -135,13 +136,16 @@ def scan_guardian(binary, tools, scan):
     patterns = {name: [value, value[::-1], value.hex().encode()] for name, value in (
         ("parent secret", parent), ("first child key", middle), ("signing key", signing),
         ("channel key", tools["channel_scalar"](signing)))}
-    with tools["ram_folder"]("btc-policy-heap-") as root, lifecycle["HeldGuardian"](
-            root / "guardian", parent, [b"1" + secrets.token_hex(8).encode(), b"9" + secrets.token_hex(8).encode()],
-            binary=binary, test=binary) as guardian:
-        if json.loads((guardian.folder / "bundle.json").read_text())["parent_pubkey"] != tools["public"](parent).hex():
-            raise ValueError("key heap: the guardian published another parent public key")
-        locked = set()
-        found, mappings = scan(guardian.process.pid, patterns, locked)
+    with tools["ram_folder"]("btc-policy-heap-") as root, http.server.ThreadingHTTPServer(
+            ("127.0.0.1", 0), lifecycle["Fake"]) as backend, lifecycle["backend_running"](backend):
+        auth = {"rpc_addr": f"127.0.0.1:{backend.server_port}", "auth": "dGVzdDpwYXNzd29yZA=="}
+        with lifecycle["HeldGuardian"](root / "guardian", parent, endpoints=[f"127.0.0.1:{lifecycle['port']()}"],
+                                       backend=auth, binary=binary, test=binary) as guardian:
+            scalar = tools["sha256"](b"setup heap fixture")
+            if guardian.pair(scalar)["parent_pubkey"] != tools["public"](parent).hex():
+                raise ValueError("key heap: the guardian published another parent public key")
+            locked = set()
+            found, mappings = scan(guardian.process.pid, patterns, locked)
     for name in ("parent secret", "first child key"):
         if name in found | locked:
             raise ValueError(f"key heap: the {name} outlived the bundle")

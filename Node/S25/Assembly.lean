@@ -201,4 +201,12 @@ def guarded (shared : S25State.Shared) (client : Rpc.Client) (endpoint auth : St
     (openOperator : Digest → IO (Option Operator)) : Port :=
   core client (Rpc.linkedCore endpoint auth shared.link) openOperator
 
+/-- The guardian's retained credential is copied from locked memory for each guarded write. -/
+def guardedLocked (shared : S25State.Shared) (client : Rpc.Client) (endpoint : String) (auth : Secret.Locked)
+    (openOperator : Digest → IO (Option Operator)) : Port :=
+  let post := fun path payload limit millis fence =>
+    Http.postBackend endpoint path (liftM auth.forExchange) payload limit millis fence shared.link
+  let linked := { client with post }
+  core client linked openOperator
+
 end Node.S25Assembly

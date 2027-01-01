@@ -15,6 +15,7 @@ namespace Node.Configuration
 open Verifier
 
 inductive Error where
+  | canonical
   | syntax
   | duplicate
   | unknownTable
@@ -67,14 +68,11 @@ inductive Error where
   | attemptWindow
   | attemptBackoff
   | attemptLockout
-  | backendMissing
   | backendAddress
-  | backendAuth
   | coordinatorUser
   | coordinatorNode
   | coordinatorLocalChannel
   | channelMissing
-  | concurrency
   | sendDeadline
   | listenPort
   | nodeCount
@@ -94,8 +92,6 @@ inductive Error where
   | ownChannel
   | ownEndpoint
   | ownFirstEndpoint
-  | configRead
-  | durableStorage
   | hardening
   | keyLock
   | keyPublic
@@ -113,22 +109,15 @@ inductive Error where
   | routableOnly
   | tlsIdentity
   | mainnetPilot
-  | bundleFile
-  | pinInput
   | retiredKey (name : String)
-  | ceremonyFolder
-  | ceremonySocket
-  | guardianUnreachable
-  | ceremonyRequest
-  | templateSecret
   | oversized
   | duressZero
   | operatorMainnet
-  | unendorsed
   | mainnetOverride
   deriving Repr, BEq
 
 def Error.diagnostic : Error → UInt32 × String
+  | .canonical => (149, "configuration is not the canonical text for this vault")
   | .syntax => (10, "invalid TOML configuration")
   | .duplicate => (11, "duplicate TOML key or table")
   | .unknownTable => (12, "unknown TOML table")
@@ -181,14 +170,11 @@ def Error.diagnostic : Error → UInt32 × String
   | .attemptWindow => (71, "PIN attempt window must be positive")
   | .attemptBackoff => (72, "PIN attempt backoff schedule must be nonempty")
   | .attemptLockout => (73, "PIN attempt lockout must be positive")
-  | .backendMissing => (74, "channel configuration requires a chain backend")
   | .backendAddress => (75, "invalid chain backend RPC socket address")
-  | .backendAuth => (76, "chain backend auth must encode user:password in base64")
   | .coordinatorUser => (77, "coordinator public key equals user public key")
   | .coordinatorNode => (78, "coordinator public key equals a node signing public key")
   | .coordinatorLocalChannel => (79, "coordinator public key equals local channel public key")
   | .channelMissing => (80, "channel configuration is required to reach the serving point")
-  | .concurrency => (81, "channel concurrency bound is unrepresentable")
   | .sendDeadline => (82, "channel send deadline must be positive")
   | .listenPort => (83, "listen port must be nonzero")
   | .nodeCount => (84, "channel node count differs from the descriptor")
@@ -208,8 +194,6 @@ def Error.diagnostic : Error → UInt32 × String
   | .ownChannel => (98, "derived local channel public key differs from the manifest")
   | .ownEndpoint => (99, "local endpoints omit the listen port")
   | .ownFirstEndpoint => (100, "first local endpoint does not match the listen port")
-  | .configRead => (101, "configuration file open or read failed")
-  | .durableStorage => (102, "configuration filesystem must be tmpfs or ramfs")
   | .hardening => (103, "process hardening failed")
   | .keyLock => (110, "allocating or locking a key failed")
   | .keyPublic => (111, "public key derivation failed")
@@ -222,28 +206,18 @@ def Error.diagnostic : Error → UInt32 × String
   | .operatorHorizon => (118, "escape operator needs a delivery horizon below the combine slack")
   | .operatorTlsKey => (119, "escape operator tls_pubkey_hex is 64 lowercase hex characters, required off loopback only")
   | .listenAddr => (125, "listen_addr must be 0.0.0.0, [::] or a routable IP literal, with the listen port")
-  | .readAuth => (126, "read_auth bearer_hex must be 64 lowercase hex characters")
+  | .readAuth => (126, "read_auth must be true when present")
   | .readAuthReuse => (127, "read credential repeats a key, a PIN, a PIN digest or another credential")
   | .routableOnly => (128, "listen_addr and read_auth need routable endpoints")
   | .tlsIdentity => (129, "TLS identity could not be created")
   | .mainnetPilot => (135, "network bitcoin needs the explicit pilot setting --pilot-mainnet")
-  | .bundleFile => (136, "ceremony bundle file cannot be written")
-  | .pinInput => (137, "the ceremony needs two different PIN lines of 1 to 63 bytes")
   | .retiredKey name =>
     (138, s!"configuration holds the retired key {name}: the guardian keeps its keys and PIN slots in memory")
-  | .ceremonyFolder => (139, "ceremony folder must be an owner-only (0700) directory")
-  | .ceremonySocket => (140, "ceremony socket could not be opened")
-  | .guardianUnreachable => (141, "no running guardian answered on the ceremony socket")
-  | .ceremonyRequest => (142, "malformed ceremony request")
-  | .templateSecret => (144, "the endorsement template holds a credential: it must be the public unsigned template")
-  | .oversized => (145, "a configuration or template holds at most 262144 bytes")
+  | .oversized => (145, "a configuration holds at most 262144 bytes")
   | .duressZero => (146, "duress delay must be at least one second")
   | .operatorMainnet => (147, "escape operator is for test networks only")
-  | .unendorsed =>
-    (148, "a value other than a credential differs from the template this guardian endorsed last")
   | .mainnetOverride =>
-    (149, "network bitcoin takes no guardian whose ceremony had a test override: " ++
-      "a weak PIN digest cost or durable storage")
+    (149, "network bitcoin takes no guardian with a weak PIN digest cost")
 
 private def check (test : Bool) (reason : Error) : Except Error Unit :=
   unless test do throw reason
@@ -266,7 +240,7 @@ private def stringValue : Toml.Value → Except Error String
 
 private def integerValue (exclusiveMax : Option Nat) : Toml.Value → Except Error Nat
   | .number value => do
-    check (value ≥ 0 && exclusiveMax.all (value.toNat < ·)) .type
+    check (0 ≤ value && value.toNat ≤ StrictJson.maxInteger && exclusiveMax.all (value.toNat < ·)) .type
     pure value.toNat
   | _ => throw .type
 
@@ -469,21 +443,6 @@ private def attemptBudget (table : Toml.Table) : Except Error Budget.Config := d
   check (lockout ≥ 1) .attemptLockout
   return { maxAttempts, window, backoff, lockout }
 
-structure ChainBackend where
-  rpcAddr : String
-  auth : String
-
-private def chainBackend (table : Toml.Table) : Except Error ChainBackend := do
-  fields table ["rpc_addr", "auth"]
-  let rpcAddr ← str table "rpc_addr"
-  let auth ← str table "auth"
-  -- `MAN-8`: the one spelling `WIR-14` gives an IP literal and its port.
-  check (SocketAddress.isLiteral rpcAddr) .backendAddress
-  check (!(auth.toList.any Char.isWhitespace)) .backendAuth
-  let decoded ← require (Request.decodeBase64 auth.toUTF8) .backendAuth
-  check (decoded.data.any (· == 58)) .backendAuth
-  return { rpcAddr, auth }
-
 /-- The escape wallet that receives exported CPFP parents for this vault: the recipient its
     credential names, the 32-byte credential that keys the session's proofs, and the link. A
     loopback endpoint is the node's own machine. Any other is dialed over TLS 1.3 and must
@@ -495,20 +454,13 @@ structure EscapeOperator where
   tlsKey : Option ByteArray := none
 
 private def escapeOperator (table : Toml.Table) : Except Error EscapeOperator := do
-  fields table ["recipient", "credential_hex", "endpoint", "tls_pubkey_hex"]
+  fields table ["recipient", "endpoint", "tls_pubkey_hex"]
   let endpoint ← str table "endpoint"
   let form ← require (SocketAddress.form endpoint) .operatorEndpoint
-  let credential ← lowerHex (← str table "credential_hex") 32 .operatorCredential
   let tlsKey ← (entry table "tls_pubkey_hex").mapM fun value =>
     (stringValue value).bind (lowerHex · 32 .operatorTlsKey)
   check (tlsKey.isSome == (form == .routable)) .operatorTlsKey
-  return { endpoint, credential, recipient := ← uint 32 table "recipient", tlsKey }
-
-/-- The read credential as a request carries it: `Bearer` and 64 lowercase hex characters. -/
-private def readAuth (table : Toml.Table) : Except Error (ByteArray × ByteArray) := do
-  fields table ["bearer_hex"]
-  let text ← str table "bearer_hex"
-  return (← lowerHex text 32 .readAuth, ("Bearer " ++ text).toUTF8)
+  return { endpoint, credential := .empty, recipient := ← uint 32 table "recipient", tlsKey }
 
 structure Peer where
   id : Nat
@@ -535,7 +487,6 @@ structure Loaded where
   network : Network
   policyVersion : Nat
   channel : Option Channel
-  chainBackend : Option ChainBackend
   escapeOperator : Option EscapeOperator
   /-- The local `host:port` the routable listener binds, when it is not the first own endpoint. -/
   listenAddr : Option String := none
@@ -572,28 +523,21 @@ private def readPeer (table : Toml.Table) : Except Error Peer := do
     endpoints := ← field (listValue stringValue) table "endpoints"
   }
 
-private def readChannel (table : Toml.Table) (nodes : List Toml.Table) : Except Error Channel := do
-  fields table ["node_id", "expected_manifest_hash", "max_msg_bytes", "max_active_candidates",
-    "max_candidate_store_bytes", "per_peer_quota_per_min", "max_concurrent_channel_requests",
-    "max_response_bytes", "per_send_deadline_secs"]
-  let usize := fun name default => field (integerValue (some USize.size)) table name (some default)
-  let maxConcurrentRequests ←
-    (field (integerValue none) table "max_concurrent_channel_requests" (some 64)).mapError
-      (fun _ => .concurrency)
-  check (maxConcurrentRequests < USize.size) .concurrency
+private def readChannel (table : Toml.Table) (nodes : List Toml.Table) (id : Nat) : Except Error Channel := do
+  fields table ["expected_manifest_hash", "max_msg_bytes"]
   let expectedManifestHash ← str table "expected_manifest_hash"
   check (!nodes.isEmpty) .missing
   return {
-    id := ← uint 16 table "node_id"
+    id
     nodes := ← nodes.mapM readPeer
     expectedManifestHash
     maxMsgBytes := ← sealedUint table .maxMsgBytes
-    maxActiveCandidates := ← usize "max_active_candidates" 1024
-    maxCandidateStoreBytes := ← usize "max_candidate_store_bytes" (64 * 1024 * 1024)
-    perPeerQuotaPerMin := ← uint 64 table "per_peer_quota_per_min" (some 600)
-    maxConcurrentRequests := maxConcurrentRequests.toUSize
-    maxResponseBytes := ← usize "max_response_bytes" 65536
-    perSendDeadline := ← uint 64 table "per_send_deadline_secs" (some 5)
+    maxActiveCandidates := 1024
+    maxCandidateStoreBytes := 64 * 1024 * 1024
+    perPeerQuotaPerMin := 600
+    maxConcurrentRequests := 64
+    maxResponseBytes := 65536
+    perSendDeadline := 5
   }
 
 private def destination (network : Network) (escape : Bool) (text : String) :
@@ -621,24 +565,66 @@ private def checkRetired (doc : Toml.Document) : Except Error Unit := do
     throw (.retiredKey name)
   unless doc.pinSlots.isEmpty do throw (.retiredKey "pin_slots")
 
-/-- A template to endorse holds no secret, neither a retired one nor a live credential. -/
-private def checkPublic (doc : Toml.Document) : Except Error Unit := do
-  checkRetired doc
-  check doc.isPublic .templateSecret
-
-/-- `MAN-33`: the most bytes a node configuration or its template may hold. -/
+/-- `MAN-33`: the most bytes a configuration may hold. -/
 def maxBytes : Nat := 262144
 
-/-- `MAN-43`: the requester sends only parsed, credential-free templates. -/
-def templateFault (input : ByteArray) : Option Error :=
-  if input.size > maxBytes then some .oversized else
-  match Toml.parse input with
-  | .error error => some (tomlError error)
-  | .ok doc => match checkPublic doc with
-    | .error error => some error
-    | .ok () => none
+def timingKeys : List String :=
+  ["hold_secs", "max_commitment_age_secs", "combine_slack_secs", "duress_delay_secs", "epsilon_secs",
+   "delivery_horizon_secs"]
 
-/-- The values that a guardian shows when it endorses a template, because the manifest hash does not cover
+private def sealedKeys : List String :=
+  ["protocol_version", "network", "policy_version", "descriptor", "escape_descriptor", "allowlist",
+   "coordinator_auth_pubkey", "max_derivation_index", "hot_max_per_tx", "hot_max_per_window",
+   "hot_window_secs", "refresh_min_interval_secs", "refresh_max_feerate", "escape_coverage_pct",
+   "escape_feerate_floor"]
+
+private def budgetKeys := ["max_attempts", "window_secs", "backoff_schedule", "lockout_secs"]
+private def operatorKeys := ["recipient", "endpoint", "tls_pubkey_hex"]
+private def channelKeys := ["expected_manifest_hash", "max_msg_bytes"]
+private def memberKeys := ["node_id", "signing_pubkey", "channel_pubkey", "channel_endorsement", "endpoints"]
+
+structure PublicLocal where
+  timing : List (String × Nat)
+  pinBudget : Budget.Config
+  escapeOperator : Option Toml.Table
+  readAuth : Bool
+
+/-- WIR-15's single public configuration, independent of a guardian's host values. -/
+def render (m : ArtifactSchema.Manifest) (localValues : PublicLocal) : String := Id.run do
+  let text := Toml.Value.text
+  let num := Toml.Value.number
+  let strings := fun (values : List String) => Toml.Value.array (values.map text)
+  let budget := localValues.pinBudget
+  let table := Toml.renderTable
+  let top := [
+    ("protocol_version", num m.protocolVersion), ("network", text m.network),
+    ("policy_version", num m.policyVersion), ("descriptor", text m.vaultDescriptor),
+    ("escape_descriptor", text m.escapeDescriptor),
+    ("allowlist", strings (m.hotAllowlist.toList ++ [m.escapeDescriptor])),
+    ("coordinator_auth_pubkey", text m.coordinatorAuthPubkey), ("max_derivation_index", num m.maxDerivationIndex),
+    ("hot_max_per_tx", num m.hotMaxPerTx), ("hot_max_per_window", num m.hotMaxPerWindow),
+    ("hot_window_secs", num m.hotWindowSecs), ("refresh_min_interval_secs", num m.refreshMinIntervalSecs),
+    ("refresh_max_feerate", num m.refreshMaxFeerate), ("escape_coverage_pct", num m.escapeCoveragePct),
+    ("escape_feerate_floor", num m.escapeFeerateFloor)]
+  let mut out := "# btc-policy vault configuration. It holds no secret.\n" ++
+    table (sealedKeys ++ timingKeys ++ ["read_auth"])
+      (top ++ localValues.timing.map (fun (key, value) => (key, num value)) ++
+        if localValues.readAuth then [("read_auth", .boolean true)] else [])
+  out := out ++ "\n[pin_attempt_budget]\n" ++ table budgetKeys [
+    ("max_attempts", num budget.maxAttempts), ("window_secs", num budget.window),
+    ("backoff_schedule", .array (budget.backoff.map (fun (n : Nat) => num n))), ("lockout_secs", num budget.lockout)]
+  if let some operator := localValues.escapeOperator then
+    out := out ++ "\n[escape_operator]\n" ++ table operatorKeys operator
+  out := out ++ "\n[channel]\n" ++ table channelKeys [
+    ("expected_manifest_hash", text m.manifestHash), ("max_msg_bytes", num m.maxMsgBytes)]
+  for node in m.nodes do
+    out := out ++ "\n[[channel.nodes]]\n" ++ table memberKeys [
+      ("node_id", num node.nodeId), ("signing_pubkey", text node.signingPubkey),
+      ("channel_pubkey", text node.channelPubkey), ("channel_endorsement", text node.channelEndorsement),
+      ("endpoints", strings node.endpoints.toList)]
+  return out
+
+/-- The values that a guardian shows when it endorses a configuration, because the manifest hash does not cover
     them (`MAN-30`): the six timing values of `MAN-7` and the PIN attempt budget. -/
 structure Local where
   holdSecs : Nat
@@ -669,20 +655,9 @@ private def readLocal (doc : Toml.Document) : Except Error Local := do
            pinBudget := ← attemptBudget (doc.pinBudget.getD []) }
 
 /-- The node's local checks of one document. The PIN slots are never in it. -/
-private def parseDocument (doc : Toml.Document) (expected : Nat) : Except Error (PinSlots → Loaded) := do
+private def parseDocument (doc : Toml.Document) (id : Nat) (listenPort := 0) : Except Error (PinSlots → Loaded) := do
   let top := doc.top
-  let version ← (uint 32 top "protocol_version").mapError (fun _ => .version)
-  check (version == expected) .version
-  checkRetired doc
-  let keys := ["listen_port", "listen_addr", "descriptor",
-    "allowlist", "escape_descriptor", "max_derivation_index", "hold_secs", "hot_max_per_tx",
-    "hot_max_per_window", "hot_window_secs", "combine_slack_secs", "max_commitment_age_secs",
-    "refresh_min_interval_secs", "refresh_max_feerate", "duress_delay_secs", "epsilon_secs",
-    "delivery_horizon_secs", "escape_coverage_pct", "escape_feerate_floor", "protocol_version",
-    "network", "policy_version", "coordinator_auth_pubkey"]
-  fields top keys .unknownTopKey
-  if !doc.nodes.isEmpty && doc.channel.isNone then throw .unknownTable
-  let listenPort ← uint 16 top "listen_port"
+  fields top (sealedKeys ++ timingKeys ++ ["read_auth"]) .unknownTopKey
   let coordinatorText ← str top "coordinator_auth_pubkey"
   check (coordinatorText.utf8ByteSize == 66) .coordinatorKey
   let coordinator ← require (DescriptorGrammar.compressedPoint coordinatorText) .coordinatorKey
@@ -718,26 +693,16 @@ private def parseDocument (doc : Toml.Document) (expected : Nat) : Except Error 
   let escapeDescriptor ← destination network true (← str top "escape_descriptor")
   let allowlist ← (← field (listValue stringValue) top "allowlist").mapM (destination network false)
   check (allowlist.contains escapeDescriptor) .escapeAbsent
-  let chainBackend ← doc.chainBackend.mapM chainBackend
   -- `MAN-42`: its wallet signs by itself, so the keys of real coins would be online.
   check (doc.escapeOperator.isNone || network != .bitcoin) .operatorMainnet
   let escapeOperator ← doc.escapeOperator.mapM escapeOperator
   -- An export runs strictly past T + horizon and no later than T + slack.
   check (escapeOperator.isNone || deliveryHorizon < combineSlack) .operatorHorizon
-  let listenAddr ← (entry top "listen_addr").mapM stringValue
-  let readAuth ← doc.readAuth.mapM readAuth
-  -- The read credential authorizes reads only, so it repeats no other secret or digest. The
-  -- PIN slot verifiers stay in locked memory: `Keys.checkReadCredential` compares them there.
-  if let some (secret, _) := readAuth then
-    check (!([coordinator.extract 1 33] ++ escapeOperator.toList.map (·.credential)).contains secret)
-      .readAuthReuse
-  check (doc.channel.isNone || chainBackend.isSome) .backendMissing
   check (coordinator != vault.user) .coordinatorUser
   check (!vault.signingKeys.contains coordinator) .coordinatorNode
-  let channel ← doc.channel.mapM (readChannel · doc.nodes)
+  let channel ← doc.channel.mapM (readChannel · doc.nodes id)
   return fun pinSlots => {
-    vault, coordinator, network, policyVersion, channel, chainBackend, escapeOperator, listenPort
-    listenAddr, readCredential := readAuth.map Prod.snd
+    vault, coordinator, network, policyVersion, channel, escapeOperator, listenPort
     pinSlots, pinBudget, allowlist, escapeDescriptor, maxDerivationIndex
     holdSecs, hotMaxPerTx, hotMaxPerWindow, hotWindowSecs, combineSlack, maxAge
     refreshInterval, refreshMaxFeerate, duressDelay, epsilon, deliveryHorizon
@@ -798,71 +763,74 @@ private def publicSeal (doc : Toml.Document) : Except Error LiveVault := do
   (validateEndorsed manifest descriptor walletId coordinator expected).mapError
     (Error.sharedManifest ∘ Verifier.Refusal.code)
 
-/-- What a member needs from its unsigned template to endorse: its own public keys as the
-    manifest states them, the digest the manifest fixes for its own entry, the values that it shows,
-    and what its start is held to. -/
-structure Unsigned where
+structure Public where
+  manifest : ArtifactSchema.Manifest
+  doc : Toml.Document
+  localValues : PublicLocal
   network : Network
-  signing : String
-  channelKey : String
-  digest : ByteArray
   values : Local
-  stated : Toml.Document
 
-/-- The assembly-phase checks of the shared validator on a template without endorsements.
-    The stated manifest hash must be the one the template's own fields give. -/
-def parseUnsigned (input : ByteArray) : Except Error Unsigned := do
+private def parsePublic (doc : Toml.Document) (manifest : ArtifactSchema.Manifest)
+    (input : ByteArray) : Except Error Public := do
+  let values ← readLocal doc
+  let _ ← parseDocument doc 0
+  let timing ← (timingKeys.filter (fun key => (entry doc.top key).isSome)).mapM fun key =>
+    return (key, ← uint 64 doc.top key)
+  let readAuth ← match entry doc.top "read_auth" with
+    | none => pure false
+    | some (.boolean true) => pure true
+    | _ => throw .readAuth
+  let network ← readNetwork manifest.network
+  let localValues := { timing, pinBudget := values.pinBudget, escapeOperator := doc.escapeOperator, readAuth }
+  let endpoints := manifest.nodes.toList.flatMap (·.endpoints.toList)
+  check (!readAuth || endpoints.all (SocketAddress.form · == some .routable)) .routableOnly
+  check (input == (render manifest localValues).toUTF8) .canonical
+  return { manifest, doc, localValues, values, network }
+
+private def readDocument (input : ByteArray) : Except Error Toml.Document := do
   check (input.size ≤ maxBytes) .oversized
   let doc ← (Toml.parse input).mapError tomlError
-  checkPublic doc
+  checkRetired doc
+  return doc
+
+def parseUnsigned (input : ByteArray) : Except Error (Public × Assembly) := do
+  let doc ← readDocument input
   let (manifest, descriptor, walletId, coordinator, expected) ← statedManifest doc
   let shared := Error.sharedManifest ∘ Verifier.Refusal.code
   let checked ← (validateAssembly manifest descriptor walletId coordinator).mapError shared
   check (hexEncode checked.manifestHash == expected) (shared .manifestHashMismatch)
-  let top := doc.top
-  let id ← uint 16 (← require doc.channel .channelMissing) "node_id"
-  let own ← require (manifest.nodes.toList.find? (·.nodeId == Int.ofNat id)) .ownId
-  let digest ← require (Seal.endorsement checked.walletId checked.manifestHash own) .ownId
-  return { network := ← readNetwork (← str top "network")
-           signing := own.signingPubkey, channelKey := own.channelPubkey, digest, values := ← readLocal doc
-           stated := doc.publicForm }
+  check (manifest.nodes.all (·.channelEndorsement.isEmpty)) .canonical
+  return (← parsePublic doc manifest input, checked)
 
-/-- The endorsed public seal is checked before the local checks. The PIN slots are the ones the
-    guardian holds in memory. -/
-def parseRevisionFive (input : ByteArray) (pinSlots : PinSlots) : Except Error (Loaded × LiveVault) := do
-  let doc ← (Toml.parse input).mapError tomlError
+def parseEndorsed (input : ByteArray) (expected : Option ArtifactSchema.Manifest := none) :
+    Except Error (Public × LiveVault) := do
+  let doc ← readDocument input
+  let (manifest, _, _, _, _) ← statedManifest doc
   let sealed ← publicSeal doc
-  return ((← parseDocument doc Encoding.wireRevision) pinSlots, sealed)
+  let config ← parsePublic doc manifest input
+  if let some m := expected then
+    check (input == (render m config.localValues).toUTF8) .canonical
+  return (config, sealed)
 
-/-- `MAN-45` and `MAN-46`: only the routable form admits `listen_addr` and `[read_auth]`. Gives the
-    host the listener binds. -/
-private def listenHost (routable : Bool) (endpoints : List String) (port : Nat) (listenAddr : Option String)
-    (reads : Bool) : Except Error String := do
+def Public.load (config : Public) (id port : Nat) (slots : PinSlots) :
+    Except Error Loaded := do
+  return (← parseDocument config.doc id port) slots
+
+def parseRevisionFive (input : ByteArray) (slots : PinSlots) : Except Error (Loaded × LiveVault) := do
+  let (config, sealed) ← parseEndorsed input
+  return (← config.load 0 0 slots, sealed)
+
+/-- The configuration must match the independently loaded sealed manifest, including endorsements. -/
+def checkConfiguration (m : ArtifactSchema.Manifest) (input : ByteArray) : Except Error Unit := do
+  discard (parseEndorsed input (some m))
+
+/-- The host values also decide where the listener binds before any configuration arrives. -/
+def listenHost (routable : Bool) (endpoints : List String) (port : Nat) (listenAddr : Option String)
+    (reads : Bool := false) : Except Error String := do
   check (routable || (listenAddr.isNone && !reads)) .routableOnly
   match listenAddr with
   | none => pure (((endpoints.head?.bind SocketAddress.parse).map (·.host)).getD "")
   | some addr => pure (← require (SocketAddress.bindable addr port) .listenAddr).host
-
-/-- A template with each placeholder replaced by a credential of the right form, so that the local
-    checks reach every other value. -/
-private def withSamples (doc : Toml.Document) : Toml.Document :=
-  let samples := [("auth", "dTpw"), ("bearer_hex", String.join (List.replicate 32 "11")),
-    ("credential_hex", String.join (List.replicate 32 "22"))]
-  let fill := fun (table : Toml.Table) => table.map fun (name, value) =>
-    (name, ((samples.lookup name).map Toml.Value.text).getD value)
-  { doc with chainBackend := doc.chainBackend.map fill, readAuth := doc.readAuth.map fill,
-             escapeOperator := doc.escapeOperator.map fill }
-
-/-- `MAN-35`'s template check, steps 3 and 4: each credential shows its placeholder, and every
-    node-local value passes the check its guardian makes at start. -/
-def checkTemplate (doc : Toml.Document) : Except Error Unit := do
-  checkPublic doc
-  let _ ← parseDocument (withSamples doc) Encoding.wireRevision
-  let channel ← require doc.channel .channelMissing
-  let own ← require ((← doc.nodes.mapM readPeer).drop (← uint 16 channel "node_id")).head? .ownId
-  let listenAddr ← (entry doc.top "listen_addr").mapM stringValue
-  discard <| listenHost (own.endpoints.all (SocketAddress.form · == some .routable)) own.endpoints
-    (← uint 16 doc.top "listen_port") listenAddr doc.readAuth.isSome
 
 structure Member where
   peer : Peer

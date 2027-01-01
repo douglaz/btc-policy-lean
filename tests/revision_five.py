@@ -239,8 +239,7 @@ def configs(root, m, variants):
     top.update(descriptor=m["vault_descriptor"], allowlist=m["hot_allowlist"] + [m["escape_descriptor"]],
                listen_port=int(m["nodes"][0]["transport_endpoints"][0].rpartition(":")[2]), hold_secs=120,
                max_commitment_age_secs=600, duress_delay_secs=1)
-    channel = dict(node_id=0, expected_manifest_hash=m["manifest_hash"], max_msg_bytes=m["max_msg_bytes"],
-                   max_concurrent_channel_requests=3)
+    channel = dict(node_id=0, expected_manifest_hash=m["manifest_hash"], max_msg_bytes=m["max_msg_bytes"])
     nodes = [{("endpoints" if k == "transport_endpoints" else k): v for k, v in node.items()}
              for node in m["nodes"]]
     for name, changed in variants.items():
@@ -337,7 +336,7 @@ def envelope(vector, kind, padded):
 
 
 if __name__ == "__main__":
-    # The node reads its configuration, and these fixtures, only from an owner-only file (MAN-33).
+    # Keep the offline fixtures separate from the source tree.
     os.umask(0o077)
     with TemporaryDirectory(prefix="revision-five-", dir=os.environ.get("TMPDIR") or ROOT / ".lake") as directory:
         root = Path(directory)

@@ -25,12 +25,13 @@ def anyByte (bytes : @& ByteArray) (p : UInt8 → Bool) : Bool := Id.run do
   return false
 
 /-- Compare borrowed buffers directly. Derived `ByteArray` equality materializes
-    both buffers as boxed arrays. -/
+    both buffers as boxed arrays. Every byte of equal-length inputs is compared. -/
 def equalBytes (left right : @& ByteArray) : Bool := Id.run do
   if left.size != right.size then return false
+  let mut difference : UInt8 := 0
   for i in [:left.size] do
-    if byteAt left i != byteAt right i then return false
-  return true
+    difference := difference ||| (byteAt left i ^^^ byteAt right i)
+  return difference == 0
 
 def withBytes (bytes : ByteArray) (use : ByteArray → IO α) : IO α := do
   try use bytes finally wipe bytes
@@ -91,6 +92,9 @@ def verifySignature (key der digest : @& ByteArray) : BaseIO SignatureVerdict :=
   | 1 => .invalidDer
   | _ => .invalidSignature
 
+@[extern "btc_policy_node_verify_compact"]
+opaque verifyCompact (key digest signature : @& ByteArray) : Bool := false
+
 @[extern "btc_policy_node_key_channel"]
 opaque channelKey (key : @& Key) : BaseIO (Option Key) := pure none
 
@@ -137,7 +141,8 @@ opaque createPrivate (path : @& String) : BaseIO Bool := pure false
 /-- Creates `path` owner-only, as `createPrivate` does, and writes the caller's bytes to it with
     no other copy. A file it cannot finish is removed. -/
 @[extern "btc_policy_node_write_private"]
-opaque writePrivate (path : @& String) (bytes : @& ByteArray) : BaseIO Bool := pure false
+opaque writePrivate (path : @& String) (bytes : @& ByteArray)
+    (publicArtifact := false) : BaseIO Bool := pure false
 
 /-- A secret file's bytes, with `trim` without surrounding white space, read through locked native memory,
     so that the returned array, which the caller wipes, is the only copy. The opened file must be
@@ -203,20 +208,6 @@ def base64 (bytes : @& ByteArray) : ByteArray := Id.run do
 @[extern "btc_policy_node_harden_process"]
 opaque hardenProcess : BaseIO Bool := pure false
 
-/-- The original configuration descriptor stays open for the process lifetime. -/
-opaque ConfigFile : Type := Unit
-
-@[extern "btc_policy_node_open_config"]
-opaque openConfigFile (path : @& String) (allowDurable : Bool) :
-    BaseIO (Except Nat (ConfigFile × ByteArray × Bool)) := pure (.error 1)
-
-/-- Closes the descriptor of a configuration whose start was refused. -/
-@[extern "btc_policy_node_close_config"]
-opaque closeConfigFile (file : @& ConfigFile) : BaseIO Unit := pure ()
-
-def openConfig (path : String) (allowDurable : Bool) : BaseIO (Except Nat (ByteArray × Bool)) := do
-  return (← openConfigFile path allowDurable).map Prod.snd
-
 /-- One nonempty line of at most 63 bytes, read with the terminal echo off. The prompt goes to
     standard error once the echo is off. `none` also when it could not be written. -/
 @[extern "btc_policy_node_read_secret_line"]
@@ -231,38 +222,35 @@ opaque confirmLine (expected : @& String) : BaseIO Bool := pure false
 @[extern "btc_policy_node_read_pin_lines"]
 opaque readPinLines : BaseIO (Option (ByteArray × ByteArray)) := pure none
 
-/-- The guardian's listening ceremony socket, `DIR/ceremony.sock`. -/
-opaque CeremonyListener : Type := Unit
+/-- A movable handle to secret bytes held in a separate, locked allocation. -/
+opaque Locked : Type := Unit
 
-/-- One accepted request connection on the ceremony socket. -/
-opaque CeremonyConnection : Type := Unit
+@[extern "btc_policy_node_lock_bytes"]
+opaque lockBytes (bytes : @& ByteArray) : BaseIO (Option Locked) := pure none
 
-/-- Binds the owner-only ceremony socket in `folder`, which must be an owner-only (0700)
-    directory on tmpfs or ramfs unless `allowDurable`. The flag says whether it is. A socket name
-    left by a killed guardian is replaced; one a live guardian listens on is not. Errors: 2 the
-    folder is on durable storage, 3 it is not an owner-only directory, 4 the socket failed. -/
-@[extern "btc_policy_node_ceremony_listen"]
-opaque ceremonyListen (folder : @& String) (allowDurable : Bool) :
-    BaseIO (Except Nat (CeremonyListener × Bool)) := pure (.error 4)
+@[extern "btc_policy_node_locked_copy"]
+private opaque Locked.copy (value : @& Locked) : BaseIO ByteArray := pure .empty
 
-/-- The next request from a process of the same user. An oversized request arrives empty. -/
-@[extern "btc_policy_node_ceremony_accept"]
-opaque ceremonyAccept (listener : @& CeremonyListener) :
-    BaseIO (Option (CeremonyConnection × ByteArray)) := pure none
+@[extern "btc_policy_node_locked_wipe"]
+opaque Locked.wipe (value : @& Locked) : BaseIO Unit := pure ()
 
-/-- Answers one request and closes its connection. -/
-@[extern "btc_policy_node_ceremony_reply"]
-opaque ceremonyReply (connection : @& CeremonyConnection) (reply : @& ByteArray) : BaseIO Bool :=
-  pure false
+@[extern "btc_policy_node_locked_equal"]
+opaque Locked.equal (left right : @& Locked) : BaseIO Bool := pure false
 
-/-- Closes the ceremony socket and removes its name. -/
-@[extern "btc_policy_node_ceremony_close"]
-opaque ceremonyClose (listener : @& CeremonyListener) : BaseIO Unit := pure ()
+@[extern "btc_policy_node_read_locked_line"]
+opaque readLockedLine (prompt : @& String) (limit : UInt32) (silent := true) : BaseIO (Option Locked) := pure none
 
-/-- Sends one request to the guardian listening in `folder` and returns its whole answer. -/
-@[extern "btc_policy_node_ceremony_call"]
-opaque ceremonyCall (folder : @& String) (request : @& ByteArray) : BaseIO (Option ByteArray) :=
-  pure none
+def Locked.withBytes (value : Locked) (use : ByteArray → IO α) : IO α := do
+  Node.Secret.withBytes (← value.copy) use
+
+/-- A caller that needs to hand the bytes to an exchange that consumes and wipes them. -/
+def Locked.forExchange (value : Locked) : BaseIO ByteArray := value.copy
+
+def hexBytes (bytes : @& ByteArray) : ByteArray :=
+  frameHex .empty bytes .empty
+
+@[extern "btc_policy_node_path_absent"]
+opaque pathAbsent (path : @& String) : BaseIO Bool := pure false
 
 @[extern "btc_policy_node_abort_on_panic"]
 opaque abortOnPanic : BaseIO Unit := pure ()

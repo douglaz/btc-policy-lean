@@ -812,13 +812,6 @@ def operator_live(executable, root, mode):
     print(f"S25 {mode} escape operator passed")
 
 
-def latch_faults(executable, root):
-    for mode, call in (("latch-write", "fsetxattr:error=EIO:when=3"), ("latch-sync", "fsync:error=EIO:when=1")):
-        (root / mode).write_text("fixture configuration\n")
-        subprocess.run(["strace", "-f", "-qq", "-o", "/dev/null", "-e", f"inject={call}",
-                        executable, "s25-assembly", root, mode], check=True)
-
-
 def partial_checks(executable, root, mode):
     labels = partial_fixtures(root)
     if mode == "--partial-unit":
@@ -836,8 +829,6 @@ def partial_checks(executable, root, mode):
         relay_silent(executable, root)
     elif mode == "--handoff-unit":
         subprocess.run([executable, "s25-assembly", root], check=True)
-    elif mode == "--handoff-latch-faults":
-        latch_faults(executable, root)
     elif mode.startswith("--handoff-unit="):
         subprocess.run([executable, "s25-assembly", root, mode.removeprefix("--handoff-unit=")], check=True)
     elif mode.startswith("--handoff-operator-"):
@@ -865,7 +856,6 @@ def partial_checks(executable, root, mode):
         partial_schedule(executable, root, "limited")
         print("S25 partial dispatch loopback and receive fixtures passed")
         subprocess.run([executable, "s25-assembly", root], check=True)
-        latch_faults(executable, root)
         for handoff in ("broadcast", "refused", "race", "stale", "resident"):
             handoff_live(executable, root, handoff)
         for operator in ("honest", "impostor", "replay", "unreceipted", "declined"):

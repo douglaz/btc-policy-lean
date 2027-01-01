@@ -9,7 +9,7 @@ one `S25Core` state and steps it through thin adapters for
 HTTP, the authenticated channel, its clocks and Bitcoin Core. The conformance record maps
 each specification requirement to the runtime assertions, planted controls and theorems that
 check it against specification commit
-[`5e4d4a7`](https://github.com/douglaz/btc-policy-spec/tree/5e4d4a7e03173f391b6536a8a3605444ba6c7e3e).
+[`9dc7cf1`](https://github.com/douglaz/btc-policy-spec/tree/9dc7cf121dcf1829b84551294344b6a60b8ffabe).
 [Node conformance record](../conformance/minimal-node.yml)
 
 ## Build and run
@@ -22,24 +22,31 @@ the pinned OpenSSL.
 nix develop --no-update-lock-file --command lake build btc-policy-node btc-policy-verify
 ```
 
-Install `btc-policy-node` with mode 0755. A guardian is one process: start it from an
-unrelated directory with `env -i /path/to/btc-policy-node --ceremony /path/to/ram/guardian`,
-an owner-only folder on a RAM disk, and type the Normal and the Duress PIN. It makes its key
-in memory, prints its public bundle and waits on `ceremony.sock` in that folder. Endorse the
-public template with `btc-policy-node --endorse DIR FILE`, then place the completed configuration
-with mode 0600 on the RAM disk and start with `btc-policy-node --start DIR FILE`. The endorsement
-takes the template with every `REPLACE-ON-THE-GUARDIAN` value still in place: a file that holds a
-credential exits 144 before anything is sent, and the guardian refuses one too. The start refuses a
-configuration that its group or others can read or write, or that another user owns (exit 101). The start validates the sealed
-revision-5 manifest first, then the local settings and the guardian's keys, then contacts its
-Bitcoin Core backend, binds the listener, claims the generation, removes the ceremony socket and
-starts its drivers, all in the guardian's process. A start refused at any step up to the
-generation claim, the claim included, leaves the guardian waiting for a corrected start. The guardian
-starts only on the template that it endorsed last, with nothing but the credentials and the endorsements
-filled in (exit 148).
-See the configuration keys, defaults and exit table.
-[Configuration and keys](cli-reference.md#node-configuration-and-keys) ·
-[Startup refusals](cli-reference.md#startup-refusals)
+Install `btc-policy-node` with mode 0755 and start it on its guardian host.
+
+```sh
+btc-policy-node --endpoint 127.0.0.1:18500 --backend 127.0.0.1:18443
+```
+
+Type the local Core credential on standard input. If an escape operator is configured,
+start with `--escape-credential` and supply its credential on the second line. The guardian
+binds the listener, draws its keys, checks Core and displays a one-use pairing code.
+
+Before serving, the listener speaks TLS 1.3 on every endpoint form, including loopback.
+The coordinator pins the Ed25519 key in the displayed code before sending a request. The
+guardian's first valid pairing binds the coordinator auth key for its process lifetime.
+The coordinator proves that binding again on each connection. The guardian answers
+`/setup/pair`, `/setup/endorse`, `/setup/prepare` and `/setup/start` in this phase.
+
+The guardian checks and displays the canonical public configuration and its check code
+when endorsing. It takes the PINs only in a preparation for the last endorsed configuration.
+The entitled coordinator can try another endorsement or preparation until start. A preparation
+that reaches validation and fails clears the last ready attempt. A correct start makes the
+process serve on the same listener. For routable endpoints it presents a fresh TLS identity
+bound to the sealed channel key. The setup routes then answer 404.
+
+[Configuration and host inputs](cli-reference.md#node-configuration-and-keys) ·
+[Setup walkthrough](operator-guide.md#3-set-up-the-vault)
 
 ## HTTP routes
 
@@ -60,7 +67,7 @@ certificate decides what is served. [Routable listener](#routable-listener)
 | POST | `/sign` | Submit a tagged Spend (`spend`, `escape`, `pin`, `nonce`, `expiry`, `policy_version`, `coord_sig`) or a PIN-less Refresh (`refresh`, `nonce`, `expiry`, `policy_version`, `coord_sig`). The coordinator signs the revision-5 digest of the canonical fields. HTTP 200 carries `accepted` (`commitment_id`, `first_seen`, `remaining_secs`) or `refusal` (`code`, `check`, `detail`). Oversize returns 413 before the body is read, malformed input 400, a finalized input or a witness script other than the sealed one included, and an unfinished body 408. Two signing permits govern jobs; saturation returns 429. A 408 can leave its job running and holding its permit. |
 | POST | `/channel` | Receive a padded revision-5 envelope from a peer: a relayed coordinator request or one partial signature. A poisoned node answers 500 before parsing. The receiver checks the envelope, freshness, replay and quota, then the canonical inner payload. Replies carry `ACCEPTED`, `REJECTED` with a reason, `UNKNOWN_CANDIDATE`, or `RATE_LIMITED` with a retry interval. |
 | GET | `/events` | Pull the retained alerts after `since=<u64>`. The response carries `alerts` and the highest assigned `cursor`. The read takes the alert queue's own lock and never the sign lock, so a running signature does not delay it, and a poisoned node still answers. |
-| GET | `/healthz` | Read `serving`, `locked_down`, `last_deadline_tick`, `generation_claimed`, `vault_wallet_serving` and `vault_chain_sync`. The heartbeat is a nondecreasing Unix-time bucket of ten seconds. `vault_wallet_serving` is `true` while the node's own watch-only descriptor wallet serves its vault reads. `vault_chain_sync` says whether the vault's coins are known at the chain tip, which Automatic Escape needs. [Vault cache](#vault-cache) Under the routable form the reply also carries `peers`. |
+| GET | `/healthz` | Read `serving`, `locked_down`, `last_deadline_tick`, `setup_attempt`, `vault_wallet_serving` and `vault_chain_sync`. The heartbeat is a nondecreasing Unix-time bucket of ten seconds. `setup_attempt` is the hash of the attempt accepted by this process. `vault_wallet_serving` is `true` while the node's own watch-only descriptor wallet serves its vault reads. `vault_chain_sync` says whether the vault's coins are known at the chain tip, which Automatic Escape needs. [Vault cache](#vault-cache) Under the routable form the reply also carries `peers`. |
 | GET | `/pending` | Read the unsettled Spend commitments still before their expiry, as sorted lowercase IDs. A concurrent snapshot receives 429; a poisoned node 500. |
 
 With matched inputs and delivery, the core gives equal public observations for the Normal
@@ -70,7 +77,7 @@ and Duress PIN before the first cutoff. The live journey compares the three read
 ## Routable listener
 
 A routable manifest gets no plaintext listener. The listener binds the host of the node's own
-first endpoint, or `listen_addr` when the configuration sets it, and serves a connection only
+first endpoint, or the startup argument `--listen-addr`, and serves a connection only
 if it arrived at one of the node's pinned endpoints: a pinned literal's address, or an
 address a pinned host name resolved to at startup. Every process holds a fresh Ed25519 TLS
 key in a self-signed certificate that its sealed channel key has signed. No certificate
@@ -268,7 +275,7 @@ passes it on an ordinary rise. Parent and child weigh at most 404 000 weight uni
 is what Bitcoin Core takes; a heavier package is refused before it is submitted.
 
 `btc-policy-operator escape-wallet serve` is that wallet. It reads the endpoint, the
-recipient and the pinned key from the sealed templates, serves plaintext on a loopback
+recipient and the pinned key from the sealed configuration, serves plaintext on a loopback
 endpoint and TLS 1.3 under its seeded key on a routable one, where it serves only a caller
 whose certificate is bound to a member's sealed channel key, and signs the child with a
 Bitcoin Core wallet that holds the escape descriptor's keys. `--max-child-fee` caps the
@@ -308,11 +315,10 @@ Carrier under either PIN, as the labelled format did. The Argon2id output, the j
 input and both hash outputs are wiped before the next slot is read, on a match, on a mismatch
 and on an error.
 
-**Ceremony.** The guardian reads the two PIN lines once, refuses two equal ones, hashes each
-into its slot and wipes the lines. It builds the slots itself, so they hold the two roles by
-construction, and two equal salts are refused (exit 69). A configuration holds no slot: a file
-with a `[[pin_slots]]` table, or the earlier `pin_normal_hash` and `pin_duress_hash` keys,
-exits 138.
+**Preparation.** The guardian takes the Normal and Duress PINs over the authenticated setup
+interface, checks length and distinctness, hashes them and wipes the plaintext and its buffers.
+The two salt draws must differ. Retired keys such as `[[pin_slots]]`, `pin_normal_hash` and
+`pin_duress_hash` are refused before the unknown-key check at endorsement.
 
 ### What a guardian's memory gives away
 
@@ -366,12 +372,9 @@ flipping the low bit of both masks.
 
 ## One-shot state and poison
 
-The configuration inode holds the Lockdown latch and the generation marker. A second start on
-the same inode, including through a hard link, exits 123. A copy of the file is a new inode, but
-no other guardian starts on it, because the sealed signing key is the one the first guardian's
-process held. A guardian outside the vault exits 113, and another member of the same vault exits 94. Lockdown publishes the volatile
-latch before it writes and syncs the attribute. Candidates, journals, relays and alerts live
-in process memory and die with it.
+The start consumes the setup interface permanently. The guardian's signing key and its
+Lockdown latch, candidates, journals, relays and alerts die with the process. A replacement
+guardian draws other keys and cannot endorse the old member's configuration.
 
 An internal fault inside a locked section poisons the node. Poison sets the latch without
 taking a lock, aborts every connection whose write has started, and freezes the heartbeat
@@ -393,8 +396,7 @@ takes about two minutes.
 tests/node/journey.sh
 ```
 
-1. The verifier accepts the sealed set, and the node refuses a revision-4 configuration with
-   status 17.
+1. The verifier accepts the sealed revision-5 set produced by the setup interface.
 2. A Normal Hot spend waits out its Hold while a Refresh is refused as subordinated, then is
    mined with a 3-of-5 witness and leaves `/pending`.
 3. A mature Refresh consolidates the vault through the same quorum.
@@ -409,8 +411,8 @@ tests/node/journey.sh
    Bitcoin Core's default `maxfeerate`. Beside it a vault with no escape operator sends a
    below-floor Escape that Bitcoin Core accepts by a delta.
 6. In another vault a Hot-budget refusal under the Duress PIN still stages, arms and freezes
-   a due Hot spend. Nothing leaves the vault, the Lockdown latch is persisted, and a restart on
-   the same inode exits 123.
+   a due Hot spend. Nothing leaves the vault, the guardian reports Lockdown, and a replacement
+   guardian refuses the lost member’s configuration.
 
 Each step prints one line, and the run ends with `journey: PASS` and exit 0.
 
@@ -584,8 +586,7 @@ fact that changes and changes back between them is not seen.
   its channel key in locked pages alone, and neither the parent secret nor the key between it and the
   signing key. Locked pages stay out of swap. Nothing here keeps them out of a hibernation image or a
   snapshot: the host must.
-- Under the loopback form, loopback is the perimeter. Writing a response to a local client
-  that never reads has no deadline of its own. A response on a TLS connection has five
+- Under the loopback form, loopback is the perimeter. A response on a native connection has five
   seconds.
 - The node wipes the read credential when its serving loop returns. A process killed by a
   signal does not run that pass.

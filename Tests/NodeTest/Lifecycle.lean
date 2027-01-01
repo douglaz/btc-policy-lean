@@ -39,9 +39,9 @@ private def finishFault (shared : S25State.Shared) (inside : Bool) : IO Unit := 
 /-- The served fault worker. Its job fails inside the store section, outside every
     section, or only after its response deadline; `shed` holds both permits. `credential`
     authenticates reads on a TLS listener. -/
-private def fault (lifecycle : Lifecycle.Loaded) (serve : Server.Handlers → IO Unit) (mode : String)
+private def fault (serve : Server.Handlers → IO Unit) (mode : String)
     (credential : ByteArray := .empty) : IO UInt32 := do
-  let shared ← S25State.start (← Tests.NodeTest.S25State.config) (← Clock.system) lifecycle
+  let shared ← S25State.create (← Tests.NodeTest.S25State.config) (← Clock.system) (pure true) (generationClaimed := true)
   let halted := do return (← shared.latches).poisoned
   let _ ← shared.startDeadline (Drivers.waitDeadline shared.clock halted)
   let finish ← IO.Promise.new
@@ -114,66 +114,24 @@ private def refusedStart (dir : System.FilePath) : IO UInt32 := do
   tell "deadline kept"
   IO.Process.exit 0
 
-/-- Persistence runs strictly after the volatile latch is visible. -/
-private def crash (lifecycle : Lifecycle.Loaded) (after : Bool) : IO UInt32 := do
-  let checkpoint ← IO.Promise.new
-  let paused ← IO.Promise.new
-  let shared ← S25State.create (← Tests.NodeTest.S25State.config) (← Clock.system) do
-    let stored ← if after then lifecycle.persistLatch else pure false
-    checkpoint.resolve stored
-    let _ ← IO.wait paused.result?
-    return stored
-  let _ ← shared.spawnOwner .sign fun owner =>
-    owner.transactIO fun _ _ => throw (IO.userError "fixture fault")
-  let stored ← IO.wait checkpoint.result?
-  check (stored == after) "latch checkpoint persistence"
-  check (← shared.latches).locked "volatile latch was absent during persistence"
-  tell "latch checkpoint"
-  let _ ← (← IO.getStdin).getLine
-  paused.resolve ()
-  return 0
-
 /-- With `vectors`, the fault worker serves TLS 1.3 as member 0 of the F74 vector file, at its
     one pinned `endpoint`. It binds that endpoint's host, or `listen` as a node binds
     `listen_addr`. Each of `others` holds the endpoints another member pins, with commas between. -/
 def run (path endpoint mode : String) (vectors listen : Option String := none) (others : List String := []) :
     IO UInt32 := do
-  let .ok (file, _, _) ← Secret.openConfigFile path false
-    | throw (IO.userError "fixture config unavailable")
-  let .ok lifecycle ← Lifecycle.load file
-    | throw (IO.userError "fixture attributes unavailable")
-  tell (if lifecycle.locked then "adopted locked" else "adopted clear")
-  match ← lifecycle.checkFresh with
-  | .error err =>
-    let (status, detail) := err.diagnostic
-    IO.eprintln detail
-    return status
-  | .ok () => pure ()
-  if mode == "load" then return 0
+  tell "fresh process"
   if mode == "refused-start" then return ← refusedStart ((System.FilePath.mk path).parent.getD ".")
-  if mode == "before-marker" then
-    let _ ← Server.bind endpoint
-    tell "bound before claim"
-    let _ ← (← IO.getStdin).getLine
-    return 0
   if let some file := vectors then
     let (json, tls) ← Tls.identity file
     let some bind := Verifier.SocketAddress.parse (listen.getD endpoint) | throw (IO.userError "fixture endpoint")
     let .ok pins ← Http.arrivalPins [endpoint]
       | IO.eprintln "fixture endpoint does not resolve"; return 130
-    let .ok listener ← Server.openTlsListener lifecycle bind.host bind.port.toUInt16 | return 124
+    let some listener ← Http.Listener.bind bind.host bind.port.toUInt16 128 | return 124
     let bearer ← IO.ofExcept (json.getObjValAs? String "bearer")
     let book ← Share.Book.create (others.zipIdx.map fun (endpoints, i) => (i + 1, endpoints.splitOn ","))
     book.lookup
-    return ← fault lifecycle (Server.serveTls listener tls pins book) mode ("Bearer " ++ bearer).toUTF8
-  let listener ← try some <$> Server.openListener lifecycle endpoint catch _ => pure none
-  let some (.ok socket) := listener | return 124
-  if mode == "after-marker" then
-    tell "ready"
-    let _ ← (← IO.getStdin).getLine
-    return 0
-  if mode == "before-latch" || mode == "after-latch" then
-    crash lifecycle (mode == "after-latch")
-  else fault lifecycle (Server.serveWith socket) mode
+    return ← fault (Server.serveTls listener tls pins book) mode ("Bearer " ++ bearer).toUTF8
+  let .ok socket ← (Server.bind endpoint).toBaseIO | return 124
+  fault (Server.serveWith socket) mode
 
 end Tests.NodeTest.Lifecycle

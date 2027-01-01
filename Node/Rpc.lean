@@ -1,4 +1,5 @@
 import Node.BackendJson
+import Node.Poison
 import Lean.Data.Json
 import Std.Internal.UV.Timer
 
@@ -61,6 +62,27 @@ def cookieCore (endpoint : String) (credential : Call ByteArray) : Client :=
 def linkedCore (endpoint auth : String) (link : Linker) : Client :=
   { post := fun path payload limit millis fence => Http.post endpoint path auth payload limit millis fence (some link)
     now := IO.monoMsNow }
+
+/-- The guardian's host credential stays locked between calls. Each HTTP exchange consumes
+    its own copy. An interrupt of a long call only severs that call's link. -/
+def guardianCore (endpoint : String) (auth : Secret.Locked) (guard : Poison.State)
+    (limits : Limits := {}) : Client :=
+  let credential : Call ByteArray := liftM auth.forExchange
+  let post := fun path payload limit millis fence =>
+    Http.postBackend endpoint path credential payload limit millis fence guard.linker
+  { post, now := IO.monoMsNow, limits,
+    postCut := fun path payload limit millis =>
+      Http.postBackend endpoint path credential payload limit millis .allow guard.linker (cut := true)
+    long := fun path payload limit closed => do
+      let linkGuard ← Poison.create false false (pure true)
+      let _ ← BaseIO.mapTask (fun _ => linkGuard.latchPoison) closed.result? (sync := true)
+      Http.postBackend endpoint path credential payload limit (UInt64.size - 1) .allow linkGuard.linker }
+
+def Client.until (client : Client) (deadline : Nat) : Client :=
+  { client with post := fun path body size millis fence => do
+      let span := min millis (deadline - (← client.now))
+      if span == 0 then throw .timeout
+      client.post path body size span fence }
 
 structure Request where
   method : String

@@ -27,11 +27,9 @@ abbrev Table := List (String × Value)
 
 structure Document where
   top : Table := []
-  chainBackend : Option Table := none
   pinBudget : Option Table := none
   channel : Option Table := none
   escapeOperator : Option Table := none
-  readAuth : Option Table := none
   nodes : List Table := []
   /-- The `[[pin_slots]]` tables in file order. -/
   pinSlots : List Table := []
@@ -41,7 +39,7 @@ inductive Error where
   | syntax | duplicate | unknownTable
 
 private inductive Section where
-  | top | chainBackend | pinBudget | channel | escapeOperator | readAuth | node | pinSlot
+  | top | pinBudget | channel | escapeOperator | node | pinSlot
 
 private def horizontal (c : Char) : Bool := c == ' ' || c == '\t'
 
@@ -140,12 +138,10 @@ private def put (doc : Document) (scope : Section) (key : String) (value : Value
     Except Error Document := do
   match scope with
   | .top => return { doc with top := ← add doc.top key value }
-  | .chainBackend => return { doc with chainBackend := some (← add (doc.chainBackend.getD []) key value) }
   | .pinBudget => return { doc with pinBudget := some (← add (doc.pinBudget.getD []) key value) }
   | .channel => return { doc with channel := some (← add (doc.channel.getD []) key value) }
   | .escapeOperator =>
     return { doc with escapeOperator := some (← add (doc.escapeOperator.getD []) key value) }
-  | .readAuth => return { doc with readAuth := some (← add (doc.readAuth.getD []) key value) }
   | .node =>
     let current :: earlier := doc.nodes | throw .syntax
     return { doc with nodes := (← add current key value) :: earlier }
@@ -155,9 +151,6 @@ private def put (doc : Document) (scope : Section) (key : String) (value : Value
 
 private def header (doc : Document) (name : String) : Except Error (Document × Section) := do
   match name with
-  | "chain_backend" =>
-    if doc.chainBackend.isSome then throw .duplicate
-    return ({ doc with chainBackend := some [] }, .chainBackend)
   | "pin_attempt_budget" =>
     if doc.pinBudget.isSome then throw .duplicate
     return ({ doc with pinBudget := some [] }, .pinBudget)
@@ -167,9 +160,6 @@ private def header (doc : Document) (name : String) : Except Error (Document × 
   | "escape_operator" =>
     if doc.escapeOperator.isSome then throw .duplicate
     return ({ doc with escapeOperator := some [] }, .escapeOperator)
-  | "read_auth" =>
-    if doc.readAuth.isSome then throw .duplicate
-    return ({ doc with readAuth := some [] }, .readAuth)
   | _ => throw .unknownTable
 
 private def read : Nat → List Char → Document → Section → Except Error Document
@@ -201,32 +191,21 @@ def parse (bytes : ByteArray) : Except Error Document := do
   let chars := text.toList
   read (chars.length + 1) chars {} .top
 
-/-- Each credential a configuration can hold, by key, and what a template shows in its place. -/
-def placeholders : List (String × String) :=
-  [("auth", "REPLACE-ON-THE-GUARDIAN:base64-of-rpcuser:rpcpassword"),
-   ("bearer_hex", "REPLACE-ON-THE-GUARDIAN:64-hex-read-credential"),
-   ("credential_hex", "REPLACE-ON-THE-GUARDIAN:64-hex-shared-with-the-escape-wallet")]
+mutual
+/-- The canonical spelling used once field names and value types have been checked. -/
+def renderValue : Value → String
+  | .text value => "\"" ++ value ++ "\""
+  | .number value => toString value
+  | .boolean value => toString value
+  | .array values => "[" ++ ", ".intercalate (renderValues values) ++ "]"
 
-/-- `MAN-30`: every credential a template names still shows its placeholder. -/
-def Document.isPublic (doc : Document) : Bool :=
-  let tables := doc.top :: ([doc.chainBackend, doc.readAuth, doc.escapeOperator, doc.pinBudget,
-    doc.channel].filterMap id ++ doc.nodes)
-  tables.all fun table => table.all fun (name, value) =>
-    match placeholders.lookup name, value with
-    | none, _ => true
-    | some placeholder, .text actual => actual == placeholder
-    | some _, _ => false
+private def renderValues : List Value → List String
+  | [] => []
+  | value :: rest => renderValue value :: renderValues rest
+end
 
-/-- A document without what may differ between the template that a guardian endorsed and the configuration
-    that it starts on (`MAN-36`): the value of each credential and the endorsements. The order of the keys
-    in a table says nothing. -/
-def Document.publicForm (doc : Document) : Document :=
-  let clear := fun (table : Table) =>
-    (table.filter (·.1 != "channel_endorsement")).map (fun (name, value) =>
-      (name, if (placeholders.lookup name).isSome then .boolean true else value))
-      |>.mergeSort (fun a b => a.1 ≤ b.1)
-  { top := clear doc.top, chainBackend := doc.chainBackend.map clear, pinBudget := doc.pinBudget.map clear
-    channel := doc.channel.map clear, escapeOperator := doc.escapeOperator.map clear
-    readAuth := doc.readAuth.map clear, nodes := doc.nodes.map clear, pinSlots := doc.pinSlots.map clear }
+def renderTable (keys : List String) (fields : Table) : String :=
+  String.join <| keys.filterMap fun key =>
+    (fields.lookup key).map fun value => s!"{key} = {renderValue value}\n"
 
 end Node.Toml

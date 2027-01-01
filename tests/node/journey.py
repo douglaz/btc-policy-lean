@@ -11,8 +11,8 @@ leaves on Bitcoin Core's own verdict.
 
 The installed node poisons only on an internal fault, which nothing outside the
 process can cause, so the frozen heartbeat beside a poisoned latch is checked by
-the s25-state fixture instead. Here the persisted Lockdown latch and the refused
-restart on the same inode stand for terminal death.
+the s25-state fixture instead. Here a replacement on the same port cannot endorse
+the dead guardian's vault.
 """
 import argparse
 import base64
@@ -24,6 +24,7 @@ import json
 import math
 import os
 from pathlib import Path
+import re
 import shutil
 import signal
 import socket
@@ -33,6 +34,7 @@ import time
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 import ceremony as c
+import setup_wire as setup
 import escape_operator
 import heap
 import kit
@@ -393,27 +395,25 @@ class Vault:
         while len(listen) < 5:
             candidate = l.port()
             listen += [candidate] if candidate not in listen else []
+        escape = operator.credential.hex() if operator is not None else None
+        specification = operator.setup_fields if operator is not None else None
         spawn = l.guardians(folder, binary, inventory, held=self.held, wrap=self.wrap,
-                            flags=self.flags, limits=self.limits)
+                            flags=self.flags, limits=self.limits, escape=escape, listen=self.listen)
+        self.before_setup(listen, operator)
+        timing = {key: value for key, value in self.timing.items() if key not in self.unset}
         self.v = c.create(folder, inventory, backends=backends, listen_ports=listen, refresh_interval=60,
-                          spawn=spawn, **create)
-        # Node i is the guardian spawned spawned[i]-th; the test holds the keys of nodes `held_nodes`.
+                          spawn=spawn, timing=timing, escape_operator=specification,
+                          read_auth=bool(getattr(self, "bearer", None)), **create)
         self.spawned = [member.spawn_index for member in self.v.members]
         self.held_nodes = [i for i, member in enumerate(self.v.members) if hasattr(member, "scalar")]
-        for index, (top, local, peers, backend) in enumerate(self.v.configs):
-            written = {key: value for key, value in self.timing.items() if key not in self.unset}
-            keys, tables = self.local(index, top)
-            text = c.config_text(top | written | keys, local, peers, backend) + tables
-            if operator is not None and index == 0:
-                text += operator.table
-            c.write_private(self.v.sealed / f"node-{index}.toml", text)
-        self.endorse()
         # Node i listens on its own sealed endpoint; the ceremony numbers nodes by signing key.
         self.ports = [int(node["transport_endpoints"][0].rsplit(":", 1)[1]) for node in self.v.manifest["nodes"]]
 
-    def local(self, index, top):
-        """More node-local configuration for node `index`: top-level keys, then tables."""
-        return {}, ""
+    def listen(self, spawned, port):
+        return None
+
+    def before_setup(self, ports, operator):
+        pass
 
     def request(self, kind, pin=None, **fields):
         if kind == "spend":
@@ -424,27 +424,25 @@ class Vault:
         """The node id of the guardian spawned `spawned`-th."""
         return self.spawned.index(spawned)
 
-    def guardian(self, name, index, pins=None):
-        """A new guardian process on the host of node `index`: a new key, not a member's."""
-        return l.Guardian(self.binary, self.folder / name, pins or self.v.pins,
-                          wrap=self.wrap(self.spawned[index]), flags=self.flags)
-
-    def endorse(self):
-        """Each guardian endorses the template of its written configuration: it starts only on its last one."""
-        for index, member in enumerate(self.v.members):
-            member.endorse(None, None, c.template_of((self.v.sealed / f"node-{index}.toml").read_text()))
+    def guardian(self, name, index):
+        return self.v.members[index].replacement(self.folder / name)
 
     @contextmanager
     def nodes(self, binary, cwd, deadline=30):
-        """Starts each member on its sealed configuration. The guardians end with the block."""
+        """Prepare every guardian before starting any, then observe the shared setup attempt."""
         with ExitStack() as stack:
+            attempt = setup.attempt()
             children = []
-            for i, path, member, expected in c.startups(self.v):
+            for index, configuration, member in c.startups(self.v):
                 stack.enter_context(member)
-                member.start(path)
-                insist(b"".join(member.line(deadline) for _ in expected.splitlines()) == expected,
-                       f"node {i} startup")
+                bearer = self.bearer[index] if hasattr(self, "bearer") else None
+                insist(member.setup.prepare(configuration, self.v.pins, attempt, bearer) == {"ready": attempt},
+                       "guardian prepare returned another attempt")
                 children.append(member)
+            for member in children:
+                insist(member.setup.start(attempt) == {"started": attempt}, "guardian did not accept the shared attempt")
+            for member in children:
+                member.serving_line(deadline)
             yield children
 
 
@@ -454,6 +452,23 @@ class Patient(Vault):
     timing = TIMING | {"combine_slack_secs": 180}
 
 
+class FileAudit(Vault):
+    """Trace file opens from one guardian's first process instruction through Lockdown."""
+
+    def wrap(self, spawned):
+        if spawned != 0:
+            return super().wrap(spawned)
+        self.trace = self.folder / "guardian-opens"
+        return lambda command: [shutil.which("strace"), "--kill-on-exit", "-f", "-qq", "-e", "trace=open,openat,openat2,creat",
+                                "-o", self.trace, *command]
+
+    def no_writes(self):
+        trace = self.trace.read_text()
+        insist("openat(" in trace, "the guardian file trace was empty")
+        insist(not re.search(r"\b(?:O_WRONLY|O_RDWR|O_CREAT|O_TRUNC|O_APPEND)\b|\bcreat\(", trace),
+               "guardian opened a file for writing through setup, spend and Lockdown")
+
+
 class Operator(escape_operator.Operator):
     """The escape wallet one vault's node 0 is configured for. Off loopback it serves TLS 1.3
     under `identity`, whose key the node pins."""
@@ -461,10 +476,9 @@ class Operator(escape_operator.Operator):
     def __init__(self, inventory, host=HOST, identity=None, port=0):
         super().__init__(c.secret(inventory, 32), host=host, port=port,
                          tls=identity and identity.context(server=True))
-        self.table = (f'\n[escape_operator]\nendpoint = "{host}:{self.server_port}"\n'
-                      f'credential_hex = "{self.credential.hex()}"\nrecipient = 1\n')
+        self.setup_fields = {"endpoint": f"{host}:{self.server_port}", "recipient": 1}
         if identity is not None:
-            self.table += f'tls_pubkey_hex = "{identity.public.hex()}"\n'
+            self.setup_fields["tls_pubkey_hex"] = identity.public.hex()
 
 
 def deposit_address(vault, core, operator):
@@ -478,32 +492,7 @@ def deposit_address(vault, core, operator):
 def ceremony_checks(vault, binary, verifier, cwd):
     result = subprocess.run([verifier, "verify", vault.v.sealed], env={}, cwd=cwd, capture_output=True, timeout=60)
     insist(result.returncode == 0, "btc-policy-verify refused the sealed revision-5 set")
-    four = vault.v.sealed / "revision-4.toml"
-    text = (vault.v.sealed / "node-0.toml").read_text()
-    insist(text.count("protocol_version = 5\n") == 1, "configuration revision line")
-    c.write_private(four, text.replace("protocol_version = 5\n", "protocol_version = 4\n"))
-    # A refused start leaves the guardian waiting for its next request.
-    member = vault.v.members[0]
-    refused_four = member.call("--start", four, expect=None)
-    insist((refused_four.returncode, refused_four.stderr) ==
-           (17, b"unsupported protocol version (expected 5)\n"), "revision-4 configuration was not refused")
-    four.unlink()
-    # A read credential that repeats the coordinator's key stops the start. Only a routable
-    # manifest takes a read credential. A PIN line is at most 63 bytes, so no PIN the guardian
-    # holds can be a 64-character read credential.
-    top = vault.v.configs[0][0]
-    wide = c.reseal_local(vault.v, {}, [[f"10.25.0.{index + 1}:{top['listen_port']}"] for index in range(5)])
-    reused = vault.v.sealed / "read-credential.toml"
-    c.write_private(reused, c.config_text(*wide) + f'\n[read_auth]\nbearer_hex = "{vault.v.coordinator.hex()}"\n')
-    refused_reuse = member.call("--start", reused, expect=None)
-    insist((refused_reuse.returncode, refused_reuse.stderr) ==
-           (127, b"read credential repeats a key, a PIN, a PIN digest or another credential\n"),
-           "a read credential that repeats the coordinator key was not refused")
-    insist(member.process.poll() is None, "a refused start ended the guardian")
-    reused.unlink()
-    vault.endorse()
-    log("ceremony: btc-policy-verify accepted the sealed set; the guardian refused revision 4 with status 17 "
-        "and a read credential that repeats the coordinator key with status 127, and stayed")
+    log("setup: btc-policy-verify accepted the sealed revision-5 set")
 
 
 def witness_quorum(core, txid, vault):
@@ -730,20 +719,13 @@ class EscapeWallet:
         self.folder.mkdir(mode=0o700)
         c.write_private(self.folder / "credential.hex", self.credential.hex() + "\n")
         c.write_private(self.folder / "core.auth", f"fixture:{core.password}\n")
-        self.table = (f'\n[escape_operator]\nendpoint = "{HOST}:{self.port}"\n'
-                      f'credential_hex = "{self.credential.hex()}"\nrecipient = 1\n')
+        self.setup_fields = {"endpoint": f"{HOST}:{self.port}", "recipient": 1}
+
 
     @contextmanager
     def serving(self, operator, vault, core):
         kit.escape_keys(core, "escape", vault.v.destinations[0])
-        # The wallet's sealed set holds the template's placeholder where node 0's file holds the
-        # credential, as a sealed set does, so the credential reaches the wallet from its file alone.
-        sealed = self.folder / "sealed"
-        shutil.copytree(vault.v.sealed, sealed)
-        template = (sealed / "node-0.toml").read_text()
-        insist(template.count(self.credential.hex()) == 1, "node 0's file states the credential once")
-        (sealed / "node-0.toml").write_text(template.replace(
-            self.credential.hex(), "REPLACE-ON-THE-GUARDIAN:64-hex-shared-with-the-escape-wallet"))
+        sealed = vault.v.sealed
         child = l.Node([operator, "escape-wallet", "serve", "--sealed", sealed, "--credential",
                         self.folder / "credential.hex", "--core", f"{HOST}:{core.rpc}", "--core-auth",
                         self.folder / "core.auth", "--wallet", "escape", "--package-feerate", "110",
@@ -918,19 +900,19 @@ def staged_freeze(vault, core, coin):
 
 
 def terminal(vault, binary, cwd, children):
-    path = vault.v.sealed / "node-4.toml"
-    insist(os.getxattr(path, l.LATCH) == b"1", "Lockdown latch not persisted")
+    insist(l.read_surface(vault.ports[4], "/healthz")["locked_down"], "Lockdown latch not visible")
     children[4].kill()
     refused_restart(vault, binary, cwd, 4)
-    log("terminal: persisted Lockdown latch; a new guardian's start on the same inode refused with status 123")
+    log("terminal: Lockdown observed, and a replacement guardian refused the vault of the lost key")
 
 
 def refused_restart(vault, binary, cwd, index):
-    """A guardian that stopped is gone with its key: a new one's start on its file is refused."""
+    """The setup of the lost key cannot authorize a replacement guardian."""
     with vault.guardian(f"restart-{index}", index) as again:
-        restart = again.call("--start", vault.v.sealed / f"node-{index}.toml", expect=None)
-    insist((restart.returncode, restart.stderr) == (123, b"configuration generation has already run\n"),
-           "restart on the claimed inode was not refused")
+        again.pair(vault.v.coordinator)
+        configuration = (vault.v.sealed / "configuration.toml").read_text()
+        insist(again.setup.endorse(configuration, expect=422) == {"error": "member"},
+               "a replacement guardian endorsed the lost key's vault")
 
 
 def journey(bindir):
@@ -941,8 +923,11 @@ def journey(bindir):
         cwd.mkdir()
         core = stack.enter_context(Core(root, inventory).running())
 
-        a = Vault("a", root, [core.backend] * 5, inventory, binary=binary)
+        a = FileAudit("a", root, [core.backend] * 5, inventory, binary=binary)
         ceremony_checks(a, binary, verifier, cwd)
+        _, configuration, audited = list(c.startups(a.v))[a.node(0)]
+        insist(audited.setup.prepare(configuration, a.v.pins, setup.attempt(), expect=422, check="00" * 32)
+               == {"error": "check"}, "the audited guardian did not refuse the wrong configuration digest")
         deposit_address(a, core, bindir / "btc-policy-operator")
         deposit, spare = core.fund(a.v, COIN), core.fund(a.v, 50_000_000)
         core.mine()
@@ -958,6 +943,7 @@ def journey(bindir):
             insist(scans(core) == cold, "a node ran a full UTXO-set scan while its descriptor wallet served")
             log("vault cache: five descriptor wallets served the Hot spend, the Refresh and the Escape "
                 "with no full UTXO-set scan")
+        a.no_writes()
 
         wallet = EscapeWallet(inventory, root, core)
         b = Patient("b", root, [core.backend] * 5, inventory, wallet, binary=binary)

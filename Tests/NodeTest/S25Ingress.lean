@@ -89,7 +89,7 @@ def drained (service : S25Ingress.Service) : IO Bool := do
 
 def send (service : S25Ingress.Service) (dir : System.FilePath) (file : String)
     (channel := false) (responded : Option (IO.Promise Unit) := none) : IO Routes.Reply := do
-  let .ok (bytes, _) ← Secret.openConfig (dir / file).toString true
+  let some bytes ← Verifier.readAtMost (dir / file) 1048576
     | throw (IO.userError "cannot read S25 fixture")
   let reply ← if channel then service.channel bytes.size (pure (.body bytes))
     else service.sign bytes.size (fun _ => pure bytes) responded
@@ -870,7 +870,7 @@ def linkSever (directory endpoint : String) (size : Nat) (hold : Bool) : IO UInt
     A relayed Spend comes last, so nothing allocates between its receive and the scan. -/
 private def heldBody (dir : System.FilePath) : IO Unit := do
   let service ← fixture dir
-  let .ok (bytes, _) ← Secret.openConfig (dir / "normal.json").toString true
+  let some bytes ← Verifier.readAtMost (dir / "normal.json") 1048576
     | throw (IO.userError "cannot read S25 fixture")
   let .ok body ← Routes.readSign bytes.size (fun _ => pure bytes) | throw (IO.userError "S25 held body was refused")
   accepted (← service.signBody body)

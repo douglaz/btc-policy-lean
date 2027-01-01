@@ -54,7 +54,7 @@ private def health (reads : S25Http.Reads) (locked : Bool) (heartbeat : Option N
   let response ← request reads "/healthz"
   return response.status == 200 && (← body response) == Json.mkObj
     [("serving", toJson true), ("locked_down", toJson locked), ("last_deadline_tick", toJson heartbeat),
-      ("generation_claimed", toJson true), ("vault_wallet_serving", toJson wallet),
+      ("setup_attempt", toJson (String.ofList (List.replicate 64 '0'))), ("vault_wallet_serving", toJson wallet),
       ("vault_chain_sync", .mkObj [("state", "never_synced"), ("percent", .null),
         ("automatic_escape_chain_ready", toJson false)])]
 
@@ -66,23 +66,16 @@ def fixtureSlots : IO Configuration.PinSlots :=
   Configuration.PinSlots.load (slot 1) (slot 2)
 
 def startup (path : System.FilePath) : IO Unit := do
-  let .ok (file, input, _) ← Secret.openConfigFile path.toString true
-    | throw (IO.userError "cannot open S25 startup fixture")
+  let some input ← Verifier.readAtMost path Configuration.maxBytes
+    | throw (IO.userError "S25 startup fixture exceeds the configuration limit")
   let .ok cfg := S25Config.parse input crypto (← fixtureSlots) | throw (IO.userError "S25 startup projection refused")
   let initial := S25Config.initial cfg
   check (cfg.policy.valid && cfg.policy.threshold == 2 && cfg.member.node == 0 &&
     cfg.policy.hotMaxWindow == 200000 && cfg.policy.hotWindow == 600 && cfg.policy.hold == 120 &&
     cfg.policy.vaultScripts.length == 1 && cfg.policy.escapeScripts.length == 6 &&
-    cfg.policy.hotScripts.length == 6 && cfg.limits.channelPermits == 3 &&
+    cfg.policy.hotScripts.length == 6 && cfg.limits.channelPermits == 64 &&
     initial.peerDiagState.map Prod.fst == [1, 2] && initial.ledger.limit == 200000)
     "S25 startup projection lost sealed or local fields"
-  let .ok lifecycle ← Lifecycle.load file | throw (IO.userError "cannot load S25 latch inode")
-  let .ok () ← lifecycle.claim | throw (IO.userError "cannot claim S25 fixture generation")
-  let shared ← S25State.start cfg (← Clock.system) lifecycle
-  shared.poisonLatch
-  let .ok reopened ← Lifecycle.load file | throw (IO.userError "cannot reread S25 latch inode")
-  check (reopened.locked && (← shared.latches).poisoned) "S25 latch was not persisted to claimed inode"
-
 private def clockAndTick (cfg : S25.Config) : IO Unit := do
   let wall ← IO.mkRef 103
   let clock : Clock.Source := ⟨wall.get, pure (2 * Clock.second), Clock.second⟩

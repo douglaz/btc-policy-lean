@@ -110,9 +110,8 @@ class Vault(j.Vault):
         """The host the manifest pins for the signer on `host`, and the address that reaches it."""
         return host.address, host.address
 
-    def local(self, index, top):
-        keys = {"listen_addr": f"{self.wildcard}:{top['listen_port']}"} if index == self.wild else {}
-        return keys, f'\n[read_auth]\nbearer_hex = "{self.bearer[index]}"\n'
+    def listen(self, spawned, port):
+        return f"{self.wildcard}:{port}" if spawned == 4 else None
 
     def address(self, index):
         return self.pinned(self.hosts[index])[1], self.ports[index]
@@ -463,15 +462,15 @@ def multihost(bindir):
         chain = f.Chain([Daemon(root, inventory, host) for host in net.hosts])
         operator = j.Operator(inventory, h.HARNESS, t.Identity(root, "operator"), l.port())
         kinds = {"a": Vault, "b": DefaultWindow, "r": Vault, "d": Outage, "e": Outage, "m": Forms}
+        stack.enter_context(chain.running())
         vaults = {name: kind(name, root, chain, inventory, net, operator if name == "b" else None, binary=binary)
                   for name, kind in kinds.items()}
         a, b, r, d, e, m = vaults.values()
-        text = (b.v.sealed / "node-0.toml").read_text()
+        text = (b.v.sealed / "configuration.toml").read_text()
         insist(not any(key in text for key in b.unset) and "tls_pubkey_hex" in text,
                "vault B does not leave its export window to the defaults")
         sniffer = stack.enter_context(audit.Sniffer([*DIAL, operator.server_port], h.BRIDGE))
         stack.enter_context(f.serving(operator))
-        stack.enter_context(chain.running())
         log("hosts: 5 network namespaces on one bridge, each with one signer address, its own loopback "
             "and its own bitcoind; the harness is the coordinator, the escape wallet and the capture point")
         j.ceremony_checks(a, binary, verifier, cwd)

@@ -38,6 +38,10 @@ private opaque severCell (state : @& Cell) : BaseIO Bool := pure false
 private opaque openLink (state : @& Cell) (port : UInt16) (millis : UInt64) : BaseIO (Option Http.Link) :=
   pure none
 
+@[extern "btc_policy_node_link_address"]
+private opaque openAddress (state : @& Cell) (host : @& String) (port : UInt16)
+    (millis : UInt64) : BaseIO (Option Http.Link) := pure none
+
 @[extern "btc_policy_node_link_dial"]
 private opaque dialLink (state : @& Cell) (tls : @& Http.Tls) (host : @& String) (port : UInt16)
     (expect : UInt32) (pin : @& ByteArray) (millis : UInt64) (found : @& IO.Ref (Array String)) :
@@ -132,6 +136,7 @@ def State.linker (state : State) (tls : Option Http.Tls := none) (book : Share.B
   fun dial millis => do
   match dial.proof, tls with
   | .plain, _ => openLink state.cell dial.port millis
+  | .backend, _ => openAddress state.cell dial.host dial.port millis
   | .member index, some tls =>
     dialLink state.cell tls dial.host dial.port (4 + index.toUInt32) .empty millis (← book.cell dial.host)
   | .key pin, some tls => dialLink state.cell tls dial.host dial.port 3 pin millis (← book.cell dial.host)

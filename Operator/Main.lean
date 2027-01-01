@@ -1,4 +1,4 @@
-import Operator.Ceremony
+import Operator.Setup
 import Operator.Plan
 import Operator.Funding
 import Operator.EscapeWallet
@@ -10,8 +10,8 @@ namespace Operator.Main
 
 /-- The subcommands after `--help`, one usage line each. -/
 private def modes : String :=
-  "\n       btc-policy-operator ceremony assemble --spec FILE --out DIR [--allow-shared-parent]" ++
-  "\n       btc-policy-operator ceremony seal --assembly DIR [--allow-shared-parent]" ++
+  "\n       btc-policy-operator setup --key FILE --out DIR [--input FILE]" ++
+  "\n           [--read-credential-out FILE] [--allow-shared-parent]" ++
   "\n       btc-policy-operator key new --out FILE" ++
   "\n       btc-policy-operator spend plan --sealed DIR --core HOST:PORT --core-auth FILE" ++
   "\n           --destination ADDRESS --amount SATS --out NEW_DIR" ++
@@ -49,7 +49,7 @@ private def modes : String :=
   "\n       btc-policy-operator balance (--sealed DIR | --backup FILE) --core HOST:PORT --core-auth FILE" ++
   "\n       SUBMITTING is --core HOST:PORT --core-auth FILE --journal FILE --watch-grace-secs N [--node N]." ++
   "\n       Give --watch-grace-secs at least the guardians' longest combine_slack_secs and 60 more." ++
-  "\n       ceremony assemble shows the recovery timelock and writes nothing before you type the line that it names." ++
+  "\n       setup shows the recovery timelock and asks for the guardian check-code comparison before reading PINs." ++
   s!"\n       TRIGGER is {", ".intercalate (Rotate.triggers.map (·.1))}." ++
   "\n       spend submit, freeze and rotate sweep show the spend, take the word SPEND and then the PIN from standard input." ++
   "\n       A submitting command exits 0 only when your own Bitcoin Core showed the transaction. One guardian" ++
@@ -209,12 +209,10 @@ private def composing (args : Args) (out : String) : Run (Sealed × Node.Configu
 
 private def dispatch (args : Args) : Run String := do
   match args.words with
-  | ["ceremony", "assemble"] =>
-    args.only 2 ["spec", "out", "allow-shared-parent"]
-    Ceremony.assemble (← args.one "spec") (← args.one "out") ((← args.opt "allow-shared-parent").isSome)
-  | ["ceremony", "seal"] =>
-    args.only 2 ["assembly", "allow-shared-parent"]
-    Ceremony.sealSet (← args.one "assembly") ((← args.opt "allow-shared-parent").isSome)
+  | ["setup"] =>
+    args.only 1 ["key", "out", "input", "read-credential-out", "allow-shared-parent"]
+    Setup.run (← args.one "key") (← args.one "out") (← args.opt "input")
+      (← args.opt "read-credential-out") ((← args.opt "allow-shared-parent").isSome)
   | ["key", "new"] =>
     args.only 2 ["out"]
     newKey (← args.one "out")
@@ -309,7 +307,7 @@ def run (arguments : List String) : IO UInt32 := do
     IO.eprintln "refused: process hardening failed"
     return 1
   let switches := if arguments.head? == some "watch" then ["once"]
-    else if arguments.head? == some "ceremony" then ["allow-shared-parent"]
+    else if arguments.head? == some "setup" then ["allow-shared-parent"]
     else if arguments.contains "receive" then ["retire"] else []
   let some args := Args.parseWith switches arguments
     | IO.eprintln usage; return 2

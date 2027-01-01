@@ -258,19 +258,17 @@ class Vault(j.Vault):
         self.island = island
         backends = [daemon.backend for daemon in chain.daemons]
         super().__init__(name, root, backends, inventory, operator, binary=binary, recovery_lock=LOCK)
-        configured = [tomllib.loads(path.read_text())["chain_backend"] for _, path, _, _ in c.startups(self.v)]
+        configured = [member.backend for member in self.v.members]
         insist(configured == [backends[spawned] for spawned in self.spawned]
                and len({backend["rpc_addr"] for backend in configured}) == 5,
-               "the sealed nodes do not use five distinct assigned backends")
-        # The node in the island, beside daemon 4.
+               "the guardians do not have five distinct assigned backends")
         self.islanded = self.node(4)
-        self.links = [island.link(port, inward=False) for index, port in enumerate(self.ports)
-                      if index != self.islanded]
-        # Key ordering can put the sole exporter on the island. Its operator
-        # listens in the outer namespace, even when the exporter does not.
-        if operator is not None and self.islanded == 0:
-            self.links.append(island.link(operator.server_port, inward=False))
-        self.links.append(island.link(self.ports[self.islanded], inward=True))
+
+    def before_setup(self, ports, operator):
+        self.links = [self.island.link(port, inward=False) for port in ports[:4]]
+        self.links.append(self.island.link(ports[4], inward=True))
+        if operator is not None:
+            self.links.append(self.island.link(operator.server_port, inward=False))
 
     def wrap(self, spawned):
         return self.island.wrap if spawned == 4 else list
@@ -548,11 +546,11 @@ def federation(bindir):
         island = Island()
         chain = Chain([Daemon(root, inventory, index, island) for index in range(5)])
         operators = [j.Operator(inventory) for _ in range(2)]
+        stack.enter_context(chain.running())
         vaults = {name: Vault(name, root, chain, inventory, island, operator, binary=binary)
                   for name, operator in zip("abcrd", [None, operators[0], None, operators[1], None])}
         for operator in operators:
             stack.enter_context(serving(operator))
-        stack.enter_context(chain.running())
         j.ceremony_checks(vaults["a"], binary, verifier, cwd)
         for vault in vaults.values():
             result = subprocess.run([verifier, "verify", vault.v.sealed], env={}, cwd=cwd, capture_output=True,

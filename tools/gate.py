@@ -39,10 +39,8 @@ BUILD_TARGETS = ("Verifier", "btc-policy-verify", "derivationVectors", "vectors"
                  "btc-policy-operator")
 NODE_CONTROLS = {
     "backend-order", "backend-redirect", "backend-rounding", "backend-txid", "backend-wallet-timeout",
-    "ceremony-evidence-copy", "ceremony-pins-unwiped", "ceremony-socket-outlives-start",
-    "ceremony-start-fault-escapes", "ceremony-weak-cost-silent", "config-double-match-normal",
-    "config-mode-unchecked", "config-omitted-default-required", "endorse-credential-accepted",
-    "read-credential-scalar-wiped-early",
+    "ceremony-evidence-copy", "ceremony-pins-unwiped", "ceremony-weak-cost-silent", "config-double-match-normal",
+    "endorse-credential-accepted",
     "start-with-other-unsealed-values",
     "events-wait-on-sign-lock", "pin-slots-unlocked", "reply-unknown-member-refused", "wallet-probe-reported-serving",
     "wallet-down-reports-serving",
@@ -52,7 +50,7 @@ NODE_CONTROLS = {
     "submit-warning-unchecked", "submit-record-after-offer", "submit-delivery-forgotten", "submit-watch-takes-any-output",
     "submit-unconfirmed", "submit-pin-kept-in-watch", "submit-body-unwiped", "submit-lost-report-ignored",
     "submit-saved-replaced", "refresh-batch-after-unobserved", "freeze-draws-expiry", "block-reply-uncut", "watch-lost-block-kept", "watch-returned-fork-kept", "watch-range-checked-first",
-    "operator-reply-end-unread", "start-output-required", "thread-shortage-fatal",
+    "operator-reply-end-unread", "thread-shortage-fatal",
     "deadline-takes-task-lock", "deadline-stop-from-promise",
     "vault-repair-moves-cache", "vault-scan-needs-its-tip", "wallet-checkpoint-unrecorded", "wallet-import-first-tip", "wallet-range-unbounded",
     "wipe-constant-admitted", "wipe-constant-unseen",
@@ -62,14 +60,12 @@ NODE_CONTROLS = {
     "config-pin-input-unwiped", "config-argon2-output-unwiped", "config-tagged-output-unwiped",
     "connection-cap-exceeded", "decode-wipe-in-verifier", "envelope-digest-joined", "envelope-fields-unwiped",
     "envelope-sender-unbound", "health-peers-any-give-up",
-    "guardian-clone-accepted", "guardian-parent-outlives-bundle", "guardian-wrong-child", "key-draw-unwiped", "key-load-shared", "key-scalar-reduced", "lifecycle-latch-first", "lifecycle-marker-before-bind",
-    "lifecycle-non-loopback", "lifecycle-outer-poison", "lifecycle-replay-file", "lifecycle-shed-pin",
+    "guardian-clone-accepted", "guardian-parent-outlives-bundle", "guardian-wrong-child", "key-draw-unwiped", "key-load-shared", "key-scalar-reduced", "lifecycle-outer-poison", "lifecycle-shed-pin",
     "node-handle-alias", "node-handle-inductive", "node-linked-hook", "node-panic-accessor", "node-reached-hook", "node-walk-core-override", "operator-panic-accessor",
     "node-mainnet-without-pilot", "node-mainnet-with-test-override", "operator-test-signer-signs-mainnet", "escape-wallet-admits-unbound",
     "escape-child-fee-unbounded", "escape-package-floor-unread", "escape-package-feerate-bounded",
     "escape-package-weight-unbounded", "escape-child-kept-too-cheap", "escape-child-size-fixed",
-    "sign-pin-bound-widened", "ceremony-seal-fixed-staging",
-    "ceremony-shared-parent-admitted", "ceremony-read-auth-not-boolean", "ceremony-budget-ignored",
+    "sign-pin-bound-widened", "ceremony-shared-parent-admitted", "ceremony-read-auth-not-boolean", "ceremony-budget-ignored",
     "assembly-before-confirmation", "short-lock-takes-fixed-word",
     "option-half-given", "option-hot-fingerprint-admitted", "option-ancestors-uncompared",
     "policy-keys-uncompared", "policy-text-uncompared", "policy-unread-offline", "policy-unlisted-offline",
@@ -393,9 +389,9 @@ def node_smoke(root):
         directory = Path(folder)
         cwd = directory / "cwd"
         cwd.mkdir()
-        for name, modes in (("btc-policy-node", ("--ceremony DIR", "--endorse DIR FILE", "--start DIR FILE")),
+        for name, modes in (("btc-policy-node", ("--endpoint HOST:PORT",)),
                             ("btc-policy-operator", (
-                                "ceremony assemble", "ceremony seal", "spend plan", "spend submit", "refresh plan",
+                                "setup", "spend plan", "spend submit", "refresh plan",
                                 "refresh submit", "freeze", "test-sign", "recover plan", "recover finalize",
                                 "key new", "escape-wallet init", "escape-wallet serve", "status", "pending", "watch",
                                 "backup challenge", "backup verify", "retire plan",
@@ -1112,7 +1108,9 @@ def node_controls(plant):
 
     @plant("s25-handoff-unlinked-rpc")
     def run(scratch):
-        replace_once(scratch / "Node/Rpc.lean", "fence (some link)", "fence none")
+        replace_once(scratch / "Node/S25/Assembly.lean",
+                     "Http.postBackend endpoint path (liftM auth.forExchange) payload limit millis fence shared.link",
+                     '(Rpc.localCore endpoint "").post path payload limit millis fence')
         s25_partial_failure(scratch, "--handoff-race", "S25 poison race handed transaction bytes to the backend")
 
     @plant("s25-export-ignores-session")
@@ -1304,8 +1302,9 @@ def node_controls(plant):
 
     @plant("sign-body-unbounded")
     def run(scratch):
-        replace_once(scratch / "Node/Server.lean", "readBody socket frame size.toUSize (some alarm)",
-                     "readBody socket frame size.toUSize")
+        replace_once(scratch / "Node/Server.lean", "    socket.arm\n    match ← readBody",
+                     "    match socket with\n    | .tls link => discard (link.arm 60000)\n    | .plain _ => pure ()\n"
+                     "    match ← readBody")
         command(("lake", "build", "btc-policy-node"), scratch)
         expect_failure((sys.executable, "-I", "tests/node/lifecycle.py", "--only", "connection-limits"),
                        scratch, "no timeout on a stalled body")
@@ -1443,28 +1442,24 @@ def node_controls(plant):
 
     @plant("ceremony-pins-unwiped")
     def run(scratch):
-        replace_once(scratch / "Node/Guardian.lean", "    finally\n      Secret.wipe normal\n      Secret.wipe duress\n",
-                     "    finally\n      pure ()\n")
+        replace_once(scratch / "Tests/NodeTest/Kdf.lean",
+                     "finally Secret.wipe normal; Secret.wipe duress", "finally pure ()")
         command(("lake", "build", "node-test"), scratch)
         expect_failure(key_heap_command(), scratch, "key heap: a PIN remains", exact=True)
-
-    @plant("ceremony-socket-outlives-start")
-    def run(scratch):
-        replace_once(scratch / "Node/Guardian.lean", "  Secret.ceremonyClose listener\n  book.lookup\n",
-                     "  book.lookup\n")
-        command(("lake", "build", "btc-policy-node", "node-test"), scratch)
-        expect_failure((sys.executable, "-I", "tests/node/lifecycle.py", "--only", "installed"), scratch,
-                       "lifecycle: the ceremony socket outlived the start", exact=True)
 
     @plant("guardian-clone-accepted")
     def run(scratch):
         replace_once(scratch / "Node/Guardian.lean",
-                     "      unless config.vault.signingKeys.contains held.signingPublic do throw Error.signingMembership.diagnostic\n"
-                     "      unless prepared.own.signing == held.signingPublic do throw Error.ownSigning.diagnostic\n"
-                     "      checked (config.checkChannelKey prepared held.channelPublic)\n", "")
+                     "manifest.nodes.toList.filter (·.signingPubkey == signing)",
+                     "manifest.nodes.toList.filter (·.signingPubkey == signing) ++ "
+                     "(if manifest.nodes.any (·.signingPubkey == signing) then [] else manifest.nodes.toList.take 1)")
+        replace_once(scratch / "Node/Guardian.lean",
+                     "unless own.channelPubkey == hexEncode held.channelPublic && own.endpoints.toList == held.host.endpoints do",
+                     "unless own.signingPubkey != signing || (own.channelPubkey == hexEncode held.channelPublic && "
+                     "own.endpoints.toList == held.host.endpoints) do")
         command(("lake", "build", "btc-policy-node", "node-test"), scratch)
-        expect_failure((sys.executable, "-I", "tests/node/lifecycle.py", "--only", "installed"), scratch,
-                       "lifecycle: a guardian started on a copy of another guardian's configuration", exact=True)
+        expect_failure((sys.executable, "-I", "tests/node/setup_checks.py", "--only", "real"), scratch,
+                       "setup endorse returned HTTP 200, expected 422")
 
     @plant("config-accepts-revision-four")
     def run(scratch):
@@ -1682,30 +1677,25 @@ def node_controls(plant):
     last = lambda _: (sys.executable, "-IB", "tests/s25_ingress.py", "--handoff-unit=exports-last")
     decision = lambda _: (sys.executable, "-I", "tools/s25_gate.py", "--equal-work")
     for name, path, before, after, test, diagnostic in (
-        ("config-mode-unchecked", "c/node.c", "if ((info.st_mode & 077) != 0 || info.st_uid != geteuid())",
-         "if (info.st_uid != geteuid())", config, "a configuration file with mode 640 was not refused"),
         ("config-double-match-normal", "Node/Config.lean", "((single &&& ~~~both) ||| (2 &&& both)) &&& any",
          "(single ||| (both &&& 0)) &&& any", config,
          "PIN slot class differs: pin-double-normal expected duress, got normal"),
-        ("read-credential-scalar-wiped-early", "Node/Keys.lean", "      match ← Secret.loadKey secret with",
-         "      Secret.wipe secret\n      match ← Secret.loadKey secret with", config,
-         "config read-auth-coordinator-scalar: expected 127"),
-        ("config-omitted-default-required", "Node/Config.lean", 'uint 8 table "escape_coverage_pct" (some 95)',
-         'uint 8 table "escape_coverage_pct"', config,
-         "config omitted-default-escape-coverage-pct: expected 0"),
         ("pin-slots-unlocked", "c/node.c", "    if (mlock(slots, sizeof(*slots)) != 0) {", "    if (false) {",
          lambda _: key_heap_command(), "key heap: a PIN slot verifier is outside locked memory"),
-        ("ceremony-weak-cost-silent", "Node/Guardian.lean", "    if weak then IO.eprintln weakCostWarning\n", "",
-         installed, "lifecycle: the weak PIN cost flag was not announced once"),
-        ("ceremony-start-fault-escapes", "Node/Guardian.lean", "    match ← (prepareStart held path pilot).run.toBaseIO with",
-         "    let checked ← (prepareStart held path pilot).run\n"
-         "    match (.ok checked : Except IO.Error (Except StartupError _)) with",
-         installed, "lifecycle: --start exited 141, not 143"),
+        ("ceremony-weak-cost-silent", "Node/Guardian.lean", "          if host.weak then IO.eprintln weakCostWarning\n", "",
+         lambda _: (sys.executable, "-I", "tests/node/setup_checks.py", "--only", "real"),
+         "weak PIN digest cost was not announced"),
         ("start-with-other-unsealed-values", "Node/Guardian.lean",
-         "      unless held.endorsed == stated do throw Error.unendorsed.diagnostic\n", "",
-         installed, "lifecycle: --start exited 143, not 148"),
-        ("endorse-credential-accepted", "Node/Config.lean", "  check doc.isPublic .templateSecret\n", "",
-         installed, "lifecycle: --endorse exited 94, not 144"),
+         '  unless check == endorsed.digest do reject "check" "configuration digest differs from the last endorsement"\n', "",
+         lambda _: (sys.executable, "-I", "tests/node/setup_checks.py", "--only", "real"),
+         "setup prepare returned HTTP 200, expected 422"),
+        ("endorse-credential-accepted", "Node/Config.lean",
+         '  fields table ["recipient", "endpoint", "tls_pubkey_hex"]',
+         '  fields table ["recipient", "endpoint", "tls_pubkey_hex", "credential_hex"]',
+         config, "config escape-operator-credential: expected 14"),
+        ("template-operator-unpinned", "Node/Config.lean",
+         "check (tlsKey.isSome == (form == .routable)) .operatorTlsKey", "pure ()",
+         config, "config escape-operator-remote-unpinned: expected 119"),
         ("events-wait-on-sign-lock", "Node/S25/Http.lean", "  let (alerts, alertCursor) ← reads.shared.alerts\n",
          "  discard <| (do IO.wait (← Locks.spawn fun worker => reads.shared.snapshot worker) : IO _).toBaseIO\n"
          "  let (alerts, alertCursor) ← reads.shared.alerts\n",
@@ -1862,8 +1852,6 @@ def node_controls(plant):
          chain, "node-test: a locked coin: "),
         ("block-reply-uncut", "Node/Backend.lean", "limit (cut := true)", "limit",
          lambda _: (".lake/build/bin/node-test", "backend"), "node-test: a block reply is read whole"),
-        ("start-output-required", "Node/Guardian.lean", "    discard told.toBaseIO\n", "    told\n",
-         installed, "lifecycle: --start exited 141, not 0"),
         ("thread-shortage-fatal", "c/node.c", "int tries = 600;", "int tries = 0;",
          lambda _: (sys.executable, "-I", "tests/node/lifecycle.py", "--only", "checkpoints"),
          "lifecycle: node exited -6 before expected readiness"),
@@ -1945,19 +1933,19 @@ def node_controls(plant):
 
     @plant("config-backend-host-name")
     def run(scratch):
-        replace_once(scratch / "Node/Config.lean", "check (SocketAddress.isLiteral rpcAddr) .backendAddress",
-                     "check (SocketAddress.parse rpcAddr).isSome .backendAddress")
-        command(("lake", "build", "node-test"), scratch)
-        expect_failure(node_config_command(scratch / ".lake/config-evidence"), scratch,
-                       "config backend-address-name: expected 75 invalid chain backend RPC socket address, got 0",
-                       exact=True)
+        replace_once(scratch / "Node/Guardian.lean",
+            '    unless backend.kind != .name do reject "backend" Error.backendAddress.diagnostic.2\n', "")
+        command(("lake", "build", "btc-policy-node"), scratch)
+        expect_failure((sys.executable, "-I", "tests/node/setup_checks.py", "--only", "real"), scratch,
+                       "a backend host name passed host input validation")
 
     @plant("config-size-unbounded")
     def run(scratch):
-        replace_once(scratch / "c/node.c", "info.st_size > CONFIG_MAX)", "info.st_size > 2 * CONFIG_MAX)")
+        replace_once(scratch / "Node/Config.lean", "  check (input.size ≤ maxBytes) .oversized",
+                     "  check (input.size ≤ maxBytes + 1) .oversized")
         command(("lake", "build", "node-test"), scratch)
         expect_failure(node_config_command(scratch / ".lake/config-evidence"), scratch,
-                       "a configuration of 262145 bytes: exit 0")
+                       "config oversize: expected 145 a configuration holds at most 262144 bytes")
 
     @plant("config-operator-horizon")
     def run(scratch):
@@ -2077,8 +2065,8 @@ def node_controls(plant):
 
     @plant("node-panic-accessor")
     def run(scratch):
-        replace_once(scratch / "Node/Main.lean", 'def usage : String := "Usage: btc-policy-node --help"',
-                     'def usage : String := (#["Usage: btc-policy-node --help"] : Array String)[1]!')
+        replace_once(scratch / "Node/Main.lean", 'def usage : String :=\n  "Usage: btc-policy-node --help\\n       btc-policy-node --endpoint HOST:PORT',
+                     'def usage : String := (#["Usage: btc-policy-node --help"] : Array String)[1]! ++ "\\n       btc-policy-node --endpoint HOST:PORT')
         command(("lake", "build", "Node.Main"), scratch)
         expect_failure(WALK, scratch, "panic-free walk: Node.Main.usage reaches GetElem?.getElem!",
                        extra_env={"BTC_POLICY_WALK_ROOT": "node"})
@@ -2125,56 +2113,57 @@ def node_controls(plant):
     def run(scratch):
         replace_once(scratch / "Node/Config.lean", "    check pilot .mainnetPilot\n", "")
         command(("lake", "build", "btc-policy-node", "btc-policy-operator", "btc-policy-verify"), scratch)
-        expect_failure((sys.executable, "-I", "tests/node/kit.py"), scratch,
-                       "kit: mainnet endorsement: --endorse exited 149, not 0")
+        expect_failure((sys.executable, "-I", "tests/node/kit.py", "--only", "refuse"), scratch,
+                       "kit: mainnet endorsement passed: without-pilot", exact=True)
 
     @plant("node-mainnet-with-test-override")
     def run(scratch):
         replace_once(scratch / "Node/Config.lean", "    check (!overridden) .mainnetOverride\n", "    let _ := overridden\n")
         command(("lake", "build", "btc-policy-node", "btc-policy-operator", "btc-policy-verify"), scratch)
-        expect_failure((sys.executable, "-I", "tests/node/kit.py"), scratch,
-                       "kit: mainnet endorsement: a mainnet template was endorsed, not refused with 149", exact=True)
+        expect_failure((sys.executable, "-I", "tests/node/kit.py", "--only", "refuse"), scratch,
+                       "kit: mainnet endorsement passed: weak-kdf", exact=True)
 
     @plant("operator-test-signer-signs-mainnet")
     def run(scratch):
         replace_once(scratch / "Operator/Vault.lean", 'if s.vault.network == "bitcoin" then',
                      'if s.vault.network == "mainnet" then')
         command(("lake", "build", "btc-policy-node", "btc-policy-operator", "btc-policy-verify"), scratch)
-        expect_failure((sys.executable, "-I", "tests/node/kit.py"), scratch,
+        expect_failure((sys.executable, "-I", "tests/node/kit.py", "--only", "refuse"), scratch,
                        "kit: the built-in test signer took a mainnet vault", exact=True)
 
-    @plant("ceremony-seal-fixed-staging")
-    def run(scratch):
-        replace_once(scratch / "Operator/Ceremony.lean", 's!".sealed-staging-{hexEncode draw}"', '".sealed-staging-decoy"')
-        command(("lake", "build", "btc-policy-node", "btc-policy-operator", "btc-policy-verify"), scratch)
-        expect_failure((sys.executable, "-I", "tests/node/kit.py"), scratch,
-                       "kit: the seal refused beside a staging directory it did not make")
 
     @plant("ceremony-shared-parent-admitted")
     def run(scratch):
         replace_once(scratch / "Operator/Ceremony.lean", "  match ← directoryNamespace directory.toString with",
                      "  match (← directoryNamespace directory.toString) % 1 with")
         command(("lake", "build", "btc-policy-node", "btc-policy-operator", "btc-policy-verify"), scratch)
-        expect_failure((sys.executable, "-I", "tests/node/kit.py"), scratch, "kit: a group-writable assembly parent was not refused")
+        expect_failure((sys.executable, "-I", "tests/node/setup_checks.py", "--only", "coordinator"), scratch,
+                       "a group-writable setup parent was not refused")
 
     @plant("ceremony-read-auth-not-boolean")
     def run(scratch):
         replace_once(scratch / "Operator/Ceremony.lean", '    | some _ => throw s!"{name} must be true or false"',
                      "    | some _ => pure false")
         command(("lake", "build", "btc-policy-node", "btc-policy-operator", "btc-policy-verify"), scratch)
-        expect_failure((sys.executable, "-I", "tests/node/kit.py"), scratch, "kit: a ceremony input whose read_auth is a string was not refused")
+        expect_failure((sys.executable, "-I", "tests/node/setup_checks.py", "--only", "coordinator"), scratch,
+                       "invalid setup input reached pairing: read_auth")
 
     @plant("ceremony-budget-ignored")
     def run(scratch):
         replace_once(scratch / "Operator/Ceremony.lean", "  let budget := spec.pinBudget", "  let budget : PinBudget := {}")
         command(("lake", "build", "btc-policy-node", "btc-policy-operator", "btc-policy-verify"), scratch)
-        expect_failure((sys.executable, "-I", "tests/node/kit.py"), scratch, "kit: the requested budget block")
+        expect_failure((sys.executable, "-I", "tests/node/setup_checks.py", "--only", "coordinator"), scratch,
+                       "the requested budget block")
+
+    @plant("assembly-before-confirmation")
+    def run(scratch):
+        replace_once(scratch / "Operator/Setup.lean", "      let record ← Ceremony.confirmLock spec\n",
+                     "      let record : List (String × String) := []\n")
+        command(("lake", "build", "btc-policy-operator"), scratch)
+        expect_failure((sys.executable, "-I", "tests/node/setup_checks.py", "--only", "coordinator"), scratch,
+                       "a guardian was paired before the timelock confirmation")
 
     for name, source, original, mutant, diagnostic in (
-            ("assembly-before-confirmation", "Operator/Ceremony.lean",
-             "  let record ← confirmLock spec\n  inNewFolder out (publish out (files ++ record))\n",
-             "  inNewFolder out (publish out files)\n  discard <| confirmLock spec\n",
-             "the assembly of a lock of 180.00 days was written after ''"),
             ("short-lock-takes-fixed-word", "Operator/Ceremony.lean", '  let typed := short && spec.network == "bitcoin"\n',
              "  let typed := false\n", "the assembly of a lock of 179.99 days was written after 'yes\\n'"),
             ("option-half-given", "Operator/Ceremony.lean", "    if (Json.field value name).isSome then\n", "    if false then\n",
@@ -2218,20 +2207,17 @@ def node_controls(plant):
             command(("lake", "build", "btc-policy-operator", "btc-policy-verify"), scratch)
             expect_failure((sys.executable, "-I", "tests/node/hardware.py"), scratch, "hardware: " + diagnostic)
 
-    canonical = "  unless (← template m id values).toUTF8 == bytes do throw differs\n"
-    judged = "  if let .error reason := Node.Configuration.checkTemplate doc then throw (fault reason)\n"
     for name, source, original, mutant, diagnostic in (
-            ("template-spelling-unchecked", "Operator/Ceremony.lean", canonical, "",
-             "backup verify took a template with this change: CRLF"),
-            ("template-local-values-unchecked", "Operator/Ceremony.lean", judged, "",
-             "backup verify took a template with this change: timing"),
-            ("template-operator-unpinned", "Node/Config.lean",
-             "check (tlsKey.isSome == (form == .routable)) .operatorTlsKey", "pure ()", "assembly took a refused value"),
+            ("template-spelling-unchecked", "Node/Config.lean",
+             "  check (input == (render manifest localValues).toUTF8) .canonical",
+             "  discard (pure input : Except Error ByteArray)", "backup took the comment configuration"),
+            ("template-local-values-unchecked", "Node/Config.lean",
+             "  check (duressDelay > 0) .duressZero", "  pure ()", "backup took the timing configuration"),
             ("backup-index-open", "Operator/Backup.lean", 'unless member == "generation" || member == "files" do',
-             "unless true do", "backup verify took an index with an unknown member"),
+             "unless true do", "backup index was not closed"),
             ("backup-index-any-name", "Operator/Backup.lean",
-             '    unless member.isSome || (Ceremony.artifactNames ++ ["descriptor-backup.json", policyName]).contains name do\n',
-             "    if false then\n", "backup verify took an index with itself"),
+             '    unless (Ceremony.artifactNames ++ [policyName]).contains name do\n',
+             "    if false then\n", "backup index was not closed"),
             ("escape-proof-any-signers", "Operator/Backup.lean",
              "  unless !signers.isEmpty && made.script.satisfied (fun key => signers.any (·.spelling == key.spelling)) do\n", "  if false then\n",
              "backup verify --escape-proof when nobody signed: "),
@@ -2241,25 +2227,37 @@ def node_controls(plant):
             ("escape-proof-any-transaction", "Operator/Backup.lean", "  unless tx == made.tx do", "  if false then",
              "backup verify --escape-proof when the output is larger: "),
             ("artifact-limit-widened", "Operator/Common.lean", "some file => some file.limit",
-             "some file => some (2 * file.limit)", "a file over its limit: manifest.json"),
-            ("ceremony-file-mode-from-umask", "c/node.c", "fchmod(fd, S_IRUSR | S_IWUSR) == 0 || modeless(fd);", "true;",
-             "modes are not 0700 and 0600: "),
+             "some file => some (2 * file.limit)", "oversize manifest.json"),
             ("recovery-reads-live-limits", "Operator/Recovery.lean", "Sealed.load directory (cold := !live)",
              "Sealed.load directory", "recover refused an older set: plan on integer-hot-window-secs"),
             ("recovery-refuses-repeated-channel", "Verifier/Reader.lean", "    if !cold && channels.contains", "    if channels.contains",
              "recover refused an older set: plan on node-channel-repeated"),
-            ("independence-record-unwritten", "Operator/Ceremony.lean", '[("independence.txt", independence), ',
-             '[("independence.txt", ""), ', "independence.txt lacks a compared key"),
-            ("custody-on-stdout", "Operator/Ceremony.lean", "  Coordinator.warn custody\n", "  IO.println custody\n",
-             "the custody warning: "),
-            ("left-out-wait-is-one-hour", "Operator/Ceremony.lean", "def standardWait : Nat := 21600",
-             "def standardWait : Nat := 3600", "a left-out wait is not six hours: ")):
+            ):
         @plant(name)
         def run(scratch, source=source, original=original, mutant=mutant, diagnostic=diagnostic):
             replace_once(scratch / source, original, mutant)
+            if source == "Node/Config.lean" and "render manifest localValues" in original:
+                replace_once(scratch / source, "    check (input == (render m config.localValues).toUTF8) .canonical", "    pure ()")
             command(("lake", "build", "btc-policy-node", "btc-policy-operator", "btc-policy-verify"), scratch)
             expect_failure((sys.executable, "-I", "tests/node/kit.py", "--only", "desk"), scratch,
                            "kit: " + diagnostic)
+
+    for name, source, original, mutant, diagnostic in (
+        ("ceremony-file-mode-from-umask", "c/node.c",
+         "fchmod(fd, S_IRUSR | S_IWUSR) == 0 || (public_artifact && modeless(fd));", "true;",
+         "setup file mode depends on umask"),
+        ("independence-record-unwritten", "Operator/Setup.lean", '[("independence.txt", independence)]',
+         '[("independence.txt", "")]', "independence.txt lacks a compared key"),
+        ("custody-on-stdout", "Operator/Setup.lean", "      Coordinator.warn Ceremony.custody\n",
+         "      IO.println Ceremony.custody\n", "the custody warning was not sent to standard error"),
+        ("left-out-wait-is-one-hour", "Operator/Ceremony.lean", "def standardWait : Nat := 21600",
+         "def standardWait : Nat := 3600", "a left-out wait is not six hours: "),
+    ):
+        @plant(name)
+        def run(scratch, source=source, original=original, mutant=mutant, diagnostic=diagnostic):
+            replace_once(scratch / source, original, mutant)
+            command(("lake", "build", "btc-policy-operator"), scratch)
+            expect_failure((sys.executable, "-I", "tests/node/setup_checks.py", "--only", "coordinator"), scratch, diagnostic)
 
     @plant("backup-retired-member-admitted")
     def run(scratch):
@@ -2695,10 +2693,10 @@ def node_controls(plant):
             expect_failure((sys.executable, "-I", "tests/node/kit.py", "--only", "escape"), scratch, diagnostic)
 
     def link_test_hook(scratch):
-        replace_once(scratch / "Node/Main.lean", 'def usage : String := "Usage: btc-policy-node --help"',
+        replace_once(scratch / "Node/Main.lean", 'def usage : String :=\n  "Usage: btc-policy-node --help\\n       btc-policy-node --endpoint HOST:PORT',
                      '@[noinline] def _root_.Node.TestHook.usage (program : String) : String := '
                      '"Usage: " ++ program ++ " --help"\n\n'
-                     'def usage : String := _root_.Node.TestHook.usage "btc-policy-node"')
+                     'def usage : String := _root_.Node.TestHook.usage "btc-policy-node" ++ "\\n       btc-policy-node --endpoint HOST:PORT')
 
     @plant("node-reached-hook")
     def run(scratch):
@@ -2734,30 +2732,10 @@ def node_controls(plant):
 
 
     for name, path, old, new, target, case, diagnostic in (
-        ("lifecycle-marker-before-bind", "Node/Server.lean",
-         "  let socket ← bind endpoint\n  socket.listen maxConnections.toUInt32\n  return (← lifecycle.claim).map",
-         "  let claim ← lifecycle.claim\n  let socket ← bind endpoint\n"
-         "  socket.listen maxConnections.toUInt32\n  return claim.map",
-         "node-test", "checkpoints", "marker created before bind succeeded"),
-        ("lifecycle-latch-first", "Node/Poison.lean",
-         "  let publication ← state.publish Snapshot.close\n  state.sever\n  state.persistPublication publication",
-         "  unless ← state.locked do\n    let _ ← state.persist\n  let _ ← state.publish Snapshot.close\n  state.sever",
-         "node-test", "checkpoints", "volatile latch was absent during persistence"),
         ("lifecycle-shed-pin", "Node/S25State.lean",
          "        try some <$> run owner\n",
          "        shared.releasePermit token\n        try some <$> run owner\n",
          "node-test", "faults", "shed reply differs by PIN or permit released before job finished"),
-        ("lifecycle-non-loopback", "Node/Server.lean",
-         "  let addr ← match Http.loopback endpoint with",
-         '  let endpoint := if endpoint.toList.take 7 == "0.0.0.0".toList then\n'
-         '      "127.0.0.1" ++ String.ofList (endpoint.toList.drop 7) else endpoint\n'
-         "  let addr ← match Http.loopback endpoint with",
-         "node-test", "checkpoints", "non-loopback listener was accepted"),
-        ("lifecycle-replay-file", "Node/Server.lean",
-         "  socket.listen maxConnections.toUInt32\n  return (← lifecycle.claim).map",
-         "  socket.listen maxConnections.toUInt32\n"
-         '  IO.FS.writeFile "replay" "synthetic replay record"\n  return (← lifecycle.claim).map',
-         "node-test", "checkpoints", "persisted extra state"),
         ("lifecycle-outer-poison", "Node/S25State.lean",
          "        try some <$> run owner\n",
          "        try some <$> run owner catch error => do shared.poisonLatch; throw error\n",
@@ -3674,6 +3652,7 @@ NODE_CHECKS = (
     ("node-kdf-vectors", node_kdf_vectors),
     ("node-key-heap", lambda root: command(key_heap_command(), root)),
     ("node-smoke", node_smoke),
+    ("node-setup", command_stage(sys.executable, "-I", "tests/node/setup_checks.py")),
     ("node-kit", command_stage(sys.executable, "-I", "tests/node/kit.py")),
     ("node-plan", command_stage(sys.executable, "-I", "tests/node/plan.py", ".lake/build/bin")),
     ("node-hardware", command_stage(sys.executable, "-I", "tests/node/hardware.py")),
@@ -4013,17 +3992,8 @@ def memory_peak():
     return None
 
 
-def require_disk(folder, advice):
-    """The configuration checks need a file outside memory, and look for one beside the built programs."""
-    while not folder.exists():
-        folder = folder.parent
-    kind = command(("stat", "--file-system", "--format=%T", folder), ROOT, capture=True).strip()
-    require(kind not in ("tmpfs", "ramfs"), f"the full gate needs a work folder on a disk, and {folder} is on {kind}: {advice}")
-
-
 def setup_frozen(options, source, result):
     work = Path(gettempdir()) if options.work is None else options.work.absolute()
-    require_disk(work, "name another with --work")
     result["commit"] = git(source, "rev-parse", "--verify", "--end-of-options",
                            f"{options.frozen}^{{commit}}").decode().strip()
     commit = result["commit"]

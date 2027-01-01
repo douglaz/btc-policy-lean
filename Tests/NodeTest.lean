@@ -8,6 +8,7 @@ import Tests.NodeTest.S25State
 import Tests.NodeTest.S25Ingress
 import Tests.NodeTest.S25Assembly
 import Tests.NodeTest.Tls
+import Tests.NodeTest.Setup
 import Verifier.SHA256
 
 namespace Tests.NodeTest
@@ -18,6 +19,7 @@ def run : List String → IO UInt32
   | ["lifecycle", path, endpoint, mode, vectors, listen] => Lifecycle.run path endpoint mode (some vectors) (some listen)
   | "lifecycle" :: path :: endpoint :: mode :: vectors :: listen :: others =>
     Lifecycle.run path endpoint mode (some vectors) (some listen) others
+  | ["setup-vectors", directory, bindings] => Setup.vectors directory bindings
   | ["tls-vectors", file] => Tls.vectors file
   | ["tls-dial", file, endpoint] => Tls.dial file endpoint
   | ["tls-names", file, endpoint] => Tls.names file endpoint
@@ -43,20 +45,15 @@ def run : List String → IO UInt32
   | ["config", dir] => Config.run dir
   | ["config-wipes"] => Config.wipes
   | ["wipe-constant"] => Config.wipeConstant
-  | ["pin-check"] => Config.pins
-  | ["storage-check", path] => Config.storage path false
-  | ["storage-check", path, "--allow-durable-storage"] => Config.storage path true
   | ["kdf-vectors", file] => Kdf.vectors file
   | ["key-vector", scalar] => Kdf.keyVector scalar
   | ["key-redraw"] => Kdf.keyRedraw
   | ["scalar-check", hex] => Kdf.scalarCheck hex
   | ["key-heap"] => Kdf.keyHeap false
   | ["key-heap", "--positive"] => Kdf.keyHeap true
-  | ["guardian", folder, keyFile] => Kdf.guardian folder keyFile false
-  | ["guardian", folder, keyFile, "--allow-weak-kdf"] => Kdf.guardian folder keyFile true
-  | ["guardian", folder, keyFile, "--allow-weak-kdf", quick, poll, stall, retry, retryMax, refresh] =>
-    Kdf.guardian folder keyFile true
-      ⟨quick.toNat!, poll.toNat!, stall.toNat!, retry.toNat!, retryMax.toNat!, refresh.toNat!⟩
+  | "guardian" :: "0" :: host => Kdf.guardian host
+  | "guardian" :: "6" :: quick :: poll :: stall :: retry :: retryMax :: refresh :: host =>
+    Kdf.guardian host ⟨quick.toNat!, poll.toNat!, stall.toNat!, retry.toNat!, retryMax.toNat!, refresh.toNat!⟩
   | ["kdf-timing", file] => Kdf.timing file
   | _ => do
     IO.eprintln "Usage: node-test COMMAND ARGS"

@@ -159,23 +159,18 @@ private def offer (net : Net) (body : ByteArray) (first deadline : Nat) (start :
       if begins what "refusal " then refused := some index
   return state
 
-/-- The `combine_slack_secs` of member `index`'s sealed template. A template states no default. -/
-private def combineSlack (vault : Sealed) (index : Nat) : Run Nat := do
-  let name := s!"node-{index}.toml"
-  let doc ← need (Node.Toml.parse (← readArtifact s!"{vault.directory}/{name}" name)).toOption s!"{name} does not parse"
-  match doc.top.find? (·.1 == "combine_slack_secs") with
-  | some (_, .number value) => need value.toNat? s!"{name} states no whole number"
-  | _ => return S25.Figures.defaultCombineSlack
-
-/-- `OPR-47`: what to say of a watch grace below the longest combine slack plus the time between two polls,
-    where the sealed templates show it. A guardian can be configured otherwise, so this refuses nothing. -/
+/-- `OPR-47`: warn when the watch may end before combine slack and the next poll have passed. -/
 def shortGrace (vault : Sealed) (graceSecs : Nat) : Run (Option String) := do
-  let mut longest := 0
-  for index in List.range vault.nodes.length do
-    if let .ok (.ok slack) := ← (combineSlack vault index).run.toBaseIO then longest := max longest slack
-  if longest == 0 || longest + 60 ≤ graceSecs then return none
-  return some (s!"warning: --watch-grace-secs {graceSecs} is below {longest + 60}, the longest combine_slack_secs of the " ++
-    s!"sealed templates ({longest}) and the 60 s between two polls: the watch can end before a late broadcast")
+  let read : Run Nat := do
+    let name := "configuration.toml"
+    let bytes ← readArtifact s!"{vault.directory}/{name}" name
+    let (config, _) ← need (Node.Configuration.parseEndorsed bytes (some vault.manifest)).toOption
+      s!"{name} does not validate against the manifest"
+    return config.values.combineSlack
+  let .ok (.ok slack) ← read.run.toBaseIO | return none
+  if slack + 60 ≤ graceSecs then return none
+  return some (s!"warning: --watch-grace-secs {graceSecs} is below {slack + 60}, the combine_slack_secs in " ++
+    s!"configuration.toml ({slack}) and the 60 s between two polls: the watch can end before a late broadcast")
 
 /-- The PIN is one line of standard input, read with the terminal echo off. It is wiped when `use` ends. -/
 private def withPin (use : ByteArray → Run α) : Run α := do

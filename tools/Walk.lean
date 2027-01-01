@@ -32,14 +32,9 @@ private def allowedExtern (moduleName name : Name) (data : ExternAttrData) : Boo
     | `Node.Secret, `Node.Secret.slotsHold, [.standard `all "btc_policy_node_slots_holds"]
     | `Node.Secret, `Node.Secret.wipeSlots, [.standard `all "btc_policy_node_slots_wipe"]
     | `Node.Secret, `Node.Secret.hardenProcess, [.standard `all "btc_policy_node_harden_process"]
-    | `Node.Secret, `Node.Secret.openConfigFile, [.standard `all "btc_policy_node_open_config"]
-    | `Node.Secret, `Node.Secret.closeConfigFile, [.standard `all "btc_policy_node_close_config"]
     | `Node.Secret, `Node.Secret.createPrivate, [.standard `all "btc_policy_node_create_private"]
     | `Node.Secret, `Node.Secret.writePrivate, [.standard `all "btc_policy_node_write_private"]
     | `Node.Secret, `Node.Secret.readSecretFile, [.standard `all "btc_policy_node_read_secret_file"]
-    | `Node.Lifecycle, `Node.Lifecycle.createAttribute, [.standard `all "btc_policy_node_xattr_create"]
-    | `Node.Lifecycle, `Node.Lifecycle.readAttribute, [.standard `all "btc_policy_node_xattr_read"]
-    | `Node.Lifecycle, `Node.Lifecycle.syncLatch, [.standard `all "btc_policy_node_latch_sync"]
     | `Node.Poison, `Node.Poison.newCell, [.standard `all "btc_policy_node_guard_create"]
     | `Node.Poison, `Node.Poison.readCell, [.standard `all "btc_policy_node_guard_read"]
     | `Node.Poison, `Node.Poison.closeCell, [.standard `all "btc_policy_node_guard_close"]
@@ -69,11 +64,18 @@ private def allowedExtern (moduleName name : Name) (data : ExternAttrData) : Boo
     | `Node.Secret, `Node.Secret.readSecretLine, [.standard `all "btc_policy_node_read_secret_line"]
     | `Node.Secret, `Node.Secret.confirmLine, [.standard `all "btc_policy_node_confirm_line"]
     | `Node.Secret, `Node.Secret.readPinLines, [.standard `all "btc_policy_node_read_pin_lines"]
-    | `Node.Secret, `Node.Secret.ceremonyListen, [.standard `all "btc_policy_node_ceremony_listen"]
-    | `Node.Secret, `Node.Secret.ceremonyAccept, [.standard `all "btc_policy_node_ceremony_accept"]
-    | `Node.Secret, `Node.Secret.ceremonyReply, [.standard `all "btc_policy_node_ceremony_reply"]
-    | `Node.Secret, `Node.Secret.ceremonyClose, [.standard `all "btc_policy_node_ceremony_close"]
-    | `Node.Secret, `Node.Secret.ceremonyCall, [.standard `all "btc_policy_node_ceremony_call"]
+    | `Node.Poison, `Node.Poison.openAddress, [.standard `all "btc_policy_node_link_address"]
+    | `Node.Http, `Node.Http.Tls.withProof, [.standard `all "btc_policy_node_tls_with_proof"]
+    | `Node.Http, `Node.Http.Link.presented, [.standard `all "btc_policy_node_link_presented"]
+    | `Node.Http, `Node.Http.Listener.pending, [.standard `all "btc_policy_node_listener_pending"]
+    | `Node.Http, `Node.Http.Link.armFromArrival, [.standard `all "btc_policy_node_link_arm_from_arrival"]
+    | `Node.Secret, `Node.Secret.verifyCompact, [.standard `all "btc_policy_node_verify_compact"]
+    | `Node.Secret, `Node.Secret.lockBytes, [.standard `all "btc_policy_node_lock_bytes"]
+    | `Node.Secret, `Node.Secret.Locked.copy, [.standard `all "btc_policy_node_locked_copy"]
+    | `Node.Secret, `Node.Secret.Locked.wipe, [.standard `all "btc_policy_node_locked_wipe"]
+    | `Node.Secret, `Node.Secret.Locked.equal, [.standard `all "btc_policy_node_locked_equal"]
+    | `Node.Secret, `Node.Secret.readLockedLine, [.standard `all "btc_policy_node_read_locked_line"]
+    | `Node.Secret, `Node.Secret.pathAbsent, [.standard `all "btc_policy_node_path_absent"]
     | `Node.Secret, `Node.Secret.abortOnPanic, [.standard `all "btc_policy_node_abort_on_panic"]
     | `Operator.Watch, `Operator.Watch.killHook, [.standard `all "btc_policy_operator_kill_hook"]
     | `Operator.Watch, `Operator.Watch.isolateHook, [.standard `all "btc_policy_operator_isolate_hook"]
@@ -150,13 +152,11 @@ def isGeneratedRec (n : Name) : MetaM Bool := do
   pure (proved.safety == DefinitionSafety.safe && compiled.type == proved.type) <&&>
     sameButProofs compiled.value called
 
-/-- The two loops of the node that have no measure: the ceremony socket's answers and the retry of the
-snapshot swap. No theorem speaks of either. -/
+/-- The guard retries its snapshot swap until it publishes the transition. -/
 def endless (moduleName name : Name) : Bool :=
   let name := privateToUserName name
   let name := (Compiler.isUnsafeRecName? name).getD name
-  moduleName == `Node.Guardian && name == `Node.Guardian.answer ||
-    moduleName == `Node.Poison && name == `Node.Poison.State.publish
+  moduleName == `Node.Poison && name == `Node.Poison.State.publish
 
 /-- The walked types in the signature of a native function that are not opaque. Lean picks the form of an
 inductive type's values from its constructors: one with a single empty constructor is a plain number to

@@ -44,39 +44,19 @@ def slots (cost : Argon2.Params) (normal duress : @& ByteArray) : ExceptT Error 
     let some store ← Secret.createSlots | throw .keyLock
     -- The coin's low bit is the Normal PIN's slot.
     let normalAt := Secret.byteAt coin 0 &&& 1
-    let a ← slot store normalAt cost first normal 0
-    let b ← slot store (1 - normalAt) cost second duress 1
-    return if normalAt == 0 then ⟨a, b⟩ else ⟨b, a⟩
+    let enroll : ExceptT Error IO Configuration.PinSlots := do
+      let a ← slot store normalAt cost first normal 0
+      let b ← slot store (1 - normalAt) cost second duress 1
+      return if normalAt == 0 then ⟨a, b⟩ else ⟨b, a⟩
+    let result : Except Error Configuration.PinSlots ← liftM enroll.run
+    match result with
+    | .ok slots => return slots
+    | .error error =>
+      Secret.wipeSlots store
+      throw error
   finally
     Secret.wipe first
     Secret.wipe second
     Secret.wipe coin
-
-def readPins : ExceptT Error IO (ByteArray × ByteArray) := do
-  let some (normal, duress) ← Secret.readPinLines | throw .pinInput
-  -- Compared in place: the derived equality would box a copy of each PIN.
-  if Secret.equalBytes normal duress then
-    Secret.wipe normal
-    Secret.wipe duress
-    throw .pinInput
-  return (normal, duress)
-
-def publicKeys (signing : Secret.Key) : ExceptT Error IO (ByteArray × ByteArray) := do
-  let some signingPublic ← Secret.publicKey signing | throw .keyPublic
-  let some channel ← Secret.channelKey signing | throw .channelDerivation
-  let some channelPublic ← Secret.publicKey channel | throw .channelDerivation
-  return (signingPublic, channelPublic)
-
-/-- Checks the unsigned template with the shared validator and returns the MAN-6 endorsement
-    of this member's own entry, signed with the key the guardian holds, with what the
-    template says. -/
-def endorse (signing : Secret.Key) (signingPublic channelPublic : ByteArray) (template : ByteArray)
-    (pilot overridden : Bool) : ExceptT Error IO (String × Configuration.Unsigned) := do
-  let unsigned ← liftExcept (Configuration.parseUnsigned template)
-  liftExcept (Configuration.checkPilot unsigned.network pilot overridden)
-  unless hexEncode signingPublic == unsigned.signing do throw .ownSigning
-  unless hexEncode channelPublic == unsigned.channelKey do throw .ownChannel
-  let some signature ← Secret.signDigest signing unsigned.digest | throw .keyLock
-  return (hexEncode signature, unsigned)
 
 end Node.Enroll

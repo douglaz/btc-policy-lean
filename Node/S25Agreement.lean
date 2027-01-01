@@ -618,6 +618,14 @@ theorem linked_core_posts_through_guard (endpoint auth : String) (link : Http.Li
     (Rpc.linkedCore endpoint auth link).post path payload limit millis fence =
       Http.post endpoint path auth payload limit millis fence (some link) := rfl
 
+/-- Numeric backends with locked credentials use the same poison guard for submissions. -/
+theorem guarded_locked_port_links (shared : S25State.Shared) (client : Rpc.Client)
+    (endpoint : String) (auth : Secret.Locked) (openOperator : Digest → IO (Option S25Assembly.Operator)) :
+    let post := fun path payload limit millis fence =>
+      Http.postBackend endpoint path (liftM auth.forExchange) payload limit millis fence shared.link
+    S25Assembly.guardedLocked shared client endpoint auth openOperator =
+      S25Assembly.core client { client with post } openOperator := rfl
+
 /-- The broadcast attempt hands the backend exactly the witnessed proposal, in a wiped scope. -/
 theorem broadcast_hands_exact_bytes (cfg : S25.Config) (port : S25Assembly.Port)
     (operator : Option S25Assembly.Operator) (tx : Finalized) (fence : Http.WriteFence) :

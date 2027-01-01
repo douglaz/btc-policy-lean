@@ -1,14 +1,10 @@
 #!/usr/bin/env python3
-"""Run the guardian-local ceremony with the built binaries: guardians, assemble, endorse, seal.
-
-Each guardian is one `btc-policy-node --ceremony` process that draws its key and enrolls its PINs
-in memory and keeps them there until it serves. The test holds the other secrets a real ceremony
-spreads over a user, three cold keys and the coordinator, and the PINs, so that it can check that
-none of them reaches a file the coordinator publishes."""
+"""Run the installed coordinator and guardians through the setup interface on regtest."""
 
 import argparse
 import base64
 from dataclasses import dataclass, field
+from contextlib import ExitStack
 import http.server
 import json
 import os
@@ -29,11 +25,11 @@ import ceremony as c
 import ceremony_desk
 import escape_wallet
 import lifecycle as l
+import setup_wire as setup
 import watch
 import watch_queue
 
 BIN = Path(__file__).resolve().parents[2] / ".lake/build/bin"
-PLACEHOLDER = re.compile(r'"REPLACE-ON-THE-GUARDIAN:[^"]*"')
 RETIRED = ("node_key_salt", "node_key_ops", "node_key_mem_kib", "pin_slots", "pin_normal_hash", "pin_duress_hash")
 POLICY = {name: c.FIXTURES[name] for name in (
     "max_derivation_index", "hot_max_per_tx", "hot_max_per_window", "hot_window_secs", "refresh_min_interval_secs",
@@ -45,8 +41,8 @@ POLICY = {name: c.FIXTURES[name] for name in (
 class Kit:
     sealed: Path
     manifest: dict
-    folders: list
-    configs: list
+    bearer_file: Path | None
+    input: dict = field(repr=False)
     guardians: list = field(repr=False)
     pins: tuple = field(repr=False)
     user: bytes = field(repr=False)
@@ -120,48 +116,25 @@ def planned(text):
 SMALL = 3700
 
 
-def fill(template, secrets_by_key):
-    """What a guardian does by hand: write its own secrets over the template's placeholders."""
-    def secret(match):
-        name = match[1]
-        c.insist(name in secrets_by_key, f"no test secret for the placeholder of {name}")
-        return f"{name} = {json.dumps(secrets_by_key[name])}"
-    text = re.sub(r"^([a-z_]+) = " + PLACEHOLDER.pattern + "$", secret, template, flags=re.M)
-    c.insist(not PLACEHOLDER.search(text), "a placeholder survived")
-    return text
+def setup_run(operator, root, key_file, output, spec, typed, *, bearer_file=None, umask=-1, timeout=120):
+    """Pairing codes are sent through an inherited anonymous descriptor, never a named input file."""
+    with setup.memory_input(c.dump(spec).encode()) as (file, fd):
+        args = [operator, "setup", "--key", key_file, "--input", file, "--out", output]
+        if bearer_file is not None:
+            args += ["--read-credential-out", bearer_file]
+        return subprocess.run(args, input=typed, env={}, cwd=root, pass_fds=(fd,), capture_output=True,
+                              timeout=timeout, umask=umask)
 
 
 def ceremony(root, node, operator, inventory, *, ports, backends, hosts=("127.0.0.1",) * 5, network="regtest",
              recovery_lock=c.RECOVERY_LOCK, policy=POLICY, escape_operator=None, flags=("--allow-weak-kdf",),
              secrets_for=lambda index: {}, inside=lambda index, folder, command: command, recovery=None, more=(),
-             escape_keys=1, escape_form=None):
-    """One vault from five guardian processes in folders of their own and one coordinator folder.
-    `inside(k, folder, command)` wraps every command of the guardian spawned k-th: its host and
-    its namespaces. That guardian serves at hosts[k], ports[k], beside backends[k], with
-    `secrets_for(k)`, whatever node id its key gives it. The first also pins the endpoints in `more`.
-    The escape wallet is a P2WPKH one, with `escape_keys` 3 a 2-of-3 multisig, or what `escape_form` makes
-    of its keys."""
+             escape_keys=1, escape_form=None, umask=-1, expect=0):
+    """One coordinator sets up every guardian. Tests without a chain use a local regtest stub."""
     testnet = network != "bitcoin"
     pins = (b"1" + c.secret(inventory, 8).hex().encode(), b"9" + c.secret(inventory, 8).hex().encode())
     inventory.extend(pins)
-    # The ceremony takes the weak-cost setting, and the endorsement and the start the pilot one.
-    weak = tuple(flag for flag in flags if flag != "--pilot-mainnet")
-    pilot = tuple(flag for flag in flags if flag == "--pilot-mainnet")
-    guardians = []
-    for index in range(5):
-        folder = root / f"guardian-{index}"
-        guardian = l.Guardian(node, folder, pins, flags=weak,
-                              wrap=lambda command, index=index, folder=folder: inside(index, folder, command))
-        guardian.spawn_index, guardian.pilot = index, pilot
-        c.insist((folder / "bundle.json").stat().st_mode & 0o777 == 0o600, "bundle file is not owner-only")
-        c.insist(not any(path.name not in ("bundle.json", "ceremony.sock") for path in folder.iterdir()),
-                 "the ceremony wrote more than its public bundle and its socket")
-        guardians.append(guardian)
-    # Node ids follow the signing keys.
-    guardians.sort(key=lambda guardian: guardian.signing_pubkey)
-
     user = c.secret(inventory)
-    # The coordinator's request key is made by the kit, in a folder of its own beside the public desk.
     key_file = root / "coordinator-key" / "coordinator.key"
     key_file.parent.mkdir(mode=0o700)
     made = run([operator, "key", "new", "--out", key_file], cwd=root).stdout.split()
@@ -176,40 +149,54 @@ def ceremony(root, node, operator, inventory, *, ports, backends, hosts=("127.0.
     hot = c.destination(inventory, policy["max_derivation_index"], testnet)
     desk = root / "coordinator"
     desk.mkdir(mode=0o700)
-    spec = {"network": network, "user_pubkey": c.public(user).hex(),
-            "recovery_pubkeys": [c.public(s).hex() for s in recovery], "recovery_timelock": recovery_lock,
-            "coordinator_auth_pubkey": c.public(coordinator).hex(), "escape_descriptor": descriptor,
-            "hot_allowlist": [hot.descriptor], "policy": policy, "read_auth": hosts[0] != "127.0.0.1",
-            "guardians": [{"signing_pubkey": g.signing_pubkey, "channel_pubkey": g.channel_pubkey,
-                           "endpoints": [f"{hosts[g.spawn_index]}:{ports[g.spawn_index]}", *(() if g.spawn_index else more)],
-                           "chain_backend": backends[g.spawn_index]} for g in guardians]}
-    if escape_operator is not None:
-        spec["escape_operator"] = escape_operator
-    (desk / "ceremony.json").write_text(c.dump(spec))
-    run([operator, "ceremony", "assemble", "--spec", desk / "ceremony.json", "--out", desk / "assembly"], b"yes\n", desk)
-    for index, guardian in enumerate(guardians):
-        shutil.copyfile(desk / "assembly" / f"node-{index}.unsigned.toml", guardian.folder / "unsigned.toml")
-        endorsed = guardian.call("--endorse", guardian.folder / "unsigned.toml", *pilot)
-        (desk / "assembly" / f"endorsement-{index}.txt").write_bytes(endorsed.stdout)
-    run([operator, "ceremony", "seal", "--assembly", desk / "assembly"], cwd=desk)
-
-    sealed = desk / "assembly" / "sealed"
-    manifest = json.loads((sealed / "manifest.json").read_text())
-    c.insist(c.manifest_hash(manifest) == manifest["manifest_hash"] == (sealed / "manifest-hash.txt").read_text().strip(),
-             "the sealed manifest hash differs from the independent encoder's")
-    for entry in manifest["nodes"]:
-        c.verify_endorsement(manifest, entry)
-    configs = []
-    for index, guardian in enumerate(guardians):
-        template = (sealed / f"node-{index}.toml").read_text()
-        c.insist(not any(key in template for key in RETIRED), "a sealed template holds a retired secret key")
-        text = fill(template, secrets_for(guardian.spawn_index))
-        c.insist(not c.names_pin_role(text), "node configuration names a PIN role")
-        c.write_private(guardian.folder / "config.toml", text)
-        configs.append(guardian.folder / "config.toml")
-    c.scan_evidence(desk, inventory)
-    return Kit(sealed, manifest, [guardian.folder for guardian in guardians], configs, guardians, pins, user,
-               recovery, coordinator, (*escape, hot))
+    read_auth = hosts[0] != "127.0.0.1"
+    bearers = root / "coordinator-key" / "bearers" if read_auth else None
+    with ExitStack() as cleanup, ExitStack() as fixtures:
+        if set(backends) == {"127.0.0.1:8332"}:
+            backend = fixtures.enter_context(http.server.ThreadingHTTPServer((l.HOST, 0), l.Fake))
+            backend.chain = "main" if network == "bitcoin" else network
+            fixtures.enter_context(l.backend_running(backend))
+            backends = [f"{l.HOST}:{backend.server_port}"] * len(ports)
+        guardians = []
+        for index, (host, port, backend) in enumerate(zip(hosts, ports, backends, strict=True)):
+            folder = root / f"guardian-{index}"
+            values = secrets_for(index)
+            auth = values.get("auth", base64.b64encode(b"fixture:local").decode())
+            guardian = cleanup.enter_context(l.Guardian(node, folder, [f"{host}:{port}", *(() if index else more)],
+                {"rpc_addr": backend, "auth": auth}, flags=flags, escape=values.get("credential_hex"),
+                wrap=lambda command, index=index, folder=folder: inside(index, folder, command)))
+            guardian.spawn_index = index
+            inventory.append(bytes.fromhex(setup.code_parts(guardian.code)[2]))
+            guardians.append(guardian)
+        spec = {"network": network, "user_pubkey": c.public(user).hex(),
+                "recovery_pubkeys": [c.public(s).hex() for s in recovery], "recovery_timelock": recovery_lock,
+                "coordinator_auth_pubkey": c.public(coordinator).hex(), "escape_descriptor": descriptor,
+                "hot_allowlist": [hot.descriptor], "policy": policy, "read_auth": read_auth,
+                "guardians": [guardian.code for guardian in guardians]}
+        if escape_operator is not None:
+            spec["escape_operator"] = escape_operator
+        output = desk / "setup"
+        typed = b"yes\nyes\n" + b"".join((pin + b"\n") * 2 for pin in pins)
+        result = setup_run(operator, desk, key_file, output, spec, typed, bearer_file=bearers, umask=umask)
+        c.insist(result.returncode == expect, f"setup exited {result.returncode}, expected {expect}: {result.stderr[-500:]!r}")
+        if expect:
+            c.insist(not output.exists(), "a refused setup wrote an output folder")
+            return result
+        sealed = output / "sealed"
+        manifest = json.loads((sealed / "manifest.json").read_text())
+        c.insist(c.manifest_hash(manifest) == manifest["manifest_hash"] == (sealed / "manifest-hash.txt").read_text().strip(),
+                 "the sealed manifest hash differs from the independent encoder's")
+        by_endpoint = {guardian.endpoints[0]: guardian for guardian in guardians}
+        ordered = [by_endpoint[entry["transport_endpoints"][0]] for entry in manifest["nodes"]]
+        for entry, guardian in zip(manifest["nodes"], ordered, strict=True):
+            c.verify_endorsement(manifest, entry)
+            guardian.signing_pubkey, guardian.channel_pubkey = entry["signing_pubkey"], entry["channel_pubkey"]
+        if bearers is not None:
+            for row in bearers.read_text().splitlines():
+                inventory.append(bytes.fromhex(row.split(" ")[1]))
+        c.scan_evidence(desk, inventory)
+        cleanup.pop_all()
+    return Kit(sealed, manifest, bearers, spec, ordered, pins, user, recovery, coordinator, (*escape, hot))
 
 
 def multisig(expressions):
@@ -240,136 +227,37 @@ def escape_keys(core, wallet, *destinations, held=(0, 1), form=multisig):
 
 
 def refusals(root, node, operator, inventory):
-    """V9 and the coordinator's public-only rule."""
-    ports = l.available_ports(5)
-    backends = ["127.0.0.1:8332"] * 5
-    auth = {"auth": base64.b64encode(b"fixture:" + c.secret(inventory, 16)).decode()}
-    mainnet = root / "mainnet"
-    # A guardian at the weak PIN cost is for tests, so it takes no mainnet template with the setting either.
-    for flags, status, reason in (((), 135, "--pilot-mainnet"), (("--pilot-mainnet",), 149, "test override")):
-        mainnet.mkdir()
+    for label, flags in (("without-pilot", ()), ("weak-kdf", ("--allow-weak-kdf", "--pilot-mainnet"))):
+        case = root / label
+        case.mkdir()
         try:
-            ceremony(mainnet, node, operator, inventory, ports=ports, backends=backends, network="bitcoin",
-                     flags=("--allow-weak-kdf", *flags), secrets_for=lambda _: auth)
-            raise ValueError(f"a mainnet template was endorsed, not refused with {status}")
+            result = ceremony(case, node, operator, inventory, ports=l.available_ports(5),
+                              backends=["127.0.0.1:8332"] * 5, network="bitcoin", flags=flags, expect=1)
         except ValueError as error:
-            c.insist(f"exited {status}" in str(error) and reason in str(error), f"mainnet endorsement: {error}")
-        finally:
-            l.stop_guardians()
-        shutil.rmtree(mainnet)
-    mainnet.mkdir()
-    with ceremony(mainnet, node, operator, inventory, ports=ports, backends=backends, network="bitcoin",
-                  flags=("--pilot-mainnet",), secrets_for=lambda _: auth) as pilot:
-        guardian = pilot.guardians[0]
-        refused = guardian.start(pilot.configs[0], expect=135)
-        c.insist(refused.stderr == b"network bitcoin needs the explicit pilot setting --pilot-mainnet\n"
-                 and not refused.stdout, "mainnet startup refusal text")
-        # With the setting the same start passes V9 and goes on to its chain backend, which this
-        # one lacks. The refusal leaves the guardian waiting for another start.
-        refused = guardian.start(pilot.configs[0], "--pilot-mainnet", expect=120)
-        c.insist(refused.stderr.startswith(b"backend check failed"), "mainnet start with the pilot setting")
-        c.insist(guardian.process.poll() is None, "a refused start ended the guardian")
-        # Each override alone keeps a guardian off mainnet, at both requests.
-        for name in ("weak-kdf", "durable-config"):
-            other = l.Guardian(node, mainnet / name, pilot.pins, flags=(f"--allow-{name}",))
-            for mode, path in (("--endorse", guardian.folder / "unsigned.toml"), ("--start", pilot.configs[0])):
-                other.call(mode, path, "--pilot-mainnet", expect=149)
-
-    # V9: the built-in signer has no setting that makes it sign for mainnet.
-    c.write_private(mainnet / "user.key", pilot.user.hex() + "\n")
-    (mainnet / "none.psbt").write_text("")
-    signer = run([operator, "test-sign", "--sealed", pilot.sealed, "--key", mainnet / "user.key", "--psbt",
-                  mainnet / "none.psbt"], cwd=mainnet, expect=1)
-    c.insist(signer.stderr == b"refused: the built-in test signer never signs for network bitcoin: "
-             b"use an external signer\n" and not signer.stdout, "the built-in test signer took a mainnet vault")
-
-    desk = pilot.sealed.parents[1]
-    spec = json.loads((desk / "ceremony.json").read_text())
-    for name, value in (("preimage", "40" * 8), ("pin_slots", []), ("node_key_salt", "11" * 16)):
-        (desk / "leak.json").write_text(c.dump(spec | {name: value}))
-        refused = run([operator, "ceremony", "assemble", "--spec", desk / "leak.json", "--out", desk / "leak"],
-                      expect=1)
-        c.insist(f"unknown member {name}" in refused.stderr.decode() and not (desk / "leak").exists(),
-                 "a coordinator spec with a secret member was assembled")
-    # A guardian bundle of the earlier key-derivation ceremony is refused by its first retired member.
-    for name, value in (("node_key_salt", "11" * 16), ("node_key_ops", 4), ("node_key_mem_kib", 262144)):
-        leaked = dict(spec, guardians=[spec["guardians"][0] | {name: value}, *spec["guardians"][1:]])
-        (desk / "leak.json").write_text(c.dump(leaked))
-        refused = run([operator, "ceremony", "assemble", "--spec", desk / "leak.json", "--out", desk / "leak"],
-                      expect=1)
-        c.insist(f"guardian has the unknown member {name}" in refused.stderr.decode() and not (desk / "leak").exists(),
-                 "a guardian bundle with a retired key-derivation member was assembled")
-    print("mainnet refusals and the public-only spec rule: PASS")
-
-
-def ceremony_echo(root, node, inventory):
-    """No PIN line the ceremony reads is echoed, also the Duress PIN typed ahead of its prompt
-    while the full-cost slots are still to be hashed, and the terminal gets its echo back."""
-    pins = (b"1" + c.secret(inventory, 8).hex().encode(), b"9" + c.secret(inventory, 8).hex().encode())
-    inventory.extend(pins)
-    folder = root / "guardian"
-    folder.mkdir(mode=0o700)
-    master, slave = pty.openpty()
-    try:
-        original = termios.tcgetattr(slave)
-        with subprocess.Popen([node, "--ceremony", folder], stdin=slave, stdout=subprocess.PIPE,
-                              stderr=subprocess.PIPE, cwd=root, env={}) as child:
-            try:
-                until = time.monotonic() + 10
-                while termios.tcgetattr(slave)[3] & termios.ECHO and child.poll() is None and time.monotonic() < until:
-                    time.sleep(0.005)
-                c.insist(not termios.tcgetattr(slave)[3] & termios.ECHO, "the ceremony did not silence the terminal")
-                os.write(master, pins[0] + b"\n" + pins[1] + b"\n")
-                bundle = b""
-                while not bundle.endswith(b"}\n"):
-                    c.insist(select.select([child.stdout], [], [], 120)[0], "the ceremony printed no bundle")
-                    chunk = os.read(child.stdout.fileno(), 4096)
-                    if not chunk:
-                        child.wait(timeout=5)
-                        raise ValueError(f"the ceremony ended: {child.stderr.read()[:200]}")
-                    bundle += chunk
-                c.insist(set(json.loads(bundle)) == {"parent_pubkey", "signing_pubkey", "channel_pubkey"}, "ceremony bundle on a terminal")
-                c.insist(termios.tcgetattr(slave) == original, "the ceremony left the terminal echo off")
-                c.insist(child.poll() is None and (folder / "ceremony.sock").is_socket(),
-                         "the guardian did not stay to take its requests")
-            finally:
-                child.kill()
-                child.wait()
-        shown = b""
-        while select.select([master], [], [], 0.2)[0]:
-            chunk = os.read(master, 4096)
-            if not chunk:
-                break
-            shown += chunk
-        c.insist(not any(pin in shown for pin in pins), "the ceremony echoed a PIN line typed ahead")
-    finally:
-        os.close(master)
-        os.close(slave)
-    print("ceremony on a terminal: no PIN line echoed, the Duress PIN typed ahead included; echo restored")
+            if str(error).startswith("setup exited 0, expected 1"):
+                raise ValueError(f"mainnet endorsement passed: {label}") from None
+            raise
+        c.insist(b"/setup/endorse refused (network)" in result.stderr, f"wrong mainnet refusal: {label}")
+    case = root / "pilot"
+    case.mkdir()
+    # The backend is a local fixture reporting the network string. No Bitcoin Core or peer is contacted.
+    with ceremony(case, node, operator, inventory, ports=l.available_ports(5), backends=["127.0.0.1:8332"] * 5,
+                  network="bitcoin", flags=("--pilot-mainnet",)) as vault:
+        refused = run([operator, "test-sign", "--sealed", vault.sealed, "--key", "missing"], cwd=case, expect=1)
+        c.insist(b"the built-in test signer never signs for network bitcoin" in refused.stderr,
+                 "the built-in test signer took a mainnet vault")
+    print("Setup pilot and test override refusals: PASS")
 
 
 def startup(root, node, operator, verifier, inventory):
-    """The installed node starts on a configuration the kit generated, once."""
-    with http.server.ThreadingHTTPServer((l.HOST, 0), l.Fake) as backend:
-        ports = l.available_ports(5)
-        auth = {"auth": base64.b64encode(b"fixture:" + c.secret(inventory, 16)).decode()}
-        kit = ceremony(root, node, operator, inventory, ports=ports,
-                       backends=[f"{l.HOST}:{backend.server_port}"] * 5, secrets_for=lambda _: auth)
+    ports = l.available_ports(5)
+    with ceremony(root, node, operator, inventory, ports=ports, backends=["127.0.0.1:8332"] * 5) as kit:
         run([verifier, "verify", kit.sealed], cwd=root)
-        with kit, l.fake(kit, backend):
-            for index in (0, 4):
-                expected = [f"node_id {index}\n".encode(),
-                            f"signing_pubkey {kit.manifest['nodes'][index]['signing_pubkey']}\n".encode()]
-                guardian = kit.guardians[index]
-                with guardian:
-                    guardian.start(kit.configs[index])
-                    c.insist([guardian.line(), guardian.line()] == expected, "generated configuration startup identity")
-                    c.insist([guardian.line() for _ in range(3)][-1] == b"serving point reached\n", "serving point")
-                    l.check_health(l.read_surface(ports[guardian.spawn_index], "/healthz"), False)
-                # Its key went with its process: a new guardian is a new key, refused on this file.
-                with l.Guardian(node, root / f"again-{index}", kit.pins) as again:
-                    again.start(kit.configs[index], expect=123)
-    print("generated configurations: verifier PASS, installed node started on 2 of them, restart refused")
+        for guardian in kit.guardians:
+            guardian.serving_line()
+        result = run([operator, "backup", "verify", kit.sealed], cwd=root, expect=3)
+        c.insist(b"configuration.toml is public and matches" in result.stdout, "backup missed configuration")
+    print("Installed setup: verifier, serving guardians, withdrawn routes and backup passed")
 
 
 def submission(folder):
@@ -383,7 +271,7 @@ def submission(folder):
 def main():
     parser = argparse.ArgumentParser()
     parser.add_argument("--bin", type=Path, default=BIN)
-    parser.add_argument("--only", choices=("echo", "start", "refuse", "watch", "reads", "queue", "submit", "escape", "desk"))
+    parser.add_argument("--only", choices=("start", "refuse", "watch", "reads", "queue", "submit", "escape", "desk"))
     args = parser.parse_args()
     inventory = []
     with c.ram_folder("btc-policy-kit-") as root, l.stopping_guardians():
@@ -394,8 +282,7 @@ def main():
             (installed / name).chmod(0o755)
         node, operator, verifier = (installed / name for name in
                                     ("btc-policy-node", "btc-policy-operator", "btc-policy-verify"))
-        for name, check in (("echo", lambda folder: ceremony_echo(folder, node, inventory)),
-                            ("start", lambda folder: startup(folder, node, operator, verifier, inventory)),
+        for name, check in (("start", lambda folder: startup(folder, node, operator, verifier, inventory)),
                             ("refuse", lambda folder: refusals(folder, node, operator, inventory)),
                             ("watch", lambda folder: watch.check(folder, node, operator, inventory)),
                             ("reads", lambda folder: watch.reads(folder, node, operator, inventory)),

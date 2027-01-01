@@ -21,12 +21,12 @@ private def manifest (root : System.FilePath) : IO Unit := do
   let .ok assembly := readAssembly (← IO.FS.readFile (root / "assembly.json"))
     | throw (IO.userError "revision-5 unsigned assembly refused")
   check (hexEncode assembly.manifestHash == hash) "assembly manifest hash"
-  let .ok (_, vault) := Configuration.parseRevisionFive (← read root "valid.toml") (← S25State.fixtureSlots)
+  let .ok (_, vault) := Configuration.parseEndorsed (← read root "valid.toml")
     | throw (IO.userError "revision-5 endorsed startup inputs refused")
   check (hexEncode vault.manifestHash == hash) "startup manifest hash"
 
 private def localCheck (root : System.FilePath) : IO Unit := do
-  match Configuration.parseRevisionFive (← read root "bad-local.toml") (← S25State.fixtureSlots) with
+  match Configuration.parseEndorsed (← read root "bad-local.toml") with
   | .error .holdAge => pure ()
   | _ => throw (IO.userError "shared-valid seal did not reach the local Hold check")
 

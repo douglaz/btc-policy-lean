@@ -1,20 +1,17 @@
 import Operator.Coordinator
+import Node.SetupWire
 import Node.Config
 import Node.Toml
 import Verifier.DescriptorGrammar
 import Verifier.Reader
 import Verifier.SHA256
 
-/-! The coordinator's side of the ceremony. It combines what the guardians publish and holds
-    no secret: every input is a public key, an endpoint or a policy number. -/
+/-! The coordinator's public setup inputs, validation, human comparison and publication. -/
 
 namespace Operator.Ceremony
 
 open Verifier
 open Verifier.StrictJson (Value)
-
-/-- What a guardian's template shows where the guardian writes the credential `key`. -/
-private def placeholder (key : String) : String := (Node.Toml.placeholders.lookup key).getD ""
 
 structure Guardian where
   signing : String
@@ -22,8 +19,6 @@ structure Guardian where
   account : Option WalletPolicy.Account
   channel : String
   endpoints : List String
-  backend : String
-  listenAddr : Option String
 
 structure EscapeOperator where
   endpoint : String
@@ -58,7 +53,7 @@ def manifestNumbers : List String :=
    "escape_feerate_floor", "escape_coverage_pct", "policy_version", "refresh_min_interval_secs",
    "refresh_max_feerate"]
 
-/-- Node-local timing a template states, in its order. -/
+/-- Node-local timing in canonical configuration order. -/
 def localNumbers : List String :=
   ["hold_secs", "max_commitment_age_secs", "combine_slack_secs", "duress_delay_secs", "epsilon_secs",
    "delivery_horizon_secs"]
@@ -66,7 +61,7 @@ def localNumbers : List String :=
 /-- `MAN-7`: those of them that have a default. -/
 private def defaultedNumbers : List String := ["combine_slack_secs", "epsilon_secs", "delivery_horizon_secs"]
 
-/-- `MAN-27`: what a template states for each of `waits` that the input leaves out. -/
+/-- `MAN-27`: the wait used for each of the two waits the input leaves out. -/
 def standardWait : Nat := 21600
 
 private def waits : List String := ["hold_secs", "duress_delay_secs"]
@@ -75,7 +70,7 @@ private def waits : List String := ["hold_secs", "duress_delay_secs"]
 private def members (value : Value) (known : List String) (what : String) : Run Unit := do
   let .object members := value | throw s!"{what} must be an object"
   for (name, _) in members do
-    unless known.contains name do throw s!"{what} has the unknown member {name}"
+    unless known.contains name do throw s!"{what} has an unknown member"
 
 /-- The descriptor of the member `name`. No refusal of the input repeats the text of a key or a
     descriptor, which can hold a private key given by mistake. -/
@@ -86,14 +81,6 @@ private def canonical (name descriptor : String) : Run String :=
 
 private def routable (endpoints : List String) : Bool :=
   endpoints.all (Verifier.SocketAddress.form · == some .routable)
-
-/-- `MAN-9` and `MAN-45`: a guardian takes `listen_addr` under the routable form only, as an address
-    its listener can bind with the port of its first endpoint. -/
-private def checkListenAddr (endpoints : List String) (addr : String) : Run Unit := do
-  unless routable endpoints do throw "listen_addr needs routable endpoints: it is refused on loopback"
-  let port := (endpoints.head?.bind Verifier.SocketAddress.parse).map (·.port)
-  unless (port.bind (Verifier.SocketAddress.bindable addr)).isSome do
-    throw "listen_addr must be 0.0.0.0, [::] or a routable IP literal, with the first endpoint's port"
 
 /-- `MAN-47`: the option is all or nothing, so a member of the other form is refused by name. A missing
     one is refused where it is read. -/
@@ -109,25 +96,17 @@ private def account (made : Except WalletPolicy.Fault WalletPolicy.Account) (wha
   | .ok account => pure account
   | .error fault => throw s!"{what}: {fault.reason}"
 
-private def guardian (network : Option String) (value : Value) (position : Nat) : Run Guardian := do
-  optional value network.isSome ["parent_pubkey"] []
-  members value ["signing_pubkey", "parent_pubkey", "channel_pubkey", "endpoints", "chain_backend", "listen_addr"] "guardian"
-  let endpoints ← Json.strings value "endpoints"
-  let listenAddr ← Json.optStr value "listen_addr"
-  if let some addr := listenAddr then checkListenAddr endpoints addr
+def guardian (network : Option String) (value : Value) (endpoints : List String) (position : Nat) : Run Guardian := do
+  members value ["signing_pubkey", "parent_pubkey", "channel_pubkey"] "guardian bundle"
   let signing ← Json.str value "signing_pubkey"
+  let parent ← hexBytes (← Json.str value "parent_pubkey") 33 "guardian parent key"
+  unless (DescriptorGrammar.compressedPoint (hexEncode parent)).isSome do throw "invalid guardian parent key"
   let account ← network.mapM fun network => do
     let what := s!"guardians[{position}] parent_pubkey"
-    let parent ← hexBytes (← Json.str value "parent_pubkey") 33 what
     let made ← account (WalletPolicy.guardian (WalletPolicy.flavor network) parent) what
     unless hexEncode made.child == signing do throw s!"{what}: its /0/0 child is another key"
     return made
-  return {
-    signing, account
-    channel := ← Json.str value "channel_pubkey"
-    endpoints
-    backend := ← Json.str value "chain_backend"
-    listenAddr }
+  return { signing, account, channel := ← Json.str value "channel_pubkey", endpoints }
 
 /-- `WIR-14`'s optional `pin_attempt_budget`: `MAN-23`'s four keys, each optional, in its ranges. -/
 private def readPinBudget (value : Option Value) : Run PinBudget := do
@@ -156,8 +135,7 @@ private def readPinBudget (value : Option Value) : Run PinBudget := do
   unless 1 ≤ lockout do throw "pin_attempt_budget lockout_secs must be at least 1"
   return { maxAttempts, window, backoff, lockout }
 
-def Spec.read (text : String) : Run Spec := do
-  let value ← Json.parse text "ceremony spec"
+def Spec.read (value : Value) : Run Spec := do
   -- `WIR-14`: `wallet_policy` and `read_auth` are booleans; omission is false.
   let flag := fun (name : String) => match Json.field value name with
     | none => pure false
@@ -167,7 +145,7 @@ def Spec.read (text : String) : Run Spec := do
   optional value hardware ["user_xpub", "recovery_xpubs"] ["user_pubkey", "recovery_pubkeys"]
   members value ["network", "wallet_policy", "user_pubkey", "recovery_pubkeys", "user_xpub", "recovery_xpubs", "recovery_timelock", "coordinator_auth_pubkey",
     "escape_descriptor", "hot_allowlist", "policy", "guardians", "escape_operator", "read_auth",
-    "pin_attempt_budget"] "ceremony spec"
+    "pin_attempt_budget"] "setup input"
   let policy ← need (Json.field value "policy") "missing member policy"
   members policy (manifestNumbers ++ localNumbers) "policy"
   let escapeOperator ← (Json.field value "escape_operator").mapM fun entry => do
@@ -178,8 +156,6 @@ def Spec.read (text : String) : Run Spec := do
     return { endpoint := ← Json.str entry "endpoint", recipient
              tlsKey := ← Json.optStr entry "tls_pubkey_hex" : EscapeOperator }
   let network ← Json.str value "network"
-  let guardians ← (← Json.list value "guardians").zipIdx.mapM fun (entry, position) =>
-    guardian (if hardware then some network else none) entry position
   let readAuth ← flag "read_auth"
   let people ← if hardware then do
       let recovery ← Json.strings value "recovery_xpubs"
@@ -197,8 +173,7 @@ def Spec.read (text : String) : Run Spec := do
     escape := ← canonical "escape_descriptor" (← Json.str value "escape_descriptor")
     allowlist := ← (← Json.strings value "hot_allowlist").zipIdx.mapM fun (text, i) => canonical s!"hot_allowlist[{i}]" text
     policy
-    -- MAN-4: node ids follow the signing keys.
-    guardians := guardians.mergeSort (·.signing ≤ ·.signing)
+    guardians := []
     escapeOperator
     readAuth
     pinBudget := ← readPinBudget (Json.field value "pin_attempt_budget") }
@@ -262,13 +237,13 @@ def Spec.manifest (spec : Spec) (endorsements : List String) : Run (ArtifactSche
   | .ok checked => return ({ draft with manifestHash := hexEncode checked.manifestHash }, checked)
   | .error refusal => throw s!"the shared validator refuses the assembly: {refusal.code}"
 
-def manifestJson (m : ArtifactSchema.Manifest) (endorsed : Bool) : String :=
+private def manifestJson (m : ArtifactSchema.Manifest) : String :=
   let text := Json.quote
   let strings := fun (values : Array String) => Json.array (values.toList.map text)
-  let node := fun (node : ArtifactSchema.Node) => Json.object ([
+  let node := fun (node : ArtifactSchema.Node) => Json.object [
     ("node_id", toString node.nodeId), ("signing_pubkey", text node.signingPubkey),
-    ("channel_pubkey", text node.channelPubkey), ("transport_endpoints", strings node.endpoints)] ++
-    (if endorsed then [("channel_endorsement", text node.channelEndorsement)] else [])) "    "
+    ("channel_pubkey", text node.channelPubkey), ("transport_endpoints", strings node.endpoints),
+    ("channel_endorsement", text node.channelEndorsement)] "    "
   Json.object [
     ("protocol_version", toString m.protocolVersion), ("network", text m.network),
     ("wallet_id", text m.walletId), ("vault_descriptor", text m.vaultDescriptor),
@@ -284,143 +259,43 @@ def manifestJson (m : ArtifactSchema.Manifest) (endorsed : Bool) : String :=
     ("refresh_max_feerate", toString m.refreshMaxFeerate),
     ("nodes", "[\n    " ++ ",\n    ".intercalate (m.nodes.toList.map node) ++ "\n  ]")] ++ "\n"
 
-private def line (name value : String) : String := s!"{name} = {value}\n"
-
-/-- What one template states beyond the manifest: `MAN-7`'s node-local values. -/
-structure Local where
-  /-- The timing values stated, in `localNumbers` order. -/
-  timing : List (String × Nat)
-  listenAddr : Option String
-  pinBudget : PinBudget
-  backend : String
-  readAuth : Bool
-  escapeOperator : Option EscapeOperator
-
-def Spec.local (spec : Spec) (guardian : Guardian) : Run Local := do
+def Spec.local (spec : Spec) : Run Node.Configuration.PublicLocal := do
   let mut timing := []
   for name in localNumbers do
     match Json.field spec.policy name with
-    | some value => timing := timing ++ [(name, ← need (Json.nat value) s!"policy {name} must be a whole number")]
+    | some value =>
+      timing := timing ++ [(name, ← need (Json.nat value) s!"policy {name} must be a whole number")]
     | none =>
       if waits.contains name then timing := timing ++ [(name, standardWait)]
       else unless defaultedNumbers.contains name do throw s!"policy lacks {name}"
-  -- `MAN-46` refuses `[read_auth]` under the loopback form.
-  if spec.readAuth && !routable guardian.endpoints then throw "read_auth needs routable endpoints: [read_auth] is refused on loopback"
-  -- `MAN-35`: the whole budget block, identical in every template, from the ceremony input.
+  if spec.readAuth && !(spec.guardians.all (fun guardian => routable guardian.endpoints)) then
+    throw "read_auth requires routable endpoints"
+  let escapeOperator := spec.escapeOperator.map fun operator =>
+    [("recipient", .number operator.recipient), ("endpoint", .text operator.endpoint)] ++
+      operator.tlsKey.toList.map (fun key => ("tls_pubkey_hex", .text key))
   let budget := spec.pinBudget
-  return { timing, listenAddr := guardian.listenAddr, pinBudget := budget, backend := guardian.backend
-           readAuth := spec.readAuth, escapeOperator := spec.escapeOperator }
-
-/-- `WIR-15`: the one text of a member's template. It holds no secret: each
-    `REPLACE-ON-THE-GUARDIAN` value is written on the guardian, whose keys and PIN slots stay in its
-    process memory. -/
-def template (m : ArtifactSchema.Manifest) (id : Nat) (values : Local) : Run String := do
-  let text := Json.quote
-  let endpoints := ((m.nodes[id]?).map (·.endpoints.toList)).getD []
-  let port ← need ((endpoints.head?.bind Verifier.SocketAddress.parse).map (·.port))
-    s!"guardian {id} has no valid first endpoint"
-  let budget := values.pinBudget
-  let mut out := "# btc-policy-node configuration template. It holds no secret.\n" ++
-    "# Replace each REPLACE-ON-THE-GUARDIAN value on the guardian.\n" ++
-    line "protocol_version" (toString m.protocolVersion) ++ line "network" (text m.network) ++
-    line "policy_version" (toString m.policyVersion) ++ line "descriptor" (text m.vaultDescriptor) ++
-    line "escape_descriptor" (text m.escapeDescriptor) ++
-    line "allowlist" (Json.array ((m.hotAllowlist.toList ++ [m.escapeDescriptor]).map text)) ++
-    line "coordinator_auth_pubkey" (text m.coordinatorAuthPubkey) ++
-    line "max_derivation_index" (toString m.maxDerivationIndex) ++
-    line "hot_max_per_tx" (toString m.hotMaxPerTx) ++ line "hot_max_per_window" (toString m.hotMaxPerWindow) ++
-    line "hot_window_secs" (toString m.hotWindowSecs) ++
-    line "refresh_min_interval_secs" (toString m.refreshMinIntervalSecs) ++
-    line "refresh_max_feerate" (toString m.refreshMaxFeerate) ++
-    line "escape_coverage_pct" (toString m.escapeCoveragePct) ++
-    line "escape_feerate_floor" (toString m.escapeFeerateFloor)
-  for (name, value) in values.timing do out := out ++ line name (toString value)
-  out := out ++ line "listen_port" (toString port)
-  if let some addr := values.listenAddr then out := out ++ line "listen_addr" (text addr)
-  out := out ++ "\n[pin_attempt_budget]\n" ++ line "max_attempts" (toString budget.maxAttempts) ++
-    line "window_secs" (toString budget.window) ++
-    line "backoff_schedule" (Json.array (budget.backoff.map toString)) ++
-    line "lockout_secs" (toString budget.lockout)
-  out := out ++ "\n[chain_backend]\n" ++ line "rpc_addr" (text values.backend) ++
-    line "auth" (text (placeholder "auth"))
-  if values.readAuth then
-    out := out ++ "\n[read_auth]\n" ++ line "bearer_hex" (text (placeholder "bearer_hex"))
-  if let some operator := values.escapeOperator then
-    out := out ++ "\n[escape_operator]\n" ++ line "recipient" (toString operator.recipient) ++
-      line "endpoint" (text operator.endpoint) ++
-      line "credential_hex" (text (placeholder "credential_hex"))
-    if let some key := operator.tlsKey then out := out ++ line "tls_pubkey_hex" (text key)
-  out := out ++ "\n[channel]\n" ++ line "node_id" (toString id) ++
-    line "expected_manifest_hash" (text m.manifestHash) ++ line "max_msg_bytes" (toString m.maxMsgBytes)
-  for node in m.nodes do
-    out := out ++ "\n[[channel.nodes]]\n" ++ line "node_id" (toString node.nodeId) ++
-      line "signing_pubkey" (text node.signingPubkey) ++ line "channel_pubkey" (text node.channelPubkey) ++
-      line "channel_endorsement" (text node.channelEndorsement) ++
-      line "endpoints" (Json.array (node.endpoints.toList.map text))
-  return out
-
-/-- The node-local values a template states. A key of another type is read as absent, so the text
-    rendered from these values then differs from the template. -/
-private def Local.stated (doc : Node.Toml.Document) : Option Local := do
-  let entry := fun (table : Node.Toml.Table) (key : String) =>
-    ((table.find? (·.1 == key)).map (·.2) : Option Node.Toml.Value)
-  let text := fun (table : Node.Toml.Table) (key : String) => match entry table key with
-    | some (.text value) => some value
-    | _ => none
-  let number := fun (table : Node.Toml.Table) (key : String) => match entry table key with
-    | some (.number value) => value.toNat?
-    | _ => none
-  let budget ← doc.pinBudget
-  let backoff ← match entry budget "backoff_schedule" with
-    | some (.array values) => values.mapM fun
-      | Node.Toml.Value.number value => value.toNat?
-      | _ => none
-    | _ => none
-  let escapeOperator ← match doc.escapeOperator with
-    | none => pure none
-    | some table => pure (some { endpoint := ← text table "endpoint", recipient := ← number table "recipient"
-                                 tlsKey := text table "tls_pubkey_hex" : EscapeOperator })
   return {
-    timing := localNumbers.filterMap fun name => (number doc.top name).map (name, ·)
-    listenAddr := text doc.top "listen_addr"
-    pinBudget := { maxAttempts := ← number budget "max_attempts", window := ← number budget "window_secs"
-                   backoff, lockout := ← number budget "lockout_secs" }
-    backend := ← text (← doc.chainBackend) "rpc_addr"
-    readAuth := doc.readAuth.isSome
-    escapeOperator }
+    timing, pinBudget := ⟨budget.maxAttempts, budget.window, budget.backoff, budget.lockout⟩
+    readAuth := spec.readAuth, escapeOperator }
 
-/-- `MAN-35`'s template check on the bytes of member `id`'s template against its manifest. The text is
-    rendered again from the manifest and the node-local values it states, and must be the same
-    bytes, so an empty file, another spelling, another generation and an extra key or comment all
-    fail. The guardian's own parser then judges the node-local values. -/
-def checkTemplate (m : ArtifactSchema.Manifest) (id : Nat) (bytes : ByteArray) : Run Unit := do
-  let fault := fun (reason : Node.Configuration.Error) => reason.diagnostic.2
-  if let some reason := Node.Configuration.templateFault bytes then throw (fault reason)
-  let doc ← need (Node.Toml.parse bytes).toOption "it does not parse"
-  let differs := "it is not the canonical template of this manifest for this member (WIR-15)"
-  let values ← need (Local.stated doc) differs
-  unless (← template m id values).toUTF8 == bytes do throw differs
-  if let .error reason := Node.Configuration.checkTemplate doc then throw (fault reason)
+def checkConfiguration (m : ArtifactSchema.Manifest) (bytes : ByteArray) : Run Unit :=
+  match Node.Configuration.checkConfiguration m bytes with
+  | .ok () => pure ()
+  | .error fault => throw fault.diagnostic.2
 
-/-- `CHN-8`: the largest federation. -/
+/-- The descriptor template's maximum number of guardians. -/
 def maxGuardians : Nat := 15
 
 def artifactNames : List String :=
-  ["manifest.json", "descriptor.txt", "wallet-id.txt", "manifest-hash.txt", "coordinator-auth.pubkey"]
+  ["manifest.json", "descriptor.txt", "wallet-id.txt", "manifest-hash.txt", "coordinator-auth.pubkey",
+   "descriptor-backup.json", "configuration.toml"]
 
-private def artifacts (m : ArtifactSchema.Manifest) (endorsed : Bool) : List (String × String) :=
-  [("manifest.json", manifestJson m endorsed), ("descriptor.txt", m.vaultDescriptor ++ "\n"),
+private def artifacts (m : ArtifactSchema.Manifest) : List (String × String) :=
+  [("manifest.json", manifestJson m), ("descriptor.txt", m.vaultDescriptor ++ "\n"),
    ("wallet-id.txt", m.walletId ++ "\n"), ("manifest-hash.txt", m.manifestHash ++ "\n"),
-   ("coordinator-auth.pubkey", m.coordinatorAuthPubkey ++ "\n")]
-
-/-- Every member's template, named `node-<id>` and `suffix`, each checked before the first file is written. -/
-private def Spec.templates (spec : Spec) (m : ArtifactSchema.Manifest) (suffix : String) :
-    Run (List (String × String)) :=
-  spec.guardians.zipIdx.mapM fun (guardian, id) => do
-    let name := s!"node-{id}{suffix}"
-    let text ← template m id (← spec.local guardian)
-    tryCatch (checkTemplate m id text.toUTF8) fun reason => throw s!"refusing to write {name}: {reason}"
-    return (name, text)
+   ("coordinator-auth.pubkey", m.coordinatorAuthPubkey ++ "\n"),
+   ("descriptor-backup.json", Json.object [("vault_descriptor", Json.quote m.vaultDescriptor),
+     ("network", Json.quote m.network)] ++ "\n")]
 
 /-- `MAN-33`: no file over its limit is ever written. -/
 private def checkLimits (files : List (String × String)) : Run Unit := do
@@ -429,7 +304,8 @@ private def checkLimits (files : List (String × String)) : Run Unit := do
 private def publish (directory : System.FilePath) (files : List (String × String)) : Run Unit := do
   for (name, text) in files do
     let path := directory / name
-    unless ← Node.Secret.writePrivate path.toString text.toUTF8 do throw s!"cannot write {path}"
+    unless ← Node.Secret.writePrivate path.toString text.toUTF8 (publicArtifact := true) do
+      throw s!"cannot write {path}"
 
 /-- `MAN-40`'s reading of a directory: 0 when it is this user's and neither group nor other may write
     it, 1 when they may, 2 when its filesystem keeps no meaningful mode bits, 3 when it cannot be
@@ -470,13 +346,13 @@ private def inNewFolder (path : System.FilePath) (fill : Run Unit) : Run Unit :=
     throw reason
 
 /-- `folder/` names the same folder as `folder`, and only the second has the right parent. -/
-private def withoutTrailingSlash (path : System.FilePath) : System.FilePath :=
+def withoutTrailingSlash (path : System.FilePath) : System.FilePath :=
   match path.toString.toList.reverse.dropWhile (· == '/') with
   | [] => path
   | kept => String.ofList kept.reverse
 
 /-- `OPR-78`: the default recovery timelock, 180 days. -/
-private def defaultLock : Nat := 4224679
+def defaultLock : Nat := 4224679
 
 /-- A recovery timelock in days, rounded down to hundredths. -/
 private def lockDays (lock : Nat) : String :=
@@ -497,7 +373,7 @@ private def utc (secs : Nat) : String :=
     confirmed now. Only the exact line that it names goes on. For a lock below the default on mainnet
     that is the lock's own value (`OPR-78`), since a wrapper can send a fixed word, and what is returned
     is the record of it for the assembly folder. -/
-private def confirmLock (spec : Spec) : Run (List (String × String)) := do
+def confirmLock (spec : Spec) : Run (List (String × String)) := do
   let (now, secs) := (← Coordinator.unixNow, lockSecs spec.lock)
   let short := spec.lock < defaultLock
   let typed := short && spec.network == "bitcoin"
@@ -514,7 +390,7 @@ private def confirmLock (spec : Spec) : Run (List (String × String)) := do
       s!"typed: {answer}\nat: {utc now}\n{shown}")] else []
 
 /-- `MAN-26`: the escape wallet's custody, on standard error as every warning (`OPR-4`). -/
-private def custody : String :=
+def custody : String :=
   "an escape wallet that shares a seed with another wallet of this vault turns duress into theft. " ++
     "It has to be a multisig, with its keys made and kept apart from every other key, each in a different place and " ++
     "none at home. No single key may be able to spend from it, and every way to spend from it has to wait for a " ++
@@ -526,82 +402,59 @@ private def clock (secs : Nat) : String :=
   let minutes := secs / 60 % 60
   s!"{secs / 3600} h {if minutes < 10 then "0" else ""}{minutes} min"
 
+private def escapeWaits (descriptor : String) : List String :=
+  match DescriptorGrammar.parse descriptor with
+  | .ok parsed => match parsed.output with
+    | .wsh script => script.relativeLocks.map fun lock =>
+      let units := lock % 65536
+      let wait := if units == 0 then "no wait" else if lock &&& 0x400000 != 0 then
+        s!"{units * 512} seconds" else s!"{units} blocks"
+      s!"Escape older({lock}) enforces {wait} by consensus"
+    | _ => []
+  | .error _ => []
+
 /-- What `MAN-29` has the assembly tell the Operator beside `custody`: the two waits and when an alarm
     comes, the duress delay as a ceiling (`DUR-14`) with its floor (`SEC-37`), and the recovery timelock. -/
-private def advice (spec : Spec) : List String :=
+def advice (spec : Spec) : List String :=
   let number := fun (name : String) (default : Nat) => ((Json.field spec.policy name).bind Json.nat).getD default
   let duress := number "duress_delay_secs" standardWait
   let hold := number "hold_secs" standardWait
   let epsilon := number "epsilon_secs" 60
   [s!"hold_secs {hold} ({clock hold}) is how long every Hot spend waits. duress_delay_secs {duress} " ++
       s!"({clock duress}) is how long the vault is set to stay quiet after a duress PIN. Contacts who watch the " ++
-      "escape wallet learn of coins that arrive there. No sweep is sent before the quiet time is over, and nobody " ++
+      "escape wallet learn of coins that arrive there. No sweep is sent before Lockdown, and nobody " ++
       "is told when the duress PIN is used. So help comes only after that, and only if the sweep goes through. The ceremony input can set each of the two.",
     s!"duress_delay_secs {duress} is a ceiling, not a guarantee: a Hot spend accepted before the first duress PIN, " ++
       "not yet broadcast and with its fire window still open when the node arms, brings Lockdown forward to its " ++
       s!"fire time less epsilon_secs, or to that moment if later. Without such a spend, and absent a backward " ++
       s!"clock step, Lockdown comes no earlier than {min duress (hold - epsilon)} s after the first duress PIN " ++
-      "arrives: the smaller of duress_delay_secs and hold_secs - epsilon_secs.",
-    lockLine spec.lock]
-
-/-- Round one: the unsigned manifest with its hash, the independence evidence and each member's
-    unsigned template. The whole input is checked first, and nothing is written before the Operator
-    confirms the recovery timelock. -/
-def assemble (specPath : String) (folder : System.FilePath) (allowShared : Bool := false) : Run String := do
-  let out := withoutTrailingSlash folder
-  let notes ← checkNamespace (out.parent.getD ".") allowShared
-  let specText ← readArtifactText specPath "ceremony.json"
-  let spec ← Spec.read specText
-  let (m, checked) ← spec.manifest (spec.guardians.map fun _ => "")
-  discard <| spec.walletPolicy checked.template
-  let independence ← match checked.independence m spec.accounts with
-    | .ok report => pure (report.render m.manifestHash)
-    | .error refusal => throw s!"the shared validator refuses the assembly: {refusal.code}"
-  let files := artifacts m false ++ (← spec.templates m ".unsigned.toml") ++
-    [("independence.txt", independence), ("ceremony.json", specText)]
-  checkLimits files
-  if ← out.pathExists then throw s!"{out} exists already"
-  Coordinator.warn custody
-  let record ← confirmLock spec
-  inNewFolder out (publish out (files ++ record))
-  return "\n".intercalate (notes ++
-    [s!"manifest_hash {m.manifestHash}", s!"wallet_id {m.walletId}",
-     s!"assembled {spec.guardians.length} unsigned templates in {folder}"] ++ advice spec)
+      "arrives: the smaller of duress_delay_secs and hold_secs - epsilon_secs, with the subtraction floored at zero.",
+    lockLine spec.lock] ++ escapeWaits spec.escape
 
 def backupIndex (generation : String) (files : List (String × String)) : String :=
   Json.object [("generation", Json.quote generation),
     ("files", Json.object (files.map fun (name, text) => (name, Json.quote (hexEncode (sha256 text.toUTF8)))) "  ")] ++ "\n"
 
-/-- Round two: the endorsed set, verified by the offline verifier's own reader before it is
-    published under its final name. -/
-def sealSet (assembly : System.FilePath) (allowShared : Bool := false) : Run String := do
-  -- `MAN-40`: the assembly folder holds the staging root and `sealed/`.
-  let notes ← checkNamespace assembly allowShared
-  let spec ← Spec.read (← readArtifactText (assembly / "ceremony.json") "ceremony.json")
-  let endorsements ← (List.range spec.guardians.length).mapM fun id => do
-    let name := s!"endorsement-{id}.txt"
-    return (← readArtifactText (assembly / name) name).trimAscii.toString
-  let (m, checked) ← spec.manifest endorsements
-  let policy ← spec.walletPolicy checked.template
-  -- `OPS-23` and `WIR-43`: exactly `vault_descriptor` and `network`.
-  let backup := Json.object [("vault_descriptor", Json.quote m.vaultDescriptor), ("network", Json.quote m.network)] ++ "\n"
-  let listed := artifacts m true ++ (← spec.templates m ".toml") ++ [("descriptor-backup.json", backup)] ++ policy.toList
+/-- Stage and validate the entire endorsed set before publishing it with one rename. -/
+def publishSet (out : System.FilePath) (m : ArtifactSchema.Manifest) (configuration : String)
+    (policy : Option (String × String)) (records : List (String × String))
+    (published : IO.Ref Bool) : Run Unit := do
+  checkConfiguration m configuration.toUTF8
+  let listed := artifacts m ++ [("configuration.toml", configuration)] ++ policy.toList
   let files := listed ++ [("backup-index.json", backupIndex m.manifestHash listed)]
   checkLimits files
-  let final := assembly / "sealed"
-  if ← final.pathExists then throw s!"{final} exists already"
-  -- `MAN-32`: a staging directory of this invocation's own, under a fresh random name. Creating it
-  -- fails on any existing path, so a leftover staging directory is never adopted, and only this
-  -- invocation ever removes it.
   let some draw ← Node.Secret.randomBytes 16 | throw "no randomness"
-  let stage := assembly / s!".sealed-staging-{hexEncode draw}"
+  unless ← createCeremonyDir out.toString do throw s!"cannot create {out}"
+  let stage := out / s!".sealed-staging-{hexEncode draw}"
+  let final := out / "sealed"
   inNewFolder stage do
     publish stage files
     match ← Verifier.verifyArtifacts stage with
-    | .error refusal => throw s!"the verifier refuses the sealed set: {refusal.code}"
-    | .ok _ =>
-      unless ← publishSeal stage.toString final.toString do throw s!"cannot publish {final}"
-  return "\n".intercalate (notes ++
-    [s!"manifest_hash {m.manifestHash}", s!"sealed {files.length} public files in {final}"])
+    | .error refusal => throw s!"the offline reader refuses the sealed set ({refusal.code})"
+    | .ok _ => pure ()
+    let record := out / "record"
+    inNewFolder record (publish record records)
+    unless ← publishSeal stage.toString final.toString do throw s!"cannot publish {final}"
+    published.set true
 
 end Operator.Ceremony

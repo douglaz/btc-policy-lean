@@ -10,22 +10,22 @@ import yaml
 
 RECORD = "conformance/minimal-node.yml"
 REFERENCE = "docs/node.md"
-SPECIFICATION_COMMIT = "5e4d4a7e03173f391b6536a8a3605444ba6c7e3e"
+SPECIFICATION_COMMIT = "9dc7cf121dcf1829b84551294344b6a60b8ffabe"
 REQUIRED = ({f"L{i}" for i in range(1, 7)} | {"routes", "bounds"} |
             {f"{area}-{number}" for area, numbers in {
                 "CHN": (2, 4, 9, 11, 12, 23, 24, 29, 30, 31),
                 "SPN": (7, 8, 16, 18, 23, 25, 33, 39, 45, 47, 48),
                 "DUR": (5, 9, 13, 22, 24, 29, 31, 37, 38),
                 "NCH": (7, 8, 21, 22, 29, 32, 41, 43),
-                "API": (2, 4, 5, 6, 17, 18, 19, 21, 26),
-                "WIR": (4, 7, 13, 14, 15, 21, 33, 34, 37, *range(38, 45)),
-                "MAN": (2, 3, 7, 8, 9, 11, *range(14, 24), 26, 28, 29, 30, 32, 33, 35, 36, 38, 40, 41, 42, 43, 44, 45, 46, 47, 48),
-                "WTC": (2, 4, 5, 6, 7, 8, 9, 10, 13, 14, 15, 24),
-                "OPR": (12, 16, 17, 30, *range(32, 40), *range(42, 55), *range(56, 61), 62, 63, 65, 66, *range(72, 77), 78, 79, *range(82, 95)),
-                "OPS": (2, 30, 59),
-                "SEC": (37,),
-                "STO": (3, 4, 9, 10, 11, 13, 14, 15, 16),
-                "CNF": (18, 30, 42, 48, 84, 85, 89, 91, 92, 102, 109, 114, 116, *range(119, 125), 126, 151, 158, 159, 162, 166, *range(169, 178), 179, 180, 181, *range(183, 193)),
+                "API": (1, 2, 4, 5, 6, 17, 18, 19, 21, 26),
+                "WIR": (4, 7, 9, 13, 14, 15, 16, 20, 21, 33, 34, 37, *range(38, 48)),
+                "MAN": (2, 3, 7, 8, 9, 11, *range(14, 39), *range(40, 51)),
+                "WTC": (2, 3, 4, 5, 6, 7, 8, 9, 10, 13, 14, 15, 24),
+                "OPR": (4, 12, 16, 17, 30, *range(32, 40), *range(42, 55), *range(56, 61), 62, 63, 65, 66, *range(72, 77), 78, 79, *range(82, 95)),
+                "OPS": (2, 21, 30, 35, 59),
+                "SEC": (36, 37, 42, 44),
+                "STO": (1, 2, 5, 9, 10, 11, 13, 14, 15, 16),
+                "CNF": (18, 30, 42, 48, 56, 77, 82, 83, 84, 85, 89, 91, 92, 94, 102, 109, 114, 116, *range(119, 125), 126, 137, 151, 158, 159, 162, 163, 166, *range(169, 178), 179, 180, 181, *range(183, 196)),
             }.items() for number in numbers})
 UNSUPPORTED = {"F22", "live-recovery", "live-faults", "separate-backends", "public-networks"}
 # The files each run executes. journey is tests/node/journey.sh, chain-sync is
@@ -48,6 +48,7 @@ RUNS = {
                  "tests/node/submit.py", "tests/node/escape_wallet.py"},
     "node-plan": {"tests/node/plan.py"},
     "node-hardware": {"tests/node/hardware.py"},
+    "node-setup": {"tests/node/setup_checks.py", "Tests/NodeTest/Setup.lean"},
     "run": {"tests/regtest/federation.py"},
     "node-walk": {"tools/Walk.lean"},
     "node-tls": {"tests/node/tls.py", "tests/node/tls_checks.py", "tests/node/lifecycle.py", "Tests/NodeTest/Tls.lean"},
@@ -60,6 +61,7 @@ DRIVERS = {
     "node-config": "node_config", "node-kdf-vectors": "node_kdf_vectors", "node-kit": "tests/node/kit.py",
     "node-plan": "tests/node/plan.py",
     "node-hardware": "tests/node/hardware.py",
+    "node-setup": "tests/node/setup_checks.py",
     "node-key-heap": "key_heap_command", "node-walk": "node_walk", "node-tls": "tests/node/tls_checks.py",
 }
 # The prefix each program puts before the failure message it prints.

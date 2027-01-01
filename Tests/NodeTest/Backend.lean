@@ -81,19 +81,19 @@ def run : IO UInt32 := do
   check ((amount (.number "0.000000019")).isOk == false) "fractional satoshi"
   check ((amount (.number "0.00000503")).toOption == some 503) "amount"
   let (c, done) ← fake [("getblockchaininfo","{\"chain\":\"wrong\",\"initialblockdownload\":false}")]
-  check (← bad (startup c .regtest) .chain) "chain order"
+  check (← bad (startup c (some .regtest)) .chain) "chain order"
   done
   let info := ("getblockchaininfo","{\"chain\":\"regtest\",\"initialblockdownload\":false}")
   let idx := ("getindexinfo","{\"txindex\":{\"synced\":true}}")
   let (c, done) ← fake [info,idx,("getnetworkinfo","{\"incrementalfee\":0.00001000}"),("createwallet",error (-32601))]
-  check (!(← ok (startup c .regtest))) "wallet warning"
+  check (!(← ok (startup c (some .regtest)))) "wallet warning"
   done
   let (c, _) ← fake [info,("getindexinfo","{}")]
-  check (← bad (startup c .regtest) .index) "index"
+  check (← bad (startup c (some .regtest)) .index) "index"
   let (c, _) ← fake [info,idx,("getnetworkinfo","{\"incrementalfee\":0.00001001}")]
-  check (← bad (startup c .regtest) .relay) "relay"
+  check (← bad (startup c (some .regtest)) .relay) "relay"
   let (c, _) ← fake [("getblockchaininfo","{\"chain\":\"regtest\",\"initialblockdownload\":true}")]
-  check (← bad (startup c .regtest) .downloading) "ibd"
+  check (← bad (startup c (some .regtest)) .downloading) "ibd"
   -- Every call outside the closed set of long operations has the one quick deadline.
   let (c, _) ← fake [tipReply 1 11] 59999
   check ((← ok (tip c)) == ⟨1,11⟩) "quick deadline too early"

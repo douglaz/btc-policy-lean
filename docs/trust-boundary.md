@@ -269,25 +269,24 @@ descriptor shape, the sealed bound, the queried scripts and machine load.
 
 ## Revision-5 node
 
-The live node crosses the clock, socket, filesystem and chain-backend boundaries. A guardian
-is one process from its ceremony to its end. It draws a parent secret from `getrandom` into
-locked memory, derives its signing key there and keeps its two PIN slots in locked memory too; neither is ever written out, so
-the guardian's memory is the only copy. Locked pages stay out of swap, and the host must keep
-them out of hibernation images and snapshots. Before its start it answers only on an owner-only Unix socket in its folder.
-The guardian and the calling commands check that the socket peer has their own user ID.
-That OS account is a trust boundary during the ceremony. Any process it runs can request
-an endorsement for a template naming the guardian's keys or submit a start configuration.
-Run only trusted processes under the guardian's account while it waits. After binding its
-listener and claiming the generation, the guardian removes the ceremony socket before it
-serves. The started process holds the sealed configuration descriptor and the
-generation and Lockdown attributes. It relies on Linux file attributes, sync, tmpfs, process hardening and memory
-locking, and on the pinned Lean runtime, libuv, native toolchain and libsecp256k1. Under a
-routable manifest, or with a remote escape operator, it also relies on the pinned OpenSSL,
-which only the node links. Its loopback Bitcoin Core supplies the RPC view. The node checks
-transaction identity, ancestry, block linkage, merkle roots and snapshot consistency at the
-point it uses them. Regtest
-validates the final consensus witness and supplies mempool policy for the exercised
-transactions.
+The live node crosses the clock, socket and chain-backend boundaries. A guardian draws its
+parent secret into locked memory, derives its signing and channel keys there and holds its
+two PIN slots in locked memory. Protect its memory against hibernation, snapshots and
+cloning. The guardian writes no file.
+
+Setup uses TLS 1.3 on the guardian's own listener. The coordinator pins the TLS identity in
+the pairing code, and the guardian binds to the coordinator auth key that proves the code's
+secret and its setup certificate. Only that key may configure and start the guardian. The
+human comparison before PIN entry guards against a substituted pairing code. The trusted
+coordinator sees both PINs during setup and can substitute them if compromised. Cleaning
+the coordinator afterwards cannot recover their secrecy.
+
+The same process switches permanently to the vault API after it accepts the prepared
+attempt. Its signing, channel and PIN state and Lockdown publication live until it stops.
+It relies on Linux process hardening and memory locking, the pinned Lean runtime,
+libsecp256k1 and OpenSSL. The node checks transaction identity, ancestry, linkage, merkle
+roots and snapshot consistency where it uses Bitcoin Core's RPC view. Regtest validates
+the final consensus witness and supplies mempool policy for the exercised transactions.
 
 The coordinator signature and manifest-pinned peer keys authenticate input. A peer partial
 can add a verified witness to an existing candidate. New signatures require the local
@@ -361,8 +360,7 @@ one, a foreign binding and the coordinator's binding are refused before a reques
 ### Poison boundary
 
 `poisonLatch` takes no lock. It publishes poison and Lockdown in one atomic guard word, then
-aborts every registered outbound connection with `connect(AF_UNSPEC)`, then tries to persist
-the latch. Every authority-bearing write (a Carrier relay, a partial, a transaction handoff
+aborts every registered outbound connection with `connect(AF_UNSPEC)`. Every authority-bearing write (a Carrier relay, a partial, a transaction handoff
 to Bitcoin Core, an escape-operator export) uses a link from a fixed table of 64 slots. The
 link enters its descriptor in the table before it reads the guard word, and both use
 sequentially consistent C11 atomics. A write that reads poison sends nothing. A write that

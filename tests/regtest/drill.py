@@ -8,8 +8,8 @@ folders, types the PINs, kills processes and mines.
 Every vault operation is a `btc-policy-node`, `btc-policy-operator` or `btc-policy-verify`
 command run outside the source checkout.
 
-  A  ceremony, Hot spend, Refresh, a dead guardian and the failover past it, status as
-     guardians die, the refused restart, the refused clones, quorum loss, then Recovery from the
+  A  setup, Hot spend, Refresh, a dead guardian and the failover past it, status as
+     guardians die, the refused replacement, quorum loss, then Recovery from the
      cold artifacts with every guardian process dead; the backup check; the retirement plan
   B  a Normal spend frozen with the second PIN, and its below-floor Escape paid for by
      `escape-wallet serve` in one package
@@ -17,8 +17,8 @@ command run outside the source checkout.
   D  a rotation with one guardian dead: the sweep, the end refused while its Escape waits, and the end after the
      escape wallet spent it on
 
-Three more ceremonies seal sets that never start: a mainnet one for the refusals, and a
-shorter-lock one and a reused-key one for the successor check. The one-machine rehearsal of
+Two additional setups make a shorter-lock and a reused-key vault for the successor check.
+A local fixture checks mainnet refusal without reaching a public network. The one-machine rehearsal of
 docs/operator-guide.md then runs as the guide prints it. The drill record lists every step
 with its outcome, the failed one included.
 """
@@ -52,9 +52,9 @@ from journey import COIN, log, until
 LOCK = f.LOCK
 POLICY = k.POLICY | j.TIMING | {"refresh_min_interval_secs": 60}
 WEAK = ("--allow-weak-kdf",)
-STEPS = ("ceremony", "isolation", "mainnet-refusals", "submit-no-delivery", "startup", "status-wallet", "hot-spend",
+STEPS = ("setup", "isolation", "mainnet-refusals", "submit-no-delivery", "startup", "status-wallet", "hot-spend",
          "spend-observed", "refresh",
-         "failover", "status-one-lost", "restart-refused", "clone-fault", "status-no-spare", "quorum-loss",
+         "failover", "status-one-lost", "restart-refused", "status-no-spare", "quorum-loss",
          "recovery-before-lock", "recovery-one-key", "recovery", "watch-unrequested", "watch-stopped",
          "second-pin-freeze", "escape-package", "duress-freeze", "standalone-escape", "rotation-sweep", "rotation-refused", "backup-verify", "backup-refusals", "retire-plan",
          "successor-refusals", "guide-rehearsal", "rotation-complete", "spend-inconclusive", "secret-scan")
@@ -105,8 +105,8 @@ class Drill:
                             "at": int(time.time())})
         log(f"{name}: {detail}")
 
-    def op(self, *args, stdin=b"", expect=0):
-        result = k.run([self.operator, *args], stdin, self.cwd, expect)
+    def op(self, *args, stdin=b"", expect=0, prefix=()):
+        result = k.run([*prefix, self.operator, *args], stdin, self.cwd, expect)
         return (result.stdout if expect in (0, 3) else result.stderr).decode()
 
     def isolated(self, folder, command):
@@ -156,7 +156,7 @@ class Vault:
             backends=[daemon.backend["rpc_addr"] for daemon in daemons[:5]],
             hosts=[host.address for host in drill.net.hosts], network=network, recovery_lock=lock, policy=POLICY,
             escape_operator=wallet and wallet.public, flags=flags,
-            secrets_for=lambda index: {"auth": daemons[index].auth, "bearer_hex": c.secret(drill.inventory, 32).hex()} | shared,
+            secrets_for=lambda index: {"auth": daemons[index].auth} | shared,
             inside=lambda index, folder, command: drill.net.hosts[index].wrap(drill.isolated(folder, command)),
             recovery=recovery, **more)
         self.sealed, self.desk = self.kit.sealed, self.folder / "coordinator"
@@ -177,16 +177,11 @@ class Vault:
         """A new guardian process in the folder and on the host of node `index`, as its operator
         would start one after the first is gone: a new key."""
         old = self.kit.guardians[index]
-        return l.Guardian(self.drill.node, old.folder, self.kit.pins, flags=WEAK, wrap=old.wrap)
+        return old.replacement(old.folder)
 
-    def start(self):
+    def record_serving(self):
         for index, guardian in enumerate(self.kit.guardians):
-            guardian.start(self.kit.configs[index])
-            lines = [guardian.line()]
-            while lines[-1] != b"serving point reached\n":
-                insist(len(lines) < 8, f"guardian {index} did not reach its serving point")
-                lines.append(guardian.line())
-            insist(lines[0] == f"node_id {index}\n".encode(), "guardian startup identity")
+            guardian.serving_line()
             self.children[index] = guardian
 
     def kill(self, *indexes):
@@ -194,7 +189,7 @@ class Vault:
             self.children.pop(index).kill()
 
     def stop(self):
-        """Ends the guardians of a vault that never starts."""
+        """Ends the guardians of a vault used only for offline comparisons."""
         for guardian in self.kit.guardians:
             guardian.kill()
 
@@ -206,7 +201,8 @@ class Vault:
         seen = []
 
         def reached():
-            result = subprocess.run([self.drill.operator, "status", "--sealed", self.sealed, "--key", self.key,
+            result = subprocess.run([self.drill.operator, "status", "--sealed", self.sealed,
+                                     "--bearers", self.kit.bearer_file,
                                      "--journal", self.desk / "journal"], env={}, cwd=self.drill.cwd,
                                     capture_output=True, timeout=120)
             seen[:] = [result.stdout.decode()]
@@ -224,13 +220,14 @@ class Vault:
     def sign(self, key, *paths):
         self.op("test-sign", "--key", key, *(part for path in paths for part in ("--psbt", path)))
 
-    def submit(self, words, *args, journal=None, ttl=540, stdin=b"", expect=0):
+    def submit(self, words, *args, journal=None, ttl=540, stdin=b"", expect=0, offline=False):
         """Submits and goes on while the command watches, or returns the text of an expected refusal."""
         command = (*words.split(), "--sealed", self.sealed, "--key", self.key, *self.drill.desk.flags, "--journal",
                    journal or self.desk / "journal", "--watch-grace-secs", 5,
                    *(("--valid-secs", ttl) if words != "freeze" else ()), *args)
         if expect:
-            return self.drill.op(*command, stdin=stdin, expect=expect)
+            prefix = (shutil.which("unshare"), "--net") if offline else ()
+            return self.drill.op(*command, stdin=stdin, expect=expect, prefix=prefix)
         return k.Submission([self.drill.operator, *command], stdin, self.drill.cwd)
 
     def spend(self, name, amount, pin, node=0, save=False, expect=0, **options):
@@ -255,7 +252,7 @@ class Vault:
         insist(chain.confirmed(txid), f"{what} was not confirmed")
 
 
-def ceremonies(drill, wallet):
+def set_up_vaults(drill, wallet):
     a = Vault(drill, "a", escape_keys=3, escape_form=k.locked_multisig)
     b = Vault(drill, "b", wallet=wallet)
     cv = Vault(drill, "c")
@@ -266,41 +263,32 @@ def ceremonies(drill, wallet):
         k.run([drill.verifier, "verify", vault.sealed], cwd=drill.cwd)
     for vault in (shorter, reused):
         vault.stop()
-    drill.step("ceremony", "six vaults: each guardian drew its key and hashed its PIN slots in its own memory, "
-               "then the sets were assembled, endorsed by the guardians and sealed; btc-policy-verify accepts each; "
-               "manifest hashes equal the independent encoder's")
-    own = a.kit.folders[0]
+    drill.step("setup", "six vaults: the coordinator saw every guardian serving under its setup attempt, and "
+               "btc-policy-verify and the independent encoder accepted their sealed sets")
+    own = a.kit.guardians[0].folder
     seen = k.run(drill.isolated(own, [shutil.which("find"), drill.root]), cwd=own).stdout.decode().split()
-    insist(set(seen) <= {str(drill.root), str(own.parent), *(str(path) for path in [own, *own.rglob("*")])}
-           and str(own / "config.toml") in seen and all(any(path.iterdir()) for path in (a.kit.folders[1], a.desk)),
+    insist(set(seen) <= {str(drill.root), str(own.parent), str(own)} and str(own) in seen,
            "a guardian's namespace shows another party's files")
-    drill.step("isolation", "inside a guardian's mount namespace its own folder is the only one of the run: the "
-               "other guardians', the coordinator's and the key holders' folders are not there")
-
-    mainnet = Vault(drill, "mainnet", lock=c.RECOVERY_LOCK, network="bitcoin", flags=("--pilot-mainnet",))
-    refused = mainnet.kit.guardians[0].call("--start", mainnet.kit.configs[0], expect=135)
-    insist(refused.stderr == b"network bitcoin needs the explicit pilot setting --pilot-mainnet\n",
-           "mainnet startup refusal text")
-    (mainnet.desk / "any.psbt").write_text("")
-    signer = mainnet.op("test-sign", "--key", mainnet.user, "--psbt", mainnet.desk / "any.psbt", expect=1)
-    insist("never signs for network bitcoin" in signer, "the test signer took a mainnet vault")
-    mainnet.stop()
-    drill.step("mainnet-refusals", "the node refuses network bitcoin without --pilot-mainnet (exit 135) and the "
-               "built-in test signer refuses it outright", "refused-as-expected")
+    drill.step("isolation", "each guardian keeps only its host values and key in its process")
+    pilot = drill.root / "pilot-refusals"
+    pilot.mkdir()
+    k.refusals(pilot, drill.node, drill.operator, drill.inventory)
+    drill.step("mainnet-refusals", "the setup guardian refused a mainnet configuration on the local fixture",
+               "refused-as-expected")
     return a, b, cv, d, shorter, reused
 
 
 def vault_a(drill, a):
     chain, hold = drill.chain, POLICY["hold_secs"]
-    unsent = a.spend("spend-0", 30_000_000, a.kit.pins[0], expect=1)
+    unsent = a.spend("spend-0", 30_000_000, a.kit.pins[0], expect=1, offline=True)
     insist("DEFINITE NO DELIVERY: no /sign request byte was written" in unsent and "watching" not in unsent
            and len(a.entries()) == 1, f"a spend that no guardian could receive: {unsent}")
-    drill.step("submit-no-delivery", "with every guardian down a spend was recorded and then reported as DEFINITE NO "
+    drill.step("submit-no-delivery", "from a namespace without routes to the guardians, a spend was recorded as DEFINITE NO "
                "DELIVERY, exit 1, with no watch", "refused-as-expected")
     unwritten = a.spend("spend-unwritten", 30_000_000, a.kit.pins[0], journal=a.desk / "missing" / "journal",
                         expect=1)
     insist("nothing was sent: cannot write the journal" in unwritten, f"an unwritable journal: {unwritten}")
-    a.start()
+    a.record_serving()
     drill.step("startup", "five guardians of vault A serve, each on its own host from its own folder")
     status = a.status(0, "status: ok")
     insist(status.count("descriptor wallet serving") == 5 and "guardians lost 0 of 5" in status and "hot bound:" in status,
@@ -344,11 +332,11 @@ def vault_a(drill, a):
     drill.step("status-one-lost", "status exits 3: guardian 0 unreachable, one more can be lost", "attention-reported")
 
     with a.again(0) as again:
-        refused = again.call("--start", a.kit.configs[0], expect=123)
-    insist(refused.stderr == b"configuration generation has already run\n", "restart refusal text")
-    drill.step("restart-refused", "a new guardian in the dead guardian's folder does not start its configuration "
-               "again (exit 123)", "refused-as-expected")
-    clone_fault(drill, a)
+        again.pair(a.kit.coordinator)
+        configuration = (a.sealed / "configuration.toml").read_text()
+        insist(again.setup.endorse(configuration, expect=422) == {"error": "member"},
+               "a replacement guardian endorsed the lost key's configuration")
+    drill.step("restart-refused", "a replacement guardian refused the lost key's configuration", "refused-as-expected")
     sent.end()
 
     a.kill(1)
@@ -362,24 +350,6 @@ def vault_a(drill, a):
                "attention-reported")
     recovery(drill, a)
 
-
-def clone_fault(drill, a):
-    """V6: what a copied configuration does. A copy is a new inode, so the one-shot marker of
-    the original does not travel with it; but the key sealed in it lived in one guardian process
-    alone, and a new guardian draws a new one."""
-    outcomes = []
-    for index, what in ((0, "a copy of the dead guardian's configuration, started by a new guardian in its folder"),
-                        (2, "a copy of a live guardian's configuration, started by a new guardian on its host")):
-        copy = a.kit.folders[index] / f"clone-{index}.toml"
-        shutil.copyfile(a.kit.configs[index], copy)
-        copy.chmod(0o600)
-        with a.again(index) as again:
-            result = again.call("--start", copy, expect=None)
-        outcomes.append((what, result.returncode, result.stderr.decode().strip()))
-    insist(all(code == 113 and text == "guardian signing public key is absent from the vault descriptor"
-               for _, code, text in outcomes), f"a copied configuration was not refused: {outcomes}")
-    drill.step("clone-fault", "; ".join(f"{what}: exit {code}, {text}" for what, code, text in outcomes),
-               "refused-as-expected")
 
 
 def recovery(drill, a):
@@ -471,12 +441,9 @@ def backup(drill, a, b):
         shutil.copyfile(b.sealed / "manifest.json", folder / "manifest.json")
         reindexed(folder)
 
-    def with_filled_template(folder):
-        template = folder / "node-0.toml"
-        text = template.read_text()
-        placeholder = 'auth = "REPLACE-ON-THE-GUARDIAN:base64-of-rpcuser:rpcpassword"'
-        insist(placeholder in text, "backup fixture has no RPC placeholder")
-        template.write_text(text.replace(placeholder, '\tauth= "Zml4dHVyZTpwYXNzd29yZA=="'))
+    def unknown_configuration_file(folder):
+        with (folder / "configuration.toml").open("a") as edited:
+            edited.write('\n[chain_backend]\nauth = "fixture"\n')
         reindexed(folder)
 
     insist("1 of the recovery branch's three keys signed" in one_key and "Fix:" in one_key, f"cold proof: {one_key}")
@@ -499,7 +466,7 @@ def backup(drill, a, b):
     insist(not (a.desk / "retired.psbt").exists(), "recover plan wrote a packet from a refused descriptor backup")
     shutil.rmtree(damaged)
     broken("stray", lambda folder: (folder / "notes.txt").write_text("x"), "notes.txt: not part of the sealed set")
-    broken("filled", with_filled_template, "node-0.toml: the endorsement template holds a credential")
+    broken("configuration-secret", unknown_configuration_file, "configuration.toml: unknown TOML table")
     broken("other-proof", lambda folder: None, "not an escape challenge of this vault", args=("--escape-proof", proof))
     broken("generation", lambda folder: None, "not the expected", args=("--expect-generation", "00" * 32))
     drill.step("backup-refusals", "refused, naming the file and the fix: a missing, altered or truncated artifact, "
@@ -534,7 +501,7 @@ def vault_b(drill, b, wallet):
     chain = drill.chain
     k.escape_keys(drill.desk, wallet.core_wallet, b.kit.destinations[0])
     listener = wallet.serve(drill, b.sealed)
-    b.start()
+    b.record_serving()
     # The coin is too small for an Escape that pays its own way into a mempool, so the plan makes one for a child.
     # It goes to another journal, as a spend by someone else holding the coordinator key would.
     sent, hot, escape = b.spend("spend-1", 1000, b.kit.pins[0], save=True, journal=b.desk / "other-journal")
@@ -603,7 +570,7 @@ def watched(drill, b, commitment):
 def vault_c(drill, cv):
     """A spend entered under the Duress PIN: the same answer, Lockdown, and the Escape alone."""
     chain = drill.chain
-    cv.start()
+    cv.record_serving()
     sent, hot, escape = cv.spend("spend-1", 10_000_000, cv.kit.pins[1], node=3, ttl=120)
     insist(sent.reply.startswith("node 3 accepted"), "Duress spend answer")
     cv.status(3, "FROZEN: 5 guardians are locked down")
@@ -620,7 +587,7 @@ def rotation(drill, d):
     """`OPS-59`: the sweep of a vault with one dead guardian. Yields before its Escape is spent on."""
     chain, record, out = drill.chain, d.desk / "rotation.jsonl", d.desk / "sweep"
     k.escape_keys(drill.desk, "escape-d", d.kit.destinations[0])
-    d.start()
+    d.record_serving()
     d.kill(4)
     planned = d.op("rotate plan", *drill.desk.flags, "--trigger", "compromise", "--record", record, "--sweep", out)
     insist("First the sweep, then the next vault." in planned and "150000000 sat in 2 coin(s)" in planned, f"rotate plan: {planned}")
@@ -662,32 +629,86 @@ def rotation(drill, d):
 
 
 GUIDE = Path(__file__).resolve().parents[2] / "docs/operator-guide.md"
-REHEARSAL = ("assembled 5 unsigned templates", "sealed 12 public files", "serving point reached", "descriptor wallet serving",
-             "status: ok", "node 0 accepted", "pending 1", "exit 0", "observed: ", "0.30000000", "configuration generation has already run", "exit 123",
-             "guardian signing public key is absent from the vault descriptor", "exit 113", "QUORUM LOST", "exit 3", "cannot move yet", "exit 1", "Recovery needs 2", "exit 1", "broadcast ",
-             "0.69989719", "backup: verified", "audit record written to desk/retire-record.json",
-             "Bitcoin Core stopping")
+REHEARSAL = ("Vault ready", "serving point reached", "descriptor wallet serving", "status: ok", "node 0 accepted",
+             "pending 1", "exit 0", "observed: ", "0.30000000", "QUORUM LOST", "cannot move yet",
+             "Recovery needs 2", "exit 1", "broadcast ", "0.69989719", "backup: verified",
+             "audit record written to desk/retire-record.json", "Bitcoin Core stopping")
+
+
+def guide_commands(blocks):
+    work, core, keys, guardian, setup, verify, status, spend, down, recover, backup, stop = blocks
+    guardian = guardian.strip().replace("127.0.0.1:18500", '127.0.0.1:$((BASE + index))')
+    start_guardians = r"""
+workers=()
+stop_guardians() {
+    if (( ${#workers[@]} )); then
+        kill "${workers[@]}" 2>/dev/null
+        wait "${workers[@]}" 2>/dev/null
+        workers=()
+    fi
+}
+trap 'stop_guardians; if declare -F cli >/dev/null; then cli stop >/dev/null 2>&1; fi' EXIT
+codes=()
+readers=()
+for ((index=0; index<5; index++)); do
+    exec {reader}< <(exec GUARDIAN_COMMAND)
+    workers+=("$!")
+    readers+=("$reader")
+    IFS= read -r -t 45 -u "$reader" code || exit 1
+    codes+=("$code")
+done
+""".replace("GUARDIAN_COMMAND", guardian)
+    setup_input = r"""
+{
+    printf '%s\n' regtest false "$(pub keys/user.pub)"
+    printf '["%s","%s","%s"]\n' "$(pub keys/cold-0.pub)" "$(pub keys/cold-1.pub)" "$(pub keys/cold-2.pub)"
+    printf '%s\n' 4194305 "$ESCAPE"
+    printf '["%s"]\n' "$HOT"
+    printf '%s\n' 1048576 50000000 100000000 172800 8 1 95 1 2592000 100
+    printf '%s\n' 15 600 30 5 60 60 '{}' null false 5
+    printf '%s\n' "${codes[@]}" yes yes 'correct horse' 'correct horse' 'second rehearsal pin' 'second rehearsal pin'
+} | SETUP_COMMAND || exit 1
+unset code codes
+for reader in "${readers[@]}"; do
+    while IFS= read -r -t 15 -u "$reader" line; do
+        if [[ "$line" == 'serving point reached' ]]; then
+            printf '%s\n' "$line"
+            break
+        fi
+    done
+    [[ "$line" == 'serving point reached' ]] || exit 1
+done
+""".replace("SETUP_COMMAND", setup.strip())
+    wait_for_wallets = """
+for _ in $(seq 1 45); do
+    report=$(btc-policy-operator status --sealed "$S" --journal desk/journal 2>/dev/null)
+    if [[ $(grep -c 'descriptor wallet serving' <<< "$report") == 5 ]]; then break; fi
+    sleep 1
+done
+"""
+    status = status.replace('btc-policy-operator status', wait_for_wallets + 'btc-policy-operator status', 1)
+    return "".join((work, core, keys, start_guardians, setup_input, verify, status, spend, "\nstop_guardians\n",
+                    down, recover, backup, stop))
 
 
 def guide_rehearsal(drill):
-    """The guide's one-machine rehearsal, pasted as the guide prints it, on the installed programs."""
+    """The guide's commands, with its human input supplied through pipes on regtest."""
     section = GUIDE.read_text(encoding="utf-8").split("\n## 13. Rehearsal on one machine\n")[1]
-    # The first block opens the reader's shell; the others are the rehearsal.
     blocks = re.findall(r"^ *```sh\n(.*?)^ *```$", section, re.S | re.M)[1:]
-    insist(len(blocks) == 12, f"the guide's rehearsal has {len(blocks)} command blocks, not 12")
-    if not shutil.which("jq"):
-        drill.step("guide-rehearsal", "jq is not installed here, so the guide's rehearsal was not run", "not-run")
-        return
+    insist(len(blocks) == 12, f"the guide's rehearsal has {len(blocks)} command blocks, expected 12")
+    insist(shutil.which("jq"), "jq is required for the guide rehearsal")
     path = f"{drill.operator.parent}:{os.environ['PATH']}"
-    done = subprocess.run(["bash", "-c", "".join(map(textwrap.dedent, blocks))], env={"PATH": path}, cwd="/",
+    script = guide_commands(list(map(textwrap.dedent, blocks)))
+    done = subprocess.run(["bash", "-s"], input=script.encode(), env={"PATH": path}, cwd="/",
                           stdout=subprocess.PIPE, stderr=subprocess.STDOUT, timeout=420)
     output, at = done.stdout.decode(errors="replace"), 0
     for phrase in REHEARSAL:
         found = output.find(phrase, at)
         insist(found >= 0, f"the guide's rehearsal did not reach {phrase!r}: {output[at:][-900:]}")
         at = found + len(phrase)
-    drill.step("guide-rehearsal", "section 13 of the operator guide, run as printed: a spending vault, the refused "
-               "restart and copy, Recovery refused twice and then confirmed, the backup verified")
+    insist(done.returncode == 0, f"the guide exited {done.returncode}")
+    drill.step("guide-rehearsal", "section 13 ran through setup and a Hot spend, then lost its quorum; "
+               "Recovery was refused twice, later confirmed, and the backup was verified")
 
 
 def write_record(drill, path):
@@ -710,7 +731,7 @@ def drill(bindir, record_path):
         try:
             stack.enter_context(chain.running())
             wallet = EscapeWallet(run, "escape-b")
-            a, b, cv, d, shorter, reused = ceremonies(run, wallet)
+            a, b, cv, d, shorter, reused = set_up_vaults(run, wallet)
             # Every deposit is mined before the first mock-time jump: Bitcoin Core schedules its
             # transaction announcements on the mocked clock, so the miner relays nothing for a
             # while after a jump is undone.

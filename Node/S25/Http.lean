@@ -12,10 +12,12 @@ structure Reads where
   private pendingActive : Std.Mutex Bool
   peers : Option Health.Peers
   private chain : BaseIO VaultCache.Sync
+  private setupAttempt : String
 
 def create (shared : S25State.Shared) (peers : Option Health.Peers := none)
-    (chain : BaseIO VaultCache.Sync := pure {}) : BaseIO Reads :=
-  return ⟨shared, ← Std.Mutex.new false, peers, chain⟩
+    (chain : BaseIO VaultCache.Sync := pure {})
+    (setupAttempt := String.ofList (List.replicate 64 '0')) : BaseIO Reads :=
+  return ⟨shared, ← Std.Mutex.new false, peers, chain, setupAttempt⟩
 
 /-- `vault_chain_sync`: a projection of the cache refresher's last observation and nothing else. -/
 def chainReport (sync : VaultCache.Sync) : Lean.Json := .mkObj
@@ -41,7 +43,7 @@ def pendingReply (obs : S25.PublicObs) : Routes.Reply :=
 def Reads.health (reads : Reads) : BaseIO Routes.Reply := do
   let shared := reads.shared
   return Health.reply (healthObs shared.config (← shared.latches) shared.serving shared.generationClaimed).body
-    (chainReport (← reads.chain)) (← reads.peers.mapM (·.report))
+    (chainReport (← reads.chain)) reads.setupAttempt (← reads.peers.mapM (·.report))
 
 def Reads.pending (reads : Reads) : IO Routes.Reply := do
   if (← reads.shared.latches).poisoned then return Pending.failed

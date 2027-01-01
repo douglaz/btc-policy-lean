@@ -243,7 +243,7 @@ def listener(root, data, host=l.HOST, wrap=list):
     for name, certificate in ber.items():
         c.write_private(root / f"{name}.pem", certificate + key)
     with l.Node(wrap(worker), root) as child:
-        insist(child.line() == b"adopted clear\n" and child.line() == b"ready\n", "TLS fault worker readiness")
+        insist(child.line() == b"fresh process\n" and child.line() == b"ready\n", "TLS fault worker readiness")
         for name in ber:
             insist(t.dropped(t.context(root / f"{name}.pem"), address, b"GET /healthz HTTP/1.1\r\n\r\n"),
                    f"a caller whose certificate is not DER finished its handshake: {name}")
@@ -293,7 +293,7 @@ def forms(root, data):
     for name, pinned, listen, served, others in cases:
         port, command = worker(name, pinned, listen)
         with l.Node(command, root) as child:
-            insist(child.line() == b"adopted clear\n" and child.line() == b"ready\n",
+            insist(child.line() == b"fresh process\n" and child.line() == b"ready\n",
                    f"TLS fault worker readiness at {pinned}")
             answer = t.exchange(t.Pinned(served, port, made, lambda der: classed(der, data) == 4), "GET", "/pending")
             insist(answer == (200, b'{"pending":[]}'), f"not served at its pinned endpoint: {pinned} at {served}")
@@ -373,7 +373,7 @@ def share(root, data):
     command = [l.BIN / "node-test", "lifecycle", path, f"{l.HOST}:{port}", "sign", VECTORS, f"[::]:{port}",
                f"{first}:{port}", f"gone.vault.test:{port},node2.vault.test:{port}"]
     with l.Node(command, root) as child:
-        insist(child.line() == b"adopted clear\n" and child.line() == b"ready\n", "TLS fault worker readiness")
+        insist(child.line() == b"fresh process\n" and child.line() == b"ready\n", "TLS fault worker readiness")
         slow_handshake(contexts[None], address)
         with Crowd(address, stranger, 128) as crowd:
             started = time.monotonic()

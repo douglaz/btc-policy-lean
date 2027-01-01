@@ -204,12 +204,16 @@ def keyHeap (positive : Bool) : IO UInt32 := do
       if let some drawn := scalar then retained.set (drawn.copySlice 0 .empty 0 drawn.size)
     return scalar
   let cost : Argon2.Params := { passes := 1, memoryKiB := 8, lanes := 1 }
-  let .ok { signingPublic, channelPublic, pinSlots := slots, .. } ← (Guardian.enroll (Keys.generateFrom draw) cost).run
-    | throw (IO.userError "key heap enrollment failed")
+  let .ok made ← (Keys.make (Keys.generateFrom draw)).run | throw (IO.userError "key heap could not make keys")
+  let (signingPublic, channelPublic) ← publicKeys made.signing
+  let some (normal, duress) ← Secret.readPinLines | throw (IO.userError "key heap input")
+  let enrolled ← try (Enroll.slots cost normal duress).run
+    finally Secret.wipe normal; Secret.wipe duress
+  let .ok slots := enrolled | throw (IO.userError "key heap enrollment failed")
   let saltText := fun (slot : Configuration.PinSlot) => do
     Secret.withBytes (← Secret.slotSalt slot.store slot.index) fun salt => pure (Verifier.hexEncode salt)
   let stdout ← IO.getStdout
-  stdout.putStrLn s!"READY {Verifier.hexEncode signingPublic} {Verifier.hexEncode channelPublic} {← saltText slots.first} {← saltText slots.second}"
+  stdout.putStrLn s!"READY {signingPublic} {channelPublic} {← saltText slots.first} {← saltText slots.second}"
   stdout.flush
   -- The scanner terminates the child after reading its writable mappings. The slots stay held
   -- until then, as a guardian holds them while it serves.
@@ -222,13 +226,16 @@ def keyHeap (positive : Bool) : IO UInt32 := do
 /-- A guardian whose parent secret the test holds, so a test can also sign as that member. The production
     node has no such mode: its secret is drawn in the process and never read from anywhere. `limits`
     are the backend's times in milliseconds, scaled down so that a long scan takes seconds. -/
-def guardian (folder keyFile : String) (weak : Bool) (limits : Rpc.Limits := {}) : IO UInt32 := do
+def guardian (arguments : List String) (limits : Rpc.Limits := {}) : IO UInt32 := do
+  let some host := Guardian.Host.parse arguments ⟨[], "", none, false, false, false⟩
+    | throw (IO.userError "invalid test guardian host values")
   let held : ExceptT Configuration.Error IO Secret.Key := do
-    let .ok text ← Secret.readSecretFile keyFile 256 | throw .keyLock
-    let scalar ← decoded text 32
-    Secret.wipe text
-    let some scalar := scalar | throw .keyLock
-    parentOf scalar
-  Guardian.ceremony folder held weak false limits
+    let some line ← Secret.readLockedLine "" 64 | throw .keyLock
+    try
+      let scalar ← line.withBytes (α := Option ByteArray) fun text => liftM (decoded text 32)
+      let some scalar := scalar | throw .keyLock
+      parentOf scalar
+    finally line.wipe
+  Guardian.run host held limits
 
 end Tests.NodeTest.Kdf

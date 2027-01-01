@@ -1,7 +1,6 @@
 import Std.Sync.Mutex
 import Node.Http
 import Node.Share
-import Node.Lifecycle
 import Node.Channel
 
 namespace Node.Server
@@ -28,23 +27,8 @@ def bind (endpoint : String) : IO TCP.Socket := do
   -- libuv can defer a bind error until the next socket operation.
   let .v4 actual ← socket.getSockName | throw (IO.userError "listener address differs")
   unless Std.Net.SocketAddress.v4 actual == addr do throw (IO.userError "listener address differs")
-  return socket
-
-/-- Opening the listener must succeed before the inode can be claimed.
-    Only the returned socket is handed to the request accept loop. -/
-def openListener (lifecycle : Lifecycle.Loaded) (endpoint : String) :
-    IO (Except Lifecycle.Error TCP.Socket) := do
-  let socket ← bind endpoint
   socket.listen maxConnections.toUInt32
-  return (← lifecycle.claim).map fun () => socket
-
-/-- The routable listener binds its host before the inode can be claimed: an IP literal, a
-    wildcard address, or the first address a host name resolves to. -/
-def openTlsListener (lifecycle : Lifecycle.Loaded) (host : String) (port : UInt16) :
-    IO (Except Lifecycle.Error Http.Listener) := do
-  let some listener ← Http.Listener.bind host port maxConnections.toUInt32
-    | throw (IO.userError "listener bind failed")
-  return (← lifecycle.claim).map fun () => listener
+  return socket
 
 /-- An accepted connection: a libuv socket of the loopback listener, or a native TLS link of
     the routable one. -/
@@ -77,7 +61,7 @@ private def recv (socket : Stream) (size : Nat)
       return none
   return some (bytes.getD .empty)
 
-private structure Frame where
+structure Frame where
   request : Http.Request
   tail : ByteArray
   start : Nat
@@ -88,8 +72,8 @@ private structure Frame where
     receive allocation stays owned until it is wiped. The head is copied once into
     a final-size array, parsed and wiped. The frame owns the last receive allocation,
     which can hold body bytes. -/
-private def readFrame (socket : Stream) (limit : Nat) (caller : Routes.Caller)
-    (credential : ByteArray) : IO (Except Routes.Reply Frame) := do
+def readFrame (socket : Stream) (limit : Nat) (caller : Routes.Caller)
+    (credential : ByteArray) (setup := false) : IO (Except Routes.Reply Frame) := do
   let chunks ← IO.mkRef ([] : List ByteArray)
   let timer ← Timer.mk 5000 false
   try
@@ -98,7 +82,8 @@ private def readFrame (socket : Stream) (limit : Nat) (caller : Routes.Caller)
     let mut tail : UInt32 := 0
     let mut resolved := false
     while count < requestHeaderLimit do
-      let some chunk ← recv socket (min 4096 (requestHeaderLimit - count)) (some alarm)
+      let countLimit := if setup then 1 else 4096
+      let some chunk ← recv socket (min countLimit (requestHeaderLimit - count)) (some alarm)
         | return .error (.error 408 "request header timeout")
       if chunk.isEmpty then break
       chunks.modify (chunk :: ·)
@@ -106,7 +91,7 @@ private def readFrame (socket : Stream) (limit : Nat) (caller : Routes.Caller)
       for byte in chunk do
         offset := offset + 1
         tail := (tail <<< 8) ||| byte.toUInt32
-        if !resolved && tail &&& 0xffff == 0x0d0a then
+        if !setup && !resolved && tail &&& 0xffff == 0x0d0a then
           let line := Http.assemble (← chunks.get).reverse 0 (count + offset)
           let target ← Secret.withBytes line (fun bytes => pure (Http.requestLine bytes))
           let some (method, path) := target | throw (IO.userError "invalid request line")
@@ -117,7 +102,7 @@ private def readFrame (socket : Stream) (limit : Nat) (caller : Routes.Caller)
       if tail == 0x0d0a0d0a then
         let head := Http.assemble (← chunks.get).reverse 0 (count + offset)
         let request ← try
-            let some request := Http.request head limit credential | throw (IO.userError "invalid request headers")
+            let some request := Http.request head limit credential (setup := setup) | throw (IO.userError "invalid request headers")
             pure request
           finally Secret.wipe head
         chunks.modify (·.drop 1)
@@ -131,7 +116,7 @@ private def readFrame (socket : Stream) (limit : Nat) (caller : Routes.Caller)
 /-- Each positive libuv read returns its destination allocation. Keep the
     chunks until the complete body can be copied once into its final buffer.
     Reads are allowed to settle so an outstanding promise cannot lose a chunk. -/
-private def readBody (socket : Stream) (frame : Frame) (size : USize)
+def readBody (socket : Stream) (frame : Frame) (size : USize)
     (alarm : Option (IO.Promise Unit) := none) : IO (Option ByteArray) := do
   let size := size.toNat
   let initial := min size (frame.tail.size - frame.start)
@@ -220,6 +205,8 @@ private def reason : Nat → String
   | 408 => "Request Timeout"
   | 409 => "Conflict"
   | 413 => "Content Too Large"
+  | 422 => "Unprocessable Content"
+  | 503 => "Service Unavailable"
   | 429 => "Too Many Requests"
   | 500 => "Internal Server Error"
   | _ => "Not Implemented"
@@ -235,15 +222,18 @@ private def Stream.close : Stream → IO Unit
   | .plain socket => do try await (← socket.shutdown) catch _ => pure ()
   | .tls link => link.close
 
+def sendReply (socket : Stream) (response : Routes.Reply) : IO Unit := do
+  if response.status != 0 then
+    let header := s!"HTTP/1.1 {response.status} {reason response.status}\r\nContent-Type: application/json\r\nContent-Length: {response.body.size}\r\nConnection: close\r\n\r\n"
+    socket.send header.toUTF8 response.body
+
 /-- Status zero is a dropped caller: the connection closes with nothing sent. -/
 private def exchange (handlers : Handlers) (socket : Stream) (arrival : Routes.Arrival := {}) : IO Unit := do
   let responded ← IO.Promise.new
   try
     let response ← try readRequest socket handlers arrival responded
       catch _ => pure (Routes.Reply.error 500 "internal failure")
-    if response.status != 0 then
-      let header := s!"HTTP/1.1 {response.status} {reason response.status}\r\nContent-Type: application/json\r\nContent-Length: {response.body.size}\r\nConnection: close\r\n\r\n"
-      socket.send header.toUTF8 response.body
+    sendReply socket response
   catch _ => pure ()
   finally
     responded.resolve ()
@@ -254,7 +244,10 @@ private def exchange (handlers : Handlers) (socket : Stream) (arrival : Routes.A
     members an arrival's address belongs to. A guardian starts only once, so an accept that failed is
     tried again after a moment, with a warning at most once a minute. -/
 def serveEach (accept : IO α) (serve : α → IO Unit) (limits : Share.Limits := { common := maxConnections })
-    (claims : α → BaseIO (List Nat) := fun _ => pure []) : IO Unit := do
+    (claims : α → BaseIO (List Nat) := fun _ => pure [])
+    (finished : BaseIO Bool := pure false)
+    (reject : α → BaseIO Unit := fun _ => pure ())
+    (pending : IO Bool := pure true) : IO Unit := do
   let active ← Std.Mutex.new (α := List Share.Place × Bool) ([], false)
   let drained ← IO.Promise.new (α := Unit)
   let release : Share.Place → BaseIO Unit := fun place => active.atomically do
@@ -264,8 +257,10 @@ def serveEach (accept : IO α) (serve : α → IO Unit) (limits : Share.Limits :
     if closing && held.isEmpty then drained.resolve ()
   let loop : IO Unit := do
     let mut warnAt := 0
-    repeat
+    while !(← finished) do
+      unless ← pending do continue
       let peer ← try accept catch e =>
+        if ← finished then break
         let now ← IO.monoMsNow
         if warnAt ≤ now then
           warnAt := now + 60000
@@ -282,6 +277,7 @@ def serveEach (accept : IO α) (serve : α → IO Unit) (limits : Share.Limits :
         let _ ← IO.asTask (prio := .dedicated) do
           try serve peer
           finally release place
+      else reject peer
   try loop
   finally
     -- The guardian wipes its credentials when the listener returns. Let any admitted
@@ -292,7 +288,7 @@ def serveEach (accept : IO α) (serve : α → IO Unit) (limits : Share.Limits :
       return !held.isEmpty
     if pending then discard <| IO.wait drained.result?
 
-def serveWith (socket : TCP.Socket) (handlers : Handlers) : IO Unit :=
+def serveWith (socket : TCP.Socket) (handlers : Handlers) : IO Unit := do
   serveEach (do await (← socket.accept)) fun peer => exchange handlers (.plain peer)
 
 /-- The routable listener serves TLS 1.3 only. `pins` holds each address a pinned endpoint of
@@ -308,12 +304,19 @@ def serveTls (listener : Http.Listener) (tls : Http.Tls) (pins : List (String ×
     let _ ← link.arm 5000
     return link
   let limits := { common := maxConnections - keptConnections, each := keptConnections / book.members.length }
-  serveEach accept (limits := limits) (claims := fun link => do book.claims (← link.source)) fun link => do
+  serveEach accept (limits := limits) (claims := fun link => do book.claims (← link.source))
+    (reject := Http.Link.close) fun link => do
     try
       let arrival ← link.arrivedAt
       if let some (_, endpoint) := pins.find? (some ·.1 == arrival) then
         if let some caller := Routes.Caller.ofCode (← link.admit tls) then
           exchange handlers (.tls link) ⟨endpoint, caller⟩
     finally link.close
+
+/-- Both phases use the same native listener, including the transition to plain loopback. -/
+def serveNativePlain (listener : Http.Listener) (handlers : Handlers) : IO Unit := do
+  let accept := do
+    (← listener.accept).getDM (throw (IO.userError "accept failed"))
+  serveEach accept (reject := Http.Link.close) fun link => exchange handlers (.tls link)
 
 end Node.Server
