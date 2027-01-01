@@ -123,11 +123,12 @@ as a unit. The configuration is the public `configuration.toml` in the set and i
 for all guardians. `desk/vault/record/` holds the independence evidence and any required
 typed timelock confirmation.
 
-Before any start, retry a failed setup with the same coordinator key and living guardians.
-Use a new output folder and supply their original pairing codes again. After a start was sent,
-follow the command's failure instructions. If a competing setup reached any guardian, stop
-the guardians only after determining that no other run reported the vault ready. In every
-other failure after a start, stop every guardian and begin again with new processes.
+If setup reports that it started no guardian, retry with the same coordinator key and the
+living guardians. Use a new output folder and supply their original pairing codes again.
+If setup sent a start or found another attempt serving, stop every guardian and begin again
+with new processes only if no other run has said that the vault is ready. If setup published
+the set before the interruption, do not fund it and remove the set and any read-credential
+file named in the report.
 An interrupted write may leave a public staging directory beside `sealed/`. Inspect the
 output folder, remove any residue from the failed run and give the next run a fresh output
 name. The output directory alone cannot establish readiness.

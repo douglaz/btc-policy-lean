@@ -139,7 +139,8 @@ private def compress (state : ByteArray) (input : @& ByteArray) (offset : USize)
 
 /-- Unkeyed RFC 7693 BLAKE2b, with a digest of 1–64 bytes and a wiped workspace.
     The byte count fits the low 64 bits of BLAKE2b's counter on this runtime. -/
-def withDigest (input : @& ByteArray) (length : Nat) (use : ByteArray → IO α) : IO α := do
+def withDigest (input : @& ByteArray) (length : Nat) (use : ByteArray → IO α)
+    (lockTail := false) : IO α := do
   if length == 0 || length > 64 then throw (IO.userError "BLAKE2b digest length out of range")
   let mut state := buffer 192
   for i in [:8] do
@@ -148,11 +149,20 @@ def withDigest (input : @& ByteArray) (length : Nat) (use : ByteArray → IO α)
   let whole := (input.size - 1) / 128
   for i in [:whole] do
     state := compress state input (128 * i.toUSize) (128 * (i + 1).toUInt64) false
-  let tail := input.copySlice (whole * 128) (buffer 128) 0 (input.size - whole * 128)
-  state := compress state tail 0 input.size.toUInt64 true
-  try Secret.withBytes (state.extract 0 length) use
-  finally
-    Secret.wipe tail
-    Secret.wipe state
+  let offset := whole * 128
+  let remaining := input.size - offset
+  let finalState ← if lockTail then do
+      let some tail ← Secret.Locked.allocate 128
+        | throw (IO.userError "could not lock the BLAKE2b input")
+      try
+        tail.copyFrom 0 input offset.toUInt32 remaining.toUInt32
+        tail.withView fun bytes => pure (compress state bytes 0 input.size.toUInt64 true)
+      finally tail.wipe
+    else do
+      let tail := input.copySlice offset (buffer 128) 0 remaining
+      try pure (compress state tail 0 input.size.toUInt64 true)
+      finally Secret.wipe tail
+  try Secret.withBytes (finalState.extract 0 length) use
+  finally Secret.wipe finalState
 
 end Node.Blake2b

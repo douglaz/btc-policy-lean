@@ -322,14 +322,16 @@ private opaque createCeremonyDir (path : @& String) : BaseIO Bool := pure false
     filesystem with no meaningful mode bits it goes on only under `--allow-shared-parent`, and the
     lines it returns record the warning and the override for the Operator's audit record. It
     never changes or removes the directory. -/
-def checkNamespace (directory : System.FilePath) (allowShared : Bool) : Run (List String) := do
+def checkNamespace (directory : System.FilePath) (allowShared : Bool)
+    (canOverride := true) : Run (List String) := do
   match ← directoryNamespace directory.toString with
   | 0 => return []
   | 1 => throw s!"{directory} is writable by group or other: another local user could substitute the ceremony's files"
   | 2 =>
     unless allowShared do
       throw (s!"{directory} is on a filesystem with no meaningful mode bits: any local user who can write it " ++
-        "could substitute the ceremony's files; rerun with --allow-shared-parent to accept that")
+        "could substitute the ceremony's files" ++
+        (if canOverride then "; rerun with --allow-shared-parent to accept that" else ""))
     let warning := s!"warning: {directory} keeps no meaningful mode bits; any local user who can write it could " ++
       "substitute the ceremony's files"
     IO.eprintln warning

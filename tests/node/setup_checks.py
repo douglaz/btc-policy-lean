@@ -123,6 +123,32 @@ int getaddrinfo(const char *name, const char *service, const struct addrinfo *hi
             pass
 
 
+def modeless_parent(root):
+    """Report a mode-less filesystem only for the read credential directory."""
+    shim = root / "modeless.so"
+    subprocess.run(["cc", "-shared", "-fPIC", "-x", "c", "-", "-ldl", "-o", shim], input=b"""
+#define _GNU_SOURCE
+#include <dlfcn.h>
+#include <linux/magic.h>
+#include <stdlib.h>
+#include <string.h>
+#include <sys/vfs.h>
+
+int statfs(const char *path, struct statfs *info)
+{
+    int (*original)(const char *, struct statfs *) = dlsym(RTLD_NEXT, "statfs");
+    int result = original(path, info);
+    const char *marked = getenv("FIXTURE_MODELESS_DIRECTORY");
+    if (result == 0 && marked != NULL && strcmp(path, marked) == 0)
+        info->f_type = MSDOS_SUPER_MAGIC;
+    return result;
+}
+""", check=True, timeout=15)
+    directory = root / "modeless"
+    directory.mkdir()
+    return directory, {"LD_PRELOAD": str(shim), "FIXTURE_MODELESS_DIRECTORY": str(directory)}
+
+
 def real_node(root, bin, inventory):
     """A real guardian distinguishes framing, authentication and state-changing refusals."""
     with ExitStack() as stack:
@@ -200,21 +226,25 @@ def real_node(root, bin, inventory):
                      f"{route} did not enforce the length before reading the body")
         status, _ = t.exchange(client.connection(), "GET", "/setup/start", b"", {})
         c.insist(status == 405, "setup checked route headers before the method")
-        for route, headers in (("absent", b"X-Test: " + b"x" * 16384 + b"\r\n"),
-                               ("absent", b"X-Test: value\x01\r\n"),
-                               ("start", b"Content-Type: application/json\r\nContent-Length: 0\r\n"),
-                               ("start", b"Content-Length: 1\r\nContent-Length: 0\r\n")):
-            host = client.connection()
-            try:
+        start_body = json.dumps({"attempt": wire.attempt()}).encode()
+        content_length = f"Content-Length: {len(start_body)}\r\n".encode()
+        json_type = b"Content-Type: application/json\r\n"
+        for route, headers, status in (
+                ("absent", b"X-Test: " + b"x" * 16384 + b"\r\n", 400),
+                ("absent", b"X-Test: value\x01\r\n", 400),
+                ("start", json_type + json_type + content_length, 400),
+                ("start", json_type + content_length + content_length, 400),
+                ("start", b"Content-Type: application/\tjson\r\n" + content_length, 400),
+                ("start", json_type + content_length + b"X-Test: value\tvalue\r\n", 400),
+                ("start", b"Content-Type:\tapplication/json\t\r\n" + content_length, 422)):
+            with closing(client.connection()) as host:
                 host.connect()
-                host.sock.sendall(f"POST /setup/{route} HTTP/1.1\r\nContent-Type: application/json\r\n".encode()
-                                  + headers + b"\r\n")
+                host.sock.sendall(f"POST /setup/{route} HTTP/1.1\r\n".encode() + headers + b"\r\n" + start_body)
                 response = http.client.HTTPResponse(host.sock)
                 response.begin()
-                c.insist(response.status == 400 and json.loads(response.read()) == {"error": "malformed"},
-                         "setup did not reject invalid, duplicate or oversized headers")
-            finally:
-                host.close()
+                c.insist(response.status == status and json.loads(response.read()) ==
+                         {"error": "malformed" if status == 400 else "attempt"},
+                         "setup did not enforce header whitespace, uniqueness and byte rules")
         entered, release = threading.Event(), threading.Event()
         c.insist(client.start(wire.attempt(), expect=422) == {"error": "attempt"},
                  "guardian accepted a start before preparation")
@@ -229,18 +259,6 @@ def real_node(root, bin, inventory):
             response.begin()
             c.insist(response.status == 400 and json.loads(response.read()) == {"error": "malformed"},
                      "a setup body cut short by the sender was not malformed")
-
-        with closing(client.connection(t.context())) as stalled:
-            stalled.connect()
-            stalled.sock.settimeout(35)
-            stalled.sock.sendall(b"POST /setup/pair HTTP/1.1\r\nContent-Type: application/json\r\n"
-                                 b"Content-Length: 32\r\n\r\n{")
-            c.insist(client.start(wire.attempt(), expect=422) == {"error": "attempt"},
-                     "an incomplete unauthenticated request held the setup permit")
-            response = http.client.HTTPResponse(stalled.sock)
-            response.begin()
-            c.insist(response.status == 408 and json.loads(response.read()) == {"error": "timeout"},
-                     "a setup body stalled past its deadline without the timeout reply")
 
         def hold_backend():
             entered.set()
@@ -350,6 +368,50 @@ def real_node(root, bin, inventory):
     print("CNF-174, CNF-175, CNF-177, CNF-192 and CNF-193: live guardian protocol passed")
 
 
+def wire_deadlines(root, bin, inventory):
+    """A scaled body window expires while a valid preparation waits for Core."""
+    body_millis = 1200
+    with ExitStack() as group:
+        backend = group.enter_context(http.server.ThreadingHTTPServer((l.HOST, 0), l.Fake))
+        group.enter_context(l.backend_running(backend))
+        auth = {"rpc_addr": f"{l.HOST}:{backend.server_port}", "auth": "dGVzdDpwYXNzd29yZA=="}
+        vault = c.create(root, inventory, backends=[auth] * 5, listen_ports=l.available_ports(5),
+                         spawn=l.guardians(root, bin / "btc-policy-node", inventory,
+                                           held=range(5), body_millis=body_millis))
+        for member in vault.members:
+            group.enter_context(member)
+        _, configuration, guardian = next(c.startups(vault))
+        client = guardian.setup
+        with closing(client.connection(t.context())) as stalled:
+            stalled.connect()
+            stalled.sock.settimeout(5)
+            stalled.sock.sendall(b"POST /setup/pair HTTP/1.1\r\nContent-Type: application/json\r\n"
+                                 b"Content-Length: 32\r\n\r\n{")
+            c.insist(client.start(wire.attempt(), expect=422) == {"error": "attempt"},
+                     "an incomplete unauthenticated request held the setup permit")
+            response = http.client.HTTPResponse(stalled.sock)
+            response.begin()
+            c.insist(response.status == 408 and json.loads(response.read()) == {"error": "timeout"},
+                     "a setup body stalled past its deadline without the timeout reply")
+        backend.on_call = lambda: sleep((body_millis + 300) / 1000)
+        attempt = wire.attempt()
+        c.insist(client.prepare(configuration, vault.pins, attempt) == {"ready": attempt},
+                 "a preparation outlasting the body window could not return ready")
+
+
+def memlock_setup(root, bin, inventory):
+    """Run the installed programs with production PIN costs and the ordinary Linux lock limit."""
+    c.insist(os.geteuid() != 0 and resource.getrlimit(resource.RLIMIT_MEMLOCK) == (8388608, 8388608),
+             "the setup memory limit fixture did not run as an ordinary user")
+    effective = next(line.split()[1] for line in Path("/proc/self/status").read_text().splitlines()
+                     if line.startswith("CapEff:"))
+    c.insist(int(effective, 16) == 0, "the setup memory limit fixture had capabilities")
+    with k.ceremony(root, bin / "btc-policy-node", bin / "btc-policy-operator", inventory,
+                    ports=l.available_ports(3), backends=["127.0.0.1:8332"] * 3, hosts=["127.0.0.1"] * 3,
+                    flags=(), pins=(b'test "Normal"', "test \\ Duress π".encode())) as vault:
+        c.insist(len(vault.manifest["nodes"]) == 3, "setup under the ordinary locked-memory limit failed")
+
+
 def coordinator(root, bin, inventory):
     operator = bin / "btc-policy-operator"
     key = root / "key"
@@ -372,7 +434,7 @@ def coordinator(root, bin, inventory):
                 c.insist(not pending[0], "the coordinator did not read from the input pipe")
                 child.send_signal(signal.SIGTERM)
                 _, err = child.communicate(timeout=5)
-                c.insist(child.returncode == 1 and b"setup interrupted" in err and b"Nothing was started" in err
+                c.insist(child.returncode == 1 and b"setup interrupted" in err and b"Setup started no guardian" in err
                          and not output.exists(), "an interrupted setup input did not report that nothing started")
             finally:
                 if child.poll() is None:
@@ -420,9 +482,23 @@ def coordinator(root, bin, inventory):
         peers = [group.enter_context(wire.Stub(held)) for held in keys]
         source = spec | {"read_auth": True, "guardians": [peer.code for peer in peers]}
         out = root / "read-parent"
-        result = k.setup_run(operator, root, key, out, source, typed, bearer_file=shared / "bearers")
-        c.insist(result.returncode == 1 and b"writable by group or other" in result.stderr and not out.exists()
+        result = k.setup_run(operator, root, key, out, source, typed, bearer_file=shared / "bearers",
+                             flags=("--allow-shared-parent",))
+        c.insist(result.returncode == 1 and b"--allow-shared-parent does not cover the read credential parent" in result.stderr
+                 and b"writable by group or other" in result.stderr and not out.exists()
                  and all(not peer.calls for peer in peers), "a group-writable read credential parent reached pairing")
+    directory, env = modeless_parent(root)
+    with ExitStack() as group:
+        peers = [group.enter_context(wire.Stub(held)) for held in keys]
+        source = spec | {"read_auth": True, "guardians": [peer.code for peer in peers]}
+        out = root / "modeless-credential"
+        result = k.setup_run(operator, root, key, out, source, typed, bearer_file=directory / "bearers",
+                             flags=("--allow-shared-parent",), env=env)
+        c.insist(result.returncode == 1 and b"keeps no meaningful mode bits" not in result.stderr
+                 and b"is on a filesystem with no meaningful mode bits" in result.stderr
+                 and b"--allow-shared-parent does not cover the read credential parent" in result.stderr
+                 and not out.exists() and all(not peer.calls for peer in peers),
+                 "the flag admitted a mode-less read credential parent")
     for name, edit in (("read_auth", lambda source, _: source.update(read_auth="true")),
                        ("unknown", lambda source, _: source["policy"].update(credential="synthetic")),
                        ("coordinator", lambda source, _: source.update(coordinator_auth_pubkey=user))):
@@ -475,7 +551,7 @@ def coordinator(root, bin, inventory):
              "the escape lock display did not mask the unused sequence bits")
     out, result, _ = run("terminal-interrupt", terminal="interrupt")
     c.insist(result.returncode == 1 and b"setup interrupted" in result.stderr and
-             b"Nothing was started" in result.stderr and not out.exists(),
+             b"Setup started no guardian" in result.stderr and not out.exists(),
              "interrupting PIN entry did not stop setup before publication")
     out, result, peers = run("bad-signature", change=lambda _, route, __:
                              (200, {"endorsement": "00"}) if route == "endorse" else NotImplemented)
@@ -522,66 +598,29 @@ def coordinator(root, bin, inventory):
     out, result, peers = run("different-attempt", change=lambda _, route, __:
                               (422, {"error": "attempt"}) if route == "start" else NotImplemented)
     c.insist(result.returncode == 1 and b"Another setup run reached a guardian" in result.stderr and
-             b"only if no other run reported the vault ready" in result.stderr and (out / "sealed").is_dir(),
+             b"only if no other run has said that the vault is ready" in result.stderr and (out / "sealed").is_dir(),
              "another attempt did not give the conditional stop instruction")
+    already_serving = wire.attempt()
+
+    def overtaken(peer, route, body):
+        if route != "prepare":
+            return NotImplemented
+        answer = peer.answer(route, body)
+        peer.started = already_serving
+        peer.refuse_setup = True
+        return answer
+
+    out, result, peers = run("already-serving", change=overtaken)
+    c.insist(result.returncode == 1 and b"Another setup run reached a guardian" in result.stderr
+             and b"only if no other run has said that the vault is ready" in result.stderr
+             and b"Setup started no guardian" not in result.stderr and all("start" not in peer.calls for peer in peers),
+             "health did not identify a completed setup that refused every setup handshake")
+
     out, result, peers = run("bad-start", change=lambda _, route, __:
                               (400, {"error": "malformed"}) if route == "start" else NotImplemented)
     c.insist(result.returncode == 1 and b"/setup/start refused (malformed)" in result.stderr and
              all(peer.calls.count("start") == 1 for peer in peers), "a terminal start refusal was hidden or retried")
 
-    for sent in (False, True):
-        received = threading.Event()
-        release = threading.Event()
-
-        def suspend(peer, route, body):
-            if not sent and route == "prepare":
-                answer = peer.answer(route, body)
-                peer.refuse_connections = True
-                return answer
-            if sent and route == "start":
-                received.set()
-                release.wait(15)
-                return None
-            return NotImplemented
-
-        with ExitStack() as group:
-            peers = [group.enter_context(wire.Stub(held, change=suspend)) for held in keys]
-            source = copy.deepcopy(spec) | {"guardians": [peer.code for peer in peers]}
-            output = root / f"interrupted-{sent}"
-            file, fd = group.enter_context(wire.memory_input(c.dump(source).encode()))
-            with subprocess.Popen([operator, "setup", "--key", key, "--input", file, "--out", output],
-                                  env={}, stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.PIPE,
-                                  pass_fds=(fd,)) as child:
-                try:
-                    child.stdin.write(typed)
-                    child.stdin.flush()
-                    if sent:
-                        c.insist(received.wait(15), "fixture did not receive a start")
-                        before = b""
-                    else:
-                        before = b""
-                        prompt = b"/setup/start and /healthz"
-                        until = monotonic() + 15
-                        while prompt not in before:
-                            ready = select.select([child.stderr], [], [], max(0, until - monotonic()))[0]
-                            c.insist(ready, "fixture did not enter the start phase")
-                            chunk = os.read(child.stderr.fileno(), 4096)
-                            c.insist(chunk, "setup ended before entering the start phase")
-                            before += chunk
-                    child.send_signal(signal.SIGTERM if sent else signal.SIGINT)
-                    out, err = child.communicate(timeout=15)
-                    err = before + err
-                    advice = b"Stop every guardian" if sent else b"Nothing was started"
-                    c.insist(child.returncode == 1 and b"setup interrupted" in err and advice in err and
-                             b"Do not fund this set" in err and b"Vault ready" not in out,
-                             "the interrupted coordinator gave the wrong instructions for its start phase")
-                    if not sent:
-                        c.insist(b"Stop every guardian" not in err and all("start" not in peer.calls for peer in peers),
-                                 "a failed connection counted as a sent start")
-                finally:
-                    release.set()
-                    if child.poll() is None:
-                        child.kill()
     rival_pins = [b"41768422", b"28361518"]
     preferred = {held: (pins if index else rival_pins)[0].decode() for index, held in enumerate(keys)}
     ready = {held: threading.Barrier(2, timeout=15) for held in keys}
@@ -609,17 +648,106 @@ def coordinator(root, bin, inventory):
     print("CNF-82, CNF-83, CNF-84, CNF-194 and CNF-195: coordinator setup passed")
 
 
+def interruption(root, operator, key, keys, spec, typed, host):
+    for sent in (False, True):
+        received = threading.Event()
+        release = threading.Event()
+
+        def suspend(peer, route, body):
+            if not sent and route == "prepare":
+                answer = peer.answer(route, body)
+                peer.refuse_connections = True
+                return answer
+            if sent and route == "start":
+                received.set()
+                release.wait(15)
+                return None
+            return NotImplemented
+
+        with ExitStack() as group:
+            peers = [group.enter_context(wire.Stub(held, change=suspend, host=host)) for held in keys]
+            source = spec | {"guardians": [peer.code for peer in peers]}
+            output = root / f"interrupted-{sent}"
+            bearer = root / f"bearers-{sent}"
+            file, fd = group.enter_context(wire.memory_input(c.dump(source).encode()))
+            with subprocess.Popen([operator, "setup", "--key", key, "--input", file, "--out", output,
+                                   "--read-credential-out", bearer],
+                                  env={}, stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.PIPE,
+                                  pass_fds=(fd,)) as child:
+                try:
+                    child.stdin.write(typed)
+                    child.stdin.flush()
+                    if sent:
+                        c.insist(received.wait(15), "fixture did not receive a start")
+                        before = b""
+                    else:
+                        before = b""
+                        prompt = b"/setup/start and /healthz"
+                        until = monotonic() + 15
+                        while prompt not in before:
+                            ready = select.select([child.stderr], [], [], max(0, until - monotonic()))[0]
+                            c.insist(ready, "fixture did not enter the start phase")
+                            chunk = os.read(child.stderr.fileno(), 4096)
+                            c.insist(chunk, "setup ended before entering the start phase")
+                            before += chunk
+                    child.send_signal(signal.SIGTERM if sent else signal.SIGINT)
+                    out, err = child.communicate(timeout=15)
+                    err = before + err
+                    advice = b"Stop every guardian" if sent else b"Setup started no guardian"
+                    c.insist(child.returncode == 1 and b"setup interrupted" in err and advice in err and
+                             b"Do not fund this set" in err and b"Vault ready" not in out,
+                             "the interrupted coordinator gave the wrong instructions for its start phase")
+                    if sent:
+                        c.insist(b"only if no other run has said that the vault is ready" in err,
+                                 "an interrupted start omitted the condition on stopping guardians")
+                    c.insist(bearer.is_file() and (output / "sealed").is_dir()
+                             and os.fsencode(output / "sealed") in err and os.fsencode(bearer) in err,
+                             "an interrupted setup did not name both artifacts for removal")
+                    if not sent:
+                        c.insist(b"Stop every guardian" not in err and all("start" not in peer.calls for peer in peers),
+                                 "a failed connection counted as a sent start")
+                finally:
+                    release.set()
+                    if child.poll() is None:
+                        child.kill()
+
+
+def routable_interruption(root, bin, inventory):
+    host = "192.0.2.71"
+    subprocess.run(["ip", "link", "set", "lo", "up"], check=True)
+    subprocess.run(["ip", "address", "add", f"{host}/32", "dev", "lo"], check=True)
+    operator = bin / "btc-policy-operator"
+    key = root / "key"
+    public = k.run([operator, "key", "new", "--out", key], cwd=root).stdout.split()[1].decode()
+    keys = [c.HeldKey(c.held_parent(inventory)) for _ in range(3)]
+    user, *cold = [c.public(c.secret(inventory)).hex() for _ in range(4)]
+    escape, hot = (c.destination(inventory, k.POLICY["max_derivation_index"]).descriptor for _ in range(2))
+    spec = dict(network="regtest", user_pubkey=user, recovery_pubkeys=cold, recovery_timelock=c.RECOVERY_LOCK,
+                coordinator_auth_pubkey=public, escape_descriptor=escape, hot_allowlist=[hot], policy=k.POLICY,
+                read_auth=True)
+    interruption(root, operator, key, keys, spec, b"yes\nyes\n1234\n1234\n5678\n5678\n", host)
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--bin", type=Path, default=l.BIN)
-    parser.add_argument("--only", choices=("real", "coordinator", "vectors"))
+    checks = {"real": real_node, "coordinator": coordinator, "deadlines": wire_deadlines,
+              "memlock": memlock_setup, "routable-interruption": routable_interruption}
+    parser.add_argument("--only", choices=("vectors", *checks))
     args = parser.parse_args()
     inventory = []
     bin = args.bin.resolve()
     with c.ram_folder("policy-setup-") as root, l.stopping_guardians():
         if args.only in (None, "vectors"):
             vectors(root, bin)
-        for name, check in (("real", real_node), ("coordinator", coordinator)):
+        if args.only is None:
+            command = [sys.executable, "-I", __file__, "--bin", bin, "--only"]
+            subprocess.run(["prlimit", "--memlock=8388608", *command, "memlock"], check=True, timeout=180)
+            sandbox = Path(__file__).with_name("live-ram.sh")
+            subprocess.run(["sh", sandbox, "--net", *command, "routable-interruption"], check=True, timeout=90)
+        for name, check in checks.items():
+            if args.only is None and name in ("memlock", "routable-interruption"):
+                continue
             if args.only in (None, name):
                 folder = root / name
                 folder.mkdir()

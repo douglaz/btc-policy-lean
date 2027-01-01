@@ -51,6 +51,7 @@ def run : List String → IO UInt32
   | ["scalar-check", hex] => Kdf.scalarCheck hex
   | ["slot-heap"] => Kdf.slotHeap
   | "guardian" :: "0" :: host => Kdf.guardian host
+  | "guardian" :: "body-window" :: millis :: host => Kdf.guardian host (bodyMillis := millis.toNat!.toUInt64)
   | "guardian" :: "6" :: quick :: poll :: stall :: retry :: retryMax :: refresh :: host =>
     Kdf.guardian host ⟨quick.toNat!, poll.toNat!, stall.toNat!, retry.toNat!, retryMax.toNat!, refresh.toNat!⟩
   | ["kdf-timing", file] => Kdf.timing file

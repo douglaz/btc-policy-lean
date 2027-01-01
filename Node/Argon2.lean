@@ -19,21 +19,36 @@ private def put32 (bytes : ByteArray) (offset : Nat) (value : UInt32) : ByteArra
   let bytes := put bytes (offset + 2) (value >>> 16).toUInt8
   put bytes (offset + 3) (value >>> 24).toUInt8
 
+private def initialHeader (p : Params) (input : ByteArray) : ByteArray := Id.run do
+  let input := put32 input 0 p.lanes
+  let input := put32 input 4 p.outputBytes
+  let input := put32 input 8 p.memoryKiB
+  let input := put32 input 12 p.passes
+  let input := put32 input 16 p.version
+  return put32 input 20 2
+
 private def initialInput (p : Params) (password salt secret associated : @& ByteArray) :
     ByteArray := Id.run do
-  let mut input := buffer (40 + password.size + salt.size + secret.size + associated.size)
-  input := put32 input 0 p.lanes
-  input := put32 input 4 p.outputBytes
-  input := put32 input 8 p.memoryKiB
-  input := put32 input 12 p.passes
-  input := put32 input 16 p.version
-  input := put32 input 20 2
+  let mut input := initialHeader p (buffer (40 + password.size + salt.size + secret.size + associated.size))
   let mut offset := 24
   for bytes in [password, salt, secret, associated] do
     input := put32 input offset bytes.size.toUInt32
     input := bytes.copySlice 0 input (offset + 4) bytes.size
     offset := offset + 4 + bytes.size
   return input
+
+private def withLockedInitial (p : Params) (password salt secret associated : @& ByteArray)
+    (use : ByteArray → BaseIO Unit → IO α) : IO α := do
+  let size := 40 + password.size + salt.size + secret.size + associated.size
+  let some input ← Secret.Locked.allocate size.toUInt32
+    | throw (IO.userError "could not lock the Argon2id input")
+  try
+    let mut offset ← input.appendAt 0 (initialHeader p (buffer 24))
+    for bytes in [password, salt, secret, associated] do
+      offset ← input.appendAt offset (put32 (buffer 4) 0 bytes.size.toUInt32)
+      offset ← input.appendAt offset bytes
+    input.withView fun bytes => use bytes input.wipe
+  finally input.wipe
 
 /-- Long-output part of RFC 9106 H'. Each intermediate digest is scoped and wiped. -/
 private def extend (steps remaining offset : Nat) (digest : @& ByteArray)
@@ -732,7 +747,7 @@ private def valid (p : Params) (password salt secret associated : @& ByteArray) 
     for the work in `use`; it and the internal work buffers are then wiped. -/
 def withDigest (p : Params) (password salt secret associated : @& ByteArray)
     (use : ByteArray → IO α)
-    (phase : String → IO Unit := fun _ => pure ()) : IO α := do
+    (phase : String → IO Unit := fun _ => pure ()) (lockInput := false) : IO α := do
   if !valid p password salt secret associated then throw (IO.userError "Argon2id parameters out of range")
   let lanes := p.lanes.toNat
   let segment := p.memoryKiB.toNat / (4 * lanes)
@@ -740,15 +755,15 @@ def withDigest (p : Params) (password salt secret associated : @& ByteArray)
   let totalBlocks := lanes * laneBlocks
   let nU := totalBlocks.toUSize
   if hNU : nU.toNat = totalBlocks then
-    let input := initialInput p password salt secret associated
-    let initMat ←
-      try
-        Blake2b.withDigest input 64 fun initial => do
-          Secret.wipe input
-          initMatrix (Array.replicate totalBlocks zeroBlock) Array.size_replicate initial lanes laneBlocks
-      catch error =>
-        Secret.wipe input
-        throw error
+    let makeMatrix (input : ByteArray) (wipeInput : BaseIO Unit) :=
+      Blake2b.withDigest input 64 (lockTail := lockInput) fun initial => do
+        wipeInput
+        initMatrix (Array.replicate totalBlocks zeroBlock) Array.size_replicate initial lanes laneBlocks
+    let initMat ← if lockInput then
+        withLockedInitial p password salt secret associated makeMatrix
+      else
+        let input := initialInput p password salt secret associated
+        try makeMatrix input (Secret.wipe input) finally Secret.wipe input
     let mut matrix := initMat
     let mut addr := zeroBlock
     try phase "initialize"

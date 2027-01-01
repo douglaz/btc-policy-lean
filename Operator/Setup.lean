@@ -97,7 +97,7 @@ private def Peer.make (auth : Secret.Key) (seed : Secret.Locked)
   return ⟨code.endpoints, guard.linker (some tls), code.tlsKey⟩
 
 private def exchange (peer : Peer) (route : SetupWire.Route) (body : ByteArray) (deadline : Nat)
-    (beforeWrite : IO (Option Nat) := pure (some deadline)) : IO (Option (Nat × ByteArray)) := do
+    (fence : Http.WriteFence := Http.WriteFence.allow) : IO (Option (Nat × ByteArray)) := do
   if body.size > route.bound then return none
   for endpoint in peer.endpoints do
     let now ← IO.monoMsNow
@@ -106,10 +106,9 @@ private def exchange (peer : Peer) (route : SetupWire.Route) (body : ByteArray) 
     try
       let head := s!"POST {route.path} HTTP/1.1\r\nHost: {endpoint}\r\nContent-Type: application/json\r\n" ++
         s!"Content-Length: {body.size}\r\nConnection: close\r\n\r\n"
-      let some until_ ← beforeWrite | return none
-      let left := until_ - (← IO.monoMsNow)
+      let left := deadline - (← IO.monoMsNow)
       unless left > 0 && (← link.arm left.toUInt64) do continue
-      let result ← (Http.roundTrip link head.toUTF8 body 4096).run
+      let result ← (Http.roundTrip link head.toUTF8 body 4096 (fence := fence)).run
       if let .ok answer := result then return some answer
     finally link.close
   return none
@@ -127,20 +126,18 @@ private def reason (status : Nat) (bytes : ByteArray) : String := Id.run do
   return (choices.find? (field.matches bytes ·)).getD "unrecognized reply"
 
 private def request (index : Nat) (peer : Peer) (route : SetupWire.Route) (body : ByteArray) : Run ByteArray := do
-  try
-    emit s!"Waiting for guardian {index} {route.path}"
-    let deadline := (← IO.monoMsNow) + (if route == .prepare then 300000 else 60000)
-    repeat
-      let answer ← exchange peer route body deadline
-      let some (status, bytes) := answer | throw s!"guardian {index} {route.path} gave no answer"
-      if status == 200 then return bytes
-      let word := reason status bytes
-      Secret.wipe bytes
-      unless status == 503 && word == "busy" && (← IO.monoMsNow) + 500 < deadline do
-        throw s!"guardian {index} {route.path} refused ({word})"
-      IO.sleep 500
-    throw s!"guardian {index} {route.path} timed out"
-  finally Secret.wipe body
+  emit s!"Waiting for guardian {index} {route.path}"
+  let deadline := (← IO.monoMsNow) + (if route == .prepare then 300000 else 60000)
+  repeat
+    let answer ← exchange peer route body deadline
+    let some (status, bytes) := answer | throw s!"guardian {index} {route.path} gave no answer"
+    if status == 200 then return bytes
+    let word := reason status bytes
+    Secret.wipe bytes
+    unless status == 503 && word == "busy" && (← IO.monoMsNow) + 500 < deadline do
+      throw s!"guardian {index} {route.path} refused ({word})"
+    IO.sleep 500
+  throw s!"guardian {index} {route.path} timed out"
 
 private def pair (key : Secret.Key) (codes : List SetupWire.Code) (spec : Ceremony.Spec) :
     Run (Ceremony.Spec × List Peer) := do
@@ -156,7 +153,7 @@ private def pair (key : Secret.Key) (codes : List SetupWire.Code) (spec : Ceremo
         pure (Secret.frameHex
           s!"\{\"protocol_version\":{Encoding.wireRevision},\"secret\":\"".toUTF8 raw
           s!"\",\"coordinator_auth_pubkey\":\"{spec.coordinator}\"}".toUTF8)
-      let bytes ← request index peer .pair body
+      let bytes ← try request index peer .pair body finally Secret.wipe body
       try
         let unknown := s!"guardian {index} gave an unrecognized pairing reply"
         let .ok bundle := StrictJson.parse ((String.fromUTF8? bytes).getD "") | throw unknown
@@ -190,7 +187,7 @@ private def signature (index : Nat) (peer : Peer) (manifest : ArtifactSchema.Man
 
 private def pin (label : String) : Run Secret.Locked := do
   let some first ← Secret.readLockedLine s!"{label} PIN\n" 63 | throw "could not read the PIN"
-  let valid ← first.withBytes (α := Bool) (fun bytes => pure (SetupWire.pinValid bytes))
+  let valid ← first.withView (α := Bool) (fun bytes => pure (SetupWire.pinValid bytes))
   unless valid do
     first.wipe
     throw "a PIN must contain 1 to 63 UTF-8 bytes"
@@ -208,17 +205,34 @@ private def prepare (index : Nat) (peer : Peer) (check : String) (attempt : Byte
   let attemptText := hexEncode attempt
   let head := "{\"check\":" ++ Json.quote check ++ ",\"attempt\":" ++ Json.quote attemptText ++
     ",\"endorsements\":" ++ Json.array (signatures.map Json.quote) ++ ",\"normal_pin\":"
-  let body ← normal.withBytes (α := ByteArray) fun normal => duress.withBytes fun duress =>
-    Secret.withBytes (Secret.quoteJson normal) fun normalText =>
-      Secret.withBytes (Secret.quoteJson duress) fun duressText => do
-        let fields := [head.toUTF8, normalText, ",\"duress_pin\":".toUTF8, duressText]
-        match bearer with
-        | none => pure (Secret.joined (fields ++ ["}".toUTF8]))
-        | some bearer =>
-          bearer.withBytes fun raw =>
-            Secret.withBytes (Secret.hexBytes raw) fun credential =>
-              pure (Secret.joined (fields ++ [",\"read_credential\":\"".toUTF8, credential, "\"}".toUTF8]))
-  let answer ← request index peer .prepare body
+  let comma := ",\"duress_pin\":".toUTF8
+  let credentialHead := ",\"read_credential\":\"".toUTF8
+  let send : IO (Except String ByteArray) := normal.withView fun normal => duress.withView fun duress => do
+    let secretSize := if bearer.isSome then credentialHead.size + 65 else 0
+    let size := head.utf8ByteSize + Secret.jsonQuotedSize normal + comma.size +
+      Secret.jsonQuotedSize duress + secretSize + 1
+    if size > SetupWire.Route.prepare.bound then return .error "preparation request exceeds its length bound"
+    let some body ← Secret.Locked.allocate size.toUInt32 | return .error "could not lock the preparation request"
+    try
+      let offset ← body.appendAt 0 head.toUTF8
+      let offset ← body.quoteAt offset normal
+      let offset ← body.appendAt offset comma
+      let mut offset ← body.quoteAt offset duress
+      if let some value := bearer then
+        offset ← body.appendAt offset credentialHead
+        let at_ := offset
+        value.withView fun bytes => do
+          let hex := "0123456789abcdef".toUTF8
+          for i in [:bytes.size] do
+            let byte := Secret.byteAt bytes i
+            body.put (at_ + 2 * i).toUInt32 (Secret.byteAt hex (byte >>> 4).toNat)
+            body.put (at_ + 2 * i + 1).toUInt32 (Secret.byteAt hex (byte &&& 15).toNat)
+        body.put (offset + 64).toUInt32 34
+        offset := offset + 65
+      body.put offset.toUInt32 125
+      body.withView fun bytes => (request index peer .prepare bytes).run
+    finally body.wipe
+  let answer ← ExceptT.mk send
   try
     let unreadable := s!"guardian {index} gave an unrecognized preparation reply"
     let .ok #[field] := Wire.fields answer [("ready", .string 64)] | throw unreadable
@@ -282,16 +296,15 @@ private def startOne (net : Net) (index : Nat) (peer : Peer) (attempt : ByteArra
     let deadline ← started.atomically (return (← get).getD firstContact)
     if deadline ≤ now || (← Secret.interrupted) then return .error .expired
     if !acknowledged then
-      let beforeWrite : IO (Option Nat) := do
-        if ← Secret.interrupted then return none
+      let roundDeadline := min deadline (now + 60000)
+      let fence : Http.WriteFence := fun write => started.atomically do
+        let current ← get
         let now ← IO.monoMsNow
-        started.atomically do
-          let current ← get
-          let deadline := current.getD (now + 300000)
-          if deadline ≤ now || (current.isNone && firstContact ≤ now) then return none
-          set (some deadline)
-          return some (min deadline (now + 60000))
-      if let some (status, bytes) ← exchange peer .start body deadline beforeWrite then
+        if roundDeadline ≤ now || current.any (· ≤ now) || (← Secret.interrupted) then return none
+        let admitted ← write
+        if admitted.isSome && current.isNone then set (some (now + 300000))
+        return admitted
+      if let some (status, bytes) ← exchange peer .start body roundDeadline fence then
         let result ← Secret.withBytes (α := Except StartFailure Bool) bytes fun bytes => do
           if status == 200 then
             let .ok #[field] := Wire.fields bytes [("started", .string 64)] | return .error (.refused "unrecognized reply")
@@ -336,21 +349,21 @@ private def parentOf (path : System.FilePath) : Run System.FilePath :=
 
 private def output (out : System.FilePath) (bearers : Option String) (readAuth shared : Bool) : Run (List String) := do
   unless ← Secret.pathAbsent out.toString do throw s!"output folder {out} already exists or is inaccessible"
-  let mut notes ← Ceremony.checkNamespace (out.parent.getD ".") shared
+  let notes ← Ceremony.checkNamespace (out.parent.getD ".") shared
   unless readAuth == bearers.isSome do throw "--read-credential-out is required exactly when read_auth is true"
   if let some path := bearers then
     unless ← Secret.pathAbsent path do throw s!"read credential path {path} already exists or is inaccessible"
     let leaf := (out.toString.splitOn "/").getLast?.getD ""
     let outArea := (← parentOf out) / leaf
     let bearerArea ← parentOf path
-    notes := notes ++ (← Ceremony.checkNamespace bearerArea shared)
+    try discard (Ceremony.checkNamespace bearerArea false (canOverride := false))
+    catch reason => throw (reason ++ ". --allow-shared-parent does not cover the read credential parent.")
     unless bearerArea != outArea && !begins bearerArea.toString (outArea.toString ++ "/") do
       throw "the read credential file must be outside --out"
   return notes
 
 def run (keyPath folder : String) (input bearerPath : Option String) (allowShared : Bool) : Run String := do
   unless ← Secret.watchInterrupt do throw "could not install setup interruption handling"
-  unless ← Secret.lockProcess true do throw "could not lock the coordinator setup memory"
   let out := Ceremony.withoutTrailingSlash folder
   let published ← IO.mkRef false
   let wroteBearers ← IO.mkRef false
@@ -418,11 +431,11 @@ def run (keyPath folder : String) (input bearerPath : Option String) (allowShare
   let reason ← if ← Secret.interrupted then pure "setup interrupted" else pure reason
   let mut next := []
   if ← other.get then
-    next := ["Another setup run reached a guardian. Stop every guardian and begin again only if no other run reported the vault ready."]
+    next := ["Another setup run reached a guardian. Stop every guardian and begin again only if no other run has said that the vault is ready."]
   else if ← started.atomically (return (← get).isSome) then
-    next := ["Stop every guardian and begin again with new guardians."]
+    next := ["Stop every guardian and begin again only if no other run has said that the vault is ready."]
   else
-    next := ["Nothing was started. Run setup again with the same coordinator key, the living guardians and a new output folder."]
+    next := ["Setup started no guardian. Run setup again with the same coordinator key, the living guardians and a new output folder."]
   if ← published.get then
     next := next ++ [s!"Do not fund this set. Remove {out / "sealed"}."]
   if ← wroteBearers.get then

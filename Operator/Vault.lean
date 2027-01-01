@@ -308,7 +308,6 @@ def loadKey (path what : String) : Run Node.Secret.Key := do
     for the test signer. A user or recovery key of a real vault comes from the signer that
     holds it, never from here. -/
 def newKey (path : String) (draw : BaseIO (Option ByteArray) := Node.Secret.randomBytes 32) : Run String := do
-  unless ← Node.Secret.lockProcess true do throw "could not lock the key generation memory"
   for _ in [:64] do
     let some scalar ← draw | throw "no randomness"
     try

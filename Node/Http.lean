@@ -101,6 +101,10 @@ opaque Link.armFromArrival (link : @& Link) (millis : UInt64) : BaseIO Bool := p
 @[extern "btc_policy_node_link_deadline_passed"]
 opaque Link.deadlinePassed (link : @& Link) : BaseIO Bool := pure false
 
+/-- One read into the caller's final buffer. Complete is 1, early input end is 2. -/
+@[extern "btc_policy_node_link_fill_locked"]
+opaque Link.fillLocked (link : @& Link) (body : @& Secret.Locked) : BaseIO UInt8 := pure 0
+
 /-- The TLS public key of a 32-byte seed, as a configuration pins it. -/
 @[extern "btc_policy_node_tls_public"]
 opaque Tls.seedPublic (seed : @& ByteArray) : BaseIO (Option ByteArray) := pure none
@@ -374,14 +378,18 @@ def request (bytes : @& ByteArray) (limit : Nat) (credential : @& ByteArray := .
     unless index < colon && colon < finish && Secret.byteAt bytes colon == 58 do none
     for offset in [colon + 1:finish] do
       let byte := Secret.byteAt bytes offset
-      if byte == 10 || (setup && (byte < 32 || byte == 127)) then none
+      if byte == 10 then none
     let nameIs := fun (name : String) => name.utf8ByteSize == colon - index &&
       matchesAscii bytes index name.toUTF8 true
-    let blank := fun i => let b := Secret.byteAt bytes i; b == 32 || b == 9 || b == 13
+    let blank := fun i => let b := Secret.byteAt bytes i; b == 32 || b == 9 || (!setup && b == 13)
     let mut start := colon + 1
     let mut end_ := finish
     while start < end_ && blank start do start := start + 1
     while start < end_ && blank (end_ - 1) do end_ := end_ - 1
+    if setup then
+      for offset in [start:end_] do
+        let byte := Secret.byteAt bytes offset
+        if byte < 32 || byte == 127 then none
     if nameIs "transfer-encoding" then none
     if nameIs "content-length" then
       lengthCount := lengthCount + 1
@@ -619,8 +627,9 @@ def postOperator (link : Link) (endpoint : String) (payload : ByteArray) (limit 
     exportMs
 
 /-- One request with a caller-built head on a link the caller opened, with any reply status. -/
-def roundTrip (link : Link) (head payload : ByteArray) (limit : Nat) (toEnd := false) : Call (Nat × ByteArray) :=
-  linkedExchange link head payload WriteFence.allow
+def roundTrip (link : Link) (head payload : ByteArray) (limit : Nat) (toEnd := false)
+    (fence := WriteFence.allow) : Call (Nat × ByteArray) :=
+  linkedExchange link head payload fence
     (fun read => receiveResponse read limit false (fun status body => pure (status, body)) (toEnd := toEnd))
 
 def post (endpoint path auth : String) (payload : ByteArray) (limit millis : Nat) (fence : WriteFence)

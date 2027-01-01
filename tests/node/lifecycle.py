@@ -236,21 +236,25 @@ class Guardian(Node):
 class HeldGuardian(Guardian):
     """A node-test guardian whose parent draw is known to its test."""
 
-    def __init__(self, folder, parent, *, limits=(), **options):
+    def __init__(self, folder, parent, *, limits=(), body_millis=None, **options):
         self.scalar = c.guardian_steps(parent)[1]
-        args = [options.pop("test", BIN / "node-test"), "guardian", str(len(limits)), *map(str, limits)]
+        args = [options.pop("test", BIN / "node-test"), "guardian"]
+        args += ([str(len(limits)), *map(str, limits)] if body_millis is None else
+                 ["body-window", str(body_millis)])
         super().__init__(folder=folder, command=args, extra_input=parent.hex().encode() + b"\n", **options)
 
 
 def guardians(root, binary, inventory, *, held=(), wrap=lambda index: list, name="guardian",
-              flags=("--allow-weak-kdf",), limits=(), escape=None, listen=lambda index, port: None):
+              flags=("--allow-weak-kdf",), limits=(), body_millis=None, escape=None, listen=lambda index, port: None):
     def spawn(index, _, endpoints, backend, coordinator):
         folder = root / f"{name}-{index}"
-        options = dict(binary=binary, endpoints=endpoints, backend=backend, wrap=wrap(index), flags=flags,
+        options = dict(binary=binary, test=binary.with_name("node-test"), endpoints=endpoints, backend=backend,
+                       wrap=wrap(index), flags=flags,
                        escape=escape, listen=listen(index, int(endpoints[0].rsplit(":", 1)[1])))
         if index in held:
-            guardian = HeldGuardian(folder, c.held_parent(inventory), limits=limits, **options)
+            guardian = HeldGuardian(folder, c.held_parent(inventory), limits=limits, body_millis=body_millis, **options)
         else:
+            del options["test"]
             guardian = Guardian(folder=folder, **options)
         guardian.pair(coordinator)
         return guardian

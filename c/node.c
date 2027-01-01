@@ -63,11 +63,6 @@ LEAN_EXPORT uint8_t btc_policy_node_interrupted(void)
     return atomic_load(&interrupted);
 }
 
-LEAN_EXPORT uint8_t btc_policy_node_lock_process(uint8_t future)
-{
-    return mlockall(MCL_CURRENT | MCL_ONFAULT | (future ? MCL_FUTURE : 0)) == 0;
-}
-
 LEAN_EXPORT uint8_t btc_policy_node_pairing_output(void)
 {
     struct stat info;
@@ -618,7 +613,7 @@ LEAN_EXPORT uint8_t btc_policy_node_link_begin(b_lean_obj_arg handle, b_lean_obj
     bool registered = link->slot >= 0;
     if (!link_register(link, guard))
         return 0;
-    if ((atomic_load(&guard->cell) & GUARD_POISONED) != 0) {
+    if ((atomic_load(&guard->cell) & GUARD_POISONED) != 0 || atomic_load(&interrupted)) {
         if (!registered)
             link_unregister(link);
         return 0;
@@ -649,35 +644,38 @@ LEAN_EXPORT uint8_t btc_policy_node_link_finish(b_lean_obj_arg handle)
     return sent;
 }
 
-LEAN_EXPORT lean_obj_res btc_policy_node_link_recv(b_lean_obj_arg handle, uint32_t count)
+static ssize_t link_read_into(struct link *link, unsigned char *bytes, uint32_t count)
 {
-    struct link *link = lean_get_external_data(handle);
-    lean_object *bytes = lean_alloc_sarray(1, 0, count);
     while (link->fd >= 0 && link->ssl != NULL) {
         ERR_clear_error();
-        int got = SSL_read(link->ssl, lean_sarray_cptr(bytes), count > INT_MAX ? INT_MAX : (int)count);
-        /* An orderly close reads as the end of the stream, like a plaintext one. */
+        int got = SSL_read(link->ssl, bytes, count > INT_MAX ? INT_MAX : (int)count);
         int why = got > 0 ? SSL_ERROR_NONE : tls_error(link, got);
-        if (got > 0 || why == SSL_ERROR_ZERO_RETURN) {
-            lean_to_sarray(bytes)->m_size = got > 0 ? (size_t)got : 0;
-            RESULT(some, 1, bytes);
-            return some;
-        }
+        if (got > 0 || why == SSL_ERROR_ZERO_RETURN)
+            return got > 0 ? got : 0;
         if (!tls_retry(link, why, true))
             break;
     }
     while (link->fd >= 0 && link->ssl == NULL && link_wait(link, POLLIN)) {
-        ssize_t got = recv(link->fd, lean_sarray_cptr(bytes), count, MSG_DONTWAIT);
-        if (got >= 0) {
-            lean_to_sarray(bytes)->m_size = (size_t)got;
-            RESULT(some, 1, bytes);
-            return some;
-        }
+        ssize_t got = recv(link->fd, bytes, count, MSG_DONTWAIT);
+        if (got >= 0)
+            return got;
         if (errno != EINTR && errno != EAGAIN && errno != EWOULDBLOCK)
             break;
     }
-    lean_dec(bytes);
-    return lean_box(0);
+    return -1;
+}
+
+LEAN_EXPORT lean_obj_res btc_policy_node_link_recv(b_lean_obj_arg handle, uint32_t count)
+{
+    lean_object *bytes = lean_alloc_sarray(1, 0, count);
+    ssize_t got = link_read_into(lean_get_external_data(handle), lean_sarray_cptr(bytes), count);
+    if (got < 0) {
+        lean_dec(bytes);
+        return lean_box(0);
+    }
+    lean_to_sarray(bytes)->m_size = (size_t)got;
+    RESULT(some, 1, bytes);
+    return some;
 }
 
 LEAN_EXPORT uint8_t btc_policy_node_link_deadline_passed(b_lean_obj_arg handle)
@@ -768,6 +766,7 @@ LEAN_EXPORT lean_obj_res btc_policy_node_key_load(b_lean_obj_arg source)
         status = 2;
         if (key != MAP_FAILED) {
             if (mlock(key, sizeof(*key)) == 0) {
+                (void)madvise(key, sizeof(*key), MADV_DONTDUMP);
                 memcpy(key->scalar, scalar, size);
                 WIPE(scalar, size);
                 if (secp256k1_ec_seckey_verify(secp256k1_context_static, key->scalar)) {
@@ -798,6 +797,7 @@ LEAN_EXPORT lean_obj_res btc_policy_node_key_channel(b_lean_obj_arg handle)
         return lean_box(0);
     }
 
+    (void)madvise(key, sizeof(*key), MADV_DONTDUMP);
     static const unsigned char tag[] = "btc-policy/channel-key/v0";
     memcpy(key->message, signing->scalar, sizeof(signing->scalar));
     size_t length = sizeof(signing->scalar);
@@ -1038,6 +1038,7 @@ LEAN_EXPORT lean_obj_res btc_policy_node_key_generate(void)
         munmap(key, sizeof(*key));
         return lean_box(0);
     }
+    (void)madvise(key, sizeof(*key), MADV_DONTDUMP);
     for (unsigned attempt = 0; attempt < 64; ++attempt) {
         if (!random_bytes(key->scalar, sizeof key->scalar))
             break;
@@ -1529,8 +1530,12 @@ static int wire_read(BIO *bio, char *data, int size)
 {
     const struct link *link = BIO_get_data(bio);
     BIO_clear_retry_flags(bio);
-    if (!wire_ready(link))
+    if (!wire_ready(link)) {
+        /* A setup read deadline ends the read phase. Keep TLS writable for its refusal. */
+        if (errno == ETIMEDOUT)
+            BIO_set_retry_read(bio);
         return -1;
+    }
     ssize_t got = recv(link->fd, data, (size_t)size, MSG_DONTWAIT);
     if (got < 0 && (errno == EAGAIN || errno == EWOULDBLOCK || errno == EINTR))
         BIO_set_retry_read(bio);
@@ -2752,26 +2757,20 @@ LEAN_EXPORT lean_obj_res btc_policy_node_read_pin_lines(void)
     return read_pins(true, NULL);
 }
 
-struct locked_buffer {
-    size_t capacity;
-    size_t length;
-    unsigned char bytes[];
-};
-
 static void locked_buffer_destroy(void *data)
 {
-    struct locked_buffer *buffer = data;
-    size_t size = sizeof(*buffer) + buffer->capacity;
+    lean_sarray_object *buffer = data;
+    size_t size = sizeof(*buffer) + buffer->m_capacity;
     WIPE(buffer, size);
     munmap(buffer, size);
 }
 
 static lean_external_class locked_buffer_class = {locked_buffer_destroy, node_key_foreach};
 
-static struct locked_buffer *locked_buffer_new(size_t capacity)
+static lean_sarray_object *locked_buffer_new(size_t capacity)
 {
-    size_t size = sizeof(struct locked_buffer) + capacity;
-    struct locked_buffer *buffer = mmap(NULL, size, PROT_READ | PROT_WRITE,
+    size_t size = sizeof(lean_sarray_object) + capacity;
+    lean_sarray_object *buffer = mmap(NULL, size, PROT_READ | PROT_WRITE,
                                          MAP_PRIVATE | MAP_ANONYMOUS, -1, 0);
     if (buffer == MAP_FAILED)
         return NULL;
@@ -2779,8 +2778,68 @@ static struct locked_buffer *locked_buffer_new(size_t capacity)
         munmap(buffer, size);
         return NULL;
     }
-    buffer->capacity = capacity;
+    lean_set_non_heap_header_for_big((lean_object *)buffer, LeanScalarArray, 1);
+    buffer->m_capacity = capacity;
     return buffer;
+}
+
+LEAN_EXPORT lean_obj_res btc_policy_node_locked_allocate(uint32_t size)
+{
+    if (size > 1048576)
+        return lean_box(0);
+    lean_sarray_object *buffer = locked_buffer_new(size);
+    if (buffer == NULL)
+        return lean_box(0);
+    buffer->m_size = size;
+    RESULT(some, 1, lean_alloc_external(&locked_buffer_class, buffer));
+    return some;
+}
+
+/* The external handle owns this borrowed non-heap scalar array for the entire callback. */
+LEAN_EXPORT lean_obj_res btc_policy_node_locked_view(b_lean_obj_arg value)
+{
+    return lean_get_external_data(value);
+}
+
+LEAN_EXPORT lean_obj_res btc_policy_node_locked_keep(b_lean_obj_arg value)
+{
+    (void)value;
+    return lean_box(0);
+}
+
+LEAN_EXPORT lean_obj_res btc_policy_node_locked_put(b_lean_obj_arg value, uint32_t offset, uint8_t byte)
+{
+    lean_sarray_object *buffer = lean_get_external_data(value);
+    if (offset < buffer->m_size)
+        buffer->m_data[offset] = byte;
+    return lean_box(0);
+}
+
+LEAN_EXPORT lean_obj_res btc_policy_node_locked_copy_from(b_lean_obj_arg value, uint32_t offset,
+    b_lean_obj_arg source, uint32_t start, uint32_t size)
+{
+    lean_sarray_object *buffer = lean_get_external_data(value);
+    size_t available = lean_sarray_size(source);
+    if (offset <= buffer->m_size && size <= buffer->m_size - offset &&
+        start <= available && size <= available - start)
+        memmove(buffer->m_data + offset, lean_sarray_cptr(source) + start, size);
+    return lean_box(0);
+}
+
+LEAN_EXPORT uint8_t btc_policy_node_link_fill_locked(b_lean_obj_arg handle, b_lean_obj_arg value)
+{
+    struct link *link = lean_get_external_data(handle);
+    lean_sarray_object *buffer = lean_get_external_data(value);
+    size_t at = 0;
+    while (at < buffer->m_size) {
+        if (!wire_ready(link))
+            return 0;
+        ssize_t got = link_read_into(link, buffer->m_data + at, (uint32_t)(buffer->m_size - at));
+        if (got <= 0)
+            return got == 0 ? 2 : 0;
+        at += (size_t)got;
+    }
+    return 1;
 }
 
 LEAN_EXPORT lean_obj_res btc_policy_node_lock_bytes(b_lean_obj_arg bytes)
@@ -2788,35 +2847,35 @@ LEAN_EXPORT lean_obj_res btc_policy_node_lock_bytes(b_lean_obj_arg bytes)
     size_t size = lean_sarray_size(bytes);
     if (size > 1048576)
         return lean_box(0);
-    struct locked_buffer *buffer = locked_buffer_new(size);
+    lean_sarray_object *buffer = locked_buffer_new(size);
     if (buffer == NULL)
         return lean_box(0);
-    buffer->length = size;
-    memcpy(buffer->bytes, lean_sarray_cptr(bytes), size);
+    buffer->m_size = size;
+    memcpy(buffer->m_data, lean_sarray_cptr(bytes), size);
     RESULT(some, 1, lean_alloc_external(&locked_buffer_class, buffer));
     return some;
 }
 
 LEAN_EXPORT lean_obj_res btc_policy_node_locked_copy(b_lean_obj_arg value)
 {
-    const struct locked_buffer *buffer = lean_get_external_data(value);
-    lean_object *bytes = lean_alloc_sarray(1, buffer->length, buffer->length);
-    memcpy(lean_sarray_cptr(bytes), buffer->bytes, buffer->length);
+    const lean_sarray_object *buffer = lean_get_external_data(value);
+    lean_object *bytes = lean_alloc_sarray(1, buffer->m_size, buffer->m_size);
+    memcpy(lean_sarray_cptr(bytes), buffer->m_data, buffer->m_size);
     return bytes;
 }
 
 LEAN_EXPORT lean_obj_res btc_policy_node_locked_wipe(b_lean_obj_arg value)
 {
-    struct locked_buffer *buffer = lean_get_external_data(value);
-    WIPE(buffer->bytes, buffer->capacity);
+    lean_sarray_object *buffer = lean_get_external_data(value);
+    WIPE(buffer->m_data, buffer->m_capacity);
     return lean_box(0);
 }
 
 LEAN_EXPORT uint8_t btc_policy_node_locked_equal(b_lean_obj_arg left, b_lean_obj_arg right)
 {
-    const struct locked_buffer *a = lean_get_external_data(left);
-    const struct locked_buffer *b = lean_get_external_data(right);
-    return a->length == b->length && CRYPTO_memcmp(a->bytes, b->bytes, a->length) == 0;
+    const lean_sarray_object *a = lean_get_external_data(left);
+    const lean_sarray_object *b = lean_get_external_data(right);
+    return a->m_size == b->m_size && CRYPTO_memcmp(a->m_data, b->m_data, a->m_size) == 0;
 }
 
 /* One bounded line, with optional echo suppression. The read never takes a subsequent line. */
@@ -2824,7 +2883,7 @@ LEAN_EXPORT lean_obj_res btc_policy_node_read_locked_line(b_lean_obj_arg prompt,
 {
     if (limit > 1048576)
         return lean_box(0);
-    struct locked_buffer *buffer = locked_buffer_new((size_t)limit + 2);
+    lean_sarray_object *buffer = locked_buffer_new((size_t)limit + 2);
     if (buffer == NULL)
         return lean_box(0);
     bool changed = silent && isatty(STDIN_FILENO);
@@ -2840,7 +2899,7 @@ LEAN_EXPORT lean_obj_res btc_policy_node_read_locked_line(b_lean_obj_arg prompt,
     bool overflow = false;
     if (ready) {
         for (;;) {
-            unsigned char *next = &buffer->bytes[at];
+            unsigned char *next = &buffer->m_data[at];
             ssize_t count = read_input(next);
             if (count < 0 && errno == EINTR)
                 continue;
@@ -2855,7 +2914,7 @@ LEAN_EXPORT lean_obj_res btc_policy_node_read_locked_line(b_lean_obj_arg prompt,
             else
                 overflow = true;
         }
-        if (at > 0 && buffer->bytes[at - 1] == '\r')
+        if (at > 0 && buffer->m_data[at - 1] == '\r')
             --at;
     }
     if (changed) {
@@ -2868,7 +2927,7 @@ LEAN_EXPORT lean_obj_res btc_policy_node_read_locked_line(b_lean_obj_arg prompt,
         locked_buffer_destroy(buffer);
         return lean_box(0);
     }
-    buffer->length = at;
+    buffer->m_size = at;
     RESULT(some, 1, lean_alloc_external(&locked_buffer_class, buffer));
     return some;
 }

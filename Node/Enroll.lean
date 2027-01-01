@@ -25,7 +25,7 @@ private def random (count : UInt32) : ExceptT Error IO ByteArray := do
     straight into locked memory. -/
 def slot (store : Secret.SlotStore) (index : UInt8) (params : Argon2.Params) (salt : @& ByteArray)
     (pin : @& ByteArray) (role : UInt8) : ExceptT Error IO Configuration.PinSlot := do
-  let stored : Bool ← (Argon2.withDigest params pin salt .empty .empty fun output =>
+  let stored : Bool ← (Argon2.withDigest params pin salt .empty .empty (lockInput := true) fun output =>
     Configuration.PinSlot.withHashInput salt output fun message =>
       TaggedHash.withTaggedHash "btc-policy/pin-verifier/v0" message fun verifier =>
         TaggedHash.withTaggedHash "btc-policy/pin-role/v0" message fun digest => do

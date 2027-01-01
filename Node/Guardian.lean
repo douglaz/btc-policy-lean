@@ -184,7 +184,7 @@ private def checkDeadline (deadline : Nat) : Check Unit := do
 
 private def prepare (held : Held) (paired : String) (endorsed : Option Endorsed)
     (check attempt : ByteArray) (signatures : List String) (normalField duressField : Wire.Field)
-    (credential : Option Wire.Field) (body : ByteArray) : Check Ready := do
+    (credential : Option Wire.Field) (body : ByteArray) (wipeBody : BaseIO Unit) : Check Ready := do
   let deadline := (← IO.monoMsNow) + 240000
   let some endorsed := endorsed | reject "check" "no configuration has been endorsed"
   unless check == endorsed.digest do reject "check" "configuration digest differs from the last endorsement"
@@ -196,19 +196,20 @@ private def prepare (held : Held) (paired : String) (endorsed : Option Endorsed)
   unless 1 ≤ normalField.width && normalField.width ≤ 63 &&
       1 ≤ duressField.width && duressField.width ≤ 63 do
     reject "pins" "PIN lengths must be 1 to 63 bytes"
-  let normal := normalField.bytes body
-  let duress := duressField.bytes body
+  let some normal ← normalField.locked body | reject "backend" "could not lock the Normal PIN"
+  let some duress ← duressField.locked body
+    | normal.wipe; reject "backend" "could not lock the Duress PIN"
   let cleanup ← IO.mkRef (none : Option ByteArray)
   let escape ← IO.mkRef (none : Option ByteArray)
   let slotsHeld ← IO.mkRef (none : Option Configuration.PinSlots)
   let done ← IO.mkRef false
   try
-    let (checkedConfig, sealed, id, tip, slots) ← try
+    let hash (normal duress : ByteArray) : Check _ := do
       unless SetupWire.pinValid normal && SetupWire.pinValid duress && !Secret.equalBytes normal duress do
         reject "pins" "PINs must be distinct strings of 1 to 63 bytes"
       let coordinator := (hexDecode paired).getD .empty
       cleanup.set (← bearer held coordinator endorsed.configuration.localValues.readAuth credential body normal duress)
-      Secret.wipe body
+      wipeBody
       checkDeadline deadline
       let nodes := (nodes.toList.zip signatures).toArray.map fun (node, signature) =>
         { node with channelEndorsement := signature }
@@ -219,11 +220,14 @@ private def prepare (held : Held) (paired : String) (endorsed : Option Endorsed)
       checkDeadline deadline
       let tip ← checkedBackend held (some checkedConfig.network) deadline
       checkDeadline deadline
-      let slots ← checked "pins" (← (Enroll.slots (Enroll.pinCost held.host.weak) normal duress).run)
+      let result ← (Enroll.slots (Enroll.pinCost held.host.weak) normal duress).run
+      let slots ← checked (if result matches .error .equalSalts then "pins" else "backend") result
       slotsHeld.set (some slots)
       pure (checkedConfig, sealed, id, tip, slots)
+    let (checkedConfig, sealed, id, tip, slots) ← try
+      ExceptT.mk (normal.withView fun first => duress.withView fun second => (hash first second).run)
     finally
-      Secret.wipe normal; Secret.wipe duress
+      normal.wipe; duress.wipe
     checkDeadline deadline
     let readCredential ← cleanup.get
     for token in readCredential do
@@ -264,7 +268,7 @@ private def bundle (held : Held) : Routes.Reply :=
 /-- The one worker permit precedes all state changes. A refusal at step 8 of WIR-46
     clears the earlier endorsement or preparation as specified. -/
 private def apply (held : Held) (state : IO.Ref State) (presented body : ByteArray)
-    (request : SetupWire.Request) : Check Routes.Reply := do
+    (request : SetupWire.Request) (wipeBody : BaseIO Unit) : Check Routes.Reply := do
   let current ← state.get
   if current.serving then return .dropped
   match request with
@@ -293,7 +297,7 @@ private def apply (held : Held) (state : IO.Ref State) (presented body : ByteArr
     for ready in current.ready do ready.wipe
     state.set { current with ready := none }
     let some (paired, _) := current.paired | return .dropped
-    let ready ← prepare held paired current.endorsed check attempt signatures normal duress credential body
+    let ready ← prepare held paired current.endorsed check attempt signatures normal duress credential body wipeBody
     state.set { current with ready := some ready }
     return object "ready" (hexEncode attempt)
   | .start attempt =>
@@ -309,7 +313,7 @@ private def rightSecret (held : Held) (body : ByteArray) (field : Wire.Field) : 
       pure (Secret.equalBytes secret expected)
 
 private def setupRequest (held : Held) (state : IO.Ref State) (busy : Std.Mutex Bool)
-    (link : Http.Link) : IO Routes.Reply := do
+    (link : Http.Link) (bodyMillis : UInt64) : IO Routes.Reply := do
   let socket := Server.Stream.tls link
   let framed ← try Server.readFrame socket SetupWire.Route.endorse.bound .anonymous .empty (setup := true)
     catch _ => return .error 400 "malformed"
@@ -327,12 +331,8 @@ private def setupRequest (held : Held) (state : IO.Ref State) (busy : Std.Mutex 
       unless SetupWire.binds held.tlsKey presented key do return .dropped
     unless request.hasLength && request.jsonType && request.validLength do return .error 400 "malformed"
     if request.length > route.bound then return .error 413 "too-large"
-    unless ← link.armFromArrival 30000 do return .error 408 "timeout"
-    let body ← try Server.readBody socket frame request.length.toUSize
-      catch _ => return .error 400 "malformed"
-    let some body := body |
-      if ← link.deadlinePassed then return .error 408 "timeout" else return .error 400 "malformed"
-    try
+    unless ← link.armFromArrival bodyMillis do return .error 408 "timeout"
+    let dispatch (body : ByteArray) (wipeBody : BaseIO Unit) : IO Routes.Reply := do
       if ← link.deadlinePassed then return .error 408 "timeout"
       let some message ← SetupWire.decode route body | return .error 400 "malformed"
       if let .pair _ _ secret := message then
@@ -343,7 +343,8 @@ private def setupRequest (held : Held) (state : IO.Ref State) (busy : Std.Mutex 
         return true
       unless acquired do return .error 503 "busy"
       try
-        match ← (apply held state presented body message).run.toBaseIO with
+        discard (link.arm 240000)
+        match ← (apply held state presented body message wipeBody).run.toBaseIO with
         | .ok (.ok reply) => return reply
         | .ok (.error error) =>
           discard (IO.eprintln error.diagnostic).toBaseIO
@@ -356,11 +357,25 @@ private def setupRequest (held : Held) (state : IO.Ref State) (busy : Std.Mutex 
             | .prepare => "backend"
             | .start => "attempt")
       finally busy.atomically (set false)
-    finally Secret.wipe body
+    if route == .prepare then
+      let some body ← Secret.Locked.allocate request.length.toUInt32 | return .error 422 "backend"
+      try
+        -- The setup header reader takes one byte at a time, ending at the blank line.
+        match ← link.fillLocked body with
+        | 1 => body.withView (fun bytes => dispatch bytes body.wipe)
+        | 2 => return .error 400 "malformed"
+        | _ => if ← link.deadlinePassed then return .error 408 "timeout" else return .error 400 "malformed"
+      finally body.wipe
+    else
+      let body ← try Server.readBody socket frame request.length.toUSize
+        catch _ => return .error 400 "malformed"
+      let some body := body |
+        if ← link.deadlinePassed then return .error 408 "timeout" else return .error 400 "malformed"
+      try dispatch body (Secret.wipe body) finally Secret.wipe body
   finally Secret.wipe frame.tail
 
 private def setup (held : Held) (listener : Http.Listener) (tls : Http.Tls)
-    (pins : List (String × String)) : IO Ready := do
+    (pins : List (String × String)) (bodyMillis : UInt64) : IO Ready := do
   let state ← IO.mkRef ({} : State)
   let busy ← Std.Mutex.new false
   let accept : IO Http.Link := do
@@ -372,7 +387,7 @@ private def setup (held : Held) (listener : Http.Listener) (tls : Http.Tls)
       try
         if (← link.arrivedAt).any (fun addr => pins.any (·.1 == addr)) then
           if (← link.admit tls) != 0 then
-            let reply ← setupRequest held state busy link
+            let reply ← setupRequest held state busy link bodyMillis
             Server.sendReply (.tls link) reply
       finally link.close
   catch error =>
@@ -440,14 +455,13 @@ private def escapeCredential : Check Secret.Locked := do
   finally line.wipe
 
 def run (host : Host) (draw : ExceptT Error IO Secret.Key := Keys.generate)
-    (limits : Rpc.Limits := {}) : IO UInt32 := do
+    (limits : Rpc.Limits := {}) (bodyMillis : UInt64 := 30000) : IO UInt32 := do
   Secret.abortOnPanic
   unless ← Secret.hardenProcess do
     IO.eprintln Error.hardening.diagnostic.2
     return Error.hardening.diagnostic.1
   let guardian : Check Unit := do
     unless ← Secret.pairingOutput do reject "member" "pairing output requires a terminal, pipe or socket"
-    unless ← Secret.lockProcess true do reject "backend" "could not lock the guardian setup memory"
     let some form := SetupWire.endpointsForm host.endpoints | reject "member" "invalid guardian endpoints"
     let some endpoint := host.endpoints.head?.bind SocketAddress.parse | reject "member" "missing first endpoint"
     let some backend := SocketAddress.parse host.backend | reject "backend" Error.backendAddress.diagnostic.2
@@ -491,10 +505,7 @@ def run (host : Host) (draw : ExceptT Error IO Secret.Key := Keys.generate)
             stdout.write code
             stdout.putStrLn ""
             stdout.flush
-          let ready ← setup held listener tls pins
-          -- Keep the setup mappings locked, including material retained for serving.
-          -- Later allocations use the individual locks of the live protocol.
-          let _ ← Secret.lockProcess false
+          let ready ← setup held listener tls pins bodyMillis
           try
             ready.book.lookup
             let (rt, running) ← runtime held ready

@@ -103,7 +103,7 @@ def attempt():
 class Stub:
     """Scripted guardian for coordinator ordering tests. Only the real guardian tests client authentication."""
 
-    def __init__(self, held, *, change=None):
+    def __init__(self, held, *, change=None, host="127.0.0.1"):
         import http.server
         import socket
         import threading
@@ -116,6 +116,7 @@ class Stub:
         self.prepared = None
         self.started = None
         self.refuse_connections = False
+        self.refuse_setup = False
         self.held = held
         self.change = change
         encoding = t.serialization.Encoding.PEM
@@ -169,6 +170,8 @@ class Stub:
                     if stub.refuse_connections:
                         raise ConnectionError("fixture listener refused the connection")
                     if client.recv(1, socket.MSG_PEEK) == b"\x16":
+                        if stub.refuse_setup:
+                            raise ConnectionError("fixture has retired its setup interface")
                         client = context.wrap_socket(client, server_side=True)
                     return client, address
                 except OSError:
@@ -178,9 +181,9 @@ class Stub:
             def handle_error(self, *_):
                 pass
 
-        self.server = Server(("127.0.0.1", 0), Handler)
+        self.server = Server((host, 0), Handler)
         self.worker = threading.Thread(target=self.server.serve_forever, kwargs={"poll_interval": .02})
-        prefix = f"btcpolicy1/127.0.0.1:{self.server.server_port}/{self.key.hex()}/{self.secret}"
+        prefix = f"btcpolicy1/{host}:{self.server.server_port}/{self.key.hex()}/{self.secret}"
         self.code = f"{prefix}/{c.sha256(prefix.encode()).hex()[:8]}"
 
     def answer(self, route, body):

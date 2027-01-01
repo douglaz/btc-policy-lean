@@ -116,23 +116,24 @@ def planned(text):
 SMALL = 3700
 
 
-def setup_run(operator, root, key_file, output, spec, typed, *, bearer_file=None, umask=-1, timeout=120):
+def setup_run(operator, root, key_file, output, spec, typed, *, bearer_file=None, umask=-1, timeout=120, flags=(), env=None):
     """Pairing codes are sent through an inherited anonymous descriptor, never a named input file."""
     with setup.memory_input(c.dump(spec).encode()) as (file, fd):
         args = [operator, "setup", "--key", key_file, "--input", file, "--out", output]
         if bearer_file is not None:
             args += ["--read-credential-out", bearer_file]
-        return subprocess.run(args, input=typed, env={}, cwd=root, pass_fds=(fd,), capture_output=True,
+        return subprocess.run([*args, *flags], input=typed, env=env or {}, cwd=root, pass_fds=(fd,), capture_output=True,
                               timeout=timeout, umask=umask)
 
 
 def ceremony(root, node, operator, inventory, *, ports, backends, hosts=("127.0.0.1",) * 5, network="regtest",
              recovery_lock=c.RECOVERY_LOCK, policy=POLICY, escape_operator=None, flags=("--allow-weak-kdf",),
              secrets_for=lambda index: {}, inside=lambda index, folder, command: command, recovery=None, more=(),
-             escape_keys=1, escape_form=None, umask=-1, expect=0):
+             escape_keys=1, escape_form=None, umask=-1, expect=0, pins=None):
     """One coordinator sets up every guardian. Tests without a chain use a local regtest stub."""
     testnet = network != "bitcoin"
-    pins = (b"1" + c.secret(inventory, 8).hex().encode(), b"9" + c.secret(inventory, 8).hex().encode())
+    if pins is None:
+        pins = (b"1" + c.secret(inventory, 8).hex().encode(), b"9" + c.secret(inventory, 8).hex().encode())
     inventory.extend(pins)
     user = c.secret(inventory)
     key_file = root / "coordinator-key" / "coordinator.key"

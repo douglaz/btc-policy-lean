@@ -90,7 +90,7 @@ tests/regtest/multihost.sh
   its P2P port on the host's routable address, so the backend mesh crosses the bridge too.
 - **Signers.** Each manifest seals one endpoint per signer, `10.25.0.<i + 1>:<port>`. Signer
   4 sets `listen_addr` to the wildcard address. The others bind their sealed endpoint. Each
-  signer has its own `[read_auth]` credential.
+  signer receives its own read credential into memory during setup with `read_auth = true`.
 - **Endpoint forms.** Each host also has the unique local address `fd25::<i + 1>`, and the
   run's own hosts file names `node2.vault.test` as host 2's IPv4 address and
   `node3.vault.test` as host 3's IPv6 address. It is the only name source in the run's mount

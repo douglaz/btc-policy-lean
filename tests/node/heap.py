@@ -55,21 +55,21 @@ def proc_open(path):
         raise OSError(error.errno, f"open {path}: {error.strerror}") from error
 
 
-def locked_mappings(smaps):
+def locked_mappings(smaps, flags=("lo",)):
     """The address ranges of the mappings with locked pages, from a smaps listing."""
     ranges, current = set(), None
     for line in smaps.splitlines():
         head = line.split(maxsplit=1)[0] if line.strip() else ""
         if "-" in head and not head.endswith(":"):
             current = head
-        elif head == "Locked:" and int(line.split()[1]) > 0:
+        elif head == "VmFlags:" and set(flags).issubset(line.split()[1:]):
             ranges.add(current)
     return ranges
 
 
-def scan(pid, patterns, locked=None):
+def scan(pid, patterns, locked=None, flags=("lo",)):
     """The pattern names found in backed writable pages, and the count of writable mappings.
-    With a set `locked`, the names found in mappings with locked pages go there instead."""
+    With a set `locked`, matches in mappings with the required kernel flags go there."""
     proc = Path("/proc") / str(pid)
     overlap = max(len(marker) for values in patterns.values() for marker in values) - 1
     found = set()
@@ -79,7 +79,7 @@ def scan(pid, patterns, locked=None):
             proc_open(proc / "maps") as maps:
         try:
             mappings = maps.read().decode().splitlines()
-            pinned = set() if locked is None else locked_mappings((proc / "smaps").read_text())
+            pinned = set() if locked is None else locked_mappings((proc / "smaps").read_text(), flags)
         except OSError as error:
             raise OSError(error.errno, f"read {maps.name}: {error.strerror}") from error
         for mapping in mappings:

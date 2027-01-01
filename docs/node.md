@@ -231,8 +231,8 @@ happens inside `[T, T + combine_slack_secs]` and strictly after `T + delivery_ho
 horizon must sit below the slack. With the defaults the window is `(T + 60, T + 180]`. The federation
 never submits a below-floor parent itself.
 
-The node and the escape wallet prove to each other that they hold the 32-byte credential of
-`credential_hex`, which never crosses the socket. Both JSON POSTs use the same HTTP/1.1
+The node and the escape wallet prove to each other that they hold the 32-byte credential, which never
+crosses the socket. The guardian reads it from standard input when given `--escape-credential`. Both JSON POSTs use the same HTTP/1.1
 connection to the configured `endpoint`. The wallet keeps that connection open after its
 session reply and accepts the export only on that connection.
 
@@ -330,10 +330,18 @@ when a preparation is discarded or the guardian ends its serving loop. A process
 unhandled signal does not run cleanup. Before a correct guess the two slots are indistinguishable: both carry the same
 parameters, and every other value is random or a hash keyed by an unknown `raw`.
 
-Setup locks the process mappings so its temporary TLS and PIN buffers cannot page out. Run
-each guardian and the coordinator with a locked-memory limit sufficient for setup. A process
-that cannot lock its memory refuses before taking PINs. The guardian stops locking future
-mappings automatically after setup. The live protocol still locks its individual secret stores.
+During setup (`MAN-20`), the coordinator reads each PIN into locked pages and writes the JSON
+directly into the final locked request buffer. The guardian reads the body into locked pages and
+decodes both PINs into separate locked buffers. It wipes the body after the cheap checks and the
+PINs when hashing finishes or preparation refuses. The Argon2id input and its BLAKE2b padding
+are locked while they contain a PIN. The 64 MiB Argon2id matrix holds derived state and is wiped
+after use. The locked buffers are wiped before their pages are released.
+
+OpenSSL's TLS read record buffer temporarily holds decrypted request bytes. The shim sets
+`SSL_OP_CLEANSE_PLAINTEXT` so OpenSSL clears those bytes as it hands them to the caller. On
+write, the shim passes the locked buffer to `SSL_write`; OpenSSL constructs and queues
+encrypted records in its own buffers. The program does not lock OpenSSL's allocations or
+control the lifetime or wiping of any plaintext scratch space internal to the TLS library.
 
 The format removes the label. It does not stop offline guessing. Whoever reads a guardian's
 memory, through a hibernation image, a snapshot of its virtual machine or a privileged process on
@@ -585,11 +593,10 @@ fact that changes and changes back between them is not seen.
   test shows that a guardian's slots are indistinguishable; that rests on the format and on the
   ceremony giving both slots the same parameters. The guess rates are one measurement on one
   processor. [PIN slots](#pin-slots)
-- The memory scan checks that the ceremony wipes the drawn bytes, the PIN lines and their
-  Argon2id states, and that both PIN slot verifiers are in locked pages and in no other writable
-  page. A second scan reads a whole guardian that has printed its bundle: it holds its signing key and
-  its channel key in locked pages alone, and neither the parent secret nor the key between it and the
-  signing key. Locked pages stay out of swap. Nothing here keeps them out of a hibernation image or a
+- The memory scans check PINs in both programs during preparation and after accepted or refused
+  preparation in the guardian. They check that both PIN slot verifiers are in locked pages. A guardian
+  that has printed its bundle holds its signing and channel keys only in their locked mappings marked for exclusion from core dumps. The parent
+  secret and the intermediate child key are absent from the sampled pages. Locked pages stay out of swap. Nothing here keeps them out of a hibernation image or a
   snapshot: the host must.
 - Under the loopback form, loopback is the perimeter. A response on a native connection has five
   seconds.

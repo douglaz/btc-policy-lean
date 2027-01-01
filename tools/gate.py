@@ -39,7 +39,8 @@ BUILD_TARGETS = ("Verifier", "btc-policy-verify", "derivationVectors", "vectors"
                  "btc-policy-operator")
 NODE_CONTROLS = {
     "backend-order", "backend-redirect", "backend-rounding", "backend-txid", "backend-wallet-timeout",
-    "ceremony-evidence-copy", "ceremony-pins-unwiped", "ceremony-weak-cost-silent", "config-double-match-normal",
+    "ceremony-evidence-copy", "ceremony-pins-unwiped",
+    "setup-operator-pin-unlocked", "setup-guardian-pin-unlocked", "guardian-signing-copy-unlocked", "ceremony-weak-cost-silent", "config-double-match-normal",
     "endorse-credential-accepted",
     "start-with-other-unsealed-values",
     "events-wait-on-sign-lock", "pin-slots-unlocked", "reply-unknown-member-refused", "wallet-probe-reported-serving",
@@ -1443,12 +1444,43 @@ def node_controls(plant):
 
     @plant("ceremony-pins-unwiped")
     def run(scratch):
-        replace_once(scratch / "Node/Guardian.lean",
-                     "      Secret.wipe normal; Secret.wipe duress", "      pure ()")
+        path = scratch / "Node/Guardian.lean"
+        replace_once(path, "private def prepare (held", "initialize retainedPin : IO.Ref (Option ByteArray) ← IO.mkRef none\n\n"
+                     "private def prepare (held")
+        replace_once(path, "      normal.wipe; duress.wipe",
+                     "      normal.withView (fun bytes => retainedPin.set (some (bytes.extract 0 bytes.size)))\n"
+                     "      normal.wipe; duress.wipe")
         command(("lake", "build", "btc-policy-node"), scratch)
-        expect_failure(("unshare", "--user", "--map-root-user", *key_heap_command()[:-1],
-                        ".lake/build/bin/btc-policy-node", "--prepare"),
+        expect_failure((*key_probe("btc-policy-node"), "--prepare"),
                        scratch, "key heap: a PIN remains after preparation", exact=True)
+
+    @plant("guardian-signing-copy-unlocked")
+    def run(scratch):
+        replace_once(scratch / "c/node.c", "    memcpy(key->message, signing->scalar, sizeof(signing->scalar));",
+                     "    static unsigned char retained[32];\n"
+                     "    signature_copy(retained, signing->scalar, sizeof(retained));\n"
+                     "    memcpy(key->message, signing->scalar, sizeof(signing->scalar));")
+        command(("lake", "build", "node-test"), scratch)
+        expect_failure((*key_probe("node-test"), "--guardian"), scratch,
+                       "key heap: after the bundle, outside key mappings ['signing key']")
+
+    def unpinned_setup(scratch, binary):
+        replace_once(scratch / "c/node.c",
+                     "    if (mlock(buffer, size) != 0) {\n        munmap(buffer, size);\n        return NULL;\n"
+                     "    }\n    lean_set_non_heap_header_for_big", "    lean_set_non_heap_header_for_big")
+        command(("lake", "build", binary), scratch)
+
+    @plant("setup-operator-pin-unlocked")
+    def run(scratch):
+        unpinned_setup(scratch, "btc-policy-operator")
+        expect_failure((*key_probe("btc-policy-operator"), "--coordinator-live"), scratch,
+                       "key heap: live coordinator PINs are not exclusively in locked mappings", exact=True)
+
+    @plant("setup-guardian-pin-unlocked")
+    def run(scratch):
+        unpinned_setup(scratch, "btc-policy-node")
+        expect_failure((*key_probe("btc-policy-node"), "--guardian-live"), scratch,
+                       "key heap: live guardian PINs are not exclusively in locked mappings", exact=True)
 
     @plant("guardian-clone-accepted")
     def run(scratch):
@@ -3610,6 +3642,10 @@ def scalar_boundary_command():
 
 def key_heap_command():
     return (sys.executable, "-I", "tests/node/scan_key_heap.py", ".lake/build/bin/node-test")
+
+
+def key_probe(binary):
+    return ("unshare", "--user", "--map-root-user", *key_heap_command()[:-1], f".lake/build/bin/{binary}")
 
 
 def node_config(root):

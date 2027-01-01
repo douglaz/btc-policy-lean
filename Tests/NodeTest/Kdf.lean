@@ -204,7 +204,8 @@ def slotHeap : IO UInt32 := do
 /-- A guardian whose parent secret the test holds, so a test can also sign as that member. The production
     node has no such mode: its secret is drawn in the process and never read from anywhere. `limits`
     are the backend's times in milliseconds, scaled down so that a long scan takes seconds. -/
-def guardian (arguments : List String) (limits : Rpc.Limits := {}) : IO UInt32 := do
+def guardian (arguments : List String) (limits : Rpc.Limits := {})
+    (bodyMillis : UInt64 := 30000) : IO UInt32 := do
   let some host := Guardian.Host.parse arguments ⟨[], "", none, false, false, false⟩
     | throw (IO.userError "invalid test guardian host values")
   let held : ExceptT Configuration.Error IO Secret.Key := do
@@ -215,6 +216,6 @@ def guardian (arguments : List String) (limits : Rpc.Limits := {}) : IO UInt32 :
       let input ← IO.mkRef (some scalar)
       Keys.generateFrom (input.modifyGet fun value => (value, none))
     finally line.wipe
-  Guardian.run host held limits
+  Guardian.run host held limits bodyMillis
 
 end Tests.NodeTest.Kdf

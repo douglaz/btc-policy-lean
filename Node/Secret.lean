@@ -240,8 +240,56 @@ opaque Locked.equal (left right : @& Locked) : BaseIO Bool := pure false
 @[extern "btc_policy_node_read_locked_line"]
 opaque readLockedLine (prompt : @& String) (limit : UInt32) (silent := true) : BaseIO (Option Locked) := pure none
 
-@[extern "btc_policy_node_lock_process"]
-opaque lockProcess (future : Bool) : BaseIO Bool := pure false
+@[extern "btc_policy_node_locked_allocate"]
+opaque Locked.allocate (size : UInt32) : BaseIO (Option Locked) := pure none
+
+@[extern "btc_policy_node_locked_view"]
+private opaque Locked.view (value : @& Locked) : BaseIO ByteArray := pure .empty
+
+@[extern "btc_policy_node_locked_keep"]
+private opaque Locked.keep (value : @& Locked) : BaseIO Unit := pure ()
+
+/-- A read-only view. The callback must consume it before returning and cannot retain it. -/
+def Locked.withView (value : Locked) (use : ByteArray → IO α) : IO α := do
+  try use (← value.view) finally value.keep
+
+@[extern "btc_policy_node_locked_put"]
+opaque Locked.put (value : @& Locked) (offset : UInt32) (byte : UInt8) : BaseIO Unit := pure ()
+
+@[extern "btc_policy_node_locked_copy_from"]
+opaque Locked.copyFrom (value : @& Locked) (offset : UInt32) (source : @& ByteArray)
+    (start size : UInt32) : BaseIO Unit := pure ()
+
+def Locked.appendAt (value : Locked) (offset : Nat) (source : @& ByteArray) : BaseIO Nat := do
+  value.copyFrom offset.toUInt32 source 0 source.size.toUInt32
+  return offset + source.size
+
+private def jsonWidth (byte : UInt8) : Nat :=
+  if byte == 34 || byte == 92 then 2 else if byte < 32 then 6 else 1
+
+def jsonQuotedSize (bytes : @& ByteArray) : Nat := Id.run do
+  let mut size := 2
+  for i in [:bytes.size] do size := size + jsonWidth (byteAt bytes i)
+  return size
+
+/-- Write escaped PIN bytes straight into their final locked frame. -/
+def Locked.quoteAt (out : Locked) (start : Nat) (bytes : @& ByteArray) : BaseIO Nat := do
+  out.put start.toUInt32 34
+  let mut offset := start + 1
+  for i in [:bytes.size] do
+    let b := byteAt bytes i
+    if b == 34 || b == 92 then
+      out.put offset.toUInt32 92
+      out.put (offset + 1).toUInt32 b
+    else if b < 32 then
+      let hex := "0123456789abcdef".toUTF8
+      discard (out.appendAt offset "\\u00".toUTF8)
+      out.put (offset + 4).toUInt32 (byteAt hex (b >>> 4).toNat)
+      out.put (offset + 5).toUInt32 (byteAt hex (b &&& 15).toNat)
+    else out.put offset.toUInt32 b
+    offset := offset + jsonWidth b
+  out.put offset.toUInt32 34
+  return offset + 1
 
 @[extern "btc_policy_node_pairing_output"]
 opaque pairingOutput : BaseIO Bool := pure false

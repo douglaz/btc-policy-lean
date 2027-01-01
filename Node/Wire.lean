@@ -306,6 +306,29 @@ def Field.width : Field → Nat
   | .string _ _ size => size
   | _ => 0
 
+/-- Decode a verified string span directly into a final-size locked buffer. -/
+def Field.locked (body : @& ByteArray) : Field → BaseIO (Option Secret.Locked)
+  | .string start stop size => do
+    let some out ← Secret.Locked.allocate size.toUInt32 | return none
+    if stop - start == size then
+      out.copyFrom 0 body start.toUInt32 size.toUInt32
+    else
+      let mut pos := start
+      let mut offset := 0
+      while pos < stop do
+        let .ok (scalar, next) := (quotedChar body).run pos | break
+        let width := scalar.utf8Size
+        let n := scalar.toNat
+        let lead := if width == 1 then n else (if width == 2 then 192 else if width == 3 then 224 else 240) +
+          (n >>> (6 * (width - 1)))
+        out.put offset.toUInt32 lead.toUInt8
+        for i in [1:width] do
+          out.put (offset + i).toUInt32 (128 + ((n >>> (6 * (width - 1 - i))) &&& 63)).toUInt8
+        offset := offset + width
+        pos := next
+    return some out
+  | _ => pure none
+
 def Field.texts (body : @& ByteArray) : Field → Option (List String)
   | .strings spans => spans.toList.mapM fun (start, stop, size) =>
     String.fromUTF8? (materialize body ⟨start, stop, size⟩)
