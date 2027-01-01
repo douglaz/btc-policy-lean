@@ -1036,8 +1036,8 @@ def node_controls(plant):
     @plant("s25-partial-poison-unordered")
     def run(scratch):
         replace_once(scratch / "c/node.c",
-                     "    if ((atomic_load(&guard->cell) & GUARD_POISONED) != 0) {\n",
-                     "    if (false) {\n")
+                     "    if ((atomic_load(&guard->cell) & GUARD_POISONED) != 0 || atomic_load(&interrupted)) {\n",
+                     "    if (atomic_load(&interrupted)) {\n")
         replace_once(scratch / "c/node.c",
                      "    while (link->sent < head + body) {\n        if (!wire_ready(link))\n",
                      "    while (link->sent < head + body) {\n        if (monotonic_ms() >= link->deadline)\n")
