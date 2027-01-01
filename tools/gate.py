@@ -1448,7 +1448,9 @@ def node_controls(plant):
         replace_once(path, "private def prepare (held", "initialize retainedPin : IO.Ref (Option ByteArray) ← IO.mkRef none\n\n"
                      "private def prepare (held")
         replace_once(path, "      normal.wipe; duress.wipe",
-                     "      normal.withView (fun bytes => retainedPin.set (some (bytes.extract 0 bytes.size)))\n"
+                     "      let _ ← normal.withView (α := Unit) fun bytes => do\n"
+                     "        let copy := bytes.copySlice 0 (Secret.buffer bytes.size) 0 bytes.size\n"
+                     "        retainedPin.set (some copy)\n"
                      "      normal.wipe; duress.wipe")
         command(("lake", "build", "btc-policy-node"), scratch)
         expect_failure((*key_probe("btc-policy-node"), "--prepare"),
