@@ -4136,7 +4136,6 @@ def main():
     root = ROOT
     limited_cpus()
     (root / ".lake").mkdir(exist_ok=True)
-    require_disk(root / ".lake", "run it from a checkout on a disk")
     with stage("lockfiles"):
         lockfiles(root)
     with stage("build"):
