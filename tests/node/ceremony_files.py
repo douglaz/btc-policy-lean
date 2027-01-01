@@ -96,7 +96,9 @@ def published(desk):
            f"WIR-14's input did not assemble into WIR-15's template: {made.stderr[:300]!r}")
     custody = "WARNING: an escape wallet that shares a seed with another wallet"
     insist(custody in made.stderr.decode() and "a relative lock of at least 2016 blocks" in made.stderr.decode() and "shares a seed" not in made.stdout.decode(), f"the custody warning: {made}")
-    for line in ("duress_delay_secs 43200 is a ceiling",
+    for line in ("hold_secs 86400 (24 h 00 min)", "duress_delay_secs 43200 (12 h 00 min)", "learn of coins that arrive there. No sweep is sent before the quiet time is over, and nobody is told when the "
+                 "duress PIN is used. So help comes only after that, and only if the sweep goes through.",
+                 "duress_delay_secs 43200 is a ceiling",
                  "Lockdown comes no earlier than 43200 s", "recovery timelock: 180.00 days"):
         says(made, 0, line, "the assembly did not state MAN-29's advice")
     manifest, spec = json.loads((out / "manifest.json").read_text()), json.loads((out / "ceremony.json").read_text())
@@ -280,6 +282,25 @@ def local_values(desk):
         folder, sealed = desk.assembly(edit)
         says(sealed, 0, "sealed", "the seal refused a valid value")
         insist(line in (folder / "sealed" / "node-4.toml").read_text(), f"the sealed template lacks {line!r}")
+    # MAN-27: each wait is six hours where the input leaves it out, whatever the other one says.
+    for given in ({}, {"duress_delay_secs": 3600}, {"hold_secs": 86400}):
+        waits = {"hold_secs": 21600, "duress_delay_secs": 21600} | given
+        rest = {name: value for name, value in desk.spec["policy"].items() if name not in waits}
+        rest["max_commitment_age_secs"] = waits["hold_secs"] + 180
+        out, made = desk.assemble(desk.spec | {"policy": rest | given})
+        says(made, 0, "assembled", "an input without a wait was refused")
+        folder, sealed = desk.assembly(lambda spec: spec | {"policy": rest | given})
+        says(sealed, 0, "sealed", "the seal refused an input without a wait")
+        members = range(len(desk.spec["guardians"]))
+        for path in (*(out / f"node-{i}.unsigned.toml" for i in members), *(folder / "sealed" / f"node-{i}.toml" for i in members)):
+            text = path.read_text()
+            insist(all(f"\n{name} = {value}\n" in text for name, value in waits.items()),
+                   f"a left-out wait is not six hours: {given}")
+        says(made, 0, f"hold_secs {waits['hold_secs']} (", "the assembly did not show the Hold")
+        says(made, 0, f"duress_delay_secs {waits['duress_delay_secs']} (", "the assembly did not show the delay")
+    rest["max_commitment_age_secs"] = 21779
+    says(desk.assemble(desk.spec | {"policy": rest})[1], 1, "hold and combine slack exceed maximum commitment age",
+         "a Hold of six hours passed a shorter commitment age")
     # WIR-1: the largest integer, and one more, in the ceremony input.
     for value, code, needle in ((SAFE, 0, "manifest_hash"), (SAFE + 1, 1, "is not strict JSON")):
         says(desk.assemble(policy(hot_window_secs=value)(desk.spec))[1], code, needle, f"assembly with the integer {value}")

@@ -130,8 +130,9 @@ The six timing values (`hold_secs`, `duress_delay_secs`, `epsilon_secs`,
 They sit outside the sealed manifest hash, and so does the PIN attempt budget. Each node checks their ranges
 at startup and shows them when it endorses a template. It starts only on the template that it endorsed last,
 with nothing but the credentials and the endorsements filled in (exit 148).
-`duress_delay_secs` has no default and is at least 1: with no delay the vault would lock in front of
-the coercer.
+`duress_delay_secs` is at least 1: with no delay the vault would lock in front of
+the coercer. A guardian has no default for it or for `hold_secs`. `ceremony assemble` writes 21600, six hours, for
+each that its input leaves out.
 
 | Optional top-level key | Default |
 | --- | --- |

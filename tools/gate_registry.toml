@@ -1026,7 +1026,8 @@ patterns = ["Operator/Ceremony.lean", "Operator/Backup.lean", "Operator/Common.l
 controls = ["template-spelling-unchecked", "template-local-values-unchecked", "template-operator-unpinned",
             "backup-index-open", "backup-index-any-name", "artifact-limit-widened", "ceremony-file-mode-from-umask",
             "recovery-reads-live-limits", "independence-record-unwritten", "config-size-unbounded",
-            "escape-proof-any-signers", "escape-proof-one-signer", "escape-proof-any-transaction"]
+            "escape-proof-any-signers", "escape-proof-one-signer", "escape-proof-any-transaction",
+            "left-out-wait-is-one-hour"]
 full = "The ceremony file controls rebuild the installed programs in isolation."
 
 [[entry]]

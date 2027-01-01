@@ -129,7 +129,7 @@ NODE_CONTROLS = {
     "tls-ber-header-admitted", "tls-binding-unverified", "tls-drop-skipped",
     "tls-shared-binding-tag", "share-after-handshake", "header-deadline-after-handshake", "share-name-kept-from-startup",
     "artifact-limit-widened", "backup-index-any-name", "backup-index-open", "ceremony-file-mode-from-umask",
-    "escape-proof-any-signers", "escape-proof-one-signer", "escape-proof-any-transaction",
+    "escape-proof-any-signers", "escape-proof-one-signer", "escape-proof-any-transaction", "left-out-wait-is-one-hour",
     "config-backend-host-name", "config-size-unbounded", "independence-record-unwritten", "query-ignored-everywhere",
     "read-body-bounded", "recovery-reads-live-limits", "recovery-refuses-repeated-channel", "request-finalized-input-admitted",
     "request-witness-script-unmatched", "template-local-values-unchecked", "template-operator-unpinned",
@@ -2251,7 +2251,9 @@ def node_controls(plant):
             ("independence-record-unwritten", "Operator/Ceremony.lean", '[("independence.txt", independence), ',
              '[("independence.txt", ""), ', "independence.txt lacks a compared key"),
             ("custody-on-stdout", "Operator/Ceremony.lean", "  Coordinator.warn custody\n", "  IO.println custody\n",
-             "the custody warning: ")):
+             "the custody warning: "),
+            ("left-out-wait-is-one-hour", "Operator/Ceremony.lean", "def standardWait : Nat := 21600",
+             "def standardWait : Nat := 3600", "a left-out wait is not six hours: ")):
         @plant(name)
         def run(scratch, source=source, original=original, mutant=mutant, diagnostic=diagnostic):
             replace_once(scratch / source, original, mutant)

@@ -1,7 +1,7 @@
 # Read by tools/check-model-core.py: NAME DIGEST REASON.
 Escape:LineageBounds.normative 4a8a21c95f01 the model names the number that stands here, and the two are equal
 Escape:NodeState.checkRetirement 764050444870 the model names the number that stands here, and the two are equal
-Figures 3c95bfa86f44 the model also holds the figures that only its documents publish
+Figures 2d2315471e4e the model also holds the figures that only its documents publish
 Ingress:NodeState.commitRuling c592dfefb0d9 the program makes gate 12's write outside the step, as the NodeWrite of S25Proofs/Invariant.lean; NodeState.bindRuling is the model's
 Ingress:NodeState.commitRulingWith 0454777b5d78 the program makes gate 12's write outside the step, as the NodeWrite of S25Proofs/Invariant.lean; NodeState.bindRuling is the model's
 Ingress:ReplayKey.indexFootprint caaf94701691 the history keeps a PSBT packed in a ByteArray; the count of its bytes is the model's

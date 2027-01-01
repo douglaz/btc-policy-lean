@@ -66,6 +66,11 @@ def localNumbers : List String :=
 /-- `MAN-7`: those of them that have a default. -/
 private def defaultedNumbers : List String := ["combine_slack_secs", "epsilon_secs", "delivery_horizon_secs"]
 
+/-- `MAN-27`: what a template states for each of `waits` that the input leaves out. -/
+def standardWait : Nat := 21600
+
+private def waits : List String := ["hold_secs", "duress_delay_secs"]
+
 /-- A coordinator file holds public values only, so a member it does not know is refused. -/
 private def members (value : Value) (known : List String) (what : String) : Run Unit := do
   let .object members := value | throw s!"{what} must be an object"
@@ -296,7 +301,9 @@ def Spec.local (spec : Spec) (guardian : Guardian) : Run Local := do
   for name in localNumbers do
     match Json.field spec.policy name with
     | some value => timing := timing ++ [(name, ← need (Json.nat value) s!"policy {name} must be a whole number")]
-    | none => unless defaultedNumbers.contains name do throw s!"policy lacks {name}"
+    | none =>
+      if waits.contains name then timing := timing ++ [(name, standardWait)]
+      else unless defaultedNumbers.contains name do throw s!"policy lacks {name}"
   -- `MAN-46` refuses `[read_auth]` under the loopback form.
   if spec.readAuth && !routable guardian.endpoints then throw "read_auth needs routable endpoints: [read_auth] is refused on loopback"
   -- `MAN-35`: the whole budget block, identical in every template, from the ceremony input.
@@ -515,14 +522,22 @@ private def custody : String :=
     "holds you can have whatever you can reach, and " ++
     "the lock gives help the time to come. This program does not check that."
 
-/-- What `MAN-29` has the assembly tell the Operator beside `custody`: the duress delay as a ceiling
-    (`DUR-14`) with its floor (`SEC-37`), and the recovery timelock. -/
+private def clock (secs : Nat) : String :=
+  let minutes := secs / 60 % 60
+  s!"{secs / 3600} h {if minutes < 10 then "0" else ""}{minutes} min"
+
+/-- What `MAN-29` has the assembly tell the Operator beside `custody`: the two waits and when an alarm
+    comes, the duress delay as a ceiling (`DUR-14`) with its floor (`SEC-37`), and the recovery timelock. -/
 private def advice (spec : Spec) : List String :=
   let number := fun (name : String) (default : Nat) => ((Json.field spec.policy name).bind Json.nat).getD default
-  let duress := number "duress_delay_secs" 0
-  let hold := number "hold_secs" 0
+  let duress := number "duress_delay_secs" standardWait
+  let hold := number "hold_secs" standardWait
   let epsilon := number "epsilon_secs" 60
-  [s!"duress_delay_secs {duress} is a ceiling, not a guarantee: a Hot spend accepted before the first duress PIN, " ++
+  [s!"hold_secs {hold} ({clock hold}) is how long every Hot spend waits. duress_delay_secs {duress} " ++
+      s!"({clock duress}) is how long the vault is set to stay quiet after a duress PIN. Contacts who watch the " ++
+      "escape wallet learn of coins that arrive there. No sweep is sent before the quiet time is over, and nobody " ++
+      "is told when the duress PIN is used. So help comes only after that, and only if the sweep goes through. The ceremony input can set each of the two.",
+    s!"duress_delay_secs {duress} is a ceiling, not a guarantee: a Hot spend accepted before the first duress PIN, " ++
       "not yet broadcast and with its fire window still open when the node arms, brings Lockdown forward to its " ++
       s!"fire time less epsilon_secs, or to that moment if later. Without such a spend, and absent a backward " ++
       s!"clock step, Lockdown comes no earlier than {min duress (hold - epsilon)} s after the first duress PIN " ++

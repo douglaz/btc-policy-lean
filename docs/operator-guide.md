@@ -143,9 +143,13 @@ ceremony needs that wallet's public values.
 
    `recovery_timelock` is `4194304 + units`, each unit 512 seconds: 4224679 is 180 days.
    The `policy` members `hold_secs`, `max_commitment_age_secs`, `combine_slack_secs`,
-   `duress_delay_secs`, `epsilon_secs` and `delivery_horizon_secs` are node-local. The
-   first two are required, and so is `duress_delay_secs`, which is at least 1. The times above are for
-   a test: nobody stops a theft within a Hold of two minutes. Three more members are optional: `"read_auth": true` gives every guardian a read
+   `duress_delay_secs`, `epsilon_secs` and `delivery_horizon_secs` are node-local. `hold_secs`
+   and `duress_delay_secs` are six hours each (21600) when the input leaves them out, and you can give each its own
+   value; the delay is at least 1. `max_commitment_age_secs` is required and has to cover the Hold and
+   `combine_slack_secs`, so at least 21780 at the defaults. The times above are for
+   a test: nobody stops a theft within a Hold of two minutes. Contacts who watch the escape
+   wallet learn of the coins that arrive there and not of the duress PIN, so at the defaults help comes about six
+   hours after it, if the sweep goes through, or sooner when an earlier Hot spend shortens the quiet time. Three more members are optional: `"read_auth": true` gives every guardian a read
    credential (a boolean; routable endpoints only, and refused with loopback ones),
    `"escape_operator"` names the escape wallet of a test network (section 6), and
    `"pin_attempt_budget"` sets any of `max_attempts`, `window_secs`, `backoff_schedule` and `lockout_secs`. Every
@@ -212,9 +216,9 @@ ceremony needs that wallet's public values.
    assembled 5 unsigned templates in desk/assembly
    ```
 
-   Two notes follow: what `duress_delay_secs` does and does not promise, and the recovery timelock in
-   days. A warning about the escape wallet's custody came before the question, on standard error. Read
-   all three before anyone endorses.
+   Three notes follow: the two waits with what an alarm can see, what `duress_delay_secs` does and does not
+   promise, and the recovery timelock in days. A warning about the escape wallet's custody came before the question, on standard error. Read
+   all four before anyone endorses.
 
    `desk/assembly` now holds the unendorsed `manifest.json`, the other public artifacts,
    `node-0.unsigned.toml` to `node-4.unsigned.toml` and `independence.txt`. That last file records

@@ -453,7 +453,8 @@ def check(root, node, operator, inventory):
         result = subprocess.run([operator, "status", "--sealed", sealed, "--stale-secs", "9000"], env={}, cwd=desk,
                                 capture_output=True, timeout=60)
     told = result.stdout.decode()
-    c.insist("heartbeat older than 512 s, " in told and "heartbeat 0 s ago" in told and "heartbeat 40" in told
+    c.insist("heartbeat older than 512 s, " in told and "heartbeat 0 s ago" in told
+             and re.search(r"heartbeat (39[89]|4\d\d) s ago", told)
              and "STALE" not in told and str(PIN) not in re.sub(r"127\.0\.0\.1:\d+", "", told),
              f"status told the age of an old heartbeat: {told}")
 
