@@ -4,15 +4,6 @@ import S25Core.Public
 
 namespace S25
 
-def Request.auth : Request → AuthFields
-  | .spend r => r.auth
-  | .refresh r => r.auth
-
-def Request.padLength (r : Request) : Nat :=
-  r.auth.shapeBytes + match r with
-  | .spend _ => 912
-  | .refresh _ => 528
-
 def Request.wireLength (r : Request) : Nat := 511 + 4 * ((r.padLength + 2) / 3)
 
 def Request.fits (cfg : Config) (r : Request) : Bool :=
@@ -22,10 +13,10 @@ def NodeState.peerIds (cfg : Config) : List NodeId :=
   (cfg.policy.members.map Member.node).filter (· != cfg.member.node)
 
 def NodeState.relayCost (cfg : Config) (r : Request) : Nat :=
-  r.wireLength + 128 * (NodeState.peerIds cfg).length
+  r.padLength + 128 * (NodeState.peerIds cfg).length
 
 def NodeState.canRelay (cfg : Config) (s : NodeState) (r : Request) : Bool :=
-  s.effectJournal.queueBytes + s.reservedRelayBytes + NodeState.relayCost cfg r ≤ cfg.limits.outboxBytes
+  s.effectJournal.queueBytes + s.reservedRelayBytes + NodeState.relayCost cfg r ≤ cfg.limits.relayBytes
 
 def NodeState.relay (cfg : Config) (s : NodeState) (r : Request) (reply : Reply) : Transition RelayDelivery :=
   ⟨s, reply, (NodeState.peerIds cfg).map (fun peer => ⟨peer, r, r.wireLength⟩)⟩

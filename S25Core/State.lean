@@ -300,6 +300,15 @@ structure Proposal where
   evidence : FinalEvidence
   deriving DecidableEq, BEq, Repr
 
+def Request.auth : Request → AuthFields
+  | .spend r => r.auth
+  | .refresh r => r.auth
+
+def Request.padLength (r : Request) : Nat :=
+  r.auth.shapeBytes + match r with
+  | .spend _ => 912
+  | .refresh _ => 528
+
 structure RelayReservation where
   nonce : Nonce
   request : Request
@@ -332,10 +341,11 @@ structure EffectJournal where
   integrityFault : Bool := false
   deriving DecidableEq, BEq, Repr
 
+/-- `STO-16` charges the payloads themselves, without their envelopes. -/
 def EffectJournal.queueBytes (j : EffectJournal) : Nat :=
-  let relay := (j.relays.map (fun r => r.wireBytes + 128 * r.recipients.length)).sum
+  let relay := (j.relays.map (fun r => r.request.padLength + 128 * r.recipients.length)).sum
   let payloads := j.rows.filter (fun row => j.queue.any (fun q => q.row == row))
-  relay + 1263 * payloads.length + 128 * j.queue.length
+  relay + 562 * payloads.length + 128 * j.queue.length
 
 structure PeerDiag where
   count : Nat := 0

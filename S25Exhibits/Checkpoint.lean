@@ -101,7 +101,7 @@ def missingPrevoutRefused : Bool :=
     (stateAt missing).candidates.isEmpty && (stateAt claim).candidates.length == 2
 
 def sharedOutboxCapacity : Bool :=
-  let cfg := federation false { outboxBytes := 4000 }
+  let cfg := federation false { outboxBytes := 5000, relayBytes := 3000 }
   let opened := openSpend cfg
   let time := timeEnv 120 25
   let queued := tryAction cfg opened 1 time (.authorizePartial hotId (.publicTransport 2))
@@ -113,6 +113,24 @@ def sharedOutboxCapacity : Bool :=
     lastBody blocked == some (.reply (.refused (Refusal.signView .outboxCapacity))) &&
     (stateAt blocked).nonceLog.any (fun n => n.key == replay.auth.nonce) &&
     !(stateAt blocked).intents.any (fun i => i.nonceKey == replay.auth.nonce)
+
+/-- `STO-16`: a relay may bring the charge to its limit and not one byte over it. Then the next relay is
+refused and a partial still passes. -/
+def partialsPassFullRelays : Bool :=
+  let replay := sameBytesNewNonce spend 30
+  let cost := NodeState.relayCost (config false) (.spend replay)
+  let cfg := federation false { relayBytes := cost }
+  let short := federation false { relayBytes := cost - 1 }
+  let time := timeEnv 120 25
+  let held := doSpend cfg (openSpend cfg) 1 { time with transport := .retry } replay
+  let blocked := doSpend cfg held 1 time (sameBytesNewNonce spend 31)
+  let queued := tryAction cfg blocked 1 time (.authorizePartial hotId (.publicTransport 2))
+  let over := doSpend short (openSpend short) 1 time replay
+  cost == (Request.spend replay).padLength + 128 * 4 && (stateAt held).effectJournal.queueBytes == cost &&
+    lastBody over == some (.reply (.refused (Refusal.signView .outboxCapacity))) &&
+    (stateAt held).effectJournal.relays.length == 1 &&
+    lastBody blocked == some (.reply (.refused (Refusal.signView .outboxCapacity))) &&
+    (stateAt queued).effectJournal.queue.length == 1
 
 def exactDecodedReplay : Bool :=
   let cfg := federation false

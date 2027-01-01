@@ -214,6 +214,8 @@ structure Limits where
   historyEdges : Nat := 262144
   historySelections : Nat := 4096
   outboxBytes : Nat := 67108864
+  /-- What the whole charge may be after a relay. The rest of `outboxBytes` is for partials. -/
+  relayBytes : Nat := 58720256
   alerts : Nat := 1024
   deriving DecidableEq, BEq, Repr
 

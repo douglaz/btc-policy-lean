@@ -43,7 +43,7 @@ def rulingOwnerHandoff : Bool :=
 
 def rulingFanoutReservation : Bool :=
   let cost := NodeState.relayCost (config false) (.spend spend)
-  let cfg := config false { outboxBytes := cost }
+  let cfg := config false { relayBytes := cost }
   let owner := token 40
   let started := beginLocal cfg spend owner
   let env := { timeEnv 105 10 with transport := .retry }

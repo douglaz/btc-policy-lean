@@ -260,7 +260,7 @@ def refundedCommitmentStaysRetired : Bool :=
     lastBody retry == some (.reply (.refused (Refusal.signView .identity)))
 
 def relayOutboxRetry : Bool :=
-  let cfg := federation false { outboxBytes := 4000 }
+  let cfg := federation false { relayBytes := 4000 }
   let env := timeEnv 100 5
   let failed := doSpend cfg (Federation.initial cfg) 1 { env with transport := .retry } spend
   let blocked := doSpend cfg failed 1 env (sameBytesNewNonce spend 45)
@@ -354,7 +354,7 @@ def refusalCapacityDetails : Bool :=
     left == right && left.status == 200 && left.body == .reply (.refused expected)
   equal { historySlots := 0 }
     ⟨.HISTORY_CAPACITY, "retained_history_capacity", "retained history reservation unavailable", none⟩ &&
-  equal { outboxBytes := 0 }
+  equal { relayBytes := 0 }
     ⟨.HISTORY_CAPACITY, "relay_outbox_capacity", "relay outbox reservation unavailable", none⟩
 
 def channelRefusalDetails : Bool :=

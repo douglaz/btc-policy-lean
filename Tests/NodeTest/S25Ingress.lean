@@ -166,7 +166,7 @@ private def spend (dir : System.FilePath) : IO Unit := do
   let exited ← snapshot failed
   check (exited.inFlightTokens.isEmpty && exited.reservedRelayBytes == 0 && exited.selectedSlots.isEmpty &&
     exited.intents.any (fun i => i.boundPair.isSome && !i.ruling)) "S25 gate 21 leaked the provisional owner or binding"
-  let limited ← fixture dir { outboxBytes := 1 }
+  let limited ← fixture dir { relayBytes := 1 }
   refusal (← send limited dir "normal.json") "HISTORY_CAPACITY" "relay_outbox_capacity"
   let exhausted ← snapshot limited
   check (exhausted.nonceLog.length == 1 && exhausted.intents.isEmpty && exhausted.inFlightTokens.isEmpty)
@@ -547,11 +547,15 @@ private def authorization (dir : System.FilePath) : IO Unit := do
   let st ← snapshot service
   let cfg := service.shared.config
   let env := { S25Clock.noInput with rawWall := 1040, nowMono := 50, preflight := view }
-  let reserved : S25.NonceRecord := { key := [9], expiry := 1200, monoDeadline := none, relayBytes := cfg.limits.outboxBytes - 1390 }
+  let reserved : S25.NonceRecord := { key := [9], expiry := 1200, monoDeadline := none, relayBytes := cfg.limits.outboxBytes - 689 }
   let blocked := { st with nonceLog := [reserved] }
   let queued := S25State.authorizeStep cfg hot.id (.publicTransport 2) blocked env
   let withheld := S25State.authorizeStep cfg hot.id .localWitness blocked env
-  check (cfg.limits.outboxBytes == 64 * 1024 * 1024 && queued.obs.body == .reply (.error .queue) &&
+  let room := { st with nonceLog := [{ reserved with relayBytes := reserved.relayBytes - 1 }] }
+  let fits := S25State.authorizeStep cfg hot.id (.publicTransport 2) room env
+  check (fits.obs.body == .reply .ok && fits.state.effectJournal.queue.length == 1) "S25 partial that fits was not queued"
+  check (cfg.limits.outboxBytes == 64 * 1024 * 1024 && cfg.limits.relayBytes == 56 * 1024 * 1024 &&
+    queued.obs.body == .reply (.error .queue) &&
     queued.state.effectJournal == blocked.effectJournal && withheld.obs.body == .reply .ok &&
     withheld.state.effectJournal.queue.isEmpty) "S25 outbox cap applied to the wrong authority"
   let faulty := { st with effectJournal := { st.effectJournal with integrityFault := true } }
