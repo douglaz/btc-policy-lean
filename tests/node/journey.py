@@ -432,6 +432,7 @@ class Vault:
         """Prepare every guardian before starting any, then observe the shared setup attempt."""
         with ExitStack() as stack:
             attempt = setup.attempt()
+            self.setup_attempt = c.tagged("btc-policy/setup-attempt/v0", bytes.fromhex(attempt)).hex()
             children = []
             for index, configuration, member in c.startups(self.v):
                 stack.enter_context(member)
@@ -443,6 +444,8 @@ class Vault:
                 insist(member.setup.start(attempt) == {"started": attempt}, "guardian did not accept the shared attempt")
             for member in children:
                 member.serving_line(deadline)
+            insist(all(l.read_surface(port, "/healthz")["setup_attempt"] == self.setup_attempt for port in self.ports),
+                   "the federation served under a different setup attempt")
             yield children
 
 

@@ -261,13 +261,13 @@ def scenario_a(a, chain, binary, cwd, deposit, spare):
 
 
 def observed(vault, indexes):
-    """What a reader learns from each connected signer, without the heartbeat, the commitment id
-    and the second a report was raised."""
+    """Compare the read surfaces across independent vaults after checking each vault's own attempt."""
     rows = []
     for index in indexes:
         port = vault.ports[index]
         health = l.read_surface(port, "/healthz")
         l.check_health(health, False)
+        insist(health.pop("setup_attempt") == vault.setup_attempt, "an outage changed the setup attempt")
         peers = [dict(peer, failing_since=peer["failing_since"] is not None) for peer in health["peers"]]
         rows.append((dict(health, last_deadline_tick=0, peers=peers),
                      len(l.read_surface(port, "/pending")["pending"]), l.read_surface(port, "/events?since=0")))

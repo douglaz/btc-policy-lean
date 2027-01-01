@@ -1279,7 +1279,7 @@ Write down each model with its firmware version. After a firmware change, do it 
 `tests/regtest/drill.sh` runs sections 2 to 11 with the installed programs alone, on one
 machine: five guardians, each in its own network and mount namespace with its own Bitcoin
 Core, a coordinator, an escape wallet over TLS and the cold key holders. It needs
-unprivileged user namespaces and takes about three minutes.
+unprivileged user namespaces and takes several minutes.
 
 ```sh
 tests/regtest/drill.sh
