@@ -428,7 +428,7 @@ private def member (cfg : S25.Config) (role : S25.Role) (inputs : List S25.Input
       | throw (IO.userError "S25 fixture user signature")
     return signature
   match S25.checkedMember cfg 1200 role
-      { bytes := [], tx, facts := inputs, userSigs, sizeLower := 100, sizeUpper := 200, retainedBytes := 500 } (inputs.map (⟨·, some 100⟩)) [] with
+      { bytes := .empty, tx, facts := inputs, userSigs, sizeLower := 100, sizeUpper := 200, retainedBytes := 500 } (inputs.map (⟨·, some 100⟩)) [] with
   | .ok checked => return checked
   | .error refusal => throw (IO.userError s!"S25 fixture member was refused: {repr refusal}")
 

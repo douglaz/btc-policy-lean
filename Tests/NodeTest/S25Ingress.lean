@@ -319,7 +319,7 @@ private def refusedThenLocked (dir : System.FilePath) : IO Unit := do
   let cfg := S25Ingress.evidence service.shared.config { valid := true }
   let token : S25.SpendToken := ⟨.sign, 0, 1⟩
   let auth : S25.AuthFields := { revision := 5, nonce := [1], expiry := 1200, policyVersion := 2, coordSig := [], shapeBytes := 1 }
-  let member : S25.RawMember := { bytes := [], tx := { inputs := [], outputs := [] }, facts := [], userSigs := [], sizeLower := 0, sizeUpper := 0, retainedBytes := 0 }
+  let member : S25.RawMember := { bytes := .empty, tx := { inputs := [], outputs := [] }, facts := [], userSigs := [], sizeLower := 0, sizeUpper := 0, retainedBytes := 0 }
   let request : S25.SpendRequest := ⟨auth, member, member, []⟩
   let env := { S25Clock.noInput with rawWall := 1000, nowMono := 10 }
   let held := S25.Node.step cfg (← snapshot service) env (.acquireSpendToken token)

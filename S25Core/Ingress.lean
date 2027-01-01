@@ -154,7 +154,7 @@ def ReplayKey.material (key : ReplayKey) : List RawMember :=
     covers context, pair ids, the reply and its bounded fault list. -/
 def ReplayKey.indexFootprint (key : ReplayKey) : HistoryFootprint :=
   let members := key.material
-  { bytes := 512 + (members.map (fun m => 8 + m.bytes.length)).sum,
+  { bytes := 512 + (members.map (fun m => 8 + m.bytes.size)).sum,
     references := members.length }
 
 def HistoryFootprint.selection : HistoryFootprint :=
@@ -171,7 +171,7 @@ def ReplayKey.retainedFootprint (key : ReplayKey) (peers : Nat) : HistoryFootpri
     let scripts := (m.tx.outputs.map (fun o => 12 + o.script.length)).sum +
       (m.facts.map (fun f => 52 + f.script.length + f.witnessScript.length)).sum
     let witnesses := (m.userSigs.map (fun sig => 4 + sig.length)).sum
-    let bytes := 512 + m.bytes.length + scripts + witnesses + inputs * (128 + 192 * peers)
+    let bytes := 512 + m.bytes.size + scripts + witnesses + inputs * (128 + 192 * peers)
     acc.add { records := 1, variants := 1, edges := inputs, references := inputs, bytes }) base
 
 def HistoryFootprint.cohort (members : List Digest) : HistoryFootprint :=

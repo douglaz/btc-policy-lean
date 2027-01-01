@@ -25,7 +25,7 @@ def evidence (cfg : S25.Config) (auth : Authentication) (carrier : Digest := 0)
       pinVerdict := fun _ => pin } }
 
 private def invalidMember : RawMember :=
-  { bytes := [], tx := { inputs := [], outputs := [] }, facts := [], userSigs := [], hasNonWitnessUtxo := true,
+  { bytes := .empty, tx := { inputs := [], outputs := [] }, facts := [], userSigs := [], hasNonWitnessUtxo := true,
     sizeLower := 0, sizeUpper := 0, retainedBytes := 0 }
 
 def authFields (body : Wire.Body) : AuthFields :=
@@ -271,14 +271,12 @@ private def Service.pin (service : Service) (body : Wire.Body) : IO PinVerdict :
     | .duress => .duress
     | .invalid => .invalid
 
-private def psbtKey (encoded : @& ByteArray) : IO Bytes := do
-  let some decoded := Node.Request.decodeBase64 encoded | return []
-  Secret.withBytes decoded fun bytes => do
-    let exact := bytes.data.toList
-    if exact.length == bytes.size then return exact
-    return []
+private def psbtKey (encoded : @& ByteArray) : IO ByteArray := do
+  let some decoded := Node.Request.decodeBase64 encoded | return .empty
+  -- A copy: the decoded buffer is wiped.
+  Secret.withBytes decoded fun bytes => return bytes.extract 0 bytes.size
 
-private def Service.member (service : Service) (encoded : ByteArray) (key : Bytes) : IO RawMember := do
+private def Service.member (service : Service) (encoded key : ByteArray) : IO RawMember := do
   let policy := service.shared.config.policy
   let decoded ← Node.Request.coreMember service.localConfig.keys policy.threshold policy.members.length encoded (some key)
   return decoded.getD invalidMember

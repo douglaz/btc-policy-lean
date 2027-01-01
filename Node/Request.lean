@@ -220,7 +220,7 @@ def preflightPoints (encoded : @& ByteArray) : IO (Option (List S25.Outpoint)) :
 /-- Read the PSBT's public transaction, claims and witness bytes for the executable core.
     Coordinator authentication fields stay in the owned request buffer. -/
 def coreMember (keys : Keys) (threshold federation : Nat) (encoded : @& ByteArray)
-    (wireKey : Option S25.Bytes := none) :
+    (wireKey : Option ByteArray := none) :
     IO (Option S25.RawMember) := withBuffers fun buffers => do
   let some bytes := decodeBase64 encoded | return none
   buffers.modify (·.push bytes)
@@ -250,7 +250,7 @@ def coreMember (keys : Keys) (threshold federation : Nat) (encoded : @& ByteArra
   let perSignature := 1 + 1 + 33 + 1 + 73
   let exact := match wireKey with
     | some key => key
-    | none => bytes.data.toList
+    | none => bytes.extract 0 bytes.size
   return some {
     bytes := exact, tx := core, facts
     userSigs := signatures, hasNonWitnessUtxo := frame.parentPresent, sizeLower, sizeUpper

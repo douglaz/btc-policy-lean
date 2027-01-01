@@ -70,7 +70,7 @@ def crypto (swapped : Bool) : Crypto := {
     req.auth.coordSig == [sig])
   carrierHash := fun r =>
     let seed := txnId r.hot.tx * 65537 + txnId r.escape.tx + r.auth.expiry * 59 + r.auth.policyVersion
-    (r.auth.nonce ++ r.pin ++ r.hot.bytes ++ r.escape.bytes).foldl (fun a b => a * 257 + b.toNat) seed
+    (r.auth.nonce ++ r.pin ++ r.hot.bytes.data.toList ++ r.escape.bytes.data.toList).foldl (fun a b => a * 257 + b.toNat) seed
   signatureTag := fun sig => sig.foldl (fun a b => a * 257 + b.toNat) 1
   claimTag := fun tag => tag * 31 + 5
   pinVerdict := fun pin =>
@@ -106,7 +106,7 @@ def nextCoin : InputFact := coin 20 1000
 def member (facts : List InputFact) (outputs : List Output) (rawTag : UInt8) : RawMember :=
   let tx : UnsignedTx := { inputs := facts.map (fun f => {point := f.point}), outputs }
   let sigs := facts.zipIdx.map (fun (f, index) => fixtureSignature 99 (fixtureMessage tx f index))
-  { bytes := [rawTag], tx, facts, userSigs := sigs, sizeLower := 48, sizeUpper := 50, retainedBytes := 1024 }
+  { bytes := ⟨#[rawTag]⟩, tx, facts, userSigs := sigs, sizeLower := 48, sizeUpper := 50, retainedBytes := 1024 }
 
 def auth (nonce : UInt8) (expiry : Nat) : AuthFields :=
   { nonce := [nonce], expiry, policyVersion := policy.policyVersion, coordSig := [31], shapeBytes := 1000 }
@@ -124,8 +124,8 @@ def sameBytesNewNonce (req : SpendRequest) (nonce : UInt8) : SpendRequest :=
 def witnessRetry : SpendRequest :=
   { spend with
     auth := auth 3 150
-    hot := { spend.hot with bytes := [9], userSigs := spend.hot.userSigs.map alternateWitness }
-    escape := { spend.escape with bytes := [10], userSigs := spend.escape.userSigs.map alternateWitness } }
+    hot := { spend.hot with bytes := ⟨#[9]⟩, userSigs := spend.hot.userSigs.map alternateWitness }
+    escape := { spend.escape with bytes := ⟨#[10]⟩, userSigs := spend.escape.userSigs.map alternateWitness } }
 
 def refresh (nonce : UInt8) (expiry := 150) : RefreshRequest :=
   ⟨auth nonce expiry, member [nextCoin] [out vaultScript 950] nonce⟩

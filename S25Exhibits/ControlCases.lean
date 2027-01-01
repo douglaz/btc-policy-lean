@@ -316,7 +316,7 @@ def historyReservation : Bool :=
   let early := directSpend cfg env invalid
   let later := directSpend cfg env { spend with escape := { spend.escape with userSigs := [[]] } }
   let refusedReq := { spend with hot := member [firstCoin] [out [9] 950] 64 }
-  let alternate := { sameBytesNewNonce refusedReq 65 with escape := { spend.escape with bytes := [66] } }
+  let alternate := { sameBytesNewNonce refusedReq 65 with escape := { spend.escape with bytes := ⟨#[66]⟩ } }
   let firstCost := initial.evaluationFootprint cfg refusedReq.replayKey
   let cachedCfg := config false { historyBytes := firstCost.bytes + HistoryFootprint.selection.bytes }
   let first := directSpend cachedCfg env refusedReq

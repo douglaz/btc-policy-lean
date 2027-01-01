@@ -1,6 +1,7 @@
 prelude
 import S25Core.Figures
 import Init.Data.List
+import Init.Data.ByteArray
 import Init.Data.Sum
 import Init.Data.UInt.Basic
 import Init.TacticsExtra
@@ -48,8 +49,12 @@ inductive Role where
   | hot | escape | refresh
   deriving DecidableEq, BEq, Repr
 
+instance : Repr ByteArray := ⟨fun bytes => reprPrec bytes.data⟩
+
 structure RawMember where
-  bytes : Bytes
+  /-- The PSBT as it arrived. The history keeps it for the guardian's life, and a list would take 24 bytes
+      of memory for each one that `historyBytes` counts. -/
+  bytes : ByteArray
   tx : UnsignedTx
   facts : List InputFact
   userSigs : List Signature
