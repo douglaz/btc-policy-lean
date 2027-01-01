@@ -4,7 +4,7 @@
 (Protocol v2) vault federation. The sealed manifest pins the members' endpoints in one of two
 forms. With loopback endpoints the federation runs on a single machine in plaintext. With
 routable endpoints (IPv4 or IPv6 literals, or static host names) every connection to a node
-runs TLS 1.3 with both ends authenticated. The Bitcoin Core backend is numeric loopback under both forms. The node holds
+runs TLS 1.3 with both ends authenticated. The Bitcoin Core address is numeric. Use loopback or a private or encrypted network. The node holds
 one `S25Core` state and steps it through thin adapters for
 HTTP, the authenticated channel, its clocks and Bitcoin Core. The conformance record maps
 each specification requirement to the runtime assertions, planted controls and theorems that
@@ -100,7 +100,7 @@ coordinator, or as neither.
   header or body byte after that line is read.
 - **`/pending`, `/events` and `/healthz`** answer the coordinator's certificate, or any caller
   whose request carries exactly one `Authorization: Bearer <bearer_hex>` header matching the
-  node's `[read_auth]`. Every other read gets HTTP 401 with an empty body. The check runs
+  credential provisioned during setup. Every other read gets HTTP 401 with an empty body. The check runs
   before the read handler, so the answer does not depend on PIN class, arm state, Lockdown or
   poison, and it takes neither the sign lock nor the `/pending` snapshot permit. A member's
   certificate alone does not authorize a read.
@@ -329,6 +329,11 @@ copy, and it compares verifiers and unmasks the role inside the locked store. Th
 when a preparation is discarded or the guardian ends its serving loop. A process killed by an
 unhandled signal does not run cleanup. Before a correct guess the two slots are indistinguishable: both carry the same
 parameters, and every other value is random or a hash keyed by an unknown `raw`.
+
+Setup locks the process mappings so its temporary TLS and PIN buffers cannot page out. Run
+each guardian and the coordinator with a locked-memory limit sufficient for setup. A process
+that cannot lock its memory refuses before taking PINs. The guardian stops locking future
+mappings automatically after setup. The live protocol still locks its individual secret stores.
 
 The format removes the label. It does not stop offline guessing. Whoever reads a guardian's
 memory, through a hibernation image, a snapshot of its virtual machine or a privileged process on

@@ -240,6 +240,21 @@ opaque Locked.equal (left right : @& Locked) : BaseIO Bool := pure false
 @[extern "btc_policy_node_read_locked_line"]
 opaque readLockedLine (prompt : @& String) (limit : UInt32) (silent := true) : BaseIO (Option Locked) := pure none
 
+@[extern "btc_policy_node_lock_process"]
+opaque lockProcess (future : Bool) : BaseIO Bool := pure false
+
+@[extern "btc_policy_node_pairing_output"]
+opaque pairingOutput : BaseIO Bool := pure false
+
+@[extern "btc_policy_node_watch_interrupt"]
+opaque watchInterrupt : BaseIO Bool := pure false
+
+@[extern "btc_policy_node_interrupted"]
+opaque interrupted : BaseIO Bool := pure false
+
+@[extern "btc_policy_node_read_setup_input"]
+opaque readSetupInput (path : @& String) (limit : UInt32) : BaseIO (Option ByteArray) := pure none
+
 def Locked.withBytes (value : Locked) (use : ByteArray → IO α) : IO α := do
   Node.Secret.withBytes (← value.copy) use
 

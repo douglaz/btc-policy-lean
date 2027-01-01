@@ -184,9 +184,9 @@ soak stop                           # the retirement plan, then stop everything 
 
 `init` takes `--unit-sats` and `--name` (default `survivor`) and needs three units plus fees
 in the desk wallet on signet. It sets up the vault through the coordinator over TLS to the five
-VMs: each guardian draws its key and reads its PINs in one process, which then endorses and
-starts. A guardian reads its PINs from a FIFO on its VM's tmpfs, so they pass through no file,
-and outlives the SSH session that started it. `watch` polls every 30 seconds with its log and
+VMs. Each guardian draws its key, endorses, receives the PINs during preparation over TLS
+and serves in the same process. Its host credentials and one-time pairing code travel through
+pipes. The guardian outlives the SSH session that started it. `watch` polls every 30 seconds with its log and
 alert hook.
 
 `check` fails, exits 1 and records `FAILED` when a guardian process, a Bitcoin Core or `watch`

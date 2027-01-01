@@ -387,7 +387,7 @@ patterns = ["Node/Keys.lean", "tests/node/kdf_vectors.py", "Tests/NodeTest/Kdf.l
 controls = ["guardian-wrong-child"]
 
 [[entry]]
-patterns = ["Node/Guardian.lean", "Tests/NodeTest/Kdf.lean", "tests/node/scan_key_heap.py"]
+patterns = ["Node/Guardian.lean", "tests/node/scan_key_heap.py"]
 controls = ["ceremony-pins-unwiped"]
 
 [[entry]]

@@ -743,6 +743,8 @@ def config_cases(dirpath, vault, inventory):
     probes = [{"pin": pin.hex(), "verdict": verdict} for pin, verdict in (
         (normal, "normal"), (duress, "duress"), (normal + b"0", "invalid"), (b"", "invalid"))]
     add("accepted", horizon=60, slack=180, listenHost="127.0.0.1", pins=probes)
+    add("wrong-local-channel", 422, "configuration differs from this guardian's channel key or endpoints",
+        channel=nodes[1]["channel_pubkey"])
     good = config_text(top, local, nodes)
     add("revision-four", 17, "unsupported protocol version (expected 5)", values={"protocol_version": 4})
     add("duplicate-table", 11, "duplicate TOML key or table", full=good + "\n[channel]\n")

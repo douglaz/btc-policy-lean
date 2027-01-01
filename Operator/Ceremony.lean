@@ -101,12 +101,11 @@ def guardian (network : Option String) (value : Value) (endpoints : List String)
   let signing ← Json.str value "signing_pubkey"
   let parent ← hexBytes (← Json.str value "parent_pubkey") 33 "guardian parent key"
   unless (DescriptorGrammar.compressedPoint (hexEncode parent)).isSome do throw "invalid guardian parent key"
-  let account ← network.mapM fun network => do
-    let what := s!"guardians[{position}] parent_pubkey"
-    let made ← account (WalletPolicy.guardian (WalletPolicy.flavor network) parent) what
-    unless hexEncode made.child == signing do throw s!"{what}: its /0/0 child is another key"
-    return made
-  return { signing, account, channel := ← Json.str value "channel_pubkey", endpoints }
+  let what := s!"guardians[{position}] parent_pubkey"
+  -- The version bytes are relevant to the optional account, not to its child public key.
+  let made ← account (WalletPolicy.guardian (WalletPolicy.flavor (network.getD "regtest")) parent) what
+  unless hexEncode made.child == signing do throw s!"{what}: its /0/0 child is another key"
+  return { signing, account := network.map (fun _ => made), channel := ← Json.str value "channel_pubkey", endpoints }
 
 /-- `WIR-14`'s optional `pin_attempt_budget`: `MAN-23`'s four keys, each optional, in its ranges. -/
 private def readPinBudget (value : Option Value) : Run PinBudget := do
@@ -405,7 +404,7 @@ private def clock (secs : Nat) : String :=
 private def escapeWaits (descriptor : String) : List String :=
   match DescriptorGrammar.parse descriptor with
   | .ok parsed => match parsed.output with
-    | .wsh script => script.relativeLocks.map fun lock =>
+    | .bare script | .wsh script | .shWsh script => script.relativeLocks.map fun lock =>
       let units := lock % 65536
       let wait := if units == 0 then "no wait" else if lock &&& 0x400000 != 0 then
         s!"{units * 512} seconds" else s!"{units} blocks"

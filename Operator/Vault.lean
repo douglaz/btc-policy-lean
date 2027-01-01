@@ -31,7 +31,7 @@ def Sealed.load (directory : String) (cold := false) : Run Sealed := do
   return { directory, vault, manifest, witness, script := p2wsh witness }
 
 private def restoreBackup : String :=
-  "Fix: restore it from a copy of this generation, or write the sealed set again with ceremony seal"
+  "Fix: restore it from a verified copy of this generation"
 
 /-- `OPS-23` and `WIR-43`: `descriptor-backup.json` is one JSON object of exactly two members,
     `vault_descriptor` and `network`. Any other member is refused, the earlier spelling `descriptor`
@@ -307,19 +307,20 @@ def loadKey (path what : String) : Run Node.Secret.Key := do
 /-- A fresh key file and its public key: the coordinator's request key, or a throwaway key
     for the test signer. A user or recovery key of a real vault comes from the signer that
     holds it, never from here. -/
-def newKey (path : String) : Run String := do
-  let some scalar ← Node.Secret.randomBytes 32 | throw "no randomness"
-  -- Loading consumes the scalar, so the file is written first and removed if the key is unusable.
-  try writeSecret path scalar
-  catch reason =>
-    Node.Secret.wipe scalar
-    throw reason
-  let made : Run String := do
-    let .ok key ← Node.Secret.loadKey scalar | throw "the drawn scalar is out of range: run it again"
-    let some point ← Node.Secret.publicKey key | throw "the key has no public key"
-    return s!"pubkey {hexEncode point}\n{path} written, owner-only: it is a secret"
-  tryCatch made fun reason => do
-    let _ ← (IO.FS.removeFile path).toBaseIO
-    throw reason
+def newKey (path : String) (draw : BaseIO (Option ByteArray) := Node.Secret.randomBytes 32) : Run String := do
+  unless ← Node.Secret.lockProcess true do throw "could not lock the key generation memory"
+  for _ in [:64] do
+    let some scalar ← draw | throw "no randomness"
+    try
+      match ← Node.Secret.loadKey (scalar.extract 0 scalar.size) with
+      | .error 1 => continue
+      | .error _ => throw "could not load the drawn key"
+      | .ok key =>
+        let some point ← Node.Secret.publicKey key | throw "the key has no public key"
+        writeSecret path scalar
+        IO.eprintln "Losing this secret without a backup disables Normal spending. Back it up separately from the sealed set."
+        return s!"pubkey {hexEncode point}\n{path} written, owner-only: it is a secret"
+    finally Node.Secret.wipe scalar
+  throw "no valid scalar was drawn"
 
 end Operator

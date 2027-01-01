@@ -115,6 +115,7 @@ class Stub:
         self.configuration = None
         self.prepared = None
         self.started = None
+        self.refuse_connections = False
         self.held = held
         self.change = change
         encoding = t.serialization.Encoding.PEM
@@ -136,7 +137,10 @@ class Stub:
                 result = stub.change(stub, route, body) if stub.change else NotImplemented
                 if result is NotImplemented:
                     result = stub.answer(route, body)
-                if result is not None:
+                if isinstance(result, bytes):
+                    self.wfile.write(result)
+                    self.close_connection = True
+                elif result is not None:
                     self.send(*result)
 
             def do_GET(self):
@@ -162,6 +166,8 @@ class Stub:
                 client, address = super().get_request()
                 client.settimeout(3)
                 try:
+                    if stub.refuse_connections:
+                        raise ConnectionError("fixture listener refused the connection")
                     if client.recv(1, socket.MSG_PEEK) == b"\x16":
                         client = context.wrap_socket(client, server_side=True)
                     return client, address

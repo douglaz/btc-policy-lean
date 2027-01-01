@@ -1,4 +1,4 @@
-import Node.Enroll
+import Node.Guardian
 import Lean.Data.Json
 
 namespace Tests.NodeTest.Config
@@ -54,17 +54,20 @@ private def className : PinClass → String
   | .invalid => "invalid"
 
 private def checkConfig (file : ByteArray) (slots : PinSlots) (case : Case) :
-    ExceptT Error IO (Loaded × Prepared) := do
-  let (checkedConfig, _) ← liftExcept (parseEndorsed file)
-  let endpoints := (checkedConfig.manifest.nodes[0]?.map (·.endpoints.toList)).getD []
+    ExceptT (UInt32 × String) IO (Loaded × Prepared) := do
+  let checked ← liftExcept ((parseEndorsed file).mapError Error.diagnostic)
+  let config := checked.1
+  let endpoints := (config.manifest.nodes[0]?.map (·.endpoints.toList)).getD []
   let port := ((endpoints.head?.bind Verifier.SocketAddress.parse).map (·.port)).getD 0
-  let cfg ← liftExcept (checkedConfig.load 0 port slots)
-  let channel ← liftExcept cfg.prepare
-  let some signing := Verifier.hexDecode case.signing | throw .keyPublic
-  let some channelKey := Verifier.hexDecode case.channel | throw .keyPublic
-  if !cfg.vault.signingKeys.contains signing then throw .signingMembership
-  if channel.own.signing != signing then throw .ownSigning
-  liftExcept (cfg.checkChannelKey channel channelKey)
+  let some signing := Verifier.hexDecode case.signing | throw Error.keyPublic.diagnostic
+  let some channelKey := Verifier.hexDecode case.channel | throw Error.keyPublic.diagnostic
+  let host : Node.Guardian.Host := {
+    endpoints, backend := "127.0.0.1:8332", escape := config.localValues.escapeOperator.isSome }
+  let id ← ExceptT.mk do
+    return (← (Node.Guardian.checkHost host signing channelKey config config.manifest.coordinatorAuthPubkey).run)
+      |>.mapError (fun refusal => (422, refusal.diagnostic))
+  let cfg ← liftExcept ((config.load id port slots).mapError Error.diagnostic)
+  let channel ← liftExcept (cfg.prepare.mapError Error.diagnostic)
   pure (cfg, channel)
 
 /-- What the routable listener pins against. The system's text for a local address becomes
@@ -99,7 +102,7 @@ def run (dir : System.FilePath) : IO UInt32 := do
     let result ← (checkConfig source (← PinSlots.load (← first.parts) (← second.parts)) case).run
     let (status, diagnostic) := match result with
       | .ok _ => (0, "")
-      | .error failure => failure.diagnostic
+      | .error failure => failure
     if status.toNat != case.status || diagnostic != case.diagnostic then
       IO.eprintln (s!"config {case.name}: expected {case.status} {case.diagnostic}, got {status} {diagnostic}".trimAsciiEnd.toString)
       failed := failed + 1

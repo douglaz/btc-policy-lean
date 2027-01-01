@@ -1,5 +1,6 @@
 import Operator.Ceremony
 import Operator.Client
+import Std.Sync.Mutex
 
 namespace Operator.Setup
 
@@ -64,8 +65,7 @@ private def interactive (pub : String) : Run (StrictJson.Value × List SetupWire
 
 private def fileInput (path : String) : Run (StrictJson.Value × List SetupWire.Code) := do
   let limit := 1048576
-  let handle ← attempt (IO.FS.Handle.mk path .read) "could not open setup input"
-  let bytes ← attempt (handle.read (limit + 1).toUSize) "could not read setup input"
+  let some bytes ← Secret.readSetupInput path limit.toUInt32 | throw "could not read setup input"
   try
     unless bytes.size ≤ limit do throw "setup input is too large"
     let .ok (fields, start, stop) := Wire.stringListField bytes "guardians"
@@ -96,16 +96,19 @@ private def Peer.make (auth : Secret.Key) (seed : Secret.Locked)
   let guard ← Node.Poison.create false false (pure true)
   return ⟨code.endpoints, guard.linker (some tls), code.tlsKey⟩
 
-private def exchange (peer : Peer) (route : SetupWire.Route) (body : ByteArray) (deadline : Nat) :
-    IO (Option (Nat × ByteArray)) := do
+private def exchange (peer : Peer) (route : SetupWire.Route) (body : ByteArray) (deadline : Nat)
+    (beforeWrite : IO (Option Nat) := pure (some deadline)) : IO (Option (Nat × ByteArray)) := do
   if body.size > route.bound then return none
   for endpoint in peer.endpoints do
     let now ← IO.monoMsNow
-    if deadline ≤ now then break
-    let some link ← Http.connectLink peer.tls endpoint (deadline - now) (.key peer.tlsKey) | continue
+    if deadline ≤ now || (← Secret.interrupted) then break
+    let some link ← Http.connectLink peer.tls endpoint (min 3000 (deadline - now)) (.key peer.tlsKey) | continue
     try
       let head := s!"POST {route.path} HTTP/1.1\r\nHost: {endpoint}\r\nContent-Type: application/json\r\n" ++
         s!"Content-Length: {body.size}\r\nConnection: close\r\n\r\n"
+      let some until_ ← beforeWrite | return none
+      let left := until_ - (← IO.monoMsNow)
+      unless left > 0 && (← link.arm left.toUInt64) do continue
       let result ← (Http.roundTrip link head.toUTF8 body 4096).run
       if let .ok answer := result then return some answer
     finally link.close
@@ -267,16 +270,28 @@ private inductive StartFailure where
   | refused (word : String)
   | expired
 
-private def startOne (net : Net) (index : Nat) (peer : Peer) (attempt : ByteArray) (deadline : Nat) :
+private def startOne (net : Net) (index : Nat) (peer : Peer) (attempt : ByteArray)
+    (firstContact : Nat) (started : Std.Mutex (Option Nat)) (other : IO.Ref Bool) :
     IO (Except StartFailure Unit) := do
   let attemptText := hexEncode attempt
   let expected := SetupWire.attemptHash attempt
   let body := (Json.row [("attempt", Json.quote attemptText)]).toUTF8
   let mut acknowledged := false
-  while (← IO.monoMsNow) < deadline do
+  while !(← Secret.interrupted) do
+    let now ← IO.monoMsNow
+    let deadline ← started.atomically (return (← get).getD firstContact)
+    if deadline ≤ now || (← Secret.interrupted) then return .error .expired
     if !acknowledged then
-      let until_ := min deadline ((← IO.monoMsNow) + 60000)
-      if let some (status, bytes) ← exchange peer .start body until_ then
+      let beforeWrite : IO (Option Nat) := do
+        if ← Secret.interrupted then return none
+        let now ← IO.monoMsNow
+        started.atomically do
+          let current ← get
+          let deadline := current.getD (now + 300000)
+          if deadline ≤ now || (current.isNone && firstContact ≤ now) then return none
+          set (some deadline)
+          return some (min deadline (now + 60000))
+      if let some (status, bytes) ← exchange peer .start body deadline beforeWrite then
         let result ← Secret.withBytes (α := Except StartFailure Bool) bytes fun bytes => do
           if status == 200 then
             let .ok #[field] := Wire.fields bytes [("started", .string 64)] | return .error (.refused "unrecognized reply")
@@ -287,24 +302,29 @@ private def startOne (net : Net) (index : Nat) (peer : Peer) (attempt : ByteArra
           | word => return .error (.refused word)
         match result with
         | .ok received => acknowledged := received
-        | .error failure => return .error failure
+        | .error failure =>
+          if let .otherAttempt := failure then other.set true
+          return .error failure
+    if ← Secret.interrupted then return .error .expired
+    let deadline ← started.atomically (return (← get).getD firstContact)
     if let some seen ← health net index deadline then
-      return if seen == expected then .ok () else .error .otherAttempt
+      if seen == expected then return .ok ()
+      other.set true
+      return .error .otherAttempt
     IO.sleep (min 250 (deadline - (← IO.monoMsNow))).toUInt32
   return .error .expired
 
-private def startAll (net : Net) (peers : List Peer) (attempt : ByteArray) (sent other : IO.Ref Bool) : Run Unit := do
+private def startAll (net : Net) (peers : List Peer) (attempt : ByteArray)
+    (started : Std.Mutex (Option Nat)) (other : IO.Ref Bool) : Run Unit := do
   for index in [:peers.length] do emit s!"Waiting for guardian {index} /setup/start and /healthz"
-  let deadline := (← IO.monoMsNow) + 300000
-  sent.set true
+  let firstContact := (← IO.monoMsNow) + 60000
   let tasks ← peers.zipIdx.mapM fun (peer, index) =>
-    IO.asTask (startOne net index peer attempt deadline) .dedicated
+    IO.asTask (startOne net index peer attempt firstContact started other) .dedicated
   let mut failures := []
   for (task, index) in tasks.zipIdx do
     match ← IO.wait task with
     | .ok (.ok ()) => pure ()
     | .ok (.error .otherAttempt) =>
-      other.set true
       failures := s!"guardian {index} reached by another setup attempt" :: failures
     | .ok (.error (.refused word)) =>
       failures := s!"guardian {index} /setup/start refused ({word})" :: failures
@@ -316,22 +336,25 @@ private def parentOf (path : System.FilePath) : Run System.FilePath :=
 
 private def output (out : System.FilePath) (bearers : Option String) (readAuth shared : Bool) : Run (List String) := do
   unless ← Secret.pathAbsent out.toString do throw s!"output folder {out} already exists or is inaccessible"
-  let notes ← Ceremony.checkNamespace (out.parent.getD ".") shared
+  let mut notes ← Ceremony.checkNamespace (out.parent.getD ".") shared
   unless readAuth == bearers.isSome do throw "--read-credential-out is required exactly when read_auth is true"
   if let some path := bearers then
     unless ← Secret.pathAbsent path do throw s!"read credential path {path} already exists or is inaccessible"
     let leaf := (out.toString.splitOn "/").getLast?.getD ""
     let outArea := (← parentOf out) / leaf
     let bearerArea ← parentOf path
+    notes := notes ++ (← Ceremony.checkNamespace bearerArea shared)
     unless bearerArea != outArea && !begins bearerArea.toString (outArea.toString ++ "/") do
       throw "the read credential file must be outside --out"
   return notes
 
 def run (keyPath folder : String) (input bearerPath : Option String) (allowShared : Bool) : Run String := do
+  unless ← Secret.watchInterrupt do throw "could not install setup interruption handling"
+  unless ← Secret.lockProcess true do throw "could not lock the coordinator setup memory"
   let out := Ceremony.withoutTrailingSlash folder
   let published ← IO.mkRef false
   let wroteBearers ← IO.mkRef false
-  let sent ← IO.mkRef false
+  let started ← Std.Mutex.new (none : Option Nat)
   let other ← IO.mkRef false
   let action : Run String := do
     let key ← loadKey keyPath "coordinator key"
@@ -383,7 +406,8 @@ def run (keyPath folder : String) (input bearerPath : Option String) (allowShare
         for bearer in bearers do for secret in bearer do secret.wipe
       let vault ← Sealed.load (out / "sealed").toString
       let net ← Net.open vault (some key)
-      startAll net peers attempt sent other
+      startAll net peers attempt started other
+      if ← Secret.interrupted then throw "setup interrupted"
       return "\n".intercalate (notes ++ [s!"Check code {code}", s!"Vault ready. Sealed set at {out / "sealed"}"])
     finally
       for code in codes do code.secret.wipe
@@ -391,13 +415,14 @@ def run (keyPath folder : String) (input bearerPath : Option String) (allowShare
     | .ok (.ok report) => return report
     | .ok (.error reason) => pure reason
     | .error _ => pure "setup encountered an I/O failure"
+  let reason ← if ← Secret.interrupted then pure "setup interrupted" else pure reason
   let mut next := []
   if ← other.get then
     next := ["Another setup run reached a guardian. Stop every guardian and begin again only if no other run reported the vault ready."]
-  else if ← sent.get then
+  else if ← started.atomically (return (← get).isSome) then
     next := ["Stop every guardian and begin again with new guardians."]
   else
-    next := ["Run setup again with the same coordinator key, the living guardians and a new output folder."]
+    next := ["Nothing was started. Run setup again with the same coordinator key, the living guardians and a new output folder."]
   if ← published.get then
     next := next ++ [s!"Do not fund this set. Remove {out / "sealed"}."]
   if ← wroteBearers.get then

@@ -98,6 +98,9 @@ opaque Listener.pending (listener : @& Listener) (millis : UInt32) : BaseIO Bool
 @[extern "btc_policy_node_link_arm_from_arrival"]
 opaque Link.armFromArrival (link : @& Link) (millis : UInt64) : BaseIO Bool := pure false
 
+@[extern "btc_policy_node_link_deadline_passed"]
+opaque Link.deadlinePassed (link : @& Link) : BaseIO Bool := pure false
+
 /-- The TLS public key of a 32-byte seed, as a configuration pins it. -/
 @[extern "btc_policy_node_tls_public"]
 opaque Tls.seedPublic (seed : @& ByteArray) : BaseIO (Option ByteArray) := pure none
@@ -369,8 +372,9 @@ def request (bytes : @& ByteArray) (limit : Nat) (credential : @& ByteArray := .
     let mut colon := index
     while colon < finish && tokenByte (Secret.byteAt bytes colon) do colon := colon + 1
     unless index < colon && colon < finish && Secret.byteAt bytes colon == 58 do none
-    for offset in [colon:finish] do
-      if Secret.byteAt bytes offset == 10 then none
+    for offset in [colon + 1:finish] do
+      let byte := Secret.byteAt bytes offset
+      if byte == 10 || (setup && (byte < 32 || byte == 127)) then none
     let nameIs := fun (name : String) => name.utf8ByteSize == colon - index &&
       matchesAscii bytes index name.toUTF8 true
     let blank := fun i => let b := Secret.byteAt bytes i; b == 32 || b == 9 || b == 13

@@ -70,28 +70,29 @@ structure State where
   ready : Option Ready := none
   serving : Bool := false
 
-private structure Refusal where
+structure Refusal where
   word : String
   diagnostic : String
 
-private abbrev Check := ExceptT Refusal IO
+abbrev Check := ExceptT Refusal IO
 
 private def reject (word diagnostic : String) : Check α := throw ⟨word, diagnostic⟩
 
 private def checked (word : String) (result : Except Error α) : Check α :=
   liftExcept (result.mapError fun error => (⟨word, error.diagnostic.2⟩ : Refusal))
 
-private def checkHost (held : Held) (config : Configuration.Public) (paired : String) : Check Nat := do
+def checkHost (host : Host) (signingPublic channelPublic : ByteArray) (config : Configuration.Public)
+    (paired : String) : Check Nat := do
   let manifest := config.manifest
   unless manifest.coordinatorAuthPubkey == paired do
     reject "coordinator-key" "configuration coordinator key differs from the pairing"
-  let signing := hexEncode held.signingPublic
+  let signing := hexEncode signingPublic
   let [own] := manifest.nodes.toList.filter (·.signingPubkey == signing)
     | reject "member" "configuration does not name this guardian's signing key exactly once"
-  unless own.channelPubkey == hexEncode held.channelPublic && own.endpoints.toList == held.host.endpoints do
+  unless own.channelPubkey == hexEncode channelPublic && own.endpoints.toList == host.endpoints do
     reject "member" "configuration differs from this guardian's channel key or endpoints"
-  checked "network" (Configuration.checkPilot config.network held.host.pilot held.host.weak)
-  unless config.localValues.escapeOperator.isSome == held.escape.isSome do
+  checked "network" (Configuration.checkPilot config.network host.pilot host.weak)
+  unless config.localValues.escapeOperator.isSome == host.escape do
     reject "escape-credential" "escape operator table and host credential must both be present or both absent"
   return own.nodeId.toNat
 
@@ -106,12 +107,12 @@ private def days (lock : Nat) : String :=
   s!"{hundredths / 100}.{if fraction < 10 then "0" else ""}{fraction} days"
 
 private def showEndorsement (held : Held) (endorsed : Endorsed) (template : VaultTemplate)
-    (raw : ByteArray) : IO Unit := do
+    (raw walletId : ByteArray) : IO Unit := do
   let configuration := endorsed.configuration
   let manifest := configuration.manifest
   let text := (String.fromUTF8? raw).getD ""
   tell (s!"Endorsed as node {endorsed.id} at {", ".intercalate held.host.endpoints}\n" ++
-    s!"Bitcoin Core {held.host.backend}\nUser key {template.userKey}\n" ++
+    s!"wallet_id {hexEncode walletId}\nBitcoin Core {held.host.backend}\nUser key {template.userKey}\n" ++
     s!"Recovery keys {", ".intercalate template.recoveryKeys}\nRecovery timelock {days manifest.recoveryTimelock.toNat}\n" ++
     s!"Hot limit {manifest.hotMaxPerTx} satoshis per transaction and {manifest.hotMaxPerWindow} satoshis per " ++
     s!"{manifest.hotWindowSecs} seconds\nRefresh rate at most {manifest.refreshMaxFeerate} satoshis per virtual byte\n" ++
@@ -121,14 +122,14 @@ private def showEndorsement (held : Held) (endorsed : Endorsed) (template : Vaul
 
 private def endorse (held : Held) (paired : String) (raw : ByteArray) : Check (Endorsed × String) := do
   let (configuration, assembly) ← checked "configuration" (Configuration.parseUnsigned raw)
-  let id ← checkHost held configuration paired
+  let id ← checkHost held.host held.signingPublic held.channelPublic configuration paired
   let some own := configuration.manifest.nodes[id]? | reject "member" "configuration has no member at this id"
   let some digest := Seal.endorsement assembly.walletId assembly.manifestHash own
     | reject "configuration" "could not compute the member endorsement digest"
   let some signature ← Secret.signDigest held.signing digest
     | reject "configuration" "could not sign the endorsement"
   let endorsed := { configuration, digest := SetupWire.checkDigest raw, id }
-  let .ok () ← (showEndorsement held endorsed assembly.template raw).toBaseIO
+  let .ok () ← (showEndorsement held endorsed assembly.template raw assembly.walletId).toBaseIO
     | reject "configuration" "could not display the endorsement"
   return (endorsed, hexEncode signature)
 
@@ -138,7 +139,7 @@ private def tlsIdentity (config : Configuration.Loaded) (prepared : Configuratio
   let manifest := (hexDecode prepared.channel.expectedManifestHash).getD .empty
   let members := prepared.members.foldl (fun keys member => keys ++ member.channelKey) .empty
   let some tls ← Http.Tls.create channel manifest config.coordinator members
-    | reject "configuration" Error.tlsIdentity.diagnostic.2
+    | reject "backend" Error.tlsIdentity.diagnostic.2
   return some tls
 
 private def checkedBackend (held : Held) (network : Option Configuration.Network) (deadline : Nat) :
@@ -153,7 +154,7 @@ private def checkedBackend (held : Held) (network : Option Configuration.Network
   | .ok tip => return tip
   | .error error => reject "backend" s!"Bitcoin Core {held.host.backend} did not supply its tip ({repr error})"
 
-private def bearer (held : Held) (coordinator : ByteArray) (slots : Configuration.PinSlots)
+private def bearer (held : Held) (coordinator : ByteArray)
     (required : Bool) (credential : Option Wire.Field) (raw normal duress : ByteArray) : Check (Option ByteArray) := do
   unless credential.isSome == required do
     reject "read-credential" "read_auth and the prepare credential must both be present or both absent"
@@ -168,8 +169,6 @@ private def bearer (held : Held) (coordinator : ByteArray) (slots : Configuratio
       if let some escape := held.escape then
         if ← escape.withBytes (α := Bool) (fun localSecret => pure (Secret.equalBytes bytes localSecret)) then
           reject "read-credential" Error.readAuthReuse.diagnostic.2
-      if ← Secret.slotsHold slots.first.store bytes then
-        reject "read-credential" Error.readAuthReuse.diagnostic.2
       -- Loading a key consumes an exclusive buffer. The comparison scope still owns these bytes.
       match ← Secret.loadKey (bytes.extract 0 bytes.size) with
       | .ok key =>
@@ -179,6 +178,9 @@ private def bearer (held : Held) (coordinator : ByteArray) (slots : Configuratio
       return some (Secret.joined ["Bearer ".toUTF8, text])
     finally Secret.wipe bytes
   finally Secret.wipe text
+
+private def checkDeadline (deadline : Nat) : Check Unit := do
+  unless (← IO.monoMsNow) < deadline do reject "backend" "preparation exceeded its deadline"
 
 private def prepare (held : Held) (paired : String) (endorsed : Option Endorsed)
     (check attempt : ByteArray) (signatures : List String) (normalField duressField : Wire.Field)
@@ -191,52 +193,66 @@ private def prepare (held : Held) (paired : String) (endorsed : Option Endorsed)
       let bytes := signature.toUTF8
       bytes.size ≤ 144 && (Secret.decodeHex bytes (bytes.size / 2)).isSome) do
     reject "endorsement" "incorrect number or format of endorsements"
-  let nodes := (nodes.toList.zip signatures).toArray.map fun (node, signature) =>
-    { node with channelEndorsement := signature }
-  let manifest := { endorsed.configuration.manifest with nodes }
-  let text := Configuration.render manifest endorsed.configuration.localValues
-  let (checkedConfig, sealed) ← checked "endorsement" (Configuration.parseEndorsed text.toUTF8)
-  let id ← checkHost held checkedConfig paired
-  let tip ← checkedBackend held (some checkedConfig.network) deadline
   unless 1 ≤ normalField.width && normalField.width ≤ 63 &&
       1 ≤ duressField.width && duressField.width ≤ 63 do
     reject "pins" "PIN lengths must be 1 to 63 bytes"
   let normal := normalField.bytes body
   let duress := duressField.bytes body
+  let cleanup ← IO.mkRef (none : Option ByteArray)
+  let escape ← IO.mkRef (none : Option ByteArray)
+  let slotsHeld ← IO.mkRef (none : Option Configuration.PinSlots)
+  let done ← IO.mkRef false
   try
-    unless SetupWire.pinValid normal && SetupWire.pinValid duress && !Secret.equalBytes normal duress do
-      reject "pins" "PINs must be distinct strings of 1 to 63 bytes"
-    let slots ← checked "pins" (← (Enroll.slots (Enroll.pinCost held.host.weak) normal duress).run)
-    let cleanup ← IO.mkRef (none : Option ByteArray)
-    let escape ← IO.mkRef (none : Option ByteArray)
-    let done ← IO.mkRef false
-    try
-      let config ← checked "configuration" (checkedConfig.load id held.port slots)
-      let readCredential ← bearer held config.coordinator slots checkedConfig.localValues.readAuth credential body normal duress
-      cleanup.set readCredential
-      let escapeCredential ← held.escape.mapM (fun secret => liftM secret.forExchange)
-      escape.set escapeCredential
-      let config := { config with
-        readCredential, listenAddr := held.host.listenAddr
-        escapeOperator := config.escapeOperator.map (fun operator => { operator with credential := escapeCredential.getD .empty }) }
-      let prepared ← checked "configuration" config.prepare
-      let crypto := S25Config.nodeCrypto held.signing (Encoding.bigValue held.signingPublic) config.vault.user
-      let s25 ← checked "configuration" (S25Config.fromValidated config sealed crypto)
-      let some witness := decodeTemplate sealed.template | reject "configuration" "cannot make the vault witness script"
-      let tls ← tlsIdentity config prepared held.channel
-      let others := if prepared.routable then prepared.members.filter (·.peer.id != id) else []
-      let book ← Share.Book.create (others.map fun member => (member.peer.id, member.peer.endpoints))
-      unless (← IO.monoMsNow) < deadline do reject "backend" "preparation exceeded its deadline"
-      done.set true
-      return { attempt, config, prepared, s25, witness, tls, tip, book }
+    let (checkedConfig, sealed, id, tip, slots) ← try
+      unless SetupWire.pinValid normal && SetupWire.pinValid duress && !Secret.equalBytes normal duress do
+        reject "pins" "PINs must be distinct strings of 1 to 63 bytes"
+      let coordinator := (hexDecode paired).getD .empty
+      cleanup.set (← bearer held coordinator endorsed.configuration.localValues.readAuth credential body normal duress)
+      Secret.wipe body
+      checkDeadline deadline
+      let nodes := (nodes.toList.zip signatures).toArray.map fun (node, signature) =>
+        { node with channelEndorsement := signature }
+      let manifest := { endorsed.configuration.manifest with nodes }
+      let text := Configuration.render manifest endorsed.configuration.localValues
+      let (checkedConfig, sealed) ← checked "endorsement" (Configuration.parseEndorsed text.toUTF8)
+      let id ← checkHost held.host held.signingPublic held.channelPublic checkedConfig paired
+      checkDeadline deadline
+      let tip ← checkedBackend held (some checkedConfig.network) deadline
+      checkDeadline deadline
+      let slots ← checked "pins" (← (Enroll.slots (Enroll.pinCost held.host.weak) normal duress).run)
+      slotsHeld.set (some slots)
+      pure (checkedConfig, sealed, id, tip, slots)
     finally
-      unless ← done.get do
-        Secret.wipeSlots slots.first.store
-        for bytes in ← cleanup.get do Secret.wipe bytes
-        for bytes in ← escape.get do Secret.wipe bytes
+      Secret.wipe normal; Secret.wipe duress
+    checkDeadline deadline
+    let readCredential ← cleanup.get
+    for token in readCredential do
+      let reused ← Secret.withBytes (α := Bool) (token.extract 7 token.size) fun hex => do
+        let some bytes := Secret.decodeHex hex 32 | return true
+        Secret.withBytes (α := Bool) bytes fun bytes => liftM (Secret.slotsHold slots.first.store bytes)
+      if reused then reject "read-credential" Error.readAuthReuse.diagnostic.2
+    let config ← checked "configuration" (checkedConfig.load id held.port slots)
+    let escapeCredential ← held.escape.mapM (fun secret => liftM secret.forExchange)
+    escape.set escapeCredential
+    let config := { config with
+      readCredential, listenAddr := held.host.listenAddr
+      escapeOperator := config.escapeOperator.map (fun operator => { operator with credential := escapeCredential.getD .empty }) }
+    let prepared ← checked "configuration" config.prepare
+    let crypto := S25Config.nodeCrypto held.signing (Encoding.bigValue held.signingPublic) config.vault.user
+    let s25 ← checked "configuration" (S25Config.fromValidated config sealed crypto)
+    let some witness := decodeTemplate sealed.template | reject "configuration" "cannot make the vault witness script"
+    checkDeadline deadline
+    let tls ← tlsIdentity config prepared held.channel
+    let others := if prepared.routable then prepared.members.filter (·.peer.id != id) else []
+    let book ← Share.Book.create (others.map fun member => (member.peer.id, member.peer.endpoints))
+    checkDeadline deadline
+    done.set true
+    return { attempt, config, prepared, s25, witness, tls, tip, book }
   finally
-    Secret.wipe normal
-    Secret.wipe duress
+    unless ← done.get do
+      for slots in ← slotsHeld.get do Secret.wipeSlots slots.first.store
+      for bytes in ← cleanup.get do Secret.wipe bytes
+      for bytes in ← escape.get do Secret.wipe bytes
 
 private def object (name value : String) : Routes.Reply :=
   .json 200 (.mkObj [(name, .str value)])
@@ -312,9 +328,12 @@ private def setupRequest (held : Held) (state : IO.Ref State) (busy : Std.Mutex 
     unless request.hasLength && request.jsonType && request.validLength do return .error 400 "malformed"
     if request.length > route.bound then return .error 413 "too-large"
     unless ← link.armFromArrival 30000 do return .error 408 "timeout"
-    let body ← try Server.readBody socket frame request.length.toUSize catch _ => pure none
-    let some body := body | return .error 408 "timeout"
+    let body ← try Server.readBody socket frame request.length.toUSize
+      catch _ => return .error 400 "malformed"
+    let some body := body |
+      if ← link.deadlinePassed then return .error 408 "timeout" else return .error 400 "malformed"
     try
+      if ← link.deadlinePassed then return .error 408 "timeout"
       let some message ← SetupWire.decode route body | return .error 400 "malformed"
       if let .pair _ _ secret := message then
         unless ← rightSecret held body secret do return .dropped
@@ -427,6 +446,8 @@ def run (host : Host) (draw : ExceptT Error IO Secret.Key := Keys.generate)
     IO.eprintln Error.hardening.diagnostic.2
     return Error.hardening.diagnostic.1
   let guardian : Check Unit := do
+    unless ← Secret.pairingOutput do reject "member" "pairing output requires a terminal, pipe or socket"
+    unless ← Secret.lockProcess true do reject "backend" "could not lock the guardian setup memory"
     let some form := SetupWire.endpointsForm host.endpoints | reject "member" "invalid guardian endpoints"
     let some endpoint := host.endpoints.head?.bind SocketAddress.parse | reject "member" "missing first endpoint"
     let some backend := SocketAddress.parse host.backend | reject "backend" Error.backendAddress.diagnostic.2
@@ -455,11 +476,15 @@ def run (host : Host) (draw : ExceptT Error IO Secret.Key := Keys.generate)
             signing, channel, parentPublic, signingPublic, channelPublic, host
             port := endpoint.port, auth, escape, client, tlsKey, pairSecret }
           let .ok pins ← Http.arrivalPins host.endpoints | reject "member" "a guardian endpoint did not resolve"
+          let bindHost ← if host.listenAddr.isSome then pure listenHost else do
+            let some (literal, _) := pins.head? | reject "member" "no guardian address resolved"
+            let some address := SocketAddress.parse literal | reject "member" "invalid resolved address"
+            pure address.host
           if host.weak then IO.eprintln weakCostWarning
           unless backend.host == "127.0.0.1" || backend.host == "::1" do
             IO.eprintln "WARNING: Bitcoin Core credentials travel in plaintext. Keep this network private or encrypt it."
           discard <| checkedBackend held none ((← IO.monoMsNow) + 240000)
-          let some listener ← Http.Listener.bind listenHost endpoint.port.toUInt16 128
+          let some listener ← Http.Listener.bind bindHost endpoint.port.toUInt16 128
             | reject "member" "guardian listener bind failed"
           SetupWire.makeCode (α := Unit) host.endpoints tlsKey pairSecret fun code => do
             let stdout ← IO.getStdout
@@ -467,6 +492,9 @@ def run (host : Host) (draw : ExceptT Error IO Secret.Key := Keys.generate)
             stdout.putStrLn ""
             stdout.flush
           let ready ← setup held listener tls pins
+          -- Keep the setup mappings locked, including material retained for serving.
+          -- Later allocations use the individual locks of the live protocol.
+          let _ ← Secret.lockProcess false
           try
             ready.book.lookup
             let (rt, running) ← runtime held ready

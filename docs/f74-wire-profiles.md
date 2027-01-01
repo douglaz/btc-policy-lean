@@ -152,14 +152,10 @@ aborts it during the handshake as it does during a write.
 
 ## Read credential
 
-`[read_auth]` is an optional node-local table with one key.
-
-```toml
-[read_auth]
-bearer_hex = "<64 lowercase hex characters>"
-```
-
-The value is 32 bytes chosen by the operator of that node. A request carries it as
+Set `read_auth = true` in the public configuration to provision a bearer credential.
+The coordinator draws 32 random bytes for each guardian and supplies them over TLS in
+preparation. The guardian holds the value in memory. The coordinator writes the
+credentials to the operator's separately named owner-only file. A read carries its value as
 
 ```text
 Authorization: Bearer <64 lowercase hex characters>
@@ -179,31 +175,21 @@ Content-Length: 0
 Connection: close
 ```
 
-An authenticated read is answered as on loopback. Without `[read_auth]`, only the
-coordinator's certificate reads.
+An authenticated read is answered as on loopback. Without a provisioned bearer,
+the coordinator's certificate authorizes the reads.
 
-Startup exits 127 when the credential's bytes equal the x coordinate of the coordinator auth
-public key or the escape operator credential, when they equal the verifier of either PIN slot
-or either slot accepts their text as its PIN, or when they are a private key whose public key is
-the coordinator auth key. The PIN slots are the ones the guardian holds in locked memory from
-its ceremony (`MAN-21`). The table is refused on a
-loopback manifest (exit 128), where reads stay unauthenticated. The node wipes its copy of
-the header value when its serving loop returns. A process killed by a signal does not run
-that pass.
+Preparation refuses a bearer if it matches the coordinator key's x coordinate, that
+key's private scalar, either PIN or PIN-slot verifier, or the escape operator's
+credential. The guardian wipes its bearer when preparation is discarded or serving
+ends. Loopback reads require no credential.
 
 ## Listen address
 
-Under the routable form the listener binds the host of the node's own first endpoint, with
-`listen_port`: the literal's address, or the first address its host name resolves to. The
-optional top-level key `listen_addr` names another local address:
-
-```toml
-listen_addr = "0.0.0.0:<listen_port>"
-```
-
-Its host is `0.0.0.0`, `[::]` or a routable IP literal, never a name, and its port must
-equal `listen_port` (exit 125 otherwise). `[::]` takes IPv4 connections too. The key is
-refused on a loopback manifest (exit 128).
+Under the routable form the listener binds the first resolved address of the first
+endpoint, or the endpoint's literal address. The port is the first endpoint's port.
+Give `--listen-addr 0.0.0.0:<port>` to override the host. The host must be a
+wildcard or a routable IP literal, and the port must still match. `[::]` takes IPv4
+connections too. The loopback form does not take an override.
 
 Whatever address is bound, a connection is served only where one of the node's pinned
 endpoints is. The node reads the local address and port the connection arrived at, writes
@@ -212,7 +198,8 @@ and compares that text with:
 
 - each pinned IP literal endpoint, an IPv4-mapped one as its IPv4 address;
 - for each pinned host name, every address the name resolved to once at startup, with the
-  endpoint's port. A name that resolves to nothing stops the start (exit 130). A later
+  endpoint's port. The same resolution provides the default bind address. A name that
+  resolves to nothing stops startup. A later
   change of the name's addresses takes effect at the next start.
 
 Any other arrival is closed before the handshake. A served request is bound to the pinned
@@ -221,15 +208,15 @@ that name in every digest.
 
 ## Escape operator
 
-`[escape_operator]` is node-local and takes exactly these keys. An unknown key exits 14 and
-a missing one 15.
+`[escape_operator]` in the public configuration takes these public keys. Give the host
+option `--escape-credential` and type the 64 lowercase hexadecimal characters of the shared
+credential on the second line of the guardian’s standard input.
 
 | Key | Value |
 | --- | --- |
 | `recipient` | Integer below 2³². The identifier bound into every proof. |
-| `credential_hex` | 64 lowercase hex characters: the 32-byte key of the session's HMAC-SHA-512 proofs. |
 | `endpoint` | `127.0.0.1:<port>`, or a routable `host:port` in the manifest's routable form. |
-| `tls_pubkey_hex` | 64 lowercase hex characters: the Ed25519 public key of the wallet's TLS certificate. Required with a routable endpoint and refused with a loopback one (exit 119). |
+| `tls_pubkey_hex` | 64 lowercase hex characters: the Ed25519 public key of the wallet's TLS certificate. Required with a routable endpoint and refused with a loopback one. |
 
 A loopback endpoint is dialed in plaintext. A routable endpoint is dialed over TLS 1.3 with
 the parameters above, and the handshake completes only if the wallet's certificate carries

@@ -38,6 +38,104 @@
 
 #define WIPE(data, size) explicit_bzero((data), (size))
 
+static atomic_bool interruptible;
+static atomic_bool interrupted;
+
+static void note_interrupt(int number)
+{
+    (void)number;
+    atomic_store_explicit(&interrupted, true, memory_order_relaxed);
+}
+
+LEAN_EXPORT uint8_t btc_policy_node_watch_interrupt(void)
+{
+    struct sigaction action = {0};
+    action.sa_handler = note_interrupt;
+    sigemptyset(&action.sa_mask);
+    if (sigaction(SIGINT, &action, NULL) != 0 || sigaction(SIGTERM, &action, NULL) != 0)
+        return 0;
+    atomic_store(&interruptible, true);
+    return 1;
+}
+
+LEAN_EXPORT uint8_t btc_policy_node_interrupted(void)
+{
+    return atomic_load(&interrupted);
+}
+
+LEAN_EXPORT uint8_t btc_policy_node_lock_process(uint8_t future)
+{
+    return mlockall(MCL_CURRENT | MCL_ONFAULT | (future ? MCL_FUTURE : 0)) == 0;
+}
+
+LEAN_EXPORT uint8_t btc_policy_node_pairing_output(void)
+{
+    struct stat info;
+    return fstat(STDOUT_FILENO, &info) == 0 &&
+        (isatty(STDOUT_FILENO) || S_ISFIFO(info.st_mode) || S_ISSOCK(info.st_mode));
+}
+
+/* A caught signal may arrive on another runtime thread. Bound the blocking wait, then
+   allow the caller to unwind its secret scopes. */
+static ssize_t read_input(void *buffer)
+{
+    if (atomic_load(&interruptible)) {
+        struct pollfd input = {STDIN_FILENO, POLLIN, 0};
+        while (!atomic_load(&interrupted)) {
+            int result = poll(&input, 1, 100);
+            if (result > 0)
+                break;
+            if (result < 0 && errno != EINTR)
+                return -1;
+        }
+        if (atomic_load(&interrupted)) {
+            errno = ECANCELED;
+            return -1;
+        }
+    }
+    return read(STDIN_FILENO, buffer, 1);
+}
+
+/* One bounded, interruptible read of an operator-supplied file or pipe. The caller
+   locks its setup mappings before reading and wipes the returned array. */
+LEAN_EXPORT lean_obj_res btc_policy_node_read_setup_input(b_lean_obj_arg path, uint32_t limit)
+{
+    if (limit >= INT_MAX)
+        return lean_box(0);
+    const int fd = open(lean_string_cstr(path), O_RDONLY | O_CLOEXEC | O_NONBLOCK);
+    if (fd < 0)
+        return lean_box(0);
+    const size_t capacity = (size_t)limit + 1;
+    lean_object *bytes = lean_alloc_sarray(1, 0, capacity);
+    size_t length = 0;
+    struct pollfd input = {fd, POLLIN, 0};
+    while (!atomic_load(&interrupted)) {
+        const int ready = poll(&input, 1, 100);
+        if (ready < 0 && errno != EINTR)
+            break;
+        if (ready <= 0)
+            continue;
+        const ssize_t got = read(fd, lean_sarray_cptr(bytes) + length, capacity - length);
+        if (got < 0) {
+            if (errno == EINTR || errno == EAGAIN)
+                continue;
+            break;
+        }
+        length += (size_t)got;
+        if (got == 0 || length == capacity) {
+            close(fd);
+            lean_to_sarray(bytes)->m_size = length;
+            lean_object *some = lean_alloc_ctor(1, 1, 0);
+            lean_ctor_set(some, 0, bytes);
+            return some;
+        }
+    }
+    close(fd);
+    WIPE(lean_sarray_cptr(bytes), capacity);
+    lean_dec(bytes);
+    return lean_box(0);
+}
+
 /* The runtime refers to pthread_create and uv_read_start, so the code of each must not keep the rest of
    this file in a link. */
 #define THREAD_START __attribute__((section(".text.thread_start")))
@@ -354,13 +452,16 @@ static bool link_wait(const struct link *link, short events)
     struct pollfd watch = {link->fd, events, 0};
     for (;;) {
         uint64_t now = monotonic_ms();
-        if (now >= link->deadline || link_poisoned(link))
+        if (now >= link->deadline || link_poisoned(link) || atomic_load(&interrupted))
             return false;
         uint64_t left = link->deadline - now;
+        const bool cancellable = atomic_load(&interruptible);
+        if (cancellable && left > 100)
+            left = 100;
         int ready = poll(&watch, 1, left > INT_MAX ? INT_MAX : (int)left);
         if (ready > 0)
             return true;
-        if (ready == 0 || errno != EINTR)
+        if (!(ready == 0 ? cancellable : errno == EINTR))
             return false;
     }
 }
@@ -577,6 +678,12 @@ LEAN_EXPORT lean_obj_res btc_policy_node_link_recv(b_lean_obj_arg handle, uint32
     }
     lean_dec(bytes);
     return lean_box(0);
+}
+
+LEAN_EXPORT uint8_t btc_policy_node_link_deadline_passed(b_lean_obj_arg handle)
+{
+    const struct link *link = lean_get_external_data(handle);
+    return monotonic_ms() >= link->deadline;
 }
 
 LEAN_EXPORT lean_obj_res btc_policy_node_link_close(b_lean_obj_arg handle)
@@ -2626,7 +2733,7 @@ LEAN_EXPORT uint8_t btc_policy_node_confirm_line(b_lean_obj_arg expected)
     bool same = true;
     for (;;) {
         char byte = 0;
-        ssize_t count = read(STDIN_FILENO, &byte, 1);
+        ssize_t count = read_input(&byte);
         if (count < 0 && errno == EINTR)
             continue;
         if (count != 1)
@@ -2734,7 +2841,7 @@ LEAN_EXPORT lean_obj_res btc_policy_node_read_locked_line(b_lean_obj_arg prompt,
     if (ready) {
         for (;;) {
             unsigned char *next = &buffer->bytes[at];
-            ssize_t count = read(STDIN_FILENO, next, 1);
+            ssize_t count = read_input(next);
             if (count < 0 && errno == EINTR)
                 continue;
             if (count != 1) {

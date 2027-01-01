@@ -178,49 +178,27 @@ def scalarCheck (hex : String) : IO UInt32 := do
 @[noinline] private def decoded (text : @& ByteArray) (size : Nat) : BaseIO (Option ByteArray) :=
   return Secret.decodeHex text size
 
-@[noinline] private def joinedPair (high low : @& ByteArray) : BaseIO ByteArray :=
-  return Secret.joined [high, low]
-
-/-- The ceremony's enrollment, with the draw read from standard input so the scan knows the
-    scalar: two hex lines through the locked line reader, then the two PIN lines. The keys are
-    dropped once the public values are printed. With `positive` a copy of the draw is kept. -/
-def keyHeap (positive : Bool) : IO UInt32 := do
-  let retained ← IO.mkRef ByteArray.empty
-  -- The line reader takes 63 bytes, so the 64 hex digits come as two lines of 32.
-  let draw : BaseIO (Option ByteArray) := do
-    let some (first, second) ← Secret.readPinLines | return none
-    let high ← decoded first 16
-    let low ← decoded second 16
-    Secret.wipe first
-    Secret.wipe second
-    let some high := high
-      | if let some bytes := low then Secret.wipe bytes
-        return none
-    let some low := low | Secret.wipe high; return none
-    let scalar := some (← joinedPair high low)
-    Secret.wipe high
-    Secret.wipe low
-    if positive then
-      if let some drawn := scalar then retained.set (drawn.copySlice 0 .empty 0 drawn.size)
-    return scalar
-  let cost : Argon2.Params := { passes := 1, memoryKiB := 8, lanes := 1 }
-  let .ok made ← (Keys.make (Keys.generateFrom draw)).run | throw (IO.userError "key heap could not make keys")
-  let (signingPublic, channelPublic) ← publicKeys made.signing
-  let some (normal, duress) ← Secret.readPinLines | throw (IO.userError "key heap input")
-  let enrolled ← try (Enroll.slots cost normal duress).run
-    finally Secret.wipe normal; Secret.wipe duress
-  let .ok slots := enrolled | throw (IO.userError "key heap enrollment failed")
-  let saltText := fun (slot : Configuration.PinSlot) => do
-    Secret.withBytes (← Secret.slotSalt slot.store slot.index) fun salt => pure (Verifier.hexEncode salt)
-  let stdout ← IO.getStdout
-  stdout.putStrLn s!"READY {signingPublic} {channelPublic} {← saltText slots.first} {← saltText slots.second}"
-  stdout.flush
-  -- The scanner terminates the child after reading its writable mappings. The slots stay held
-  -- until then, as a guardian holds them while it serves.
+/-- Scanner fixture for the native slot allocation alone. These bytes are test markers. -/
+def slotHeap : IO UInt32 := do
+  let readMarker : IO ByteArray := do
+    let some line ← Secret.readLockedLine "" 64 | throw (IO.userError "slot marker missing")
+    try
+      let some marker ← line.withBytes (α := Option ByteArray) (fun text => liftM (decoded text 32))
+        | throw (IO.userError "slot marker format")
+      return marker
+    finally line.wipe
+  let first ← readMarker
+  let second ← readMarker
+  let params : Argon2.Params := { passes := 1, memoryKiB := 8, lanes := 1 }
+  let slots ← try
+    Configuration.PinSlots.load (params, first.extract 0 16, first, 1)
+      (params, second.extract 0 16, second, 2)
+  finally Secret.wipe first; Secret.wipe second
+  let out ← IO.getStdout
+  out.putStrLn "READY"
+  out.flush
   IO.sleep 30000
   Secret.wipeSlots slots.first.store
-  if positive && (← retained.get).isEmpty then
-    throw (IO.userError "key heap positive control lost its draw")
   return 0
 
 /-- A guardian whose parent secret the test holds, so a test can also sign as that member. The production
@@ -234,7 +212,8 @@ def guardian (arguments : List String) (limits : Rpc.Limits := {}) : IO UInt32 :
     try
       let scalar ← line.withBytes (α := Option ByteArray) fun text => liftM (decoded text 32)
       let some scalar := scalar | throw .keyLock
-      parentOf scalar
+      let input ← IO.mkRef (some scalar)
+      Keys.generateFrom (input.modifyGet fun value => (value, none))
     finally line.wipe
   Guardian.run host held limits
 

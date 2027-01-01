@@ -49,8 +49,7 @@ def run : List String → IO UInt32
   | ["key-vector", scalar] => Kdf.keyVector scalar
   | ["key-redraw"] => Kdf.keyRedraw
   | ["scalar-check", hex] => Kdf.scalarCheck hex
-  | ["key-heap"] => Kdf.keyHeap false
-  | ["key-heap", "--positive"] => Kdf.keyHeap true
+  | ["slot-heap"] => Kdf.slotHeap
   | "guardian" :: "0" :: host => Kdf.guardian host
   | "guardian" :: "6" :: quick :: poll :: stall :: retry :: retryMax :: refresh :: host =>
     Kdf.guardian host ⟨quick.toNat!, poll.toNat!, stall.toNat!, retry.toNat!, retryMax.toNat!, refresh.toNat!⟩

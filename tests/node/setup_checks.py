@@ -1,8 +1,10 @@
 """Setup conformance on local endpoints using the installed programs and scripted peers."""
 import argparse
+from array import array
 from concurrent.futures import ThreadPoolExecutor
 from contextlib import ExitStack, closing
 import copy
+import fcntl
 import http.client
 import http.server
 import json
@@ -12,11 +14,13 @@ import pty
 import re
 import resource
 import select
+import signal
+import socket
 import subprocess
 import sys
 import termios
 import threading
-from time import monotonic
+from time import monotonic, sleep
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 import ceremony as c
@@ -43,7 +47,7 @@ def vectors(root, bin):
     subprocess.run([bin / "node-test", "setup-vectors", fixture, path], check=True, timeout=60)
 
 
-def terminal_pins(operator, root, key, output, source, pins):
+def terminal_pins(operator, root, key, output, source, pins, interrupt=False):
     master, slave = pty.openpty()
     try:
         with wire.memory_input(c.dump(source).encode()) as (file, fd), subprocess.Popen(
@@ -71,8 +75,14 @@ def terminal_pins(operator, root, key, output, source, pins):
                                  "the coordinator allowed core dumps during PIN input")
                     c.insist(bool(termios.tcgetattr(slave)[3] & termios.ECHO) is echo,
                              "setup used the wrong terminal echo mode at a confirmation or PIN prompt")
+                    if interrupt and prompt == b"Repeat Normal PIN\n":
+                        child.send_signal(signal.SIGINT)
+                        break
                     os.write(master, answer + b"\n")
                 out, err = child.communicate(timeout=30)
+                if interrupt:
+                    c.insist(bool(termios.tcgetattr(slave)[3] & termios.ECHO),
+                             "interrupting setup left PIN echo disabled")
                 return subprocess.CompletedProcess(child.args, child.returncode, out, transcript + pending + err)
             finally:
                 if child.poll() is None:
@@ -82,17 +92,61 @@ def terminal_pins(operator, root, key, output, source, pins):
         os.close(slave)
 
 
+def named_listener(root, bin, auth):
+    """A second resolution of the first endpoint would fail in this process."""
+    shim = root / "resolve-once.so"
+    subprocess.run(["cc", "-shared", "-fPIC", "-x", "c", "-", "-ldl", "-o", shim], input=b"""
+#define _GNU_SOURCE
+#include <dlfcn.h>
+#include <netdb.h>
+#include <stdatomic.h>
+#include <string.h>
+
+int getaddrinfo(const char *name, const char *service, const struct addrinfo *hints,
+                struct addrinfo **out)
+{
+    static atomic_int calls;
+    int (*resolve)(const char *, const char *, const struct addrinfo *, struct addrinfo **)
+        = dlsym(RTLD_NEXT, "getaddrinfo");
+    if (name != NULL && strcmp(name, "setup-host.test") == 0) {
+        if (atomic_fetch_add(&calls, 1) != 0)
+            return EAI_NONAME;
+        name = "127.0.0.1";
+    }
+    return resolve(name, service, hints, out);
+}
+""", check=True, timeout=15)
+    port = l.port()
+    wrap = lambda command: ["env", f"LD_PRELOAD={shim}", *command]
+    with l.Guardian(bin / "btc-policy-node", root / "named", [f"setup-host.test:{port}"], auth, wrap=wrap):
+        with socket.create_connection(("127.0.0.1", port), timeout=2):
+            pass
+
+
 def real_node(root, bin, inventory):
     """A real guardian distinguishes framing, authentication and state-changing refusals."""
     with ExitStack() as stack:
         backend = stack.enter_context(http.server.ThreadingHTTPServer((l.HOST, 0), l.Fake))
         stack.enter_context(l.backend_running(backend))
+        command = [bin / "btc-policy-node", "--endpoint", f"127.0.0.1:{l.port()}",
+                   "--backend", f"127.0.0.1:{backend.server_port}"]
+        output = root / "redirected-pairing"
+        with output.open("wb") as redirected:
+            stopped = subprocess.run(command, stdout=redirected, stderr=subprocess.PIPE,
+                                     input=b"fixture:password\n", env={}, timeout=5)
+        c.insist(stopped.returncode == 1 and not output.stat().st_size and b"pairing output requires" in stopped.stderr,
+                 "a guardian wrote its pairing code to a regular file")
+        overlong = subprocess.run(command, input=b"fixture:" + b"p" * 4089 + b"\n", env={},
+                                  capture_output=True, timeout=5)
+        c.insist(overlong.returncode == 1 and not overlong.stdout and b"could not read" in overlong.stderr,
+                 "a guardian accepted a host secret line over 4096 bytes")
         malformed = subprocess.run([bin / "btc-policy-node", "--endpoint", f"127.0.0.1:{l.port()}",
                                     "--backend", "localhost:1"], input=b"fixture:password\n", env={},
                                    capture_output=True, timeout=5)
         c.insist(malformed.returncode == 1 and b"invalid chain backend RPC socket address" in malformed.stderr,
                  "a backend host name passed host input validation")
         auth = {"rpc_addr": f"{l.HOST}:{backend.server_port}", "auth": "dGVzdDpwYXNzd29yZA=="}
+        named_listener(root, bin, auth)
         *ports, escape_port = l.available_ports(6)
         escape_endpoint = f"{l.HOST}:{escape_port}"
         escape_operator = {"endpoint": escape_endpoint, "recipient": 7}
@@ -134,14 +188,21 @@ def real_node(root, bin, inventory):
             host.sock.settimeout(2)
             c.insist(host.sock.recv(1) == b"", "unauthorized setup request received a response or waited for the body")
             host.close()
-        for route, size in (("pair", 4097), ("start", 4097), ("prepare", 16385), ("endorse", 1048577)):
+        for route, size in (("pair", 4096), ("start", 4096), ("prepare", 16384), ("endorse", 1048576)):
+            body = b"[" + b" " * (size - 2) + b"]"
+            bound = t.exchange(client.connection(), "POST", "/setup/" + route, body,
+                               {"Content-Type": "application/json"})
+            c.insist(bound[0] == 400 and json.loads(bound[1]) == {"error": "malformed"},
+                     f"a setup body exactly at its bound was not decoded: {route}")
             answer = t.exchange(client.connection(), "POST", "/setup/" + route, b"", {
-                "Content-Type": "application/json", "Content-Length": str(size)})
+                "Content-Type": "application/json", "Content-Length": str(size + 1)})
             c.insist(answer[0] == 413 and json.loads(answer[1]) == {"error": "too-large"},
                      f"{route} did not enforce the length before reading the body")
         status, _ = t.exchange(client.connection(), "GET", "/setup/start", b"", {})
         c.insist(status == 405, "setup checked route headers before the method")
         for route, headers in (("absent", b"X-Test: " + b"x" * 16384 + b"\r\n"),
+                               ("absent", b"X-Test: value\x01\r\n"),
+                               ("start", b"Content-Type: application/json\r\nContent-Length: 0\r\n"),
                                ("start", b"Content-Length: 1\r\nContent-Length: 0\r\n")):
             host = client.connection()
             try:
@@ -151,12 +212,23 @@ def real_node(root, bin, inventory):
                 response = http.client.HTTPResponse(host.sock)
                 response.begin()
                 c.insist(response.status == 400 and json.loads(response.read()) == {"error": "malformed"},
-                         "setup did not reject an oversized head or duplicate length")
+                         "setup did not reject invalid, duplicate or oversized headers")
             finally:
                 host.close()
         entered, release = threading.Event(), threading.Event()
         c.insist(client.start(wire.attempt(), expect=422) == {"error": "attempt"},
                  "guardian accepted a start before preparation")
+
+        with closing(client.connection()) as short:
+            short.connect()
+            short.sock.settimeout(3)
+            short.sock.sendall(b"POST /setup/prepare HTTP/1.1\r\nContent-Type: application/json\r\n"
+                               b"Content-Length: 64\r\n\r\n{")
+            socket.socket.shutdown(short.sock, socket.SHUT_WR)
+            response = http.client.HTTPResponse(short.sock)
+            response.begin()
+            c.insist(response.status == 400 and json.loads(response.read()) == {"error": "malformed"},
+                     "a setup body cut short by the sender was not malformed")
 
         with closing(client.connection(t.context())) as stalled:
             stalled.connect()
@@ -262,6 +334,9 @@ def real_node(root, bin, inventory):
         expected = wire.check_code(configuration)
         c.insist(len(shown) >= 2 and shown[0].decode().strip() == f"Check code {expected}" and shown[-1] == shown[0],
                  "guardian did not display the configuration check code at each endorsement")
+        c.insist(f"wallet_id {vault.manifest['wallet_id']}\n".encode() in guardian.public_lines and
+                 f'expected_manifest_hash = "{vault.manifest["manifest_hash"]}"\n'.encode() in guardian.public_lines,
+                 "guardian did not display the vault id and manifest hash")
         for path in ("pair", "endorse", "prepare", "start"):
             c.insist(l.request(port, "POST", "/setup/" + path) == (404, b""), "setup route survived start")
         health = l.read_surface(port, "/healthz")
@@ -278,7 +353,33 @@ def real_node(root, bin, inventory):
 def coordinator(root, bin, inventory):
     operator = bin / "btc-policy-operator"
     key = root / "key"
-    k.run([operator, "key", "new", "--out", key], cwd=root)
+    made = k.run([operator, "key", "new", "--out", key], cwd=root)
+    c.insist(b"disables Normal spending" in made.stderr and b"Back it up separately" in made.stderr,
+             "key new omitted the Normal path or separate backup warning")
+    read, writer = os.pipe()
+    try:
+        os.write(writer, b"{")
+        output = root / "blocked-input"
+        with subprocess.Popen([operator, "setup", "--key", key, "--input", f"/proc/self/fd/{read}",
+                               "--out", output], env={}, stdin=subprocess.DEVNULL,
+                              stdout=subprocess.PIPE, stderr=subprocess.PIPE, pass_fds=(read,)) as child:
+            try:
+                pending = array("i", [1])
+                until = monotonic() + 10
+                while pending[0] and monotonic() < until:
+                    fcntl.ioctl(read, termios.FIONREAD, pending, True)
+                    sleep(0.01)
+                c.insist(not pending[0], "the coordinator did not read from the input pipe")
+                child.send_signal(signal.SIGTERM)
+                _, err = child.communicate(timeout=5)
+                c.insist(child.returncode == 1 and b"setup interrupted" in err and b"Nothing was started" in err
+                         and not output.exists(), "an interrupted setup input did not report that nothing started")
+            finally:
+                if child.poll() is None:
+                    child.kill()
+    finally:
+        os.close(read)
+        os.close(writer)
     public = c.public(bytes.fromhex(key.read_text())).hex()
     keys = [c.HeldKey(c.held_parent(inventory)) for _ in range(3)]
     user, *cold = [c.public(c.secret(inventory)).hex() for _ in range(4)]
@@ -300,7 +401,7 @@ def coordinator(root, bin, inventory):
             if vary is not None:
                 vary(source, peers)
             if terminal:
-                result = terminal_pins(operator, root, key, output, source, pins)
+                result = terminal_pins(operator, root, key, output, source, pins, interrupt=terminal == "interrupt")
             else:
                 result = k.setup_run(operator, root, key, output, source, answer, umask=umask)
             c.insist(all(peer.code.encode() not in result.stdout + result.stderr for peer in peers),
@@ -315,6 +416,13 @@ def coordinator(root, bin, inventory):
     out, result, peers = run("out", parent=shared)
     c.insist(result.returncode == 1 and not out.exists() and all(not peer.calls for peer in peers),
              "a group-writable setup parent was not refused")
+    with ExitStack() as group:
+        peers = [group.enter_context(wire.Stub(held)) for held in keys]
+        source = spec | {"read_auth": True, "guardians": [peer.code for peer in peers]}
+        out = root / "read-parent"
+        result = k.setup_run(operator, root, key, out, source, typed, bearer_file=shared / "bearers")
+        c.insist(result.returncode == 1 and b"writable by group or other" in result.stderr and not out.exists()
+                 and all(not peer.calls for peer in peers), "a group-writable read credential parent reached pairing")
     for name, edit in (("read_auth", lambda source, _: source.update(read_auth="true")),
                        ("unknown", lambda source, _: source["policy"].update(credential="synthetic")),
                        ("coordinator", lambda source, _: source.update(coordinator_auth_pubkey=user))):
@@ -324,6 +432,30 @@ def coordinator(root, bin, inventory):
     out, result, peers = run("unconfirmed-lock", answer=b"no\n")
     c.insist(result.returncode == 1 and all(not peer.calls for peer in peers),
              "a guardian was paired before the timelock confirmation")
+
+    def wrong_parent(peer, route, body):
+        if route != "pair":
+            return NotImplemented
+        status, bundle = peer.answer(route, body)
+        different = next(held for held in keys if held != peer.held)
+        return status, bundle | {"parent_pubkey": different.parent_pubkey}
+
+    out, result, peers = run("wrong-parent", change=wrong_parent)
+    c.insist(result.returncode == 1 and not out.exists() and all("endorse" not in peer.calls for peer in peers),
+             "setup accepted a parent that derives a different signing key without a wallet policy")
+
+    with closing(socket.socket()) as silent:
+        silent.bind(("127.0.0.1", 0))
+        silent.listen(8)
+
+        def fallback(source, peers):
+            prefix, _ = peers[0].code.rsplit("/", 1)
+            prefix = prefix.replace("btcpolicy1/", f"btcpolicy1/127.0.0.1:{silent.getsockname()[1]},", 1)
+            source["guardians"][0] = prefix + "/" + c.sha256(prefix.encode()).hex()[:8]
+
+        out, result, peers = run("silent-first", vary=fallback)
+        c.insist(result.returncode == 0 and all(peer.started for peer in peers),
+                 "a silent first endpoint prevented the guardian from answering on its second endpoint")
     out, result, peers = run("budget", vary=lambda source, _: source.update(
         pin_attempt_budget={"max_attempts": 7, "backoff_schedule": [0, 30]}))
     c.insist(result.returncode == 0, f"setup did not write the budget set: {result.stderr[-750:]!r}")
@@ -336,11 +468,15 @@ def coordinator(root, bin, inventory):
         out, result, peers = run(wait, vary=omit)
         c.insist(result.returncode == 0 and f"\n{wait} = 21600\n" in (out / "sealed/configuration.toml").read_text(),
                  f"a left-out wait is not six hours: {wait}")
-    locked = c.checksum(f"wsh(and_v(v:older(65536),pk({escape.expression})))")
+    locked = c.checksum(f"sh(wsh(and_v(v:older(65536),pk({escape.expression}))))")
     out, result, peers = run("terminal", terminal=True, vary=lambda source, _: source.update(escape_descriptor=locked))
     c.insist(result.returncode == 0 and all(peer.started for peer in peers), "setup with its terminal prompts failed")
     c.insist(b"Escape older(65536) enforces no wait by consensus" in result.stderr,
              "the escape lock display did not mask the unused sequence bits")
+    out, result, _ = run("terminal-interrupt", terminal="interrupt")
+    c.insist(result.returncode == 1 and b"setup interrupted" in result.stderr and
+             b"Nothing was started" in result.stderr and not out.exists(),
+             "interrupting PIN entry did not stop setup before publication")
     out, result, peers = run("bad-signature", change=lambda _, route, __:
                              (200, {"endorsement": "00"}) if route == "endorse" else NotImplemented)
     c.insist(result.returncode == 1 and not out.exists() and b"endorsement did not verify" in result.stderr
@@ -368,7 +504,7 @@ def coordinator(root, bin, inventory):
                 lost.append(route)
                 if took_start:
                     peer.answer(route, body)
-                return None
+                return b"HTTP/1.1 200 OK\r\n"
             return NotImplemented
 
         out, result, peers = run(f"complete-{mask}", change=lose_start, umask=mask)
@@ -392,6 +528,60 @@ def coordinator(root, bin, inventory):
                               (400, {"error": "malformed"}) if route == "start" else NotImplemented)
     c.insist(result.returncode == 1 and b"/setup/start refused (malformed)" in result.stderr and
              all(peer.calls.count("start") == 1 for peer in peers), "a terminal start refusal was hidden or retried")
+
+    for sent in (False, True):
+        received = threading.Event()
+        release = threading.Event()
+
+        def suspend(peer, route, body):
+            if not sent and route == "prepare":
+                answer = peer.answer(route, body)
+                peer.refuse_connections = True
+                return answer
+            if sent and route == "start":
+                received.set()
+                release.wait(15)
+                return None
+            return NotImplemented
+
+        with ExitStack() as group:
+            peers = [group.enter_context(wire.Stub(held, change=suspend)) for held in keys]
+            source = copy.deepcopy(spec) | {"guardians": [peer.code for peer in peers]}
+            output = root / f"interrupted-{sent}"
+            file, fd = group.enter_context(wire.memory_input(c.dump(source).encode()))
+            with subprocess.Popen([operator, "setup", "--key", key, "--input", file, "--out", output],
+                                  env={}, stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.PIPE,
+                                  pass_fds=(fd,)) as child:
+                try:
+                    child.stdin.write(typed)
+                    child.stdin.flush()
+                    if sent:
+                        c.insist(received.wait(15), "fixture did not receive a start")
+                        before = b""
+                    else:
+                        before = b""
+                        prompt = b"/setup/start and /healthz"
+                        until = monotonic() + 15
+                        while prompt not in before:
+                            ready = select.select([child.stderr], [], [], max(0, until - monotonic()))[0]
+                            c.insist(ready, "fixture did not enter the start phase")
+                            chunk = os.read(child.stderr.fileno(), 4096)
+                            c.insist(chunk, "setup ended before entering the start phase")
+                            before += chunk
+                    child.send_signal(signal.SIGTERM if sent else signal.SIGINT)
+                    out, err = child.communicate(timeout=15)
+                    err = before + err
+                    advice = b"Stop every guardian" if sent else b"Nothing was started"
+                    c.insist(child.returncode == 1 and b"setup interrupted" in err and advice in err and
+                             b"Do not fund this set" in err and b"Vault ready" not in out,
+                             "the interrupted coordinator gave the wrong instructions for its start phase")
+                    if not sent:
+                        c.insist(b"Stop every guardian" not in err and all("start" not in peer.calls for peer in peers),
+                                 "a failed connection counted as a sent start")
+                finally:
+                    release.set()
+                    if child.poll() is None:
+                        child.kill()
     rival_pins = [b"41768422", b"28361518"]
     preferred = {held: (pins if index else rival_pins)[0].decode() for index, held in enumerate(keys)}
     ready = {held: threading.Barrier(2, timeout=15) for held in keys}

@@ -344,11 +344,10 @@ the member's address receives the Carriers and partials sent to it. With the coo
 the holder reads the three read routes and is served on `/sign`, where every request still
 needs the coordinator's signature.
 
-The read credential of `[read_auth]` is a bearer secret. Whoever holds it reads `/pending`,
-`/events` and `/healthz` of that node and can do nothing else. It sits in the node's
-configuration, and a reader sends it inside TLS on every read. The node does not learn
+The read credential provisioned by setup when `read_auth = true` is a bearer secret. Whoever holds it reads `/pending`,
+`/events` and `/healthz` of that node and can do nothing else. The guardian holds it in memory, and a reader sends it inside TLS on every read. The node does not learn
 whether the reader checked the node's certificate first; a reader that skips that check can
-hand the credential to an impostor. Startup refuses a credential that repeats the
+hand the credential to an impostor. Preparation refuses a credential that repeats the
 coordinator auth key, a PIN, a PIN slot verifier or the escape operator credential.
 
 A remote escape wallet is pinned by the Ed25519 key of its certificate, not by a sealed key.

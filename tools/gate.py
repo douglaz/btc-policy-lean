@@ -1418,7 +1418,8 @@ def node_controls(plant):
         replace_once(scratch / "Node/Keys.lean", "    match ← Secret.loadKey scalar with",
                      "    match ← Secret.loadKey (scalar.extract 0 scalar.size) with")
         command(("lake", "build", "node-test"), scratch)
-        expect_failure(key_heap_command(), scratch, "key heap: the drawn key or its channel key remains", exact=True)
+        expect_failure(("unshare", "--user", "--map-root-user", *key_heap_command(), "--guardian"), scratch,
+                       "key heap: the parent secret outlived the bundle", exact=True)
 
     @plant("guardian-parent-outlives-bundle")
     def run(scratch):
@@ -1442,10 +1443,12 @@ def node_controls(plant):
 
     @plant("ceremony-pins-unwiped")
     def run(scratch):
-        replace_once(scratch / "Tests/NodeTest/Kdf.lean",
-                     "finally Secret.wipe normal; Secret.wipe duress", "finally pure ()")
-        command(("lake", "build", "node-test"), scratch)
-        expect_failure(key_heap_command(), scratch, "key heap: a PIN remains", exact=True)
+        replace_once(scratch / "Node/Guardian.lean",
+                     "      Secret.wipe normal; Secret.wipe duress", "      pure ()")
+        command(("lake", "build", "btc-policy-node"), scratch)
+        expect_failure(("unshare", "--user", "--map-root-user", *key_heap_command()[:-1],
+                        ".lake/build/bin/btc-policy-node", "--prepare"),
+                       scratch, "key heap: a PIN remains after preparation", exact=True)
 
     @plant("guardian-clone-accepted")
     def run(scratch):
@@ -1454,9 +1457,9 @@ def node_controls(plant):
                      "manifest.nodes.toList.filter (·.signingPubkey == signing) ++ "
                      "(if manifest.nodes.any (·.signingPubkey == signing) then [] else manifest.nodes.toList.take 1)")
         replace_once(scratch / "Node/Guardian.lean",
-                     "unless own.channelPubkey == hexEncode held.channelPublic && own.endpoints.toList == held.host.endpoints do",
-                     "unless own.signingPubkey != signing || (own.channelPubkey == hexEncode held.channelPublic && "
-                     "own.endpoints.toList == held.host.endpoints) do")
+                     "unless own.channelPubkey == hexEncode channelPublic && own.endpoints.toList == host.endpoints do",
+                     "unless own.signingPubkey != signing || (own.channelPubkey == hexEncode channelPublic && "
+                     "own.endpoints.toList == host.endpoints) do")
         command(("lake", "build", "btc-policy-node", "node-test"), scratch)
         expect_failure((sys.executable, "-I", "tests/node/setup_checks.py", "--only", "real"), scratch,
                        "setup endorse returned HTTP 200, expected 422")
@@ -1681,7 +1684,7 @@ def node_controls(plant):
          "(single ||| (both &&& 0)) &&& any", config,
          "PIN slot class differs: pin-double-normal expected duress, got normal"),
         ("pin-slots-unlocked", "c/node.c", "    if (mlock(slots, sizeof(*slots)) != 0) {", "    if (false) {",
-         lambda _: key_heap_command(), "key heap: a PIN slot verifier is outside locked memory"),
+         lambda _: (*key_heap_command(), "--slots"), "key heap: a PIN slot verifier is outside locked memory"),
         ("ceremony-weak-cost-silent", "Node/Guardian.lean", "          if host.weak then IO.eprintln weakCostWarning\n", "",
          lambda _: (sys.executable, "-I", "tests/node/setup_checks.py", "--only", "real"),
          "weak PIN digest cost was not announced"),

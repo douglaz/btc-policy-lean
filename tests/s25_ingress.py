@@ -744,7 +744,11 @@ def handoff_live(executable, root, mode):
                     with conn:
                         conn.settimeout(5)
                         if mode == "race":
-                            if conn.recv(1):
+                            try:
+                                first = conn.recv(1)
+                            except ConnectionResetError:
+                                first = b""
+                            if first:
                                 raise SystemExit("S25 poison race handed transaction bytes to the backend")
                         else:
                             [call] = read_request(conn)

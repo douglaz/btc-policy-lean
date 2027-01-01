@@ -71,7 +71,6 @@ inductive Error where
   | backendAddress
   | coordinatorUser
   | coordinatorNode
-  | coordinatorLocalChannel
   | channelMissing
   | sendDeadline
   | listenPort
@@ -85,18 +84,13 @@ inductive Error where
   | endpointLoopback
   | endpointShared
   | ownId
-  | ownSigning
   | manifestExpected
   | manifestMismatch
   | endorsement
-  | ownChannel
-  | ownEndpoint
-  | ownFirstEndpoint
   | hardening
   | keyLock
   | keyPublic
   | channelDerivation
-  | signingMembership
   | random
   | sharedManifest (reason : String)
   | operatorEndpoint
@@ -173,7 +167,6 @@ def Error.diagnostic : Error → UInt32 × String
   | .backendAddress => (75, "invalid chain backend RPC socket address")
   | .coordinatorUser => (77, "coordinator public key equals user public key")
   | .coordinatorNode => (78, "coordinator public key equals a node signing public key")
-  | .coordinatorLocalChannel => (79, "coordinator public key equals local channel public key")
   | .channelMissing => (80, "channel configuration is required to reach the serving point")
   | .sendDeadline => (82, "channel send deadline must be positive")
   | .listenPort => (83, "listen port must be nonzero")
@@ -187,18 +180,13 @@ def Error.diagnostic : Error → UInt32 × String
   | .endpointLoopback => (91, "channel endpoints must all be 127.0.0.1 or all routable hosts")
   | .endpointShared => (92, "channel endpoint is shared by different nodes")
   | .ownId => (93, "local channel node id is out of range")
-  | .ownSigning => (94, "local channel node id names a different signing key")
   | .manifestExpected => (95, "expected manifest hash must be 32 bytes of hex")
   | .manifestMismatch => (96, "WRONG_MANIFEST")
   | .endorsement => (97, "invalid channel endorsement")
-  | .ownChannel => (98, "derived local channel public key differs from the manifest")
-  | .ownEndpoint => (99, "local endpoints omit the listen port")
-  | .ownFirstEndpoint => (100, "first local endpoint does not match the listen port")
   | .hardening => (103, "process hardening failed")
   | .keyLock => (110, "allocating or locking a key failed")
   | .keyPublic => (111, "public key derivation failed")
   | .channelDerivation => (112, "channel key derivation failed")
-  | .signingMembership => (113, "guardian signing public key is absent from the vault descriptor")
   | .random => (114, "carrier salt generation failed")
   | .sharedManifest reason => (115, "sealed public manifest refused: " ++ reason)
   | .operatorEndpoint => (116, "escape operator endpoint must be 127.0.0.1 or a routable host, with a nonzero port")
@@ -884,13 +872,5 @@ def checkPilot (network : Network) (pilot overridden : Bool) : Except Error Unit
     check pilot .mainnetPilot
     check (!overridden) .mainnetOverride
   | _ => pure ()
-
-def Loaded.checkChannelKey (cfg : Loaded) (prepared : Prepared) (localChannel : ByteArray) :
-    Except Error Unit := do
-  check (localChannel != cfg.coordinator) .coordinatorLocalChannel
-  check (prepared.own.channelKey == localChannel) .ownChannel
-  let bound := fun (endpoint : String) => (SocketAddress.parse endpoint).any (·.port == cfg.listenPort)
-  check (prepared.own.peer.endpoints.any bound) .ownEndpoint
-  check (prepared.own.peer.endpoints.head?.any bound) .ownFirstEndpoint
 
 end Node.Configuration

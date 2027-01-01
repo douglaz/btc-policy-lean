@@ -69,6 +69,17 @@ def vectors (path vectorPath : System.FilePath) : IO UInt32 := do
       let some (.bool bound) := Json.field entry "bound" | throw "no binding verdict"
       return (name, present, bound)
     check (SetupWire.binds guardian present coordinator == bound) s!"WIR-47 binding verdict differs for {name}"
+  let keyFile := (vectorPath.parent.getD "." / "redrawn-key").toString
+  let draws ← IO.mkRef 0
+  let secondWasExclusive ← IO.mkRef false
+  let generated ← take <| Operator.newKey keyFile do
+    let index ← draws.modifyGet fun index => (index, index + 1)
+    if index == 0 then return some (Secret.buffer (32 + index))
+    secondWasExclusive.set (← Secret.pathAbsent keyFile)
+    return some (Encoding.be 32 index)
+  check ((← draws.get) == 2 && (← secondWasExclusive.get) &&
+      generated.startsWith "pubkey 0279be667ef9dcbbac55a06295ce870b07029bfcdb2dce28d959f2815b16f81798")
+    "key new wrote before drawing a usable scalar"
   IO.println "Setup vectors passed"
   return 0
 
