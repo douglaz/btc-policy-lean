@@ -6,7 +6,8 @@ the read routes and the channel messages are equal before `T` (Tier 1). This rep
 the measurable residue on the installed binaries: exact wire lengths and wall-clock latency
 (Tier 2). It is empirical evidence for one profile, not a proof.
 
-The commit IDs in this report identify builds from before the public repository's history began.
+The commit IDs in this report identify builds from before the public repository's history began,
+except in the PIN slot series.
 
 The series below recorded equal byte lengths on all eight measured surfaces before `T`
 at test and production Argon2id cost. None of the latency tests crossed the threshold
@@ -22,6 +23,9 @@ A later run at production cost over TLS found arms of one pair that differed in 
 of Carrier connections, under either PIN. The cause was the relay's first pass and is fixed.
 The series after that change recorded equal lengths and counts again
 ([Relay revision series](#relay-revision-series)).
+
+Four later series cover the two unlabelled PIN slots that replaced the labelled digests, 30 pairs of
+them at the production cost ([PIN slot series](#pin-slot-series)). They found no difference either.
 
 ## Method
 
@@ -411,6 +415,32 @@ about 15 ms at test cost and from 3 to 6 s to about 0.6 to 1.5 s at production c
 `channel-spend` median now pools the peers that rule on a Carrier with the copies held for
 those rulings.
 
+### PIN slot series
+
+On 2027-01-01 the audit ran four times over TLS on the two unlabelled PIN slots, on a host that
+other work shared. Series A and B are of commit `771831d`, C and D of `3b8292e`. Every series
+passed: no byte differed on the eight surfaces or on any Carrier, and no latency test came below
+p < 0.001. Each also ran two more pairs at the production cost for the byte assertion.
+
+| Series | Pairs | PIN cost | Lowest p of 24 | `sign-accepted` median, normal / duress | `sign-refused` median, normal / duress |
+|---|---:|---|---:|---:|---:|
+| A | 30 | test | 0.0570 | 8.861 / 10.445 ms | 15.662 / 17.604 ms |
+| B | 30 | test | 0.0495 | 9.779 / 11.012 ms | 17.725 / 16.979 ms |
+| C | 30 | production | 0.2927 | 644.323 / 641.879 ms | 656.213 / 649.378 ms |
+| D | 60 | test | 0.1138 | 8.558 / 8.550 ms | 14.607 / 15.039 ms |
+
+Series C answers a drill of an earlier pilot, whose four pairs had medians of 739.9 ms for the
+Normal PIN and 1,621.4 ms for the Duress PIN. Four pairs cannot reach p < 0.001 whatever the
+difference is, so that drill could not fail. Thirty pairs show no such gap.
+
+In A and B the 95th percentile was higher under Duress on all eight surfaces, about twice as
+high, which the three tests do not look at. The slow arms came in bursts that reached
+`/healthz` as well, and the order of the arms puts two arms of one PIN next to each other, so
+one burst can hit both. To decide it, a criterion was fixed before series D ran: count the arms
+in the slowest tenth of each surface, Duress less Normal, and flip signs by blocks of two
+neighbouring pairs. It gave p = 0.76 on D, 0.50 on C, and 0.06 on A and B together. D does not
+repeat the pattern. A tail that differs by less than these series can show is not excluded.
+
 ### Planted controls
 
 Each control planted one Duress-only defect in a scratch clone of `Node/S25/Ingress.lean`
@@ -446,8 +476,8 @@ The byte results follow from the code paths before `T`:
   for either PIN. The reported latencies include the rest of the ruling and relay work. The
   node has since replaced the two labelled digests with two unlabelled PIN slots. It reads
   both in file order with one Argon2id run and two SHA-256 passes each, whatever the first
-  slot says, so a ruling still performs three Argon2id runs. No series above was repeated on
-  the slot form. [PIN slots](node.md#pin-slots)
+  slot says, so a ruling still performs three Argon2id runs. The
+  [PIN slot series](#pin-slot-series) measured that form. [PIN slots](node.md#pin-slots)
 - **Replies.** Accepted, refused and subordinated replies come from the core's public
   observation, which Tier 1 proves equal before `T`. Their lengths were constant across all
   arms: 232 bytes for an accepted Spend (233 at production, where `remaining_secs` is 240),
