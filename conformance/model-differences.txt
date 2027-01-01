@@ -1,0 +1,34 @@
+# Read by tools/check-model-core.py: NAME DIGEST REASON.
+Escape:LineageBounds.normative 440e3199a4e0 the model names the number that stands here, and the two are equal
+Escape:NodeState.checkRetirement 052b1347657c the model names the number that stands here, and the two are equal
+Figures 2c71a12ef300 the model also holds the figures that only its documents publish
+Ingress:ReplayKey.indexFootprint 78f77724757e the history keeps a PSBT packed in a ByteArray; the count of its bytes is the model's
+Ingress:ReplayKey.retainedFootprint aa211331db71 the history keeps a PSBT packed in a ByteArray; the count of its bytes is the model's
+Ingress:Request.fits a883f4cb2e99 the model names the number that stands here, and the two are equal
+Ingress:Request.wireLength 06a8a92daddf the model names the number that stands here, and the two are equal
+Lifecycle:Candidate.capDeadline 795e94ad5c92 selects without a branch on the Duress bit (DUR-13); S25Proofs/Select.lean proves it equal to the plain choice
+Lifecycle:NodeState.computeDeadline b3b25a0f8a3e selects without a branch on the Duress bit (DUR-13); S25Proofs/Select.lean proves it equal to the plain choice
+Lifecycle:NodeState.holderDecision 4f0745fb0d31 selects without a branch on the Duress bit (DUR-13); S25Proofs/Select.lean proves it equal to the plain choice
+Lifecycle:either ec0e0e8d60cd selects without a branch on the Duress bit (DUR-13); S25Proofs/Select.lean proves it equal to the plain choice
+Lifecycle:greatest 675634c9ccfc selects without a branch on the Duress bit (DUR-13); S25Proofs/Select.lean proves it equal to the plain choice
+Lifecycle:least 85e377a48b77 selects without a branch on the Duress bit (DUR-13); S25Proofs/Select.lean proves it equal to the plain choice
+Lifecycle:pairDuress 3ded06c66330 selects without a branch on the Duress bit (DUR-13); S25Proofs/Select.lean proves it equal to the plain choice
+Lifecycle:select d6910645bcb1 selects without a branch on the Duress bit (DUR-13); S25Proofs/Select.lean proves it equal to the plain choice
+Node:ChannelHeader.stale c63e300f176d the model names the number that stands here, and the two are equal
+Node:Effect.publicView 8516fb5e8931 the model names the number that stands here, and the two are equal
+Node:NodeState.checkAuthenticatedChannel 9b15e75de6b3 the model names the number that stands here, and the two are equal
+Recovery:recoveryLock 9148fcddf9ea the model names the number that stands here, and the two are equal
+Release:EffectJournal.queueFor 09daa771d5d1 the model names the number that stands here, and the two are equal
+Req 1c43c49f7107 the tag that links a declaration to its requirement exists in the model only
+State:EffectJournal.queueBytes e0594b329e2f the model names the number that stands here, and the two are equal
+State:Request.padLength bdf6d7d04359 the model names the number that stands here, and the two are equal
+Transaction 75c16d1e9d95 imports ByteArray for RawMember, and not the tag's module
+Transaction:CheckedTx.sameCoins c683f1fb23f8 tries the equal order first; the lists are equal as sets in both forms
+Transaction:Policy 1b8d5271a0f8 the model names the number that stands here, and the two are equal
+Transaction:Policy.aboveDust 3cd10009e3f5 the offline validator shares one dust function with the node; the thresholds are the model's
+Transaction:Policy.valid edfcf023e24f the model names the number that stands here, and the two are equal
+Transaction:RawMember 83447b61101b the history keeps a PSBT packed in a ByteArray; the count of its bytes is the model's
+Transaction:aboveDust b6779bfcc787 the offline validator shares one dust function with the node; the thresholds are the model's
+Transaction:dustThreshold 00284a114460 the offline validator shares one dust function with the node; the thresholds are the model's
+Transaction:dustThresholdAt f5af89814785 the offline validator shares one dust function with the node; the thresholds are the model's
+Transaction:instance f6010b027138 ByteArray has no Repr of its own, and RawMember derives one

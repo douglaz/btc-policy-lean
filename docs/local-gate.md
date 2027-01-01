@@ -128,6 +128,10 @@ public head differ from the ones at the commit that the records under `conforman
 publish behind the specification on purpose, write the public head's commit ID on the first
 line of `conformance/spec-behind.txt` and the reason below it. The file covers that head only.
 
+Run `python3 tools/check-model-core.py` as well. It compares `S25Core` with the formal model at the
+commit that the records name, because the specification's theorems are about the model. Each
+definition that differs stands in `conformance/model-differences.txt` with a reason.
+
 ## Regtest ceremony and checks
 
 The configuration suite generates a throwaway regtest vault on tmpfs and checks the resulting
