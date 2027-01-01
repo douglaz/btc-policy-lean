@@ -23,7 +23,7 @@ guardians' secrets. Nothing in this table is ever copied to another row.
 
 | Who | Machine | Holds | Never holds |
 | --- | --- | --- | --- |
-| Guardian 0 to 4 | One host each, with its own Bitcoin Core (`txindex=1`) | Its running process, which alone holds its key and PIN slots; its configuration file | Another guardian's configuration |
+| Guardian 0 to 4 | One host each, with its own Bitcoin Core (`txindex=1`) | Its running process, which holds its key, PIN slots and host credentials | Another guardian's secrets |
 | Coordinator | The operator's desk | The public sealed set, the coordinator key, the journal | Any guardian key, PIN slot, user key or cold key |
 | User | A signer of the user's choice | The user key and the two PINs. The user types a PIN at the coordinator's desk for each spend | Guardian or cold keys |
 | Cold key holders | Three separate signers, offline | One recovery key each | Anything else |

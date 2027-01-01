@@ -12,7 +12,7 @@ can cut. Five fresh vaults:
      daemon 4 down across T
   B  below-floor Escape withheld from a listener that lacks the operator's
      credential and exported once it proves it, then an underpaying package and a paying one
-  C  refused Duress freeze, then terminal generation
+  C  refused Duress freeze, then Lockdown and refusal of a replacement guardian
   R  cold 2-of-3 Recovery refused before its CSV lock and mined after it, then
      a Duress armed by five and left with two signers before T
   D  stale envelope, Carrier across a healed partition, minority crash, quorum
@@ -481,7 +481,7 @@ def minority_crash(vault, chain, children, coin, binary, cwd):
     j.hot_release(vault, chain, row, hot_txid, vault.ports[:3])
     for index in (3, 4):
         j.refused_restart(vault, binary, cwd, index)
-    log("crash: nodes 3 and 4 SIGKILLed; the other three spent through the Hold; restarts refused with 123")
+    log("crash: nodes 3 and 4 died; the other three spent through the Hold; replacements refused the configuration")
     return change
 
 

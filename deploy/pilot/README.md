@@ -174,7 +174,7 @@ between commands, inside the VMs and the desk namespace.
 ```sh
 soak() { nix develop --no-update-lock-file --command deploy/pilot/desk.sh --state-dir "$STATE" \
     python3 -I deploy/pilot/soak.py "$@" --state-dir "$STATE"; }
-soak init --network signet          # seal, fund with three units, start the guardians and watch
+soak init --network signet          # set up the vault, fund it with three units and start the watch
 soak check                          # a checkpoint: guardians, status, alerts, chain
 soak check --spend                  # the same, with one Hot spend waited for until mined
 soak check --refresh                # the same, with one Refresh

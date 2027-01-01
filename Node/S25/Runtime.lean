@@ -313,7 +313,7 @@ def anchorLimit : Nat := 101
 
 /-- `WTC-13`'s cursor. The next height to scan is the one above the newest anchor. -/
 structure Cursor where
-  /-- The start height, fixed by the tip that the guardian read before it claimed its generation. -/
+  /-- The start height, fixed by the tip that the guardian read during preparation. -/
   start : Nat
   /-- The first height to scan while no anchor stands. -/
   low : Nat := start

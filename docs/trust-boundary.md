@@ -6,7 +6,7 @@ endorsement under every node signing key in the supplied descriptor. To establis
 these files belong to the intended ceremony, the operator needs the trusted descriptor
 or wallet ID from that ceremony.
 
-`Verifier.verifyArtifacts`, which `btc-policy-verify verify` and the seal run, also checks `wallet-policy.json` when
+`Verifier.verifyArtifacts`, which `btc-policy-verify verify` and `setup` run, also checks `wallet-policy.json` when
 the folder holds one. Each key in it must be admitted under MAN-47 and derive, through `/0/0`, the
 descriptor's key at the same place, and the whole text must be the one the ceremony writes for those keys. The independence
 comparisons then cover the parents, their `/0` children and the master fingerprints. The file's own origin of a

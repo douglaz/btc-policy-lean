@@ -35,7 +35,7 @@ with it, and the ports never meet the host's.
 
 | Vault | Steps | Checked outcome |
 | --- | --- | --- |
-| A | Ceremony | `btc-policy-verify` accepts all five sealed sets; a revision-4 configuration exits 17. |
+| A | Setup | `btc-policy-verify` accepts all five sealed sets. Each guardian reports its vault's setup attempt. |
 | A | Normal Hot spend | Carrier reaches all five `/pending`; nothing in any mempool before the Hold; 3-of-5 witness mined and synced on all five daemons; `/pending` clears everywhere. |
 | A | Checked Refresh | `REFRESH_SUBORDINATED` while the Spend pends; after coin-age maturity a PIN-less Refresh opens with no Hold and is mined on all five; a second Refresh of the new coin gets `REFRESH_TOO_SOON` (new coin age). |
 | A | Duress, silent prefix, Lockdown | Duress pair matches the Normal prefix on `/pending`, `/events`, `/healthz` and `/sign` on all five before `T`; then Lockdown and `FRAUD_SUSPECTED` on all five. The standalone Escape enters a mempool inside `[T, T + slack]` and is mined. |
@@ -49,7 +49,7 @@ with it, and the ports never meet the host's.
 | R | Unavailable signers | A below-floor Duress pair is armed by all five, then nodes 2–4 are killed before `T`. Nodes 0 and 1 latch at `T`, but no Escape reaches a mempool or the operator; Recovery then rescues the coin and the survivors post the alert. |
 | D | Stale envelope | An authenticated envelope 400 s old answers HTTP 400 `STALE_TIMESTAMP` and adds one `CHANNEL_FRESHNESS_REJECT` diagnostic. |
 | D | Partition | The forwarder observes a failed connection to node 4 while the Carrier reaches nodes 0–3. After the links heal, a retry delivers it. The Hot is then mined after its Hold. |
-| D | Minority crash | Nodes 3 and 4 get `SIGKILL`; the other three spend through the Hold; restarting either on its claimed inode exits 123. |
+| D | Minority crash | Nodes 3 and 4 get `SIGKILL`. The other three spend through the Hold. Each replacement refuses to endorse the configuration. |
 | D | Quorum loss | Node 2 dies in the Hold of a Hot the three accepted; nodes 0 and 1 keep it past its fire time with no broadcast; cold Recovery rescues the coin and the survivors post the alert. |
 
 ## F22 audit

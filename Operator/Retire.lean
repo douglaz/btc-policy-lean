@@ -126,7 +126,7 @@ def routes (vault : Sealed) (balance : Option Nat) : List String :=
     "   spend that every guardian reports as a recovery-path spend.",
     "No route moves the whole vault and leaves it in use.",
     s!"Below {t} guardians that can sign, route {recovery} is the only one left: with {n} guardians, the vault survives",
-    s!"{n - t} losses. A guardian that stops does not start again from its own file (exit 123)."]
+    s!"{n - t} losses. A guardian that stops takes its key with it. A replacement cannot endorse this vault."]
 
 def plan (vault : Sealed) (balance : Option Nat) (next : Option String) (record : Option String) :
     Run String := do

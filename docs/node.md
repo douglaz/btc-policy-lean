@@ -322,12 +322,12 @@ The two salt draws must differ. Retired keys such as `[[pin_slots]]`, `pin_norma
 
 ### What a guardian's memory gives away
 
-The configuration file says nothing about the PINs. The slots live in the guardian's process,
+The public configuration says nothing about the PINs. The slots live in the guardian's process,
 which allows no core dump. Like its keys, the slots' salts, verifiers and role masks are in
 native memory locked against swap. A check copies a salt out for one Argon2id run and wipes the
 copy, and it compares verifiers and unmasks the role inside the locked store. The store is wiped
-when the guardian ends its ceremony or its serving loop, when it is released, and at process exit;
-a process killed by a signal runs none of these. Before a correct guess the two slots are indistinguishable: both carry the same
+when a preparation is discarded or the guardian ends its serving loop. A process killed by an
+unhandled signal does not run cleanup. Before a correct guess the two slots are indistinguishable: both carry the same
 parameters, and every other value is random or a hash keyed by an unknown `raw`.
 
 The format removes the label. It does not stop offline guessing. Whoever reads a guardian's
