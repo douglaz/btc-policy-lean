@@ -249,6 +249,10 @@ ceremony needs that wallet's public values.
 
    The coordinator saves it as `desk/assembly/endorsement-<id>.txt`.
 
+   No hash and no signature covers the six timing values and the PIN attempt budget. The guardian's
+   own terminal shows them in a line that starts with `endorsed with`: compare them with the values
+   you all chose. The guardian starts only on the values of the template it endorsed last (exit 148).
+
 5. Seal.
 
    ```sh

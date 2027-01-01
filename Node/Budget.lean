@@ -7,6 +7,7 @@ structure Config where
   window : Nat := 3600
   backoff : List Nat := [0]
   lockout : Nat := 900
+  deriving BEq
 
 structure Verdict where
   private mk ::

@@ -68,14 +68,15 @@ def publicKeys (signing : Secret.Key) : ExceptT Error IO (ByteArray × ByteArray
   return (signingPublic, channelPublic)
 
 /-- Checks the unsigned template with the shared validator and returns the MAN-6 endorsement
-    of this member's own entry, signed with the key the guardian holds. -/
+    of this member's own entry, signed with the key the guardian holds, with the values of the
+    template that the signature does not cover. -/
 def endorse (signing : Secret.Key) (signingPublic channelPublic : ByteArray) (template : ByteArray)
-    (pilot : Bool) : ExceptT Error IO String := do
+    (pilot : Bool) : ExceptT Error IO (String × Configuration.Local) := do
   let unsigned ← liftExcept (Configuration.parseUnsigned template)
   liftExcept (Configuration.checkPilot unsigned.network pilot)
   unless hexEncode signingPublic == unsigned.signing do throw .ownSigning
   unless hexEncode channelPublic == unsigned.channelKey do throw .ownChannel
   let some signature ← Secret.signDigest signing unsigned.digest | throw .keyLock
-  return hexEncode signature
+  return (hexEncode signature, unsigned.values)
 
 end Node.Enroll

@@ -43,6 +43,7 @@ NODE_CONTROLS = {
     "ceremony-start-fault-escapes", "ceremony-weak-cost-silent", "config-double-match-normal",
     "config-mode-unchecked", "config-omitted-default-required", "endorse-credential-accepted",
     "read-credential-scalar-wiped-early",
+    "start-with-other-unsealed-values",
     "events-wait-on-sign-lock", "pin-slots-unlocked", "reply-unknown-member-refused", "wallet-probe-reported-serving",
     "wallet-down-reports-serving",
     "long-operation-deadline", "long-operation-window-fixed", "operator-unanswered-refuses", "operator-walk-root-unchecked",
@@ -1699,6 +1700,9 @@ def node_controls(plant):
          "    let checked ← (prepareStart held path pilot).run\n"
          "    match (.ok checked : Except IO.Error (Except StartupError _)) with",
          installed, "lifecycle: --start exited 141, not 143"),
+        ("start-with-other-unsealed-values", "Node/Guardian.lean",
+         "      unless held.endorsed == some config.values do throw Error.unendorsed.diagnostic\n", "",
+         installed, "lifecycle: --start exited 143, not 148"),
         ("endorse-credential-accepted", "Node/Config.lean", "  check doc.isPublic .templateSecret\n", "",
          installed, "lifecycle: --endorse exited 94, not 144"),
         ("events-wait-on-sign-lock", "Node/S25/Http.lean", "  let (alerts, alertCursor) ← reads.shared.alerts\n",

@@ -733,6 +733,22 @@ def start_fault(root, inventory):
             c.insist(refused.stderr.startswith(b"start failed before the generation claim: ") and
                      (child.folder / "ceremony.sock").is_socket() and child.process.poll() is None and
                      GENERATION not in os.listxattr(path), "a fault raised during a start ended the guardian")
+            # `MAN-36`: no signature covers these values, so the guardian holds a start to the template it
+            # endorsed last.
+            template = next(child.folder.glob("unsigned-*.toml"))
+            for name in ("hold_secs", "duress_delay_secs", "max_attempts", "backoff_schedule"):
+                line = re.compile(rf"^{name} = (\[?)(\d+)", re.M)
+                changed = [line.sub(lambda found: f"{name} = {found[1]}{int(found[2]) + 1}", text, count=1)
+                           for text in (path.read_text(), template.read_text())]
+                other, asked = child.folder / "other.toml", child.folder / "asked.toml"
+                other.write_text(changed[0])
+                asked.write_text(changed[1])
+                refusal = child.start(other, expect=148)
+                c.insist(b"this guardian endorsed last" in refusal.stderr, f"a start with another {name}")
+                child.call("--endorse", asked)
+                child.start(path, expect=148)
+                child.start(other, expect=143)
+                child.call("--endorse", template)
             backend.disable_wallet = False
             # The start's last read of the backend fails.
             backend.lost = iter((False, True))
@@ -742,6 +758,10 @@ def start_fault(root, inventory):
             c.insist(b"".join(child.line() for _ in expected.splitlines()) == expected,
                      "a corrected start after a fault did not serve")
             node, path, child, _ = next(row for row in rows if row[2] is not child)
+            shown = os.read(child.process.stderr.fileno(), 4096)
+            c.insist(f"endorsed with hold_secs {c.FIXTURES['hold_secs']}, ".encode() in shown and
+                     shown.endswith(b"max_attempts 5, window_secs 3600, backoff_schedule [0], lockout_secs 900\n"),
+                     "the guardian did not show the values that no signature covers")
             child.process.stdout.close()
             child.start(path)
             check_health(read_surface(vault.configs[node][0]["listen_port"], "/healthz"), False)

@@ -127,7 +127,9 @@ addresses between network namespaces, and five KVM guests on one host.
 
 The six timing values (`hold_secs`, `duress_delay_secs`, `epsilon_secs`,
 `combine_slack_secs`, `delivery_horizon_secs` and `max_commitment_age_secs`) are node-local.
-They sit outside the sealed manifest hash, and each node checks their ranges at startup.
+They sit outside the sealed manifest hash, and so does the PIN attempt budget. Each node checks their ranges
+at startup and takes only the values of the template it endorsed last, which it shows at the endorsement
+(exit 148).
 `duress_delay_secs` has no default and is at least 1: with no delay the vault would lock in front of
 the coercer.
 
@@ -365,6 +367,7 @@ Each refusal prints the listed message on standard error and exits with the list
 | 145 | `oversized` | a configuration or template holds at most 262144 bytes | Take the template from the ceremony again. |
 | 146 | `duressZero` | duress delay must be at least one second | Set `duress_delay_secs` to at least 1 in the ceremony's `policy`, the same on every guardian. |
 | 147 | `operatorMainnet` | escape operator is for test networks only | Leave `escape_operator` out of the ceremony of a `bitcoin` vault. Its Escape has only its own fee. |
+| 148 | `unendorsed` | a timing value or the PIN attempt budget differs from the template this guardian endorsed last | Find out who changed the file, or the ceremony's folder, after the endorsement. If the change is wanted, have this guardian endorse a template with the new values, then start again. |
 
 ## Operator kit
 

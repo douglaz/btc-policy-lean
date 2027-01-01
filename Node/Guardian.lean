@@ -26,6 +26,8 @@ structure Held where
   allowDurable : Bool
   /-- The backend's timing. Only a test names another. -/
   limits : Rpc.Limits
+  /-- What the last endorsed template says outside the manifest hash (`MAN-30`). -/
+  endorsed : Option Configuration.Local := none
 
 /-- A request on the ceremony socket. `pilot` is the mainnet pilot setting the operator typed
     with it. A start names the sealed configuration by its absolute path, so no configuration
@@ -117,6 +119,7 @@ def validate (held : Held) (path : String) (pilot : Bool) : ExceptT StartupError
       unless config.vault.signingKeys.contains held.signingPublic do throw Error.signingMembership.diagnostic
       unless prepared.own.signing == held.signingPublic do throw Error.ownSigning.diagnostic
       checked (config.checkChannelKey prepared held.channelPublic)
+      unless held.endorsed == some config.values do throw Error.unendorsed.diagnostic
       let crypto := S25Config.nodeCrypto held.signing (Verifier.Encoding.bigValue held.signingPublic)
         config.vault.user
       let s25 ← checked (S25Config.fromValidated config sealed crypto)
@@ -247,7 +250,11 @@ private partial def answer (held : Held) (listener : Secret.CeremonyListener) : 
   | none => refuse connection Error.ceremonyRequest.diagnostic
   | some (.endorse pilot template) =>
     match ← (Enroll.endorse held.signing held.signingPublic held.channelPublic template pilot).run with
-    | .ok signature => discard <| Secret.ceremonyReply connection (replyBytes 0 signature)
+    | .ok (signature, values) =>
+      -- The Operator compares this line with what they chose: no signature covers it.
+      discard <| (IO.eprintln s!"endorsed with {values.line}").toBaseIO
+      discard <| Secret.ceremonyReply connection (replyBytes 0 signature)
+      return ← answer { held with endorsed := some values } listener
     | .error error => refuse connection error.diagnostic
   | some (.start pilot path) =>
     -- `MAN-36`: a start refused at any step up to the generation claim, including a fault the

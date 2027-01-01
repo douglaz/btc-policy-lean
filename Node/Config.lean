@@ -124,6 +124,7 @@ inductive Error where
   | oversized
   | duressZero
   | operatorMainnet
+  | unendorsed
   deriving Repr, BEq
 
 def Error.diagnostic : Error → UInt32 × String
@@ -237,6 +238,8 @@ def Error.diagnostic : Error → UInt32 × String
   | .oversized => (145, "a configuration or template holds at most 262144 bytes")
   | .duressZero => (146, "duress delay must be at least one second")
   | .operatorMainnet => (147, "escape operator is for test networks only")
+  | .unendorsed =>
+    (148, "a timing value or the PIN attempt budget differs from the template this guardian endorsed last")
 
 private def check (test : Bool) (reason : Error) : Except Error Unit :=
   unless test do throw reason
@@ -631,6 +634,42 @@ def templateFault (input : ByteArray) : Option Error :=
     | .error error => some error
     | .ok () => none
 
+/-- The values of a configuration that the manifest hash does not cover and that the guardian binds
+    to the template it endorsed (`MAN-30`, `MAN-36`): the six timing values of `MAN-7` and the PIN
+    attempt budget. -/
+structure Local where
+  holdSecs : Nat
+  maxAge : Nat
+  combineSlack : Nat
+  duressDelay : Nat
+  epsilon : Nat
+  deliveryHorizon : Nat
+  pinBudget : Budget.Config
+  deriving BEq
+
+/-- The one line that shows these values to the Operator. -/
+def Local.line (values : Local) : String :=
+  let budget := values.pinBudget
+  s!"hold_secs {values.holdSecs}, max_commitment_age_secs {values.maxAge}, " ++
+    s!"combine_slack_secs {values.combineSlack}, duress_delay_secs {values.duressDelay}, " ++
+    s!"epsilon_secs {values.epsilon}, delivery_horizon_secs {values.deliveryHorizon}, " ++
+    s!"max_attempts {budget.maxAttempts}, window_secs {budget.window}, " ++
+    s!"backoff_schedule {budget.backoff}, lockout_secs {budget.lockout}"
+
+private def readLocal (doc : Toml.Document) : Except Error Local := do
+  let top := doc.top
+  return { holdSecs := ← uint 64 top "hold_secs"
+           maxAge := ← uint 64 top "max_commitment_age_secs"
+           combineSlack := ← uint 64 top "combine_slack_secs" (some S25.Figures.defaultCombineSlack)
+           duressDelay := ← uint 64 top "duress_delay_secs"
+           epsilon := ← uint 64 top "epsilon_secs" (some 60)
+           deliveryHorizon := ← uint 64 top "delivery_horizon_secs" (some S25.Figures.defaultDeliveryHorizon)
+           pinBudget := ← attemptBudget (doc.pinBudget.getD []) }
+
+def Loaded.values (config : Loaded) : Local :=
+  let { holdSecs, maxAge, combineSlack, duressDelay, epsilon, deliveryHorizon, pinBudget, .. } := config
+  { holdSecs, maxAge, combineSlack, duressDelay, epsilon, deliveryHorizon, pinBudget }
+
 /-- The node's local checks of one document. The PIN slots are never in it. -/
 private def parseDocument (doc : Toml.Document) (expected : Nat) : Except Error (PinSlots → Loaded) := do
   let top := doc.top
@@ -651,17 +690,12 @@ private def parseDocument (doc : Toml.Document) (expected : Nat) : Except Error 
   let coordinator ← require (DescriptorGrammar.compressedPoint coordinatorText) .coordinatorKey
   let vault ← vault (← str top "descriptor")
   let maxDerivationIndex ← uint 32 top "max_derivation_index"
-  let holdSecs ← uint 64 top "hold_secs"
+  let { holdSecs, maxAge, combineSlack, duressDelay, epsilon, deliveryHorizon, pinBudget } ← readLocal doc
   let hotMaxPerTx ← uint 64 top "hot_max_per_tx"
   let hotMaxPerWindow ← uint 64 top "hot_max_per_window"
   let hotWindowSecs ← uint 64 top "hot_window_secs"
-  let combineSlack ← uint 64 top "combine_slack_secs" (some S25.Figures.defaultCombineSlack)
-  let maxAge ← uint 64 top "max_commitment_age_secs"
   let refreshInterval ← sealedUint top .refreshInterval
   let refreshMaxFeerate ← sealedUint top .refreshMaxFeerate
-  let duressDelay ← uint 64 top "duress_delay_secs"
-  let epsilon ← uint 64 top "epsilon_secs" (some 60)
-  let deliveryHorizon ← uint 64 top "delivery_horizon_secs" (some S25.Figures.defaultDeliveryHorizon)
   let coverage ← sealedUint top .escapeCoverage
   let escapeFeerateFloor ← sealedUint top .escapeFloor
   let policyVersion ← uint 32 top "policy_version"
@@ -686,7 +720,6 @@ private def parseDocument (doc : Toml.Document) (expected : Nat) : Except Error 
   let escapeDescriptor ← destination network true (← str top "escape_descriptor")
   let allowlist ← (← field (listValue stringValue) top "allowlist").mapM (destination network false)
   check (allowlist.contains escapeDescriptor) .escapeAbsent
-  let pinBudget ← attemptBudget (doc.pinBudget.getD [])
   let chainBackend ← doc.chainBackend.mapM chainBackend
   -- `MAN-42`: its wallet signs by itself, so the keys of real coins would be online.
   check (doc.escapeOperator.isNone || network != .bitcoin) .operatorMainnet
@@ -768,12 +801,14 @@ private def publicSeal (doc : Toml.Document) : Except Error LiveVault := do
     (Error.sharedManifest ∘ Verifier.Refusal.code)
 
 /-- What a member needs from its unsigned template to endorse: its own public keys as the
-    manifest states them, and the digest the manifest fixes for its own entry. -/
+    manifest states them, the digest the manifest fixes for its own entry, and the values that
+    digest does not cover. -/
 structure Unsigned where
   network : Network
   signing : String
   channelKey : String
   digest : ByteArray
+  values : Local
 
 /-- The assembly-phase checks of the shared validator on a template without endorsements.
     The stated manifest hash must be the one the template's own fields give. -/
@@ -790,7 +825,7 @@ def parseUnsigned (input : ByteArray) : Except Error Unsigned := do
   let own ← require (manifest.nodes.toList.find? (·.nodeId == Int.ofNat id)) .ownId
   let digest ← require (Seal.endorsement checked.walletId checked.manifestHash own) .ownId
   return { network := ← readNetwork (← str top "network")
-           signing := own.signingPubkey, channelKey := own.channelPubkey, digest }
+           signing := own.signingPubkey, channelKey := own.channelPubkey, digest, values := ← readLocal doc }
 
 /-- The endorsed public seal is checked before the local checks. The PIN slots are the ones the
     guardian holds in memory. -/

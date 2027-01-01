@@ -299,8 +299,8 @@ full = "This control rebuilds the node and its test binary in isolation."
 
 [[entry]]
 patterns = ["Node/Guardian.lean"]
-controls = ["ceremony-weak-cost-silent", "ceremony-start-fault-escapes", "wallet-probe-reported-serving",
-            "start-output-required"]
+controls = ["ceremony-weak-cost-silent", "ceremony-start-fault-escapes", "start-with-other-unsealed-values",
+            "wallet-probe-reported-serving", "start-output-required"]
 full = "These controls rebuild the node and its test binary in isolation."
 
 [[entry]]
