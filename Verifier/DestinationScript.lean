@@ -1,6 +1,7 @@
 import Std.Data.HashMap
 import Verifier.BIP32
 import Verifier.DescriptorGrammar
+import Verifier.Encoding
 import Verifier.Psbt
 
 namespace Verifier.DestinationScript
@@ -10,7 +11,7 @@ open DescriptorGrammar
 inductive Error where
   | descriptor (reason : DescriptorGrammar.Error)
   | derivation (reason : ExtendedPublicKey.DerivationError)
-  | keyEncoding | path | missingKey
+  | keyEncoding | path | missingKey | hash
   deriving Repr
 
 private abbrev Derive := OptionT (Except Error)
@@ -62,16 +63,85 @@ private def verify (script : ByteArray) : ByteArray :=
     (script.extract 0 (script.size - 1)).push (last + 1)
   | _ => script.push 0x69
 
+private def hashlock (kind : HashKind) (digest : ByteArray) : ByteArray :=
+  let opcode : UInt8 := match kind with
+    | .ripemd160 => 0xa6
+    | .sha256 => 0xa8
+    | .hash160 => 0xa9
+    | .hash256 => 0xaa
+  (⟨#[0x82, 1, 32, 0x88, opcode]⟩ ++ push digest).push 0x87
+
+private def join (parts : List ByteArray) : ByteArray := parts.foldl (· ++ ·) .empty
+
+/-- The translation table of BIP-379. In a tapscript `key` gives the 32 bytes of the x coordinate. -/
 private def script (key : Key → Derive ByteArray) : Script → Derive ByteArray
+  | .zero => pure ⟨#[0]⟩
+  | .one => pure ⟨#[0x51]⟩
+  | .pkK k => push <$> key k
+  | .pkH k => return (pkh (← key k)).extract 0 24
   | .pk k => return (push (← key k)).push 0xac
   | .pkh k => pkh <$> key k
   | .multi t keys => multisig false t <$> keys.mapM key
   | .sortedmulti t keys => multisig true t <$> keys.mapM key
+  | .multiA t keys => do
+    let parts ← keys.zipIdx.mapM fun (k, index) => return (push (← key k)).push (if index == 0 then 0xac else 0xba)
+    return (join parts ++ number t).push 0x9c
   | .older lock => pure ((number lock).push 0xb2)
   | .after lock => pure ((number lock).push 0xb1)
+  | .hash kind digest => return hashlock kind (← requireValue (hexDecode digest) .hash)
   | .verify child => verify <$> script key child
-  | .andV left right => return (← script key left) ++ (← script key right)
-  | .orI left right => return (⟨#[0x63]⟩ ++ (← script key left)).push 0x67 ++ (← script key right) ++ ⟨#[0x68]⟩
+  | .wrap wrapper child => do
+    let x ← script key child
+    return match wrapper with
+      | .a => (⟨#[0x6b]⟩ ++ x).push 0x6c
+      | .s => ⟨#[0x7c]⟩ ++ x
+      | .c => x.push 0xac
+      | .d => (⟨#[0x76, 0x63]⟩ ++ x).push 0x68
+      | .j => (⟨#[0x82, 0x92, 0x63]⟩ ++ x).push 0x68
+      | .n => x.push 0x92
+  | .pair kind left right => do
+    let x ← script key left
+    let y ← script key right
+    return match kind with
+      | .andV => x ++ y
+      | .andB => (x ++ y).push 0x9a
+      | .orB => (x ++ y).push 0x9b
+      | .orC => (x.push 0x64 ++ y).push 0x68
+      | .orD => (x ++ ⟨#[0x73, 0x64]⟩ ++ y).push 0x68
+      | .orI => ((⟨#[0x63]⟩ ++ x).push 0x67 ++ y).push 0x68
+  | .andOr condition left right => do
+    let x ← script key condition
+    let y ← script key left
+    let z ← script key right
+    return ((x.push 0x64 ++ z).push 0x67 ++ y).push 0x68
+  | .thresh t children => do
+    let parts ← (children.map (script key)).mapM id
+    let sum := parts.zipIdx.map fun (part, index) => if index == 0 then part else part.push 0x93
+    return (join sum ++ number t).push 0x87
+
+private def tagged (tag : String) (message : ByteArray) : ByteArray :=
+  let tag := sha256 tag.toUTF8
+  sha256 (tag ++ tag ++ message)
+
+private def xOnly (key : ByteArray) : ByteArray := key.extract 1 33
+
+/-- The Merkle root of BIP-341 over leaves of version 0xc0. -/
+private def root (key : Key → Derive ByteArray) : Tree → Derive ByteArray
+  | .leaf body => do
+    let script ← script (xOnly <$> key ·) body
+    return tagged "TapLeaf" (⟨#[0xc0]⟩ ++ Encoding.compactSize script.size ++ script)
+  | .branch left right => do
+    let x ← root key left
+    let y ← root key right
+    return tagged "TapBranch" (if compare x.data y.data == .gt then y ++ x else x ++ y)
+
+/-- BIP-341's output key. The internal key counts as the point with an even y coordinate. -/
+private def taproot (internal root : ByteArray) : Derive ByteArray :=
+  let x := xOnly internal
+  match Secp.tweakAdd (⟨#[2]⟩ ++ x) (tagged "TapTweak" (x ++ root)) with
+  | .ok point => pure (⟨#[0x51, 32]⟩ ++ xOnly point)
+  | .error .notDerivable => unavailable
+  | .error (.shim reason) => OptionT.mk (.error (.derivation (.shim reason)))
 
 private def compile (key : Key → Derive ByteArray) : Output → Derive ByteArray
   | .bare body => script key body
@@ -80,6 +150,8 @@ private def compile (key : Key → Derive ByteArray) : Output → Derive ByteArr
   | .shWpkh k => (sh ∘ wpkh) <$> key k
   | .shWsh body => (sh ∘ p2wsh) <$> script key body
   | .shSortedmulti t keys => (sh ∘ multisig true t) <$> keys.mapM key
+  | .tr k none => do taproot (← key k) .empty
+  | .tr k (some leaves) => do taproot (← key k) (← root key leaves)
 
 structure Path where
   output : Output

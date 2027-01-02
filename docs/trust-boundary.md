@@ -227,14 +227,15 @@ numbers and normalizes the supported hardened spellings. Tuple alternatives must
 distinct, and all tuples in one descriptor must have the same number of alternatives.
 
 The output forms are bare `pk`, `pkh`, `multi` and `sortedmulti`, `wpkh`, `sh(wpkh(...))`,
-`wsh`, `sh(wsh(...))` and `sh(sortedmulti(...))`. Bare multisig admits up to three keys,
-`sh(sortedmulti(...))` up to 15, and witness-script multisig up to 20. The witness-script
-subset supports top-level `sortedmulti` and typed Miniscript using `pk`, `pkh`, `multi`,
-`older`, `after`, `and_v`, `or_i` and the `v` wrapper. It also accepts the
-`c:pk_k` and `c:pk_h` aliases, including their `v:c:` and `vc:` forms. Conjunctions
-reject incompatible height- and time-based locks of the same kind. A descriptor is at
+`wsh`, `sh(wsh(...))`, `sh(sortedmulti(...))` and `tr`. Bare multisig admits up to three keys,
+`sh(sortedmulti(...))` up to 15, and witness-script multisig up to 20. A witness script is a
+top-level `sortedmulti` or Miniscript with every fragment, wrapper and alias that MAN-39 names, and
+a `tr` leaf is the same with `multi_a` in place of `multi`. The reader checks Miniscript's correctness
+type and refuses a height- and a time-based lock of one kind on one way to spend. It checks neither
+malleability nor Bitcoin's limits on a script, and it admits a repeated key. The keys of a `tr` are
+written compressed or extended, and only their x coordinate counts. A descriptor is at
 most 32 expressions deep, counted on its canonical rendering from the outer function to the deepest
-leaf: each function, fragment and wrapper letter counts one, and keys, numbers and hashes none. Descriptor bodies contain no whitespace.
+leaf: each function, fragment, wrapper letter and brace pair counts one, and keys, numbers and hashes none. Descriptor bodies contain no whitespace.
 
 Any supplied checksum is checked over the input body before normalization. The vault
 sidecar may omit it. Destination descriptors must include it and exactly match their

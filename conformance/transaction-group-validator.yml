@@ -1933,11 +1933,15 @@ requirements:
   - published:BIP381
   - published:BIP382
   - published:BIP383
-  negative_controls: []
+  - published:BIP386
+  - published:BIP387
+  - published:BIP379
+  negative_controls:
+  - miniscript-type-unchecked
   evidence_refs: []
   independence: independent
-  oracle: BIP380 supplies checksum verdicts. BIP381, BIP382 and BIP383 supply script bytes for supported examples.
-    The independent Python vector generator constructs expected scripts for BIP380 key expressions and BIP389 branch
+  oracle: BIP380 supplies checksum verdicts. BIP381, BIP382, BIP383, BIP386, BIP387 and BIP379 supply script bytes
+    for supported examples. The independent Python vector generator constructs expected scripts for BIP380 key expressions and BIP389 branch
     expansions, using public-side BIP32 where needed. The generated membership cases use Python script construction
     and private-side BIP32.
   library_families:
@@ -1948,7 +1952,7 @@ requirements:
   - PyCryptodome RIPEMD-160
   detects: Divergent descriptor parsing or destination membership on the cited BIP vectors and the sortedmulti and
     multipath requests
-  limits: The named forms exercise the admitted subset. They do not cover general miniscript or Taproot descriptors.
+  limits: The named forms exercise the admitted subset. They do not cover malleability or Bitcoin's limits on a script.
   premises: []
   excluded_cases:
   - Descriptor grammar beyond the forms listed in docs/trust-boundary.md

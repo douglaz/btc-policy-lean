@@ -39,7 +39,7 @@ def inventory(root):
         "derivation": {line.split("\t", 1)[0]
                        for line in (root / "tests/derivation_vectors.tsv").read_text().splitlines()},
         "vector": set(vectors),
-        "published": {"BIP143", *(row["source"] for rows in (vectors["payees.json"], vectors["descriptors.json"])
+        "published": {"BIP143", "BIP379", *(row["source"] for rows in (vectors["payees.json"], vectors["descriptors.json"])
                                 for row in rows if row.get("source", "").startswith("BIP"))},
         "check": {"display-output-word"},
     }

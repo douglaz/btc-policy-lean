@@ -22,7 +22,7 @@ requirements:
     negative_controls: []
     evidence_refs: ["docs/trust-boundary.md | Descriptor coverage"]
     premises: []
-    excluded_cases: ["Taproot and tap trees","Uncompressed and x-only keys","Legacy Miniscript outside the documented forms","Miniscript fragments, wrappers and aliases outside the documented witness-script subset","Descriptors more than 32 expressions deep"]
+    excluded_cases: ["Uncompressed and x-only keys","Legacy Miniscript outside the documented forms","Descriptors more than 32 expressions deep"]
     findings: ["Unsupported MAN-39 forms fail closed in condition (1) or (5).","The CHN-8 derivation-path refusal is shadowed by condition (1). See the CHN-8 record."]
   - id: OPR-4
     status: partial
@@ -315,8 +315,8 @@ requirements:
     owning_clause: 09-manifest-config-ceremony.md#MAN-39
     source_paths: ["Verifier/DescriptorGrammar.lean","Verifier/Descriptor.lean","Verifier/Base58.lean"]
     proof_refs: []
-    test_refs: ["tests/reader_sets/cases.json | normalized vault, destination, descriptor and allowlist cases, good-nested-32 and destination-nested-33","tests/run_vectors.py | BIP380, WIR-34 and BIP32 vectors"]
-    negative_controls: ["condition-1","condition-5","prefix-only","descriptor-depth-widened"]
+    test_refs: ["tests/reader_sets/cases.json | normalized vault, destination, descriptor and allowlist cases, good-nested-32 and destination-nested-33","tests/run_vectors.py | BIP380, WIR-34 and BIP32 vectors","tests/run_validator_cases.py | the scripts of BIP386, BIP387 and BIP379, and every refusal of BIP379"]
+    negative_controls: ["condition-1","condition-5","prefix-only","descriptor-depth-widened","miniscript-type-unchecked"]
     evidence_refs: ["docs/trust-boundary.md | Descriptor coverage"]
     premises: ["The specification and published vector sources resolve to the locked revisions"]
     excluded_cases: ["Forms, fragments, wrappers and aliases under OVR-17"]

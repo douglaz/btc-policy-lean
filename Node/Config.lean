@@ -532,7 +532,7 @@ private def destination (network : Network) (escape : Bool) (text : String) :
     Except Error String := do
   let malformed := if escape then Error.escapeDescriptor else Error.allowDescriptor
   let parsed ← (DescriptorGrammar.parse text).mapError (fun _ => malformed)
-  (DescriptorGrammar.checkDestination parsed.canonical network.flavor).mapError fun
+  let _ ← (DescriptorGrammar.checkDestination parsed.canonical network.flavor).mapError fun
     | .wrongFlavor .xpub => if escape then .escapeTestFlavor else .allowTestFlavor
     | .wrongFlavor .tpub => if escape then .escapeMainFlavor else .allowMainFlavor
     | _ => malformed

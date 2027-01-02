@@ -359,24 +359,26 @@ private def ascending : List (List Nat) → Bool
   | _ => true
 
 private def checkDestination (role : Destination) (text : String) (flavor : ExtendedKeyFlavor)
-    (cold : Bool) : Except Refusal Unit :=
+    (cold : Bool) : Except Refusal DescriptorGrammar.Output :=
   (DescriptorGrammar.checkDestination text flavor cold).mapError fun
     | .wrongFlavor actual => .destinationFlavor role flavor actual
     | reason => .destination role reason
 
-private def checkNetwork (manifest : ArtifactSchema.Manifest) (cold : Bool) : Except Refusal Nat := do
+/-- The network's number and the escape wallet's descriptor as it was read. -/
+private def checkNetwork (manifest : ArtifactSchema.Manifest) (cold : Bool) :
+    Except Refusal (Nat × DescriptorGrammar.Output) := do
   let (network, flavor) ← match manifest.network with
     | "bitcoin" => pure (1, ExtendedKeyFlavor.xpub)
     | "signet" => pure (2, ExtendedKeyFlavor.tpub)
     | "regtest" => pure (3, ExtendedKeyFlavor.tpub)
     | _ => throw .network
-  checkDestination .escape manifest.escapeDescriptor flavor cold
+  let wallet ← checkDestination .escape manifest.escapeDescriptor flavor cold
   for (descriptor, index) in manifest.hotAllowlist.toList.zipIdx do
-    checkDestination (.hot index) descriptor flavor cold
+    discard <| checkDestination (.hot index) descriptor flavor cold
   let hot := manifest.hotAllowlist.toList.map utf8
   let escape := utf8 manifest.escapeDescriptor
   unless hot.all (· != escape) && ascending hot do throw .allowlistOrder
-  return network
+  return (network, wallet)
 
 /-- `WIR-2`: the sibling is the key's lowercase hex text. -/
 private def checkCoordinator (manifest : ArtifactSchema.Manifest) (sibling : String) :
@@ -499,7 +501,7 @@ def validateAssembly (m : ArtifactSchema.Manifest) (descriptor wallet coordinato
   let walletId := sha256 template.descriptor.toUTF8
   checkWalletId m wallet walletId
   checkClaims m template
-  let network ← checkNetwork m cold
+  let (network, _) ← checkNetwork m cold
   checkCoordinator m coordinator
   -- `MAN-10` names the user key and the node keys, `DOM-12` the recovery keys.
   if (template.userKey :: template.nodeKeys ++ template.recoveryKeys).contains coordinator then

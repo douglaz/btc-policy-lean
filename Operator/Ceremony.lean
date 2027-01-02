@@ -405,13 +405,11 @@ private def clock (secs : Nat) : String :=
 
 private def escapeWaits (descriptor : String) : List String :=
   match DescriptorGrammar.parse descriptor with
-  | .ok parsed => match parsed.output with
-    | .bare script | .wsh script | .shWsh script => script.relativeLocks.map fun lock =>
+  | .ok parsed => parsed.output.relativeLocks.map fun lock =>
       let units := lock % 65536
       let wait := if units == 0 then "no wait" else if lock &&& 0x400000 != 0 then
         s!"{units * 512} seconds" else s!"{units} blocks"
       s!"Escape older({lock}) enforces {wait} by consensus"
-    | _ => []
   | .error _ => []
 
 /-- What `MAN-29` has the assembly tell the Operator beside `custody`: the two waits and when an alarm

@@ -90,16 +90,23 @@ def descriptor_vectors(bips):
         key = key_at(expression, 0)
         script("BIP380", descriptor, "21" + key.hex() + "ac" if key else None)
 
-    for bip in (381, 382, 383, 389):
+    for bip in (381, 382, 383, 386, 387, 389):
         examples = (bips / f"bip-{bip:04}.mediawiki").read_text().split("==Test Vectors==", 1)[1]
-        valid = re.split(r"\nInvalid (?:descriptors|multipath descriptors)", examples, maxsplit=1)[0]
+        valid, invalid = re.split(r"\nInvalid (?:descriptors|multipath descriptors)", examples, maxsplit=1, flags=re.I)
+        if bip in (386, 387):
+            examples = [found for line in invalid.splitlines() for found in re.findall(r"<tt>([^<]+\))</tt>$", line)]
+            assert examples
+            rows.extend(dict(source=f"BIP{bip}", descriptor=compressed(descriptor), unsupported=True)
+                        for descriptor in examples if public_only(descriptor))
         vectors = re.findall(r"^\* <tt>([^\n]+)</tt>\n((?:\*\* <tt>[^\n]+</tt>\n)+)", valid, re.M)
         assert vectors
         for descriptor, lines in vectors:
             if not public_only(descriptor):
                 continue
             source = f"BIP{bip}"
-            if re.search(r"04[0-9a-f]{128}", descriptor) or re.match(r"sh\((pkh?|multi)\(", descriptor):
+            descriptor = compressed(descriptor)
+            if (re.search(r"04[0-9a-f]{128}", descriptor) or re.match(r"sh\((pkh?|multi)\(", descriptor)
+                    or "sortedmulti_a" in descriptor):
                 rows.append(dict(source=source, descriptor=descriptor, unsupported=True))
                 continue
             expected = re.findall(r"<tt>([^\n]+)</tt>", lines)
@@ -124,6 +131,51 @@ def descriptor_vectors(bips):
     ):
         script(name, f"wsh({body})", FIXTURES["script_at"](("wsh", tree)).hex())
     return rows
+
+
+INTERNAL = bytes.fromhex("0250929b74c1a04954b78b4b6035e97a5e078a5a0f28ec96d547bfee9ace803ac0")
+
+
+def compressed(descriptor):
+    """The reader takes no x-only key. A `tr` reads the x coordinate alone, so either parity gives the same script."""
+    return re.sub(r"(?<![0-9a-f])([0-9a-f]{64})(?![0-9a-f])", r"02\1", descriptor)
+
+
+def tagged(tag, message):
+    tag = sha256(tag.encode()).digest()
+    return sha256(tag + tag + message).digest()
+
+
+def one_leaf(script):
+    """The output of `tr(INTERNAL,script)`."""
+    size = bytes([len(script)]) if len(script) < 253 else b"\xfd" + len(script).to_bytes(2, "little")
+    leaf = tagged("TapLeaf", b"\xc0" + size + script)
+    tweak = int.from_bytes(tagged("TapTweak", INTERNAL[1:] + leaf), "big")
+    return b"\x51\x20" + add(INTERNAL, tweak)[1:]
+
+
+def miniscripts(bips):
+    """BIP-379's scripts and refusals in both contexts."""
+    folder = bips / "bip-0379"
+    keys = {chr(64 + scalar): FIXTURES["point"](scalar).hex() for scalar in range(1, 27)}
+    for name, props, context in (("scripts_from_rust.tsv", "props_from_rust.tsv", "wsh"),
+                                 ("scripts_from_rust_tap.tsv", "props_from_rust_tap.tsv", "tr"),
+                                 ("invalid.txt", None, "wsh")):
+        # The type table has nothing on mixed timelocks. BIP-379 forbids them on one way to spend.
+        mixed = {row[0] for row in map(str.split, (folder / props).read_text().splitlines())
+                 if row[5:6] == ["true"]} if props else set()
+        for line in (folder / name).read_text().splitlines():
+            text, *script = line.split()
+            refused = not script or script == ["ERR"] or text in mixed
+            body = re.sub(r"\b[A-Z]\b", lambda key: keys[key[0]], text)
+            row = dict(source=f"BIP379 {name}", branch=0, index=0,
+                       descriptor=f"tr({INTERNAL.hex()},{body})" if context == "tr" else f"wsh({body})")
+            if refused:
+                yield row | dict(unsupported=True)
+            else:
+                script = bytes.fromhex(script[0])
+                yield row | dict(script=(one_leaf(script) if context == "tr" else
+                                         b"\0\x20" + sha256(script).digest()).hex())
 
 
 def address_vectors(bips):

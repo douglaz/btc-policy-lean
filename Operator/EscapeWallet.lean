@@ -34,14 +34,6 @@ def init (out : String) : Run String := do
   return s!"tls_pubkey_hex {hexEncode key}\ncredential.hex and tls-seed.hex written to {out}: " ++
     "the credential goes to each guardian over a private channel, the seed never leaves this machine"
 
-/-- Whether every way to spend needs a time lock. -/
-private def locked : DescriptorGrammar.Script → Bool
-  | .older _ | .after _ => true
-  | .verify child => locked child
-  | .andV left right => locked left || locked right
-  | .orI left right => locked left && locked right
-  | _ => false
-
 /-- An exported parent, as its own bytes give it. -/
 structure Parent where
   txid : String
@@ -364,7 +356,7 @@ def serve (vault : Sealed) (core : Core) (name credentialPath : String) (seedPat
   let descriptor ← need (DescriptorGrammar.parse vault.vault.escapeDescriptor).toOption
     "the sealed escape descriptor cannot be read"
   -- The child has no lock time and no relative lock, so Bitcoin Core could never sign or take it.
-  if match descriptor.output with | .bare script | .wsh script | .shWsh script => locked script | _ => false then
+  unless descriptor.output.opens (fun _ => true) (· matches .hash) do
     throw "every way to spend the sealed escape descriptor needs a time lock, and a child cannot wait for one"
   let bindEndpoint := listen.getD endpoint
   unless pinned.isSome || (Node.Http.loopback bindEndpoint).isOk do

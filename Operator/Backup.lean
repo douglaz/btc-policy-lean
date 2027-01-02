@@ -129,7 +129,7 @@ private def escapeProof (vault : Sealed) (path : String) (maxAge : Nat) : Run St
   for (key, point) in made.keys do
     if ← signedProof packet point digest then signers := signers ++ [key]
   let names := ", ".intercalate (signers.filterMap fun key => key.origin.map (hexEncode ⟨·.fingerprint⟩)).eraseDups
-  unless !signers.isEmpty && made.script.satisfied (fun key => signers.any (·.spelling == key.spelling)) do
+  unless !signers.isEmpty && made.script.opens (fun key => signers.any (·.spelling == key.spelling)) (· matches .older _ | .after _) do
     throw (s!"{path}: the escape keys that signed the challenge are [{names}], and they cannot spend from the escape wallet. " ++
       "Fix: get the missing signature. If a key did sign, it is not one of the sealed escape descriptor: find the right one before relying on it")
   return s!"ok: the escape keys [{names}] signed a challenge made {age} s ago, and together they can spend once the wallet's lock has passed, escape proof transaction id {packet.txid}"

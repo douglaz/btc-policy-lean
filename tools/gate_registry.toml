@@ -630,7 +630,7 @@ controls = ["integer-range-widened"]
 
 [[entry]]
 patterns = ["Verifier/DescriptorGrammar.lean"]
-controls = ["descriptor-depth-widened"]
+controls = ["descriptor-depth-widened", "miniscript-type-unchecked"]
 
 [[entry]]
 patterns = ["Verifier/ManifestIndependence.lean"]

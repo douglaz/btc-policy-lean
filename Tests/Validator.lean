@@ -11,14 +11,20 @@ def main : List String → IO UInt32
       IO.println (String.intercalate "," (result.digests.toList.map hexEncode))
       IO.print result.display
     return 0
-  | ["descriptor", text, branch, index] => do
-    let some branch := branch.toNat? | return 2
-    let some index := index.toNat? | return 2
-    let .ok parsed := DescriptorGrammar.parse text | IO.println "unsupported"; return 0
-    let some path := (DestinationScript.expand parsed.output)[branch]? | return 2
-    match path.derive index with
-    | .ok script => IO.println ((script.map hexEncode).getD "not-derivable")
-    | .error reason => IO.eprintln (reprStr reason); return 2
+  | ["descriptors"] => do
+    -- One line for each descriptor, branch and index, because there are hundreds of them.
+    let mut line := (← (← IO.getStdin).getLine).trimAsciiEnd.toString
+    while !line.isEmpty do
+      let [text, branch, index] := line.splitOn "\t" | return 2
+      let (some branch, some index) := (branch.toNat?, index.toNat?) | return 2
+      match DescriptorGrammar.parse text with
+      | .error _ => IO.println "unsupported"
+      | .ok parsed =>
+        let some path := (DestinationScript.expand parsed.output)[branch]? | return 2
+        match path.derive index with
+        | .ok script => IO.println ((script.map hexEncode).getD "not-derivable")
+        | .error reason => IO.eprintln (reprStr reason); return 2
+      line := (← (← IO.getStdin).getLine).trimAsciiEnd.toString
     return 0
   | ["checksum", text] => do
     IO.println (verifyDescriptorChecksum text)

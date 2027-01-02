@@ -1,11 +1,13 @@
 """Compare validator library and executable with the recorded expectations."""
 
 import argparse
+from concurrent.futures import ThreadPoolExecutor
 from contextlib import nullcontext
 from dataclasses import dataclass
 import json
 import os
 from pathlib import Path
+import runpy
 import subprocess
 import sys
 from tempfile import TemporaryDirectory
@@ -148,17 +150,23 @@ def compare_vectors():
                                 capture_output=True, check=True, env={})
         if result.stdout != (row["payee"] + "\n").encode("ascii") or result.stderr:
             raise ValueError(f"validator mismatch: payee {row['network']} {row['script']}")
-    for row in json.loads((CASES / "descriptors.json").read_text()):
-        if "checksum" in row:
-            arguments = ["checksum", row["descriptor"]]
-            expected = str(row["checksum"]).lower()
-        else:
-            arguments = ["descriptor", row["descriptor"], str(row.get("branch", 0)), str(row.get("index", 0))]
-            expected = "unsupported" if row.get("unsupported") else row["script"] or "not-derivable"
-        result = subprocess.run([LIB, *arguments], capture_output=True, check=True, env={})
-        if result.stdout != (expected + "\n").encode("ascii") or result.stderr:
+    rows = json.loads((CASES / "descriptors.json").read_text())
+    for row in (row for row in rows if "checksum" in row):
+        result = subprocess.run([LIB, "checksum", row["descriptor"]], capture_output=True, check=True, env={})
+        if result.stdout != (str(row["checksum"]).lower() + "\n").encode("ascii") or result.stderr:
+            raise ValueError(f"validator mismatch: checksum of {row['descriptor']}, got {result.stdout!r}")
+    rows = [row for row in rows if "checksum" not in row]
+    rows += runpy.run_path(str(ROOT / "tests/destination_vectors.py"))["miniscripts"](Path(os.environ["BIP_VECTORS"]))
+    request = "".join(f"{row['descriptor']}\t{row.get('branch', 0)}\t{row.get('index', 0)}\n" for row in rows)
+    result = subprocess.run([LIB, "descriptors"], input=request, capture_output=True, check=True, text=True, env={})
+    observed = result.stdout.splitlines()
+    if result.stderr or len(observed) != len(rows):
+        raise ValueError(f"validator mismatch: {len(observed)} answers for {len(rows)} descriptors {result.stderr}")
+    for row, got in zip(rows, observed):
+        expected = "unsupported" if row.get("unsupported") else row["script"] or "not-derivable"
+        if got != expected:
             raise ValueError(f"validator mismatch: descriptor {row['source']} {row['descriptor']}, "
-                             f"expected {expected}, got {result.stdout!r}")
+                             f"expected {expected}, got {got}")
 
 
 def run(selected):
@@ -166,13 +174,19 @@ def run(selected):
     with TemporaryDirectory(prefix="validator-cases-", dir=os.environ.get("TMPDIR") or ROOT / ".lake") as folder:
         scratch = Path(folder)
         vaults = ROOT / "tests/reader_sets"
-        for name in [selected] if selected else cases:
+
+        def compare(name):
             case = request_case(name, cases[name], CASES, vaults, scratch)
             compare_library(name, case)
             if not selected:
                 compare_cli(name, case)
+
+        with ThreadPoolExecutor(4) as pool:
+            vectors = None if selected else pool.submit(compare_vectors)
+            list(pool.map(compare, [selected] if selected else cases))
+            if vectors:
+                vectors.result()
         if not selected:
-            compare_vectors()
             compare_cli_invocations(request_case(SEED, cases[SEED], CASES, vaults, scratch))
     print(f"validator cases: {1 if selected else len(cases)} passed")
 

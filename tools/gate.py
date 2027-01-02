@@ -561,7 +561,8 @@ def reader_controls(plant):
          "wallet-sibling", "wallet-id-mismatch", "accepted"),
         ("condition-4", "  checkClaims m template\n", "",
          "claim-t", "template-claims-mismatch", "accepted"),
-        ("condition-5", "  let network ← checkNetwork m cold\n", "  let network := 1\n",
+        ("condition-5", "  let (network, _) ← checkNetwork m cold\n",
+         "  let network := 1\n",
          "network-escape-flavor", "destination:escape:expected-xpub:got-tpub", "accepted"),
         ("condition-6", "  checkCoordinator m coordinator\n", "",
          "coordinator-mismatch", "coordinator-mismatch", "accepted"),
@@ -694,6 +695,14 @@ def validator_controls(plant):
             validator_control_build(scratch, name)
             expect_failure((sys.executable, "-I", "tests/run_validator_cases.py", case), scratch,
                            f"validator mismatch: {case}: {diagnostic}")
+
+
+    @plant("miniscript-type-unchecked")
+    def run(scratch):
+        replace_once(scratch / "Verifier/DescriptorGrammar.lean", "(script.kind tap).any (·.base == .b) && ", "")
+        command(("lake", "build", "validatorCases", "btc-policy-verify"), scratch)
+        expect_failure((sys.executable, "-I", "tests/run_validator_cases.py"), scratch,
+                       "validator mismatch: descriptor BIP387 wsh(multi_a(")
 
 
 def spend_controls(plant):
@@ -2285,10 +2294,10 @@ def node_controls(plant):
              '    unless (Ceremony.artifactNames ++ [policyName]).contains name do\n',
              "    if false then\n", "backup index was not closed"),
             ("escape-proof-any-signers", "Operator/Backup.lean",
-             "  unless !signers.isEmpty && made.script.satisfied (fun key => signers.any (·.spelling == key.spelling)) do\n", "  if false then\n",
+             "  unless !signers.isEmpty && made.script.opens (fun key => signers.any (·.spelling == key.spelling)) (· matches .older _ | .after _) do\n", "  if false then\n",
              "backup verify --escape-proof when nobody signed: "),
             ("escape-proof-one-signer", "Operator/Backup.lean",
-             "  unless !signers.isEmpty && made.script.satisfied (fun key => signers.any (·.spelling == key.spelling)) do\n", "  if signers.isEmpty then\n",
+             "  unless !signers.isEmpty && made.script.opens (fun key => signers.any (·.spelling == key.spelling)) (· matches .older _ | .after _) do\n", "  if signers.isEmpty then\n",
              "backup verify --escape-proof when one key signed: "),
             ("escape-proof-any-transaction", "Operator/Backup.lean", "  unless tx == made.tx do", "  if false then",
              "backup verify --escape-proof when the output is larger: "),
@@ -2740,9 +2749,10 @@ def node_controls(plant):
          "kit: the package was submitted under Bitcoin Core's own feerate bound"),
         ("escape-package-weight-unbounded", "unless parent.weight + child.weight ≤ maxPackageWeight do", "unless true do",
          "kit: a parent of 403369 weight units at a floor of 1000 sat/kvB was answered 200, its children paid [6160]"),
-        ("escape-locked-wallet-served", "| .wsh script | .shWsh script => locked script", "| .wsh script | .shWsh script => false",
+        ("escape-locked-wallet-served", "opens (fun _ => true) (· matches .hash)", "opens (fun _ => true) (fun _ => true)",
          "kit: an escape wallet whose descriptor is locked said "),
-        ("escape-open-wallet-refused", "locked left && locked right", "locked left || locked right",
+        ("escape-open-wallet-refused", "unless descriptor.output.opens (fun _ => true) (· matches .hash) do",
+         'if (descriptor.canonical.splitOn "after(").length > 1 then',
          "kit: an escape wallet whose descriptor is open said "),
         ("escape-child-pays-another-script", "  let id ← hexBytes parent.txid 32 \"parent txid\"\n",
          "  let back := back.extract 0 2 ++ sha256 back\n  let id ← hexBytes parent.txid 32 \"parent txid\"\n",
