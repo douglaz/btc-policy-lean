@@ -494,12 +494,13 @@ def wallet_network_and_nodes(c):
     c.case("good-repeated-cosigner", ACCEPTED, network="signet", edit=lambda m: m.update(
         escape_descriptor=c.checksummed(f"wsh(or_i(and_v(v:pk({repeated}),older(1)),pk({repeated})))")))
     c.case("independence-shared-fingerprint", "independence:fingerprint", sign_for_control=True, edit=lambda m: m.update(
-        escape_descriptor=c.checksummed(f"wsh(sortedmulti(2,{cosigner},[0badcafe]{c.extended('bitcoin', 37)}/*))")))
+        escape_descriptor=c.checksummed(f"wsh(and_v(v:older(2016),multi(2,{cosigner},[0badcafe]{c.extended('bitcoin', 37)}/*)))")))
     c.case("independence-hot-key", "independence:key-intersection", edit=lambda m: m.update(
         escape_descriptor=c.checksummed(f"wpkh({cosigner})"),
         hot_allowlist=[c.checksummed(f"wpkh({c.extended('bitcoin', 36)}/7/*)")]))
     c.case("independence-unranged-cosigner", "independence:unranged-cosigner", sign_for_control=True,
-           edit=lambda m: m.update(escape_descriptor=c.checksummed(f"wpkh({c.points[40]})")))
+           edit=lambda m: m.update(escape_descriptor=c.checksummed(
+               f"wsh(and_v(v:older(2016),multi(2,{cosigner},{c.points[40]})))")))
     for name, alter in (
         ("order", lambda m: m["hot_allowlist"].reverse()),
         ("duplicate", lambda m: m["hot_allowlist"].insert(0, m["hot_allowlist"][0])),
