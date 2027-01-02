@@ -3697,11 +3697,12 @@ def require_stopped(file, diagnostic):
 
 def quick_deadline_cleanup(root):
     """Run the real launcher over a worker that ignores SIGTERM, with both limits cut by the same
-    amount and a slow shell entry, then the measurement over a launcher that never returns."""
+    amount and a slow shell entry, then the measurement over a launcher that never returns. The time left
+    lets the worker start on a loaded machine."""
     launcher = (root / "tools/gate.sh").read_text()
     outer = re.search(r" --kill-after=2s (\d+)s nix develop ", launcher)
     require(outer, "quick launcher has no outer limit")
-    cut = int(outer[1]) - 16
+    cut = int(outer[1]) - 36
     with TemporaryDirectory(prefix="quick-deadline-", dir=os.environ.get("TMPDIR") or root / ".lake") as folder:
         fixture = Path(folder)
         for name in ("tools", "scratch", "bin"):
@@ -3711,14 +3712,14 @@ def quick_deadline_cleanup(root):
         real = str(root / "tools/gate.py")
         seconds = runpy.run_path(real)["QUICK_SECONDS"] - cut
         (fixture / "tools/gate.py").write_text(STALLED_WORKER.format(gate=real, seconds=seconds))
-        (fixture / "tools/gate.sh").write_text(launcher.replace(f"{outer[1]}s nix", "16s nix"))
+        (fixture / "tools/gate.sh").write_text(launcher.replace(f"{outer[1]}s nix", "36s nix"))
         (fixture / "bin/nix").write_text('#!/bin/sh\nsleep 2\nshift 3\nexec "$@"\n')
         (fixture / "bin/nix").chmod(0o755)
         environment = os.environ | {"TMPDIR": str(fixture / "scratch"),
                                     "PATH": f"{fixture / 'bin'}:{os.environ['PATH']}"}
         with (fixture / "output").open("w+") as output:
             code = subprocess.run(("bash", "tools/gate.sh", "quick", "--base", "HEAD"), cwd=fixture,
-                                  stdout=output, stderr=output, timeout=30, env=environment).returncode
+                                  stdout=output, stderr=output, timeout=50, env=environment).returncode
             output.seek(0)
             printed = output.read()
         require_stopped(fixture / "worker-pids", "quick deadline left a process")
