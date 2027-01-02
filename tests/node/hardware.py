@@ -224,6 +224,17 @@ def says(result, code, needle, what):
            f"{what}: exit {result.returncode}, {(result.stdout + result.stderr)[-400:]!r}")
 
 
+def short_hold(desk):
+    """`MAN-29`: on each network a Hold below the duress delay is asked about before the pairing, and taken."""
+    spec = desk.spec(option=False)
+    spec["policy"] |= {"hold_secs": 120, "epsilon_secs": 60, "duress_delay_secs": 21600,
+                       "max_commitment_age_secs": 40000}
+    for typed, code in (("yes\nno\n", 1), ("yes\nyes\n", 0)):
+        _, made = desk.setup(spec, typed)
+        insist((made.returncode, desk.paired) == (code, not code) and "What remains of it is 0 h 01 min 00 s." in made.stderr,
+               f"a Hold below the duress delay on {desk.network}, answered {typed!r}: exit {made.returncode}: {made.stderr[-400:]}")
+
+
 def confirmed(desk):
     """CNF-114, OPR-78 and OPR-79: the one question, the only line that confirms it, and the record of a short
     lock on mainnet."""
@@ -672,6 +683,7 @@ def run(root, bin, vault):
     desk = Desk(folder, (bin / "btc-policy-operator").resolve(), (bin / "btc-policy-verify").resolve(), vault)
     published(desk)
     confirmed(desk)
+    short_hold(desk)
     escape_wallets(desk)
     counts = refused(desk), corpus(desk), independence(desk), unshown(desk)
     challenged(desk)

@@ -131,7 +131,7 @@ NODE_CONTROLS = {
     "independence-cosigners-uncompared", "independence-parity-compared",
     "escape-wallet-else-ignored", "escape-wallet-lock-plain", "escape-wallet-guardian-skips",
     "artifact-limit-widened", "backup-index-any-name", "backup-index-open", "ceremony-file-mode-from-umask",
-    "escape-proof-any-signers", "escape-proof-one-signer", "escape-proof-any-transaction", "left-out-wait-is-one-hour",
+    "escape-proof-any-signers", "escape-proof-one-signer", "escape-proof-any-transaction", "left-out-wait-is-one-hour", "short-hold-unasked",
     "config-backend-host-name", "config-size-unbounded", "independence-record-unwritten", "query-ignored-everywhere",
     "read-body-bounded", "recovery-reads-live-limits", "recovery-refuses-repeated-channel", "request-finalized-input-admitted",
     "request-witness-script-unmatched", "template-local-values-unchecked", "template-operator-unpinned",
@@ -2372,6 +2372,8 @@ def node_controls(plant):
          '[("independence.txt", "")]', "independence.txt lacks a compared key"),
         ("custody-on-stdout", "Operator/Setup.lean", "      Coordinator.warn Ceremony.custody\n",
          "      IO.println Ceremony.custody\n", "the custody warning was not sent to standard error"),
+        ("short-hold-unasked", "Operator/Ceremony.lean", "  if hold < duress then\n", "  if false then\n",
+         "the question about a Hold of 120 s below the duress delay: "),
         ("left-out-wait-is-one-hour", "Operator/Ceremony.lean", "def standardWait : Nat := 21600",
          "def standardWait : Nat := 3600", "a left-out wait is not six hours: "),
     ):

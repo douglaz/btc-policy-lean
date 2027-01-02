@@ -68,6 +68,7 @@ The guard at preparation verifies the endorsements, rechecks the configuration a
 and hashes both PINs. The public copy is `sealed/configuration.toml`.
 
 `hold_secs` and `duress_delay_secs` default independently to 21600 in the setup input.
+With a Hold below the duress delay, `setup` asks for a `yes` of its own before it pairs with a guardian.
 The commitment age must be greater than the Hold and at least as large as the Hold plus
 combine slack. `combine_slack_secs`, `epsilon_secs` and `delivery_horizon_secs` default to
 180, 60 and 60. The default PIN attempt budget is five attempts in 3600 seconds, a

@@ -635,11 +635,20 @@ def coordinator(root, bin, inventory):
     c.insist(result.returncode == 0, f"setup did not write the budget set: {result.stderr[-750:]!r}")
     c.insist("\nmax_attempts = 7\nwindow_secs = 3600\nbackoff_schedule = [0, 30]\n" in
              (out / "sealed/configuration.toml").read_text(), "the requested budget block")
+    for hold, left in ((120, "0 h 01 min 00 s"), (30, "0 h 00 min 00 s"), (21600, None)):
+        out, result, peers = run(f"hold-{hold}", answer=b"yes\nno\n", vary=lambda source, _: source["policy"].update(
+            hold_secs=hold, epsilon_secs=60, duress_delay_secs=21600, max_commitment_age_secs=40000))
+        asked = b"is below duress_delay_secs 21600 (6 h 00 min 00 s)" in result.stderr
+        shown = f"What remains of it is {left}.\nType yes to go on:\n".encode() in result.stderr
+        c.insist(result.returncode == 1 and asked == shown == (left is not None)
+                 and all(peer.calls == ([] if asked else ["pair", "endorse"]) for peer in peers),
+                 f"the question about a Hold of {hold} s below the duress delay: {[peer.calls for peer in peers]}, {result.stderr[-400:]!r}")
     for wait in ("hold_secs", "duress_delay_secs"):
         def omit(source, _):
             source["policy"] = {key: value for key, value in source["policy"].items() if key != wait}
             source["policy"]["max_commitment_age_secs"] = 40000
-        out, result, peers = run(wait, vary=omit)
+        # Without the delay the fixture's Hold of 120 seconds is below it, and setup asks about that first.
+        out, result, peers = run(wait, vary=omit, answer=b"yes\n" * (wait == "duress_delay_secs") + typed)
         c.insist(result.returncode == 0 and f"\n{wait} = 21600\n" in (out / "sealed/configuration.toml").read_text(),
                  f"a left-out wait is not six hours: {wait}")
     locked = c.checksum(f"sh(wsh(and_v(v:older(65536),pk({escape.expression}))))")

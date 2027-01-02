@@ -417,13 +417,27 @@ private def escapeWaits (descriptor : String) : List String :=
       s!"Escape older({lock}) enforces {wait} by consensus"
   | .error _ => []
 
+/-- `hold_secs`, `duress_delay_secs` and `epsilon_secs`, with the default of each one that the input leaves out. -/
+private def quietTimes (spec : Spec) : Nat × Nat × Nat :=
+  let number := fun (name : String) (default : Nat) => ((Json.field spec.policy name).bind Json.nat).getD default
+  (number "hold_secs" standardWait, number "duress_delay_secs" standardWait, number "epsilon_secs" 60)
+
+/-- `MAN-29`: a Hold below the duress delay is never refused (`ADR-0039`). The Operator sees what is left of the
+    quiet time and answers before any guardian is paired. -/
+def confirmHold (spec : Spec) : Run Unit := do
+  let (hold, duress, epsilon) := quietTimes spec
+  let exact := fun (secs : Nat) => s!"{clock secs} {if secs % 60 < 10 then "0" else ""}{secs % 60} s"
+  if hold < duress then
+    unless ← Coordinator.write? IO.getStderr (s!"WARNING: hold_secs {hold} ({exact hold}) is below duress_delay_secs " ++
+        s!"{duress} ({exact duress}). A payment made with the Duress PIN can end the quiet time before the whole delay " ++
+        s!"has run. What remains of it is {exact (hold - epsilon)}.\nType yes to go on:\n") do
+      throw "the question about the short Hold could not be written. No guardian was paired"
+    unless ← Node.Secret.confirmLine "yes" do throw "the short Hold was not confirmed. No guardian was paired"
+
 /-- What `MAN-29` has the assembly tell the Operator beside `custody`: the two waits and when an alarm
     comes, the duress delay as a ceiling (`DUR-14`) with its floor (`SEC-37`), and the recovery timelock. -/
 def advice (spec : Spec) : List String :=
-  let number := fun (name : String) (default : Nat) => ((Json.field spec.policy name).bind Json.nat).getD default
-  let duress := number "duress_delay_secs" standardWait
-  let hold := number "hold_secs" standardWait
-  let epsilon := number "epsilon_secs" 60
+  let (hold, duress, epsilon) := quietTimes spec
   [s!"hold_secs {hold} ({clock hold}) is how long every Hot spend waits. duress_delay_secs {duress} " ++
       s!"({clock duress}) is how long the vault is set to stay quiet after a duress PIN. Contacts who watch the " ++
       "escape wallet learn of coins that arrive there. No sweep is sent before Lockdown, and nobody " ++

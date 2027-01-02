@@ -86,7 +86,9 @@ Compare the screens before entering either PIN.
 
 Set each sealed policy value deliberately. The standard Hold and duress delay are six hours
 each. The commitment age has to cover the Hold plus combine slack. The duress delay is a
-ceiling. A prior Hot spend in its fire window can shorten it. Setup reports the floor under
+ceiling. A prior Hot spend in its fire window can shorten it. If you set the Hold below the duress
+delay, a payment made with the Duress PIN can end the quiet time early: setup shows what remains of it and
+goes on only when you type `yes`. Setup reports the floor under
 its stated conditions, and the relative wait consensus enforces for every escape `older`.
 An `older(65536)` enforces no wait.
 

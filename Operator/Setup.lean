@@ -382,6 +382,7 @@ def run (keyPath folder : String) (input bearerPath : Option String) (allowShare
       unless Verifier.RecoverySequence.valid spec.lock do throw "invalid recovery timelock"
       if spec.network == "bitcoin" then if let some reason := spec.escapeRefusal then throw reason
       let record ← Ceremony.confirmLock spec
+      Ceremony.confirmHold spec
       let (spec, peers) ← pair key codes spec
       let (manifest, assembly) ← spec.manifest (peers.map fun _ => "")
       let localValues ← spec.local
