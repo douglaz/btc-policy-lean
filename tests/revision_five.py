@@ -140,6 +140,69 @@ def escape_wallets(root, m):
                     raise ValueError(f"CNF-196 {network} {text}: {error}") from None
 
 
+class Extended:
+    """An extended public key whose secret the test holds. `odd` states the opposite parity of its point."""
+
+    def __init__(self, scalar, chain, odd=False):
+        self.scalar, self.chain, self.odd = scalar, chain, odd
+
+    def child(self, *steps):
+        scalar, chain = self.scalar, self.chain
+        for step in steps:
+            scalar, chain = c.child(scalar, chain, step)
+        return Extended(scalar, chain)
+
+    def key(self, fingerprint, tail):
+        point = c.public(self.scalar)
+        point = bytes([point[0] ^ self.odd]) + point[1:]
+        return f"[{fingerprint}]{c.base58check(bytes.fromhex('043587cf') + bytes(9) + self.chain + point)}/{tail}"
+
+
+def cosigners(root, m):
+    """CNF-78 and MAN-28: the third key of a 2-of-3 on a test network meets another key, or only looks like it."""
+    a, b, x = (Extended(bytes([index]) * 32, bytes([index + 1]) * 32) for index in (0x31, 0x41, 0x51))
+    last, cross, print_ = m["max_derivation_index"], "independence:key-intersection", "independence:fingerprint"
+    hot = m["hot_allowlist"][0].split("]")[0][-8:]
+    last_key = x.child(1, last)
+    node = {POINTS[1]: c.public(last_key.scalar).hex()}
+    SCALARS.update({c.public(key.scalar).hex(): key.scalar for key in (last_key, x.child(1, last + 1))})
+    minus = (c.ORDER - int.from_bytes(last_key.scalar, "big")).to_bytes(32, "big")
+    # Each row: what is done, the second and third keys, the roles that take another key, and the refusal.
+    for what, second, third, roles, refusal in (
+            ("three keys of their own", b.key("b" * 8, "*"), x.key("c" * 8, "<0;1>/*"), {}, None),
+            ("one fingerprint", b.key("b" * 8, "*"), x.key("b" * 8, "*"), {}, print_),
+            ("the Hot wallet's fingerprint", b.key("b" * 8, "*"), x.key(hot, "*"), {}, print_),
+            ("one extended key", x.key("b" * 8, "*"), x.key("c" * 8, "*"), {}, cross),
+            ("a key and its child", x.key("b" * 8, "1/*"), x.child(1).key("c" * 8, "*"), {}, cross),
+            ("a key and its child on the second branch alone", x.key("b" * 8, "<0;1>/*"), x.child(1).key("c" * 8, "*"), {}, cross),
+            ("the opposite parity", x.key("b" * 8, "*"), Extended(x.scalar, bytes(32), odd=True).key("c" * 8, "*"), {}, cross),
+            ("another child's own range", x.key("b" * 8, "0/*"), x.child(1).key("c" * 8, "*"), {}, None),
+            ("a node key at the last index of the second branch", b.key("b" * 8, "*"), x.key("c" * 8, "<0;1>/*"), node, cross),
+            ("a node key one index later", b.key("b" * 8, "*"), x.child(1).key("c" * 8, "*"),
+             {POINTS[1]: c.public(x.child(1, last + 1).scalar).hex()}, None),
+            ("the user key's negation", b.key("b" * 8, "*"), x.key("c" * 8, "<0;1>/*"), {POINTS[0]: c.public(minus).hex()}, cross),
+            ("a recovery key as an ancestor", b.key("b" * 8, "*"), x.key("c" * 8, "1/*"), {POINTS[5]: c.public(x.child(1).scalar).hex()}, cross),
+            ("the coordinator key", b.key("b" * 8, "*"), x.key("c" * 8, "<0;1>/*"), {POINTS[7]: node[POINTS[1]]}, cross)):
+        text = c.dump(m)
+        for old, new in roles.items():
+            text = text.replace(old, new)
+        case = json.loads(text)
+        body = case["vault_descriptor"].split("#")[0]
+        nodes = sorted(row["signing_pubkey"] for row in case["nodes"])
+        for row, key in zip(case["nodes"], nodes, strict=True):
+            row["signing_pubkey"] = key
+        body = re.sub(r"(multi\(2,)[^)]*(\)\),and_v)", lambda found: found[1] + ",".join(nodes) + found[2], body, count=1)
+        case.update(vault_descriptor=c.checksum(body), escape_descriptor=c.checksum(
+            f"wsh(sortedmulti(2,{a.key('a' * 8, '*')},{second},{third}))"))
+        seal(case)
+        folder = root / f"cosigners-{what.replace(' ', '-')}"
+        artifacts(folder, case)
+        try:
+            verify(folder, refusal)
+        except ValueError as error:
+            raise ValueError(f"CNF-78 {what}: {error}") from None
+
+
 def assembled(root, m):
     assembly = deepcopy(m)
     for node in assembly["nodes"]:
@@ -386,5 +449,6 @@ if __name__ == "__main__":
         configs(root, m, {"valid": {}, "bad-local": {"hold_secs": 600}})
         published_locks(root, published_manifest(root))
         escape_wallets(root, m)
+        cosigners(root, m)
         wires(root)
         subprocess.run([BIN / "node-test", "revision-five", root], check=True)

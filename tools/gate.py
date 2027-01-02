@@ -125,6 +125,7 @@ NODE_CONTROLS = {
     "surfaces-pending-queue", "tls-arrival-unpinned", "tls-ber-default-admitted",
     "tls-ber-header-admitted", "tls-binding-unverified", "tls-drop-skipped",
     "tls-shared-binding-tag", "share-after-handshake", "header-deadline-after-handshake", "share-name-kept-from-startup",
+    "independence-cosigners-uncompared", "independence-parity-compared",
     "escape-wallet-else-ignored", "escape-wallet-lock-plain", "escape-wallet-guardian-skips",
     "artifact-limit-widened", "backup-index-any-name", "backup-index-open", "ceremony-file-mode-from-umask",
     "escape-proof-any-signers", "escape-proof-one-signer", "escape-proof-any-transaction", "left-out-wait-is-one-hour",
@@ -2336,6 +2337,11 @@ def node_controls(plant):
             expect_failure((sys.executable, "-I", "tests/node/setup_checks.py", "--only", "coordinator"), scratch, diagnostic)
 
     for name, source, original, mutant, suite, diagnostic in (
+            ("independence-cosigners-uncompared", "Verifier/ManifestIndependence.lean",
+             "    if cosigner.points.any fun x _ => held.contains x then throw .intersection\n", "",
+             "tests/revision_five.py", "CNF-78 one extended key: "),
+            ("independence-parity-compared", "Verifier/ManifestIndependence.lean", "(key.drop 2).toString", "key",
+             "tests/revision_five.py", "CNF-78 the opposite parity: "),
             ("escape-wallet-lock-plain", "Verifier/EscapeWallet.lean", "≤ lock % 2 ^ 16", "≤ lock",
              "tests/revision_five.py", "CNF-196 bitcoin wsh(and_v(v:older(65536),multi(2,A,B,C))): "),
             ("escape-wallet-guardian-skips", "Node/Config.lean", "(validateAssembly manifest descriptor walletId coordinator)",

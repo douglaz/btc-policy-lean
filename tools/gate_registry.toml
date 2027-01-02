@@ -634,6 +634,11 @@ targets = ["btc-policy-verify", "btc-policy-operator", "btc-policy-node", "node-
 checks = ["revision-five", "node-hardware"]
 
 [[entry]]
+patterns = ["Verifier/ManifestIndependence.lean", "tests/revision_five.py"]
+controls = ["independence-cosigners-uncompared", "independence-parity-compared"]
+full = "The cosigner comparison controls rebuild the installed programs in isolation."
+
+[[entry]]
 patterns = ["Verifier/EscapeWallet.lean", "Verifier/DescriptorGrammar.lean", "tests/revision_five.py"]
 controls = ["escape-wallet-else-ignored", "escape-wallet-lock-plain"]
 full = "The escape wallet controls rebuild the installed programs in isolation."

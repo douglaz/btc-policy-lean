@@ -644,6 +644,8 @@ evidence:
   setup-waits: {run: node-setup, source: tests/node/setup_checks.py, assertion: "a left-out wait is not six hours: ", plants: [left-out-wait-is-one-hour]}
   setup-custody: {run: node-setup, source: tests/node/setup_checks.py, assertion: "the custody warning was not sent to standard error", plants: [custody-on-stdout]}
   escape-wallet-table: {run: revision-five, source: tests/revision_five.py, assertion: "CNF-196 ", plants: [escape-wallet-else-ignored, escape-wallet-lock-plain]}
+  cosigner-keys: {run: revision-five, source: tests/revision_five.py, assertion: "CNF-78 ", plants: [independence-cosigners-uncompared, independence-parity-compared]}
+  independence-limit: {run: node-hardware, source: tests/node/hardware.py, assertion: "independence.txt lacks a limit of the check", plants: []}
   escape-wallet-guardian: {run: node-setup, source: tests/node/setup_checks.py, assertion: "a guardian answered a ", plants: [escape-wallet-guardian-skips]}
   escape-wallet-setup: {run: node-hardware, source: tests/node/hardware.py, assertion: "setup on ", plants: []}
   setup-lock-before-pair: {run: node-setup, source: tests/node/setup_checks.py, assertion: "a guardian was paired before the timelock confirmation", plants: [assembly-before-confirmation]}
@@ -895,7 +897,7 @@ requirements:
   MAN-24: {status: partial, evidence: [setup-lock-before-pair, setup-confirm-first, setup-no-partial, setup-attempt-health], theorems: [], limit: "The local tests cover the sequence including a refused setup and successful serving."}
   MAN-25: {status: partial, evidence: [setup-host-line-bound, setup-output-pairing, setup-no-guardian-file, setup-backend-network, setup-repeat-pair], theorems: [], limit: "The local guardian receives host values before showing a code."}
   MAN-27: {status: partial, evidence: [setup-canonical, setup-waits, setup-budget], theorems: [], limit: "The JSON input and both six-hour defaults are exercised."}
-  MAN-28: {status: partial, evidence: [setup-record, hardware-shared-refused, hardware-shared-recorded, hardware-ancestors-recorded], theorems: [], limit: "The evidence file records compared public keys. Physical key and device separation remain premises."}
+  MAN-28: {status: partial, evidence: [cosigner-keys, independence-limit, setup-record, hardware-shared-refused, hardware-shared-recorded, hardware-ancestors-recorded], theorems: [], limit: "The evidence file records compared public keys and the limits of the check. Every comparison is one of x coordinates, between each two escape cosigners too. Physical key and device separation remain premises."}
   MAN-29: {status: partial, evidence: [setup-confirm-first, setup-custody, setup-waits, setup-record, setup-sequence-mask, escape-wallet-setup], theorems: [], limit: "The warning, comparison and waits are exercised, including a sequence value of 65536 that has no effective wait."}
   MAN-30: {status: partial, evidence: [setup-configuration-held, setup-retired-key, setup-confirm-first], theorems: [], limit: "The guardian retains only its most recent successfully endorsed configuration."}
   MAN-31: {status: partial, evidence: [setup-no-partial, setup-owner-modes, setup-attempt-health], theorems: [], limit: "The coordinator writes the endorsed set before sending any start."}
@@ -921,6 +923,7 @@ requirements:
   CNF-48: {status: partial, evidence: [volatile-latch-first], theorems: [], limit: "The in-memory Lockdown latch is exercised. The retired file latch is gone."}
   CNF-56: {status: partial, evidence: [setup-replacement, setup-attempt-health], theorems: [], limit: "A replacement at the same endpoint draws another key and cannot endorse the old vault."}
   CNF-77: {status: partial, evidence: [setup-signature-refused, setup-invalidated, manifest-refusals], theorems: [], limit: "A bad signature is refused at setup, preparation and offline manifest validation."}
+  CNF-78: {status: partial, evidence: [cosigner-keys, independence-limit, hardware-shared-refused], theorems: [], limit: "Offline verification gives each verdict for the third key of a sealed 2-of-3, and setup the evidence file. The separate cosigner inventory is refused as an unknown input member. One key under two spellings of an origin is not run."}
   CNF-82: {status: partial, evidence: [setup-output-exists, setup-owner-modes, setup-no-partial], theorems: [], limit: "The interruption seam and non-atomic filesystem failure are not exercised."}
   CNF-83: {status: partial, evidence: [setup-backup-public, setup-backup-canonical, setup-owner-modes, key-new, setup-guardian-core-limit, setup-operator-core-limit], theorems: [], limit: "The sealed artifact names, contents, bounds and modes are checked. The process core dump limits are inspected during setup."}
   CNF-84: {status: partial, evidence: [setup-echo-interrupted, pin-heap, setup-operator-pin-lock, setup-guardian-pin-lock, setup-pin-refusals, setup-confirm-first, setup-invalidated, setup-tty-echo], theorems: [], limit: "PIN gates run on both sides. A terminal asserts echo suppression. Both programs are scanned during preparation."}

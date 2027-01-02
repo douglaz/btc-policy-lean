@@ -464,6 +464,13 @@ def independence(desk):
         "a Hot key that derives a guardian's key": (hot(f"[0a0b0c0d/0/0]{below}"), cross),
         "the coordinator key is a parent key": (spec | {"coordinator_auth_pubkey": c.public(user.secret).hex()}, cross),
         "the coordinator key is a guardian's parent key": (spec | {"coordinator_auth_pubkey": held.parent_pubkey}, cross)}
+    if network != "bitcoin":
+        below = Account(seed("escape"), desk.escape.path + "/1", network)
+        out, made = desk.setup(spec | {"escape_descriptor": k.multisig(
+            [f"{desk.beside[0].text()}/*", f"{desk.escape.text()}/0/*", f"{below.text(fingerprint='0a0b0c0d')}/*"])})
+        says(made, 0, "Vault ready", "an escape cosigner under another child of a second one's key")
+        insist("extended key can be an unhardened child of the key that another cosigner shows" in
+               (out / "record" / "independence.txt").read_text(), "independence.txt lacks a limit of the check")
     for what, (given, needle) in cases.items():
         out, made = desk.setup(given)
         says(made, 1, needle, f"the ceremony took this input: {what}")
