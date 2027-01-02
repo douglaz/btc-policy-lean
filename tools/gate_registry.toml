@@ -179,6 +179,11 @@ controls = ["ruling-binding-undecoded", "pair-coins-uncompared"]
 full = "The binding and pair controls rebuild the fixture executable in isolation."
 
 [[entry]]
+patterns = ["S25Core/State.lean", "Verifier/Transaction.lean", "tests/s25_ingress.py"]
+controls = ["refresh-held-by-arm", "compact-size-longer"]
+full = "The Refresh and CompactSize controls rebuild the fixture executable in isolation."
+
+[[entry]]
 patterns = ["Node/S25State.lean"]
 controls = ["s25-relay-unmarked-at-first-write", "ruling-refusal-after-lockdown"]
 full = "The relay mark and commit hold controls rebuild the fixture executable in isolation."
@@ -300,7 +305,7 @@ full = "This control rebuilds the node and its test binary in isolation."
 [[entry]]
 patterns = ["Node/Guardian.lean"]
 controls = ["config-backend-host-name", "ceremony-weak-cost-silent", "start-with-other-unsealed-values",
-            "wallet-probe-reported-serving"]
+            "wallet-probe-reported-serving", "setup-header-unwiped"]
 full = "These controls rebuild the node and its test binary in isolation."
 
 [[entry]]
@@ -387,9 +392,10 @@ controls = ["guardian-signing-copy-unlocked"]
 
 [[entry]]
 patterns = ["c/node.c"]
-functions = ["locked_buffer_new", "btc_policy_node_locked_allocate", "btc_policy_node_link_fill_locked"]
+functions = ["locked_buffer_new", "locked_buffer_destroy", "btc_policy_node_locked_allocate", "btc_policy_node_link_fill_locked"]
 checks = ["node-key-heap", "node-setup"]
-controls = ["setup-header-unlocked", "setup-operator-pin-unlocked", "setup-guardian-pin-unlocked", "locked-buffer-dumped"]
+controls = ["setup-header-unlocked", "setup-header-unwiped", "setup-operator-pin-unlocked", "setup-guardian-pin-unlocked",
+            "locked-buffer-dumped"]
 
 [[entry]]
 patterns = ["tests/node/heap.py", "tests/node/scan_key_heap.py", "Operator/Setup.lean"]

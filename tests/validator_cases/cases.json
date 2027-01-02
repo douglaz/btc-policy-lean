@@ -102,6 +102,16 @@
     "refusal": "stage-2:refresh:map-framing",
     "explanation": "The refresh transaction failed validation against the sealed vault."
   },
+  "map-nonminimal-value": {
+    "vault": "good-bitcoin",
+    "refusal": "stage-2:refresh:map-framing",
+    "explanation": "The refresh transaction failed validation against the sealed vault."
+  },
+  "map-nonminimal-end": {
+    "vault": "good-bitcoin",
+    "refusal": "stage-2:refresh:map-framing",
+    "explanation": "The refresh transaction failed validation against the sealed vault."
+  },
   "map-truncated": {
     "vault": "good-bitcoin",
     "refusal": "stage-2:refresh:map-framing",
@@ -278,6 +288,11 @@
   "witness-utxo-missing": {
     "vault": "good-bitcoin",
     "refusal": "stage-2:refresh:missing-witness-utxo",
+    "explanation": "The refresh transaction failed validation against the sealed vault."
+  },
+  "witness-utxo-nonminimal": {
+    "vault": "good-bitcoin",
+    "refusal": "stage-2:refresh:witness-utxo-framing",
     "explanation": "The refresh transaction failed validation against the sealed vault."
   },
   "witness-utxo-trailing": {

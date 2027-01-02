@@ -40,7 +40,7 @@ BUILD_TARGETS = ("Verifier", "btc-policy-verify", "derivationVectors", "vectors"
 NODE_CONTROLS = {
     "backend-order", "backend-redirect", "backend-rounding", "backend-txid", "backend-wallet-timeout",
     "ceremony-evidence-copy", "ceremony-pins-unwiped",
-    "setup-header-unlocked", "setup-operator-pin-unlocked", "locked-buffer-dumped", "setup-guardian-pin-unlocked", "guardian-signing-copy-unlocked", "ceremony-weak-cost-silent", "config-double-match-normal",
+    "setup-header-unlocked", "setup-header-unwiped", "setup-operator-pin-unlocked", "locked-buffer-dumped", "setup-guardian-pin-unlocked", "guardian-signing-copy-unlocked", "ceremony-weak-cost-silent", "config-double-match-normal",
     "endorse-credential-accepted",
     "start-with-other-unsealed-values",
     "events-wait-on-sign-lock", "pin-slots-unlocked", "reply-unknown-member-refused", "wallet-probe-reported-serving",
@@ -116,6 +116,7 @@ NODE_CONTROLS = {
     "s25-relay-ignores-retry-interval", "s25-relay-retry-skips-expiry", "s25-relay-resend-unwiped",
     "s25-relay-delays-unreached-peer", "s25-relay-worker-per-carrier",
     "s25-carrier-answers-during-ruling", "s25-backoff-before-relay", "s25-backoff-uncapped",
+    "refresh-held-by-arm", "compact-size-longer",
     "s25-carrier-holds-every-copy", "s25-relay-unmarked-at-first-write",
     "s25-poison-unfreezes-heartbeat", "s25-native-heartbeat-bucket",
     "s25-settlement-unmarks-terminal",
@@ -1512,6 +1513,14 @@ def node_controls(plant):
         expect_failure((sys.executable, "-I", "tests/node/setup_checks.py", "--only", "real"), scratch,
                        "setup read a malformed header byte into ordinary memory")
 
+    @plant("setup-header-unwiped")
+    def run(scratch):
+        replace_once(scratch / "Node/Guardian.lean", "  finally head.wipe\n", "  finally pure ()\n")
+        replace_once(scratch / "c/node.c", "buffer->m_capacity;\n    WIPE(buffer, size);\n", "buffer->m_capacity;\n")
+        command(("lake", "build", "btc-policy-node"), scratch)
+        expect_failure((sys.executable, "-I", "tests/node/setup_checks.py", "--only", "real"), scratch,
+                       "setup gave back the memory of a header that was malformed: locked kept")
+
     @plant("setup-operator-pin-unlocked")
     def run(scratch):
         unpinned_setup(scratch, "btc-policy-operator")
@@ -1657,6 +1666,19 @@ def node_controls(plant):
     def run(scratch):
         replace_once(scratch / "Node/S25/Ingress.lean", "pause (some holdBy)", "pause")
         s25_partial_failure(scratch, "--unit", "node-test: S25 wrong PIN held its sender past the send deadline")
+
+    @plant("refresh-held-by-arm")
+    def run(scratch):
+        replace_once(scratch / "S25Core/State.lean", "now ≤ p.expiry) || !s.inFlightTokens.isEmpty",
+                     "now ≤ p.expiry) || !s.inFlightTokens.isEmpty || s.armed")
+        s25_partial_failure(scratch, "--unit", "node-test: S25 Refresh after a Spend, settled false, Duress PIN: armed in time true, "
+                            'released false, answered {"refusal":{"check":"refresh_subordination",'
+                            '"code":"REFRESH_SUBORDINATED","detail":"validation failed"}}')
+
+    @plant("compact-size-longer")
+    def run(scratch):
+        replace_once(scratch / "Verifier/Transaction.lean", "    if n < 253 then fail else pure n", "    pure n")
+        s25_partial_failure(scratch, "--unit", "node-test: S25 a refused input field was decoded: refresh long-key")
 
     @plant("s25-carrier-holds-every-copy")
     def run(scratch):

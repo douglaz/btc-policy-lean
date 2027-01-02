@@ -1169,6 +1169,9 @@ requirements:
   proof_refs: []
   test_refs:
   - validator:map-nonminimal
+  - validator:map-nonminimal-value
+  - validator:map-nonminimal-end
+  - validator:witness-utxo-nonminimal
   - validator:map-truncated
   - validator:map-trailing-data
   - validator:map-missing

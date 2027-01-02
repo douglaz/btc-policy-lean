@@ -56,17 +56,23 @@ POINT = c.public((1).to_bytes(32, "big"))
 OUTPUT_FIELDS = {"key-65": (b"\4" + POINT[1:] * 2, bytes(4)), "no-point": (b"\2" + b"\xff" * 32, bytes(4)),
                  "value-3": (POINT, bytes(3)), "value-5": (POINT, bytes(5))}
 
+# WIR-5: the lengths of an input map that can be a longer CompactSize than they need.
+LENGTHS = ("key", "value", "end", "script")
 
-def psbt(outputs, extra=UNKNOWN_FIELD, field=None, valued=True, coin=0x11, derivation=None):
-    """Without `valued` the input states no `witness_utxo`, and its signature is one over no value."""
+
+def psbt(outputs, extra=UNKNOWN_FIELD, field=None, valued=True, coin=0x11, derivation=None, longer=None):
+    """Without `valued` the input states no `witness_utxo`, and its signature is one over no value. The length
+    that `longer` names, of the `witness_utxo` or the map's end, is a CompactSize of three bytes."""
     tx, _, _, digest = member_bytes(outputs, 10000 if valued else 0, coin)
     user = c.public((1).to_bytes(32, "big"))
     sig = bytes.fromhex(low_s_sign((1).to_bytes(32, "big"), digest)) + b"\1"
+    size = lambda name, n: b"\xfd" + struct.pack("<H", n) if name == longer else bytes([n])
+    utxo = struct.pack("<Q", 10000) + size("script", 1) + b"\x51"
     return base64.b64encode(b"psbt\xff" + encode_field(b"\0", tx) + encode_field(b"\xfc", extra) + b"\0" +
-                            (encode_field(b"\1", struct.pack("<QB", 10000, 1) + b"\x51") if valued else b"") +
+                            (size("key", 1) + b"\1" + size("value", len(utxo)) + utxo if valued else b"") +
                             encode_field(b"\2" + user, sig) +
                             (encode_field(bytes([field[0]]), field[1]) if field else b"") +
-                            b"\0" + (encode_field(b"\2" + derivation[0], derivation[1]) if derivation else b"") +
+                            size("end", 0) + (encode_field(b"\2" + derivation[0], derivation[1]) if derivation else b"") +
                             bytes(len(outputs))).decode()
 
 
@@ -184,6 +190,9 @@ def fixtures(root):
     duress, duress_pad, duress_sig, duress_digest = request(hot, "duress", escape, PIN_DURESS)
     second, second_pad, *_ = request(psbt([(0x52, 7000), (0x51, 2500)]), "second", psbt([(0x53, 9400)]), PIN_DURESS)
     locking, locking_pad, *_ = request(hot, "locking", escape, PIN_DURESS)
+    # Above the Hot cap of 8500, the one policy refusal that is staged and reaches the peers.
+    over = {name: request(psbt([(0x52, 9000), (0x51, 500)]), f"over-{name}", escape, pin)
+            for name, pin in (("normal", PIN_NORMAL), ("duress", PIN_DURESS))}
     _, alternate_pad, alternate_sig, _ = request(hot, "duress", escape, PIN_DURESS, alternate=True)
     assert alternate_sig != duress_sig
     # Unauthenticated envelope fields and the channel digest's inputs.
@@ -202,6 +211,10 @@ def fixtures(root):
         "bad-pin.json": request(hot, "bad-pin", escape, PIN_INVALID)[0],
         "refresh.json": request(psbt([(0x51, 9500)]), "refresh")[0],
         "refuse.json": request(wrong, "refuse", escape)[0],
+        **{f"over-{name}.json": row[0] for name, row in over.items()},
+        **{f"over-{name}.channel": envelope(row[1], n) for n, (name, row) in enumerate(over.items(), 13)},
+        "replay.channel": envelope(request(hot, "replay", escape)[1], 15), "duress.channel": envelope(duress_pad, 16),
+        "refresh-other.json": request(psbt([(0x51, 9500)], coin=0x12), "refresh-other")[0],
         "refuse-alt.json": request(wrong, "refuse-alt", psbt([(0x53, 9500)], b"different field"))[0],
         "refuse-bad-pin.json": request(wrong, "refuse-pin", escape, PIN_INVALID)[0],
         "refuse-bad-pin-2.json": request(wrong, "refuse-pin-2", escape, PIN_INVALID)[0],
@@ -226,7 +239,8 @@ def fixtures(root):
     }
     payloads.update({f"resend-{i}.json": request(hot, f"resend-{i}", escape)[0] for i in range(6)})
     for name, bad in [*((name, {"field": field}) for name, field in WITNESS_FIELDS.items()),
-                      *((name, {"derivation": field}) for name, field in OUTPUT_FIELDS.items())]:
+                      *((name, {"derivation": field}) for name, field in OUTPUT_FIELDS.items()),
+                      *((f"long-{name}", {"longer": name}) for name in LENGTHS)]:
         payloads[f"field-refresh-{name}.json"] = request(psbt([(0x51, 9500)], **bad), f"r-{name}")[0]
         payloads[f"field-hot-{name}.json"] = request(psbt([(0x52, 8000), (0x51, 1500)], **bad), f"h-{name}", escape)[0]
         payloads[f"field-escape-{name}.json"] = request(hot, f"e-{name}", psbt([(0x53, 9500)], **bad))[0]

@@ -632,6 +632,8 @@ def generate(output):
 
     member("magic", "psbt-magic", exact=b"tx")
     member("map-nonminimal", "map-framing", exact=MAGIC + b"\xfd\x01\x00" + good[6:])
+    member("map-nonminimal-value", "map-framing", exact=good[:7] + b"\xfd" + le(good[7], 2) + good[8:])
+    member("map-nonminimal-end", "map-framing", exact=good[:-1] + b"\xfd\x00\x00")
     member("map-truncated", "map-framing", exact=MAGIC + b"\x01\x00\x08\x00")
     member("map-trailing-data", "map-framing", exact=good + b"\xff")
     member("map-missing", "map-counts", exact=good[:-1])
@@ -678,6 +680,9 @@ def generate(output):
     member("non-witness-utxo-before-witness-utxo", "non-witness-utxo",
            inputs=[change(change(fields, b"\0", stranger), b"\x01")], coverage=["full-parent"])
     member("witness-utxo-missing", "missing-witness-utxo", inputs=[change(fields, b"\x01")])
+    utxo = funding.outputs[0].encode()
+    member("witness-utxo-nonminimal", "witness-utxo-framing",
+           inputs=[change(fields, b"\x01", utxo[:8] + b"\xfd" + le(utxo[8], 2) + utxo[9:])])
     member("witness-utxo-trailing", "witness-utxo-framing",
            inputs=[change(fields, b"\x01", funding.outputs[0].encode() + b"\0")])
     member("witness-script", "witness-script", inputs=[change(fields, b"\x05", b"\x51")])

@@ -124,7 +124,8 @@ int getaddrinfo(const char *name, const char *service, const struct addrinfo *hi
 
 
 def locked_setup_header(root, bin, auth):
-    """Observe the destination of a malformed setup byte before the reader wipes it."""
+    """Where a byte of a setup header goes, and whether its pages are zero when they are given back: after a
+    malformed header, and when the reader stops in the middle of one, at its limit or because the caller left."""
     shim, seen = root / "head-read.so", root / "head-read"
     subprocess.run(["cc", "-shared", "-fPIC", "-x", "c", "-", "-ldl", "-o", shim], input=br"""
 #define _GNU_SOURCE
@@ -133,6 +134,24 @@ def locked_setup_header(root, bin, auth):
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+
+static unsigned char *volatile mark;
+
+int munmap(void *bytes, size_t size)
+{
+    int (*unmap)(void *, size_t) = dlsym(RTLD_NEXT, "munmap");
+    unsigned char *at = bytes, *marked = mark;
+    if (marked >= at && marked < at + size) {
+        mark = NULL;
+        size_t kept = 0;
+        for (; marked < at + size; ++marked)
+            kept += *marked != 0;
+        FILE *seen = fopen(getenv("FIXTURE_HEAD_READ"), "a");
+        fputs(kept ? " kept" : " wiped", seen);
+        fclose(seen);
+    }
+    return unmap(bytes, size);
+}
 
 int SSL_read(void *ssl, void *bytes, int size)
 {
@@ -155,19 +174,29 @@ int SSL_read(void *ssl, void *bytes, int size)
     }
     fclose(seen);
     fclose(maps);
+    mark = bytes;
     return got;
 }
 """, check=True, timeout=15)
     port = l.port()
     wrap = lambda command: ["env", f"LD_PRELOAD={shim}", f"FIXTURE_HEAD_READ={seen}", *command]
     with l.Guardian(bin / "btc-policy-node", root / "head-guardian", [f"{l.HOST}:{port}"], auth, wrap=wrap):
-        with closing(t.context().wrap_socket(socket.create_connection((l.HOST, port), timeout=5))) as peer:
-            peer.sendall(b"POST /setup/prepare HTTP/1.1\r\n" + b'{"normal_pin":"\xff"}\r\n\r\n')
-            response = http.client.HTTPResponse(peer)
-            response.begin()
-            c.insist(response.status == 400, "setup accepted a malformed header before the body")
-            response.read()
-        c.insist(seen.exists() and seen.read_text() == "locked", "setup read a malformed header byte into ordinary memory")
+        start = b'POST /setup/prepare HTTP/1.1\r\n{"normal_pin":"\xff'
+        for name, head in (("malformed", start + b'"}\r\n\r\n'), ("too long", start.ljust(16384, b"9")), ("cut off", start)):
+            seen.unlink(missing_ok=True)
+            with closing(t.context().wrap_socket(socket.create_connection((l.HOST, port), timeout=5))) as peer:
+                peer.sendall(head)
+                if head != start:
+                    response = http.client.HTTPResponse(peer)
+                    response.begin()
+                    c.insist(response.status == 400, "setup accepted a malformed header before the body")
+                    response.read()
+            end, text = monotonic() + 20, ""
+            while len(text.split()) < 2 and monotonic() < end:
+                sleep(0.05)
+                text = seen.read_text() if seen.exists() else ""
+            c.insist(text.startswith("locked"), "setup read a malformed header byte into ordinary memory")
+            c.insist(text == "locked wiped", f"setup gave back the memory of a header that was {name}: {text}")
 
 
 def modeless_parent(root):

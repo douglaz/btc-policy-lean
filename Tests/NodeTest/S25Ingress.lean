@@ -233,13 +233,15 @@ private def carrier (dir : System.FilePath) : IO Unit := do
     "S25 Refresh missing replacement input fault"
 
 /-- `SPN-8`: a finalized script or witness, even an empty one, a witness script that is not the
-    sealed one and a malformed derivation field of an output are refused HTTP 400 in every member. The refusal comes after the PIN gates, consumes
+    sealed one and a malformed derivation field of an output are refused HTTP 400 in every member, and so is a
+    length in a longer form than it needs (`WIR-5`). The refusal comes after the PIN gates, consumes
     the nonce and leaves no candidate, replay entry or relay. -/
 private def witnessFields (dir : System.FilePath) : IO Unit := do
   let service ← fixture dir
   for role in ["refresh", "hot", "escape"] do
     for name in ["script-empty", "script-other", "script-longer", "scriptsig-empty", "scriptsig",
-        "scriptwitness-empty", "scriptwitness", "key-65", "no-point", "value-3", "value-5"] do
+        "scriptwitness-empty", "scriptwitness", "key-65", "no-point", "value-3", "value-5",
+        "long-key", "long-value", "long-end", "long-script"] do
       let file := s!"field-{role}-{name}.json"
       check ((← send service dir file).status == 400) s!"S25 a refused input field was decoded: {role} {name}"
       refusal (← send service dir file) "NONCE_REPLAYED" "coord_nonce"
@@ -308,6 +310,12 @@ private def history (dir : System.FilePath) : IO Unit := do
   check ((← snapshot service).replayKeys.isEmpty && (← level service 0)) "S25 replay pruning changed the history level"
   refusal (← send service dir "history-later.json") "DEST_NOT_ALLOWED" "destination_allowlist"
   check (← level service 50) "S25 later refusal lost the committed history charge"
+  let cached := (← snapshot service).replayKeys.length
+  wall.set 1300
+  let job ← Locks.spawn fun worker => service.shared.prunePass worker
+  discard (IO.ofExcept (← IO.wait job))
+  check (cached == 1 && (← snapshot service).replayKeys.isEmpty && (← level service 50))
+    "S25 replay pruning changed a history level above zero"
   let refresh ← fixture dir { historySlots := 4 }
   sent refresh dir "refresh.json"
   check (← level refresh 50) "S25 Refresh lost the committed history charge"
@@ -717,6 +725,41 @@ private def authorization (dir : System.FilePath) : IO Unit := do
     escaped.effectJournal.rows.length == 1 && escaped.retainedHistory.cohorts == [(escape.id, [escape.id])])
     "S25 first Escape authorization failed to fix its cohort"
 
+/-- `SPN-45`, `CNF-31`: only a pending Spend holds a Refresh off. Before the duress delay has run, one is
+    accepted and released after a refused Spend that reached its quorum, and after a repeated request for a
+    settled one that did. Both PINs give the same answers, and the Duress PIN has armed the node. -/
+private def refreshAfterSpend (dir : System.FilePath) : IO Unit := do
+  for (pin, refused, again) in [("Normal", "over-normal", "replay"), ("Duress", "over-duress", "duress")] do
+    for settled in [false, true] do
+      let clock ← IO.mkRef (1000, 10)
+      let service ← fixture dir (source := some (fixtureClock clock))
+      let spend := if settled then again else refused
+      if settled then
+        sent service dir "normal.json"
+        check ((← send service dir "exact.channel" true).status == 200) "S25 Hot Carrier did not open"
+        refusal (← send service dir "refresh.json") "REFRESH_SUBORDINATED" "refresh_subordination"
+        let hot ← candidate service .hot
+        clock.set (1041, 51)
+        let view ← directView service hot
+        let job ← Locks.spawn fun worker => service.shared.observeSettlement worker view ⟨hot.checked.tx, view.stamp, true, false⟩
+        let _ ← IO.ofExcept (← IO.wait job)
+        -- A settled Hot caps the cutoff until its window closes (`DUR-13`). After that the whole delay runs.
+        clock.set (1052, 62)
+        sent service dir s!"{spend}.json"
+      else
+        refusal (← send service dir s!"{spend}.json") "HOT_BUDGET_EXCEEDED" "hot_budget"
+        check (← drained service) "S25 refused Spend kept its Carrier queued"
+      check ((← send service dir s!"{spend}.channel" true).status == 200) "S25 Carrier of a quorum was refused"
+      let state ← snapshot service
+      let arms := state.armed == (pin == "Duress") && (!state.armed || (← clock.get).1 < state.overlayDeadline)
+      let reply ← send service dir "refresh-other.json"
+      let taken := (field (← json reply) ["accepted", "commitment_id"]).isSome
+      let released ← if !taken then pure false else do
+        let c ← candidate service .refresh
+        pure ((← authorize service c .localWitness (← directView service c)) == .ok)
+      check ((arms, taken, released) == (true, true, true))
+        s!"S25 Refresh after a Spend, settled {settled}, {pin} PIN: armed in time {arms}, released {released}, answered {(← json reply).compress}"
+
 private def receivePartials (dir : System.FilePath) : IO Unit := do
   let clock ← IO.mkRef (1000, 10)
   let service ← fixture dir (source := some (fixtureClock clock))
@@ -980,6 +1023,7 @@ def run (directory : String) (hold := false) : IO UInt32 := do
   history dir
   boundAtCommit dir
   boundInPreflight dir
+  refreshAfterSpend dir
   unboundAfterCommit dir
   refusedThenLocked dir
   holdStart dir
