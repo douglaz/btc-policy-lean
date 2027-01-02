@@ -114,7 +114,8 @@ NODE_CONTROLS = {
     "s25-relay-drops-unreachable", "s25-relay-ignores-reply-deadline",
     "s25-relay-ignores-retry-interval", "s25-relay-retry-skips-expiry", "s25-relay-resend-unwiped",
     "s25-relay-delays-unreached-peer", "s25-relay-worker-per-carrier",
-    "s25-carrier-answers-during-ruling", "s25-carrier-holds-every-copy", "s25-relay-unmarked-at-first-write",
+    "s25-carrier-answers-during-ruling", "s25-backoff-before-relay", "s25-backoff-uncapped",
+    "s25-carrier-holds-every-copy", "s25-relay-unmarked-at-first-write",
     "s25-poison-unfreezes-heartbeat", "s25-native-heartbeat-bucket",
     "s25-settlement-unmarks-terminal",
     "coordinator-signature-unverified", "signature-bound-widened", "signature-bound-reads-user", "pin-budget-correct-resets", "pin-budget-forgets-failures",
@@ -1634,6 +1635,20 @@ def node_controls(plant):
         replace_once(scratch / "Node/S25/Ingress.lean", "let finished ← settled row.done holdBy",
                      "let finished ← settled row.done 0")
         s25_partial_failure(scratch, "--unit", "node-test: S25 Carrier was answered while its owner ruled")
+
+    @plant("s25-backoff-before-relay")
+    def run(scratch):
+        ingress = scratch / "Node/S25/Ingress.lean"
+        replace_once(ingress, "      delay service.shared.clock pause (some holdBy)\n", "")
+        replace_once(ingress, "      queued.set (← service.propagate owner body finished claim.finish)\n",
+                     "      delay service.shared.clock pause\n"
+                     "      queued.set (← service.propagate owner body finished claim.finish)\n")
+        s25_partial_failure(scratch, "--unit", "node-test: S25 wrong PIN kept its Carrier for the back-off")
+
+    @plant("s25-backoff-uncapped")
+    def run(scratch):
+        replace_once(scratch / "Node/S25/Ingress.lean", "pause (some holdBy)", "pause")
+        s25_partial_failure(scratch, "--unit", "node-test: S25 wrong PIN held its sender past the send deadline")
 
     @plant("s25-carrier-holds-every-copy")
     def run(scratch):

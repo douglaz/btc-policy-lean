@@ -153,7 +153,10 @@ the same critical section. A peer that receives the Carrier rules on it and answ
 own relay has begun. A copy that arrives while that ruling runs is held until then, so every
 exchange ends `ACCEPTED` however long the PIN hashes take. The hold lasts at most four fifths
 of `per_send_deadline_secs` and covers one copy for each sender. A copy whose wait runs out,
-or a second one from the same sender, is answered `RATE_LIMITED`. Each attempt tries the
+or a second one from the same sender, is answered `RATE_LIMITED`. A wrong PIN in a relayed copy
+relays like any other verdict. The back-off of `backoff_schedule` then holds the answer, within
+the same four fifths. On `/sign` the whole back-off is taken, and the answer and the relay follow
+it. Each attempt tries the
 peer's endpoints in manifest order, with a fresh envelope for each and every send bounded by
 `per_send_deadline_secs` and the time left. The worker waits the interval a busy peer asked for,
 or 1, 2, 5, 10 and then 30 seconds after an unknown candidate or no reply, never past the

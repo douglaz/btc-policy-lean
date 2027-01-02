@@ -212,6 +212,7 @@ def fixtures(root):
         "overspend.json": request(psbt([(0x52, 9000), (0x51, 1500)]), "overspend", escape)[0],
         "exact.channel": envelope(normal_pad, 1),
         "exact-retry.channel": envelope(normal_pad, 7),
+        "bad-pin.channel": envelope(request(hot, "bad-pin", escape, PIN_INVALID)[1], 12),
         "exact-after-handoff.channel": envelope(normal_pad, 8),
         "alternate-stale.channel": envelope(alternate_pad, 2, 699),
         "alternate.channel": envelope(alternate_pad, 3), "alternate-late.channel": envelope(alternate_pad, 11),

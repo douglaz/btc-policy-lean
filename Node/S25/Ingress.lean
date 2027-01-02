@@ -419,15 +419,19 @@ private def Service.propagate (service : Service) (owner : S25State.Owner) (body
     let _ ← Locks.spawn (service.resendTo peer)
   return true
 
-private def delay (clock : Clock.Source) (seconds : Nat) : IO Unit := do
+/-- `SPN-18`: the back-off that the PIN budget prescribes, until the monotonic millisecond `holdBy` at most.
+    The caller holds no lock. Zero seconds return at once. -/
+private def delay (clock : Clock.Source) (seconds : Nat) (holdBy : Option Nat := none) : IO Unit := do
   let deadline := (← clock.nanos) + seconds * Clock.second
-  let mut now ← clock.nanos
-  while now < deadline do
-    IO.sleep (min 1000 ((deadline - now + 999999) / 1000000)).toUInt32
-    now ← clock.nanos
+  repeat
+    let left := (deadline - (← clock.nanos) + 999999) / 1000000
+    let left := holdBy.elim left (min left <| · - (← IO.monoMsNow))
+    if left == 0 then break
+    IO.sleep (min 1000 left).toUInt32
 
+/-- The verdict of a ruling, and the seconds of the back-off that its caller takes. -/
 private def Service.runRuling (service : Service) (owner : S25State.Owner) (body : Wire.Body)
-    (shape : SpendRequest) (auth : Authentication) : IO StepResult := do
+    (shape : SpendRequest) (auth : Authentication) : IO (StepResult × Nat) := do
   let cfg := service.shared.config
   try
     let pin ← service.pin body
@@ -450,8 +454,7 @@ private def Service.runRuling (service : Service) (owner : S25State.Owner) (body
         else pure binding
       return rulingStep (if committed.isSome then checked else evidence cfg auth)
         owner.token request .finish state env
-    if let some charge := charge then delay service.shared.clock charge.delay
-    return result
+    return (result, (charge.map (·.delay)).getD 0)
   finally
     owner.finalize (unwindSpend cfg owner.token shape auth)
 
@@ -464,9 +467,12 @@ private def Service.signSpend (service : Service) (owner : S25State.Owner) (body
   try
     let (auth, started) ← service.admit owner body fun auth mono state env =>
       beginSpend (evidence cfg auth) owner.token shape state { env with nowMono := mono, transport := .retry }
-    let result ← if started.state.rulingOwned owner.token shape then
+    let (result, pause) ← if started.state.rulingOwned owner.token shape then
         service.runRuling owner body shape auth
-      else pure started
+      else pure (started, 0)
+    -- The relay waits for this reply in any case, and a row queued before the back-off would hold up
+    -- the worker that sends each peer's Carriers in order.
+    delay service.shared.clock pause
     queued.set (← service.propagate owner body result claim.finish responded)
     return S25Reply.encode cfg.policy .sign (authDetail auth result.obs)
   finally
@@ -580,7 +586,8 @@ private def channelAck (result : StepResult) : StepResult :=
   { result with obs := { result.obs with status := 200, body := .reply .ok } }
 
 /-- A copy that owns the ruling answers once its own relay has begun, so the sender is
-    counted on this exchange. It does not wait for any peer's answer. -/
+    counted on this exchange. It does not wait for any peer's answer. A back-off holds the
+    answer until `holdBy` at most, so the sender does not take this node for a silent one. -/
 private def Service.relaySpend (service : Service) (owner : S25State.Owner) (link : Link)
     (header : ChannelHeader) (body : Wire.Body) (admission : ChannelAdmission) (holdBy : Nat) :
     IO StepResult := do
@@ -594,9 +601,10 @@ private def Service.relaySpend (service : Service) (owner : S25State.Owner) (lin
         S25Partial.onLink link (resumeRelay cfg owner.token header admission (.spend shape)) state env
       else channelAck (beginSpend cfg owner.token shape state { env with nowMono := mono, transport := .retry })
     if started.state.rulingOwned owner.token shape then
-      let finished ← service.runRuling owner body shape auth
+      let (finished, pause) ← service.runRuling owner body shape auth
       queued.set (← service.propagate owner body finished claim.finish)
       let _ ← settled claim.done holdBy
+      delay service.shared.clock pause (some holdBy)
       owner.transact
         (S25Partial.onLink link
           (resumeRelay (evidence service.shared.config auth) owner.token header admission (.spend shape)))

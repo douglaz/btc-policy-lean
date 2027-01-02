@@ -454,6 +454,26 @@ private def heldReceipt (dir : System.FilePath) : IO Unit := do
   check (← drained service) "S25 held Spend kept its Carrier queued"
   check ((← service.rulings.atomically get).rows.isEmpty) "S25 finished ruling stayed registered"
 
+/-- `SPN-18`: a wrong PIN's back-off holds the answer and not the relay. On `/channel` it ends with the
+    time that the sender still waits. The clock of the back-off stands still until the test moves it. -/
+private def backoff (dir : System.FilePath) : IO Unit := do
+  let clock ← IO.mkRef (1000, 10)
+  let relayed ← IO.Promise.new
+  let base ← fixture dir (source := some (fixtureClock clock)) (sendRelay := relayed.resolve ())
+  let service := { base with localConfig := { base.localConfig with pinBudget := { backoff := [30] } } }
+  let start ← IO.monoMsNow
+  let carried ← IO.asTask (prio := .dedicated) (send service dir "bad-pin.channel" true)
+  try
+    check (← within 20000 relayed.result?) "S25 wrong PIN kept its Carrier for the back-off"
+    check (← within 20000 carried) "S25 wrong PIN held its sender past the send deadline"
+    check ((← IO.ofExcept (← IO.wait carried)).status == 200 && start + service.holdMs ≤ (← IO.monoMsNow))
+      "S25 wrong PIN on a Carrier was answered before its back-off"
+    let signed ← IO.asTask (prio := .dedicated) (send service dir "refuse-bad-pin.json")
+    check (!(← within 500 signed)) "S25 wrong PIN was answered before its back-off"
+    clock.set (1030, 40)
+    refusal (← IO.ofExcept (← IO.wait signed)) "BAD_PIN" "pin"
+  finally clock.set (1100, 110)
+
 /-- Every Carrier stays with busy peers, yet each peer keeps one sending worker. -/
 private def resendWorkers (dir : System.FilePath) : IO Unit := do
   let base ← fixture dir
@@ -951,6 +971,7 @@ def run (directory : String) (hold := false) : IO UInt32 := do
   replyReading
   routing dir
   heldReceipt dir
+  backoff dir
   spend dir
   carrier dir
   ruling dir
