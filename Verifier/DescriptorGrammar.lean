@@ -121,7 +121,6 @@ inductive Script where
   | pair (kind : Pair) (left right : Script)
   | andOr (condition left right : Script)
   | thresh (threshold : Nat) (children : List Script)
-  deriving Repr
 
 @[match_pattern] abbrev Script.andV := Script.pair .andV
 @[match_pattern] abbrev Script.orI := Script.pair .orI
@@ -130,7 +129,6 @@ inductive Script where
 inductive Tree where
   | leaf (script : Script)
   | branch (left right : Tree)
-  deriving Repr
 
 inductive Output where
   | bare (script : Script)
@@ -140,13 +138,11 @@ inductive Output where
   | shWsh (script : Script)
   | shSortedmulti (threshold : Nat) (keys : List Key)
   | tr (key : Key) (tree : Option Tree)
-  deriving Repr
 
 structure Parsed where
   output : Output
   canonical : String
   hadChecksum : Bool
-  deriving Repr
 
 private abbrev Parser := StateT (List Char) (Except Error)
 
