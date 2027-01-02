@@ -694,11 +694,11 @@ btc-policy-operator status --sealed desk/vault/sealed --key desk/coordinator.key
 ```
 
 ```text
-guardian 0 127.0.0.1:41840: serving, not locked down, heartbeat 1 s ago, descriptor wallet serving, vault coins at the tip, pending 1
-guardian 1 127.0.0.1:41841: serving, not locked down, heartbeat 1 s ago, descriptor wallet serving, vault coins at the tip, pending 0
-guardian 2 127.0.0.1:41842: serving, not locked down, heartbeat 1 s ago, descriptor wallet serving, vault coins at the tip, pending 0
-guardian 3 127.0.0.1:41843: serving, not locked down, heartbeat 1 s ago, descriptor wallet serving, vault coins at the tip, pending 0
-guardian 4 127.0.0.1:41844: serving, not locked down, heartbeat 1 s ago, descriptor wallet serving, vault coins at the tip, pending 0
+guardian 0 127.0.0.1:41840: serving, not locked down, heartbeat 1 s ago, descriptor wallet serving, vault coins at the tip, history: less than 50 percent used, pending 1
+guardian 1 127.0.0.1:41841: serving, not locked down, heartbeat 1 s ago, descriptor wallet serving, vault coins at the tip, history: less than 50 percent used, pending 0
+guardian 2 127.0.0.1:41842: serving, not locked down, heartbeat 1 s ago, descriptor wallet serving, vault coins at the tip, history: less than 50 percent used, pending 0
+guardian 3 127.0.0.1:41843: serving, not locked down, heartbeat 1 s ago, descriptor wallet serving, vault coins at the tip, history: less than 50 percent used, pending 0
+guardian 4 127.0.0.1:41844: serving, not locked down, heartbeat 1 s ago, descriptor wallet serving, vault coins at the tip, history: less than 50 percent used, pending 0
 guardians lost 0 of 5; 2 more can be lost before quorum is gone
 hot bound: each guardian releases at most 100000000 sat per 172800 s of its own window; across the federation one window releases at most 5 x 100000000 / 3 = 166666666 sat
 hot bound with 1 guardian key(s) extracted: at most 4 x 100000000 / 2 = 200000000 sat per window
@@ -738,10 +738,12 @@ its line says.
 | `heartbeat older than 512 s` | The guardian's deadline clock has not ticked for more than 512 seconds, and `--stale-secs` allows still more. The age is the guardian's own choice, so no larger one is printed | Check the guardian |
 | `pending unreadable: POISONED` | The guardian met a fault it does not recover from | Count it as lost |
 | `ALERTS […]` | What the guardian reported: `RECOVERY_PATH_SPEND` (a vault coin left by the recovery branch), `UNRECOGNIZED_SPEND` (a vault coin left by a transaction this guardian did not accept) or `CHANNEL_FRESHNESS_REJECT` (a peer sent a stale message). `UNKNOWN` is an alert of no kind this program knows: a guardian's own text is never printed. Each kind is given once, however many there are | For the first two, find out who moved the coin: nobody should have. For the third, check that peer's clock. For `UNKNOWN`, inspect that guardian |
+| `history: 80 percent or more used`, `history: 95 percent or more used`, `history: not reported` | How much of its room for requests this guardian has used, or that it gives no usable figure. Below 80 percent the line stands there too and asks for nothing | See "A vault has room for a limited number of payments and Refreshes" in section 5 |
 | `DELIVERY FAILING to members […]` | It cannot reach those guardians | Check the links between them |
 | `guardians lost 1 of 5; 1 more can be lost before quorum is gone` | One loss of the two the vault survives is spent | Plan the retirement of the vault (section 10) |
 | `guardians lost 2 of 5: quorum holds with none to spare; one more loss leaves Recovery as the only exit` | The next loss stops every spend | Retire the vault now, while a spend still gets three signers |
 | `QUORUM LOST: …` | Fewer than three guardians can sign | Recovery (section 8). Nothing else moves the coins |
+| `The vault needs a successor soon.` | A guardian is at 80 percent or more, and fewer than three that can sign are below it | Set up the next vault and rotate with `rotate plan --trigger full-history` (section 10) |
 | `FROZEN: …` | Three or more guardians are locked down | Expected after a freeze. The Escape leaves; see section 6 |
 | `PARTIAL FREEZE: …` | Some guardians locked down, and three others still sign Hot spends | A freeze did not reach everyone. Send the freeze again, starting at a guardian that is not locked down (`--node N`) |
 | `SPLIT FREEZE: …` | Fewer than three guardians are locked down and fewer than three are not: no Hot spend gets three signers, and the Escape gets three only when the freeze reaches more guardians | Send the freeze again, starting at a guardian that is not locked down (`--node N`). If it cannot reach three, Recovery (section 8) |
@@ -837,7 +839,7 @@ invent a spend, and can keep one to itself. No line names a transaction: your ow
 | `RECOVERY_PATH_SPEND` | Look at once at the vault's coins with your own Bitcoin Core. If one left and you did not run Recovery, two recovery keys are stolen: refresh every remaining coin now (section 5), which starts its timelock again, then retire the vault (section 10). If none left, find out why the guardian says so |
 | `UNRECOGNIZED_SPEND` | The same look. If a coin left by a transaction that is not yours, treat it as a theft: someone holds enough keys to spend. Freeze (section 5), then find out which keys. If the transaction is yours and was sent from another desk or journal, compare the two journals. If none left, inspect the guardian that says so |
 | `EVENT_GAP` | A spend can be among the lost alerts and no later line will tell it: compare the vault's coins with what you spent, with your own Bitcoin Core. Then find out why. Either no watch ran for a long time, or the guardian lists far more than an honest one |
-| `HISTORY_NEARLY_FULL` | An answering guardian reports 80 percent or more, 95 percent or more, or no usable history figure. A change of level raises it again. It keeps its last level while unreachable and clears when the guardian reports less than 80 percent used | `guardian N` |
+| `HISTORY_NEARLY_FULL` | Run `status`. If it says `The vault needs a successor soon.`, set up the next vault now and rotate with `rotate plan --trigger full-history --successor DIR` (section 10). Otherwise enough guardians still have room: look again after the next payments. At `not reported`, compare the versions of that guardian and of this desk |
 | `PEER_DELIVERY_FAILING` | Check both hosts and the network between them. Two guardians that cannot reach each other may not see the same requests, and a freeze may not reach both. From inside the federation this is the only sign of a partition, so do not leave it |
 | `GUARDIAN_UNREACHABLE_OR_STALE` at `alerts not read` | Run `status`. Check the credential of this desk, and the versions of the guardian and of this desk. Until it clears, look at the vault's coins yourself |
 
