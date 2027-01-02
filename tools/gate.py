@@ -65,6 +65,7 @@ NODE_CONTROLS = {
     "node-handle-alias", "node-handle-inductive", "node-linked-hook", "node-panic-accessor", "node-reached-hook", "node-walk-core-override", "operator-panic-accessor",
     "node-mainnet-without-pilot", "node-mainnet-with-test-override", "operator-test-signer-signs-mainnet", "escape-wallet-admits-unbound",
     "escape-child-fee-unbounded", "escape-package-floor-unread", "escape-package-feerate-bounded",
+    "escape-relay-floor-unread", "escape-credential-unlocked",
     "escape-package-weight-unbounded", "escape-child-kept-too-cheap", "escape-child-size-fixed",
     "sign-pin-bound-widened", "ceremony-shared-parent-admitted", "ceremony-read-auth-not-boolean", "ceremony-budget-ignored",
     "assembly-before-confirmation", "short-lock-takes-fixed-word",
@@ -2795,8 +2796,19 @@ def node_controls(plant):
         command(("lake", "build", "btc-policy-node", "btc-policy-operator", "btc-policy-verify"), scratch)
         expect_failure((sys.executable, "-I", "tests/node/kit.py", "--only", "escape"), scratch, "kit: ceiling 4879: ")
 
+    @plant("escape-credential-unlocked")
+    def run(scratch):
+        wallet = scratch / "Operator/EscapeWallet.lean"
+        replace_once(wallet, "Node.Secret.lockBytes bytes finally Node.Secret.wipe bytes", "Node.Secret.lockBytes bytes finally pure ()")
+        replace_once(wallet, "let refused := fun (reason : String) => ", 'let refused := fun (reason : String) => if bytes.isEmpty then "" else ')
+        command(("lake", "build", "btc-policy-node", "btc-policy-operator", "btc-policy-verify"), scratch)
+        expect_failure((sys.executable, "-I", "tests/node/kit.py", "--only", "escape"), scratch,
+                       "kit: the escape wallet holds outside locked memory ['credential'], and inside ['credential', 'request']", exact=True)
+
     for name, before, after, diagnostic in (
         ("escape-package-floor-unread", "max wallet.rate ((floor + 999) / 1000)", "wallet.rate", "kit: ceiling 6467: "),
+        ("escape-relay-floor-unread", '(max (← amount "mempoolminfee") (← amount "minrelaytxfee"),', '(← amount "mempoolminfee",',
+         "kit: ceiling 6468: "),
         ("escape-child-size-fixed", "needed made.vsize", "needed (54 + 68 * parent.coins.length)",
          "kit: ceiling 6159: HTTP 503, children paid [5440, 5562]"),
         ("escape-package-feerate-bounded", '\\"{child.hex}\\"],0"', '\\"{child.hex}\\"]"',

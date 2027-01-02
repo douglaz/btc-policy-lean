@@ -65,7 +65,7 @@ structure Wallet where
   core : Core
   name : String
   recipient : Nat
-  credential : ByteArray
+  credential : Node.Secret.Locked
   /-- The least feerate of parent and child together, in sat/vB. -/
   rate : Nat
   /-- `OPR-86` step 2: the most the child may pay, in satoshis, whatever the package feerate. -/
@@ -90,7 +90,7 @@ private def transcript (wallet : Wallet) (request : StrictJson.Value) (answer : 
   return { wallet := walletId, recipient, txid, challenge := challenge.toUTF8, answer := answer.toUTF8 }
 
 private def mac (wallet : Wallet) (t : Transcript) (role : Node.S25Operator.Role) : Run String := do
-  let bytes ← attempt (t.mac role wallet.credential) "the proof could not be computed"
+  let bytes ← attempt (wallet.credential.withView (t.mac role)) "the proof could not be computed"
   need (String.fromUTF8? bytes) "the proof could not be computed"
 
 private def btc (sats : Nat) : String :=
@@ -216,7 +216,8 @@ private def package (wallet : Wallet) (request : StrictJson.Value) : Run String 
   let parent ← parent wallet (← Json.str request "txid") (← Json.str request "hex") (← Json.num request "vsize") outputs
   -- `OPR-86` step 2: fees may have risen since the flags were given, so each export reads the floor.
   let (floor, relay) ← wallet.core.get "getmempoolinfo" "" fun row => do
-    return (← field row "mempoolminfee" >>= Node.BackendJson.amount, ← field row "incrementalrelayfee" >>= Node.BackendJson.amount)
+    let amount := fun name => field row name >>= Node.BackendJson.amount
+    return (max (← amount "mempoolminfee") (← amount "minrelaytxfee"), ← amount "incrementalrelayfee")
   let rate := max wallet.rate ((floor + 999) / 1000)
   -- A guardian can state any fee. Bitcoin Core tells the true one with its verdict on the package, and when that
   -- is lower, a second child pays for it.
@@ -232,22 +233,22 @@ private def head (status : Nat) (size : Nat) : ByteArray :=
   let reason := if status == 200 then "OK" else if status == 401 then "Unauthorized" else "Service Unavailable"
   s!"HTTP/1.1 {status} {reason}\r\nContent-Type: application/json\r\nContent-Length: {size}\r\n\r\n".toUTF8
 
-private def find (bytes : ByteArray) (pattern : ByteArray) : Option Nat :=
-  (List.range (bytes.size + 1 - pattern.size)).find? fun at_ => bytes.extract at_ (at_ + pattern.size) == pattern
+/-- Text read from the connection into locked memory, which is wiped once the text is taken from it: a head up to
+    its blank line, or exactly `size` bytes. -/
+private def readLocked (link : Node.Http.Link) (size : Nat) (head : Bool) : Run String := do
+  let some buffer ← Node.Secret.Locked.allocate size.toUInt32 | throw "no locked memory for a request"
+  try
+    unless (← link.fillLocked buffer head) == 1 do throw "the request ended early, or its head is too long"
+    let text ← attempt (buffer.withView fun bytes => pure (String.fromUTF8? bytes)) "the request cannot be read"
+    need text "the request is not text"
+  finally buffer.wipe
 
-/-- One `POST` of at most a megabyte: its path and its JSON body. -/
-private def receive (link : Node.Http.Link) : Run (String × StrictJson.Value) := do
-  let limit := 1048576
-  let mut bytes := ByteArray.empty
-  let mut split := none
-  while split.isNone do
-    unless bytes.size < 8192 do throw "request head too long"
-    let some chunk ← link.recv 4096 | throw "connection lost"
-    if chunk.isEmpty then throw "connection closed"
-    bytes := bytes ++ chunk
-    split := find bytes "\r\n\r\n".toUTF8
-  let stop ← need split "no request head"
-  let text ← need (String.fromUTF8? (bytes.extract 0 stop)) "request head is not text"
+/-- The most bytes of a request's head, and of a session request, which comes before any proof. -/
+private def headBytes : Nat := 8192
+
+/-- One `POST` of at most `limit` bytes: its path and its JSON body. -/
+private def receive (link : Node.Http.Link) (limit : Nat) : Run (String × StrictJson.Value) := do
+  let text ← readLocked link headBytes true
   let lines := text.splitOn "\r\n"
   let [method, path, _] := (lines.headD "").splitOn " " | throw "malformed request line"
   unless method == "POST" do throw "only POST is served"
@@ -257,12 +258,7 @@ private def receive (link : Node.Http.Link) : Run (String × StrictJson.Value) :
     | _ => none
   let [length] := lengths | throw "one Content-Length is required"
   unless length ≤ limit do throw "request body too long"
-  let mut body := bytes.extract (stop + 4) bytes.size
-  while body.size < length do
-    let some chunk ← link.recv (min 65536 (length - body.size)).toUInt32 | throw "connection lost"
-    if chunk.isEmpty then throw "connection closed"
-    body := body ++ chunk
-  return (path, ← Json.parse ((String.fromUTF8? body).getD "") "the request body")
+  return (path, ← Json.parse (← readLocked link length false) "the request body")
 
 private def send (link : Node.Http.Link) (status : Nat) (body : String) : Run Unit := do
   unless ← link.answer (head status body.utf8ByteSize) body.toUTF8 do throw "the reply could not be written"
@@ -271,7 +267,7 @@ private def send (link : Node.Http.Link) (status : Nat) (body : String) : Run Un
     the answer this wallet just issued. Nothing else is answered with a receipt. `owe` runs once the
     export is proved, before its package: from then on the guardian is owed an answer. -/
 private def exchange (wallet : Wallet) (link : Node.Http.Link) (owe : BaseIO Unit) : Run String := do
-  let (path, session) ← receive link
+  let (path, session) ← receive link headBytes
   unless path == "/session" do
     send link 401 "{}"
     throw "another request before a session"
@@ -285,7 +281,7 @@ private def exchange (wallet : Wallet) (link : Node.Http.Link) (owe : BaseIO Uni
   let stamp ← Coordinator.unixNow
   -- A guardian opens a session on every release pass and exports only when its decision says so. Nothing that
   -- a caller states is told before it is proved (`OPR-8`).
-  let next ← try pure (some (← receive link)) catch _ => pure none
+  let next ← try pure (some (← receive link 1048576)) catch _ => pure none
   let some (path, request) := next
     | return s!"\{\"event\":\"session\",\"at\":{stamp},\"exported\":false}"
   let proven ← try
@@ -362,7 +358,9 @@ def serve (vault : Sealed) (core : Core) (name credentialPath : String) (seedPat
   unless pinned.isSome || (Node.Http.loopback bindEndpoint).isOk do
     throw "a plaintext escape wallet must listen on loopback"
   let (host, port) ← splitEndpoint bindEndpoint
-  let credential ← readSecret credentialPath 32 "the credential"
+  let bytes ← readSecret credentialPath 32 "the credential"
+  let held ← try Node.Secret.lockBytes bytes finally Node.Secret.wipe bytes
+  let credential ← need held "no locked memory for the credential"
   let tls ← match pinned with
     | none => pure none
     | some pinned =>

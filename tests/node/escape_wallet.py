@@ -3,7 +3,8 @@ Bitcoin Core, and for one package against a real one.
 
 A child pays for its own signed size (`OPR-86`). One that would pay more than `--max-child-fee` at the
 package feerate is refused before any submission, and before the wallet is asked for a signature when no
-child could be small enough. The package feerate is the backend's mempool minimum when that is higher.
+child could be small enough. The package feerate is the backend's mempool or relay minimum when that is higher.
+The shared credential and a request that is being read are in locked memory only, which no dump holds.
 A real Bitcoin Core with a dear minimum takes the package. A package is submitted
 with `maxfeerate` 0 and with at most 404 000 weight units, and keeps its child until that pays too little.
 The child spends every output that pays the escape wallet, whichever the export names, and pays the first one's
@@ -33,10 +34,12 @@ import subprocess
 import sys
 import threading
 import time
+from types import SimpleNamespace
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 import ceremony as c
 import escape_operator
+import heap
 import journey as j
 import kit as k
 import lifecycle as l
@@ -68,7 +71,7 @@ class Core(http.server.ThreadingHTTPServer):
         super().__init__((l.HOST, 0), CoreHandler)
         self.txid = txid
         self.script = script
-        self.floor = 1000
+        self.floor = self.least = 1000
         self.weight = 4 * PARENT_VSIZE
         # What each output of the parent holds, what the parent pays, sat/kvB of relay, and the children in the mempool.
         self.outputs = [AMOUNT]
@@ -103,7 +106,7 @@ class CoreHandler(http.server.BaseHTTPRequestHandler):
                           '"vout":[' + ",".join(f'{{"value":{amount / COIN:.8f},"n":{n},"scriptPubKey":{{"hex":"{self.server.script}"}}}}'
                                                 for n, amount in enumerate(self.server.outputs)) + "]}")
             elif method == "getmempoolinfo":
-                result = (f'{{"mempoolminfee":{self.server.floor / COIN:.8f},'
+                result = (f'{{"mempoolminfee":{self.server.floor / COIN:.8f},"minrelaytxfee":{self.server.least / COIN:.8f},'
                           f'"incrementalrelayfee":{self.server.relay / COIN:.8f}}}')
             elif method == "getmempoolentry":
                 result = "{}" if row["params"][0] in self.server.resident else None
@@ -180,13 +183,14 @@ def paid(core):
 def child_fee_ceiling(operator, root, vault, credential, port):
     """An export whose child needs one sat more than the ceiling is not submitted, and the wallet is not asked
     for anything where no child could need less. At the ceiling itself the package goes out. The fee follows the
-    backend's mempool minimum once that is above the flag. A caller that connected first and says nothing holds
+    higher one of the backend's mempool minimum and its relay minimum, once that is above the flag. A caller that connected first and says nothing holds
     up neither."""
     txid = os.urandom(32).hex()
     with answering(scripted(txid, vault)) as core:
-        for core.floor, needed, ceiling in ((1000, LEAST_FEE, LEAST_FEE - 1), (1000, CHILD_FEE, CHILD_FEE - 1),
-                                            (RATE * 1000, CHILD_FEE, CHILD_FEE),
-                                            (RISEN, RISEN_FEE, RISEN_FEE - 1), (RISEN, RISEN_FEE, RISEN_FEE)):
+        for core.floor, core.least, needed, ceiling in (
+                (1000, 1000, LEAST_FEE, LEAST_FEE - 1), (1000, 1000, CHILD_FEE, CHILD_FEE - 1),
+                (RATE * 1000, 1000, CHILD_FEE, CHILD_FEE), (RISEN, 1000, RISEN_FEE, RISEN_FEE - 1),
+                (1000, RISEN, RISEN_FEE, RISEN_FEE)):
             del core.methods[:], core.packages[:]
             wallet = serve(operator, root, vault.sealed, core, ceiling)
             try:
@@ -407,10 +411,39 @@ def last_line(operator, root, vault, port):
             size = size or out.read_bytes().index(b"served ")
 
 
-def post(link, path, body):
+def memory(operator, root, sealed, port):
+    """The wallet's memory while an export lacks its last byte, and once the caller has gone. A hardened process
+    can be read only with the capability that this run has in a user namespace of its own."""
+    credential, text = bytes.fromhex((root / "credential.hex").read_text()), os.urandom(32).hex()
+    patterns = {"credential": [credential, credential.hex().encode(), heap.boxed(credential)], "request": [text.encode()]}
+    vault = SimpleNamespace(manifest=json.loads((sealed / "manifest.json").read_text()))
+    with answering(Core(text)) as core:
+        wallet = serve(operator, root, sealed, core, CHILD_FEE)
+        try:
+            with socket.create_connection((l.HOST, port), timeout=30) as link:
+                session(link, vault, os.urandom(32).hex())
+                link.sendall(request("/export", {"hex": text})[:-1])
+                found, locked, end = set(), set(), time.monotonic() + 8
+                while "request" not in found | locked and time.monotonic() < end:
+                    found, _ = heap.scan(wallet.process.pid, patterns, locked, flags=("lo", "dd"))
+                insist((found, locked) == (set(), set(patterns)),
+                       f"the escape wallet holds outside locked memory {sorted(found)}, and inside {sorted(locked)}")
+            wallet.line()
+            locked = set()
+            found, _ = heap.scan(wallet.process.pid, patterns, locked, flags=("lo", "dd"))
+            insist((found, locked) == (set(), {"credential"}), f"the escape wallet kept {sorted(found | locked)} of a lost request")
+        finally:
+            wallet.kill()
+
+
+def request(path, body):
     data = json.dumps(body, separators=(",", ":")).encode()
-    link.sendall(f"POST {path} HTTP/1.1\r\nHost: {l.HOST}\r\nContent-Type: application/json\r\n"
-                 f"Content-Length: {len(data)}\r\n\r\n".encode() + data)
+    return (f"POST {path} HTTP/1.1\r\nHost: {l.HOST}\r\nContent-Type: application/json\r\n"
+            f"Content-Length: {len(data)}\r\n\r\n".encode() + data)
+
+
+def post(link, path, body):
+    link.sendall(request(path, body))
     reply = b""
     while b"\r\n\r\n" not in reply:
         chunk = link.recv(4096)
@@ -497,7 +530,17 @@ def check(root, node, operator, inventory):
     one_child(operator, root, vault, credential, port)
     time_locks(node, operator, root, inventory, port, auth)
     real_package(operator, root, vault, credential, port, core)
+    nested = subprocess.run(["unshare", "--user", "--map-root-user", sys.executable, "-I", __file__, operator, root,
+                             vault.sealed, str(port)], capture_output=True, text=True, timeout=90)
+    insist(nested.returncode == 0, nested.stderr.strip().removeprefix("kit: "))
     owed_answer(operator, root, vault, credential, port)
     last_line(operator, root, vault, port)
     member_binding(operator, root, vault, credential, port, inventory)
     print("escape wallet: child fee ceiling, packages, a real multisig package, answers owed at --connections and member-bound TLS callers: PASS")
+
+
+if __name__ == "__main__":
+    try:
+        memory(*map(Path, sys.argv[1:4]), int(sys.argv[4]))
+    except ValueError as error:
+        raise SystemExit(f"kit: {error}")
