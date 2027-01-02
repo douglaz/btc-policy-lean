@@ -9,7 +9,7 @@ one `S25Core` state and steps it through thin adapters for
 HTTP, the authenticated channel, its clocks and Bitcoin Core. The conformance record maps
 each specification requirement to the runtime assertions, planted controls and theorems that
 check it against specification commit
-[`124c302`](https://github.com/douglaz/btc-policy-spec/tree/124c302aa5dc847542e0275754f43cadce09e6c8).
+[`70ce6fa`](https://github.com/douglaz/btc-policy-spec/tree/70ce6fa5a927a4f05b328646af5bedc0f8cd76e1).
 [Node conformance record](../conformance/minimal-node.yml)
 
 ## Build and run
@@ -285,10 +285,10 @@ Bitcoin Core wallet that holds the escape descriptor's keys. `--max-child-fee` c
 child's fee in satoshis. The child pays for the size it has once it is signed, so it is signed
 again until its fee is enough. An export that would need more at the package feerate is refused
 before anything is submitted, and before the wallet is asked for anything when no child
-could be small enough. That feerate is `--package-feerate`, or the mempool
-minimum of the wallet's own Bitcoin Core, read for each export and rounded up to whole sat/vB,
-when that is higher. It prints one JSON line per
-event: `serving`, `session`, `package` or `refused`.
+could be small enough. That feerate is the highest of `--package-feerate` and
+two values of the wallet's own Bitcoin Core, its mempool minimum and its minimum relay feerate,
+read for each export and rounded up to whole sat/vB. It prints one JSON line per event:
+`serving`, `session`, `package` or `refused`.
 [Operator guide](operator-guide.md#6-the-escape-wallet)
 
 ## PIN slots

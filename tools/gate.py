@@ -115,7 +115,7 @@ NODE_CONTROLS = {
     "s25-relay-drops-unreachable", "s25-relay-ignores-reply-deadline",
     "s25-relay-ignores-retry-interval", "s25-relay-retry-skips-expiry", "s25-relay-resend-unwiped",
     "s25-relay-delays-unreached-peer", "s25-relay-worker-per-carrier",
-    "s25-carrier-answers-during-ruling", "s25-backoff-before-relay", "s25-backoff-uncapped",
+    "s25-carrier-answers-during-ruling", "s25-backoff-before-relay", "s25-backoff-uncapped", "s25-unrelayed-carrier-waits",
     "refresh-held-by-arm", "compact-size-longer",
     "s25-carrier-holds-every-copy", "s25-relay-unmarked-at-first-write",
     "s25-poison-unfreezes-heartbeat", "s25-native-heartbeat-bucket",
@@ -1661,6 +1661,13 @@ def node_controls(plant):
                      "      delay service.shared.clock pause\n"
                      "      queued.set (← service.propagate owner body finished claim.finish)\n")
         s25_partial_failure(scratch, "--unit", "node-test: S25 wrong PIN kept its Carrier for the back-off")
+
+    @plant("s25-unrelayed-carrier-waits")
+    def run(scratch):
+        replace_once(scratch / "Node/S25/Ingress.lean", "if ← queued.get then let _ ← settled claim.done holdBy",
+                     "let _ ← settled claim.done holdBy")
+        s25_partial_failure(scratch, "--unit", "node-test: S25 a Carrier that nothing relays held its sender "
+                            "for the whole window")
 
     @plant("s25-backoff-uncapped")
     def run(scratch):

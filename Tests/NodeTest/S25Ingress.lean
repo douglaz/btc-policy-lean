@@ -234,14 +234,14 @@ private def carrier (dir : System.FilePath) : IO Unit := do
 
 /-- `SPN-8`: a finalized script or witness, even an empty one, a witness script that is not the
     sealed one and a malformed derivation field of an output are refused HTTP 400 in every member, and so is a
-    length in a longer form than it needs (`WIR-5`). The refusal comes after the PIN gates, consumes
+    length or a field's type in a longer form than it needs (`WIR-5`). The refusal comes after the PIN gates, consumes
     the nonce and leaves no candidate, replay entry or relay. -/
 private def witnessFields (dir : System.FilePath) : IO Unit := do
   let service ← fixture dir
   for role in ["refresh", "hot", "escape"] do
     for name in ["script-empty", "script-other", "script-longer", "scriptsig-empty", "scriptsig",
         "scriptwitness-empty", "scriptwitness", "key-65", "no-point", "value-3", "value-5",
-        "long-key", "long-value", "long-end", "long-script"] do
+        "long-key", "long-type", "long-value", "long-end", "long-script"] do
       let file := s!"field-{role}-{name}.json"
       check ((← send service dir file).status == 400) s!"S25 a refused input field was decoded: {role} {name}"
       refusal (← send service dir file) "NONCE_REPLAYED" "coord_nonce"
@@ -249,6 +249,11 @@ private def witnessFields (dir : System.FilePath) : IO Unit := do
   check (left.candidates.isEmpty && left.replayKeys.isEmpty && left.effectJournal.relays.isEmpty)
     s!"S25 a refused input field left {left.candidates.length} candidates, {left.replayKeys.length} replay entries, {left.effectJournal.relays.length} relays"
   refusal (← send service dir "field-bad-pin.json") "BAD_PIN" "pin"
+  for pin in ["normal", "duress"] do
+    let patient ← fixture dir (holdMs := 8000)
+    let carried ← IO.asTask (prio := .dedicated) (send patient dir s!"unrelayed-{pin}.channel" true)
+    check (← within 4000 carried) "S25 a Carrier that nothing relays held its sender for the whole window"
+    check ((← IO.ofExcept (← IO.wait carried)).status == 200) "S25 a Carrier that nothing relays was not acknowledged"
   sent (← fixture dir) dir "field-refresh-sealed.json"
   sent (← fixture dir) dir "field-spend-sealed.json"
 

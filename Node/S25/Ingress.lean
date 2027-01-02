@@ -586,8 +586,9 @@ private def channelAck (result : StepResult) : StepResult :=
   { result with obs := { result.obs with status := 200, body := .reply .ok } }
 
 /-- A copy that owns the ruling answers once its own relay has begun, so the sender is
-    counted on this exchange. It does not wait for any peer's answer. A back-off holds the
-    answer until `holdBy` at most, so the sender does not take this node for a silent one. -/
+    counted on this exchange, or at once when nothing is relayed. It does not wait for any
+    peer's answer. A back-off holds the answer until `holdBy` at most, so the sender does not
+    take this node for a silent one. -/
 private def Service.relaySpend (service : Service) (owner : S25State.Owner) (link : Link)
     (header : ChannelHeader) (body : Wire.Body) (admission : ChannelAdmission) (holdBy : Nat) :
     IO StepResult := do
@@ -603,7 +604,7 @@ private def Service.relaySpend (service : Service) (owner : S25State.Owner) (lin
     if started.state.rulingOwned owner.token shape then
       let (finished, pause) ← service.runRuling owner body shape auth
       queued.set (← service.propagate owner body finished claim.finish)
-      let _ ← settled claim.done holdBy
+      if ← queued.get then let _ ← settled claim.done holdBy
       delay service.shared.clock pause (some holdBy)
       owner.transact
         (S25Partial.onLink link

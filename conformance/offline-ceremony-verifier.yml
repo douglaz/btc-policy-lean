@@ -3,7 +3,7 @@
 # tests/revision_five.py exercise the revision-5 seal, endorsements, public ranges, independence and
 # recovery sequence. Lean proof references to the retired formal package were removed with that package.
 schema_version: 1
-specification_commit: 124c302aa5dc847542e0275754f43cadce09e6c8
+specification_commit: 70ce6fa5a927a4f05b328646af5bedc0f8cd76e1
 implementation_commit: null
 profile: offline-ceremony-verifier
 related_profiles: [transaction-group-validator.yml]

@@ -56,8 +56,8 @@ POINT = c.public((1).to_bytes(32, "big"))
 OUTPUT_FIELDS = {"key-65": (b"\4" + POINT[1:] * 2, bytes(4)), "no-point": (b"\2" + b"\xff" * 32, bytes(4)),
                  "value-3": (POINT, bytes(3)), "value-5": (POINT, bytes(5))}
 
-# WIR-5: the lengths of an input map that can be a longer CompactSize than they need.
-LENGTHS = ("key", "value", "end", "script")
+# WIR-5: the lengths of an input map, and the type of a field, that can be a longer CompactSize than they need.
+LENGTHS = ("key", "type", "value", "end", "script")
 
 
 def psbt(outputs, extra=UNKNOWN_FIELD, field=None, valued=True, coin=0x11, derivation=None, longer=None):
@@ -68,8 +68,9 @@ def psbt(outputs, extra=UNKNOWN_FIELD, field=None, valued=True, coin=0x11, deriv
     sig = bytes.fromhex(low_s_sign((1).to_bytes(32, "big"), digest)) + b"\1"
     size = lambda name, n: b"\xfd" + struct.pack("<H", n) if name == longer else bytes([n])
     utxo = struct.pack("<Q", 10000) + size("script", 1) + b"\x51"
+    kind = size("type", 1)
     return base64.b64encode(b"psbt\xff" + encode_field(b"\0", tx) + encode_field(b"\xfc", extra) + b"\0" +
-                            (size("key", 1) + b"\1" + size("value", len(utxo)) + utxo if valued else b"") +
+                            (size("key", len(kind)) + kind + size("value", len(utxo)) + utxo if valued else b"") +
                             encode_field(b"\2" + user, sig) +
                             (encode_field(bytes([field[0]]), field[1]) if field else b"") +
                             size("end", 0) + (encode_field(b"\2" + derivation[0], derivation[1]) if derivation else b"") +
@@ -226,6 +227,8 @@ def fixtures(root):
         "exact.channel": envelope(normal_pad, 1),
         "exact-retry.channel": envelope(normal_pad, 7),
         "bad-pin.channel": envelope(request(hot, "bad-pin", escape, PIN_INVALID)[1], 12),
+        **{f"unrelayed-{name}.channel": envelope(request(wrong, f"unrelayed-{name}", escape, pin)[1], n)
+           for n, (name, pin) in enumerate((("normal", PIN_NORMAL), ("duress", PIN_DURESS)), 17)},
         "exact-after-handoff.channel": envelope(normal_pad, 8),
         "alternate-stale.channel": envelope(alternate_pad, 2, 699),
         "alternate.channel": envelope(alternate_pad, 3), "alternate-late.channel": envelope(alternate_pad, 11),

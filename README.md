@@ -15,7 +15,7 @@ a file, so a guardian that stops is lost for good. A 3-of-5 vault survives losin
 is a standard P2WSH script on Bitcoin L1 and needs no consensus change. The protocol is defined
 by [btc-policy-spec](https://github.com/douglaz/btc-policy-spec). This repository implements
 Protocol v2, schema revision 5, and is checked against that specification at commit
-[`124c302`](https://github.com/douglaz/btc-policy-spec/tree/124c302aa5dc847542e0275754f43cadce09e6c8).
+[`70ce6fa`](https://github.com/douglaz/btc-policy-spec/tree/70ce6fa5a927a4f05b328646af5bedc0f8cd76e1).
 
 ## Status
 

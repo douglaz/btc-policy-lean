@@ -686,8 +686,9 @@ for.
    `older`): the child it builds waits for none, so Bitcoin Core would never take it. The ceremony
    admits such a descriptor, so choose one with a way to spend at once if you want this export.
 
-   It prints one line per event and keeps running. It serves up to 128 connections side by side,
-   so a caller that connects and stalls holds up no guardian.
+   It prints one line per event and keeps running. It serves up to 128 connections side by side, and keeps each
+   request in locked memory, 1 MiB at most. Give the service `LimitMEMLOCK=128M` or more: with a low limit a few callers
+   that stall can take all of it for ten seconds, and a guardian's export then waits for its next try.
 
    The wallet builds one child for each Escape, which spends every output that pays the escape wallet
    back to the address of the first one, and keeps it in memory: a guardian that exports the same
