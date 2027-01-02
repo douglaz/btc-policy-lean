@@ -331,8 +331,9 @@ unhandled signal does not run cleanup. Before a correct guess the two slots are 
 parameters, and every other value is random or a hash keyed by an unknown `raw`.
 
 During setup (`MAN-20`), the coordinator reads each PIN into locked pages and writes the JSON
-directly into the final locked request buffer. The guardian reads the body into locked pages and
-decodes both PINs into separate locked buffers. It wipes the body after the cheap checks and the
+directly into the final locked request buffer. The guardian reads the setup headers and the
+preparation body into locked pages. It wipes the headers after parsing, including bytes that a
+malformed request puts before the blank line. It decodes the PINs into separate locked buffers and wipes the body after the cheap checks. It wipes the
 PINs when hashing finishes or preparation refuses. The Argon2id input and its BLAKE2b padding
 are locked while they contain a PIN. The 64 MiB Argon2id matrix holds derived state and is wiped
 after use. The locked buffers are wiped before their pages are released.

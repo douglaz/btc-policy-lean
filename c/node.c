@@ -2829,7 +2829,7 @@ LEAN_EXPORT lean_obj_res btc_policy_node_locked_copy_from(b_lean_obj_arg value, 
     return lean_box(0);
 }
 
-LEAN_EXPORT uint8_t btc_policy_node_link_fill_locked(b_lean_obj_arg handle, b_lean_obj_arg value)
+LEAN_EXPORT uint8_t btc_policy_node_link_fill_locked(b_lean_obj_arg handle, b_lean_obj_arg value, uint8_t head)
 {
     struct link *link = lean_get_external_data(handle);
     lean_sarray_object *buffer = lean_get_external_data(value);
@@ -2837,12 +2837,17 @@ LEAN_EXPORT uint8_t btc_policy_node_link_fill_locked(b_lean_obj_arg handle, b_le
     while (at < buffer->m_size) {
         if (!wire_ready(link))
             return 0;
-        ssize_t got = link_read_into(link, buffer->m_data + at, (uint32_t)(buffer->m_size - at));
+        uint32_t count = head ? 1 : (uint32_t)(buffer->m_size - at);
+        ssize_t got = link_read_into(link, buffer->m_data + at, count);
         if (got <= 0)
             return got == 0 ? 2 : 0;
         at += (size_t)got;
+        if (head && at >= 4 && memcmp(buffer->m_data + at - 4, "\r\n\r\n", 4) == 0) {
+            buffer->m_size = at;
+            return 1;
+        }
     }
-    return 1;
+    return head ? 2 : 1;
 }
 
 LEAN_EXPORT lean_obj_res btc_policy_node_lock_bytes(b_lean_obj_arg bytes)

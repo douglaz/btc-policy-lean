@@ -101,9 +101,10 @@ opaque Link.armFromArrival (link : @& Link) (millis : UInt64) : BaseIO Bool := p
 @[extern "btc_policy_node_link_deadline_passed"]
 opaque Link.deadlinePassed (link : @& Link) : BaseIO Bool := pure false
 
-/-- One read into the caller's final buffer. Complete is 1, early input end is 2. -/
+/-- Read straight into the locked buffer. In header mode stop at the blank line and
+    shorten the view to the bytes read. Complete is 1, incomplete or overlong is 2. -/
 @[extern "btc_policy_node_link_fill_locked"]
-opaque Link.fillLocked (link : @& Link) (body : @& Secret.Locked) : BaseIO UInt8 := pure 0
+opaque Link.fillLocked (link : @& Link) (buffer : @& Secret.Locked) (head := false) : BaseIO UInt8 := pure 0
 
 /-- The TLS public key of a 32-byte seed, as a configuration pins it. -/
 @[extern "btc_policy_node_tls_public"]

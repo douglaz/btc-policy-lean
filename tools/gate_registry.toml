@@ -388,7 +388,7 @@ controls = ["guardian-signing-copy-unlocked"]
 patterns = ["c/node.c"]
 functions = ["locked_buffer_new", "btc_policy_node_locked_allocate", "btc_policy_node_link_fill_locked"]
 checks = ["node-key-heap", "node-setup"]
-controls = ["setup-operator-pin-unlocked", "setup-guardian-pin-unlocked"]
+controls = ["setup-header-unlocked", "setup-operator-pin-unlocked", "setup-guardian-pin-unlocked"]
 
 [[entry]]
 patterns = ["tests/node/heap.py", "tests/node/scan_key_heap.py", "Operator/Setup.lean"]

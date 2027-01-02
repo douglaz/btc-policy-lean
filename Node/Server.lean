@@ -10,7 +10,7 @@ open Std.Internal.UV
 private def maxConnections : Nat := 128
 /-- `API-26`: how many of them the routable form keeps for the other members. -/
 private def keptConnections : Nat := 32
-private def requestHeaderLimit : Nat := 16 * 1024
+def requestHeaderLimit : Nat := 16 * 1024
 
 private def await (promise : IO.Promise (Except IO.Error α)) : IO α := do
   match ← IO.wait promise.result? with
@@ -73,7 +73,7 @@ structure Frame where
     a final-size array, parsed and wiped. The frame owns the last receive allocation,
     which can hold body bytes. -/
 def readFrame (socket : Stream) (limit : Nat) (caller : Routes.Caller)
-    (credential : ByteArray) (setup := false) : IO (Except Routes.Reply Frame) := do
+    (credential : ByteArray) : IO (Except Routes.Reply Frame) := do
   let chunks ← IO.mkRef ([] : List ByteArray)
   let timer ← Timer.mk 5000 false
   try
@@ -82,8 +82,7 @@ def readFrame (socket : Stream) (limit : Nat) (caller : Routes.Caller)
     let mut tail : UInt32 := 0
     let mut resolved := false
     while count < requestHeaderLimit do
-      let countLimit := if setup then 1 else 4096
-      let some chunk ← recv socket (min countLimit (requestHeaderLimit - count)) (some alarm)
+      let some chunk ← recv socket (min 4096 (requestHeaderLimit - count)) (some alarm)
         | return .error (.error 408 "request header timeout")
       if chunk.isEmpty then break
       chunks.modify (chunk :: ·)
@@ -91,7 +90,7 @@ def readFrame (socket : Stream) (limit : Nat) (caller : Routes.Caller)
       for byte in chunk do
         offset := offset + 1
         tail := (tail <<< 8) ||| byte.toUInt32
-        if !setup && !resolved && tail &&& 0xffff == 0x0d0a then
+        if !resolved && tail &&& 0xffff == 0x0d0a then
           let line := Http.assemble (← chunks.get).reverse 0 (count + offset)
           let target ← Secret.withBytes line (fun bytes => pure (Http.requestLine bytes))
           let some (method, path) := target | throw (IO.userError "invalid request line")
@@ -102,7 +101,7 @@ def readFrame (socket : Stream) (limit : Nat) (caller : Routes.Caller)
       if tail == 0x0d0a0d0a then
         let head := Http.assemble (← chunks.get).reverse 0 (count + offset)
         let request ← try
-            let some request := Http.request head limit credential (setup := setup) | throw (IO.userError "invalid request headers")
+            let some request := Http.request head limit credential | throw (IO.userError "invalid request headers")
             pure request
           finally Secret.wipe head
         chunks.modify (·.drop 1)

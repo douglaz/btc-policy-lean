@@ -40,7 +40,7 @@ BUILD_TARGETS = ("Verifier", "btc-policy-verify", "derivationVectors", "vectors"
 NODE_CONTROLS = {
     "backend-order", "backend-redirect", "backend-rounding", "backend-txid", "backend-wallet-timeout",
     "ceremony-evidence-copy", "ceremony-pins-unwiped",
-    "setup-operator-pin-unlocked", "setup-guardian-pin-unlocked", "guardian-signing-copy-unlocked", "ceremony-weak-cost-silent", "config-double-match-normal",
+    "setup-header-unlocked", "setup-operator-pin-unlocked", "setup-guardian-pin-unlocked", "guardian-signing-copy-unlocked", "ceremony-weak-cost-silent", "config-double-match-normal",
     "endorse-credential-accepted",
     "start-with-other-unsealed-values",
     "events-wait-on-sign-lock", "pin-slots-unlocked", "reply-unknown-member-refused", "wallet-probe-reported-serving",
@@ -1492,6 +1492,12 @@ def node_controls(plant):
                      "    if (mlock(buffer, size) != 0) {\n        munmap(buffer, size);\n        return NULL;\n"
                      "    }\n    lean_set_non_heap_header_for_big", "    lean_set_non_heap_header_for_big")
         command(("lake", "build", binary), scratch)
+
+    @plant("setup-header-unlocked")
+    def run(scratch):
+        unpinned_setup(scratch, "btc-policy-node")
+        expect_failure((sys.executable, "-I", "tests/node/setup_checks.py", "--only", "real"), scratch,
+                       "setup read a malformed header byte into ordinary memory")
 
     @plant("setup-operator-pin-unlocked")
     def run(scratch):

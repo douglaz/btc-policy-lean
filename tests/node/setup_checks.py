@@ -123,6 +123,53 @@ int getaddrinfo(const char *name, const char *service, const struct addrinfo *hi
             pass
 
 
+def locked_setup_header(root, bin, auth):
+    """Observe the destination of a malformed setup byte before the reader wipes it."""
+    shim, seen = root / "head-read.so", root / "head-read"
+    subprocess.run(["cc", "-shared", "-fPIC", "-x", "c", "-", "-ldl", "-o", shim], input=br"""
+#define _GNU_SOURCE
+#include <dlfcn.h>
+#include <stdint.h>
+#include <stdio.h>
+#include <stdlib.h>
+#include <string.h>
+
+int SSL_read(void *ssl, void *bytes, int size)
+{
+    int (*read)(void *, void *, int) = dlsym(RTLD_NEXT, "SSL_read");
+    int got = read(ssl, bytes, size);
+    if (got != 1 || *(unsigned char *)bytes != 255)
+        return got;
+    FILE *maps = fopen("/proc/self/smaps", "r");
+    FILE *seen = fopen(getenv("FIXTURE_HEAD_READ"), "w");
+    char line[512];
+    unsigned long start, end;
+    int at = 0;
+    while (fgets(line, sizeof(line), maps)) {
+        if (sscanf(line, "%lx-%lx", &start, &end) == 2)
+            at = start <= (uintptr_t)bytes && (uintptr_t)bytes < end;
+        if (at && strncmp(line, "VmFlags:", 8) == 0) {
+            fputs(strstr(line, " lo ") ? "locked" : "unlocked", seen);
+            break;
+        }
+    }
+    fclose(seen);
+    fclose(maps);
+    return got;
+}
+""", check=True, timeout=15)
+    port = l.port()
+    wrap = lambda command: ["env", f"LD_PRELOAD={shim}", f"FIXTURE_HEAD_READ={seen}", *command]
+    with l.Guardian(bin / "btc-policy-node", root / "head-guardian", [f"{l.HOST}:{port}"], auth, wrap=wrap):
+        with closing(t.context().wrap_socket(socket.create_connection((l.HOST, port), timeout=5))) as peer:
+            peer.sendall(b"POST /setup/prepare HTTP/1.1\r\n" + b'{"normal_pin":"\xff"}\r\n\r\n')
+            response = http.client.HTTPResponse(peer)
+            response.begin()
+            c.insist(response.status == 400, "setup accepted a malformed header before the body")
+            response.read()
+        c.insist(seen.exists() and seen.read_text() == "locked", "setup read a malformed header byte into ordinary memory")
+
+
 def modeless_parent(root):
     """Report a mode-less filesystem only for the read credential directory."""
     shim = root / "modeless.so"
@@ -173,6 +220,7 @@ def real_node(root, bin, inventory):
                  "a backend host name passed host input validation")
         auth = {"rpc_addr": f"{l.HOST}:{backend.server_port}", "auth": "dGVzdDpwYXNzd29yZA=="}
         named_listener(root, bin, auth)
+        locked_setup_header(root, bin, auth)
         *ports, escape_port = l.available_ports(6)
         escape_endpoint = f"{l.HOST}:{escape_port}"
         escape_operator = {"endpoint": escape_endpoint, "recipient": 7}

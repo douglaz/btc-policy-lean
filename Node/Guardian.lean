@@ -312,16 +312,24 @@ private def rightSecret (held : Held) (body : ByteArray) (field : Wire.Field) : 
     Secret.withBytes secret fun secret => held.pairSecret.withBytes fun expected =>
       pure (Secret.equalBytes secret expected)
 
+/-- Even the head can hold PIN bytes if a caller puts them before the blank line. -/
+private def setupHead (link : Http.Link) : IO (Except Routes.Reply Http.Request) := do
+  let malformed : Except Routes.Reply Http.Request := .error (.error 400 "malformed")
+  let some head ← Secret.Locked.allocate Server.requestHeaderLimit.toUInt32 | return malformed
+  try
+    match ← link.fillLocked head (head := true) with
+    | 1 => head.withView fun bytes =>
+      return (Http.request bytes SetupWire.Route.endorse.bound (setup := true)).elim malformed .ok
+    | 2 => return malformed
+    | _ => return .error (.error 408 "timeout")
+  finally head.wipe
+
 private def setupRequest (held : Held) (state : IO.Ref State) (busy : Std.Mutex Bool)
     (link : Http.Link) (bodyMillis : UInt64) : IO Routes.Reply := do
   let socket := Server.Stream.tls link
-  let framed ← try Server.readFrame socket SetupWire.Route.endorse.bound .anonymous .empty (setup := true)
-    catch _ => return .error 400 "malformed"
-  let frame ← match framed with
-    | .ok frame => pure frame
-    | .error reply => return if reply.status == 408 then .error 408 "timeout" else .error 400 "malformed"
-  try
-    let request := frame.request
+  match ← setupHead link with
+  | .error reply => return reply
+  | .ok request =>
     unless request.http11 do return .error 400 "malformed"
     let some route := SetupWire.Route.ofPath request.path | return ⟨404, .empty⟩
     unless request.method == "POST" do return ⟨405, .empty⟩
@@ -360,19 +368,17 @@ private def setupRequest (held : Held) (state : IO.Ref State) (busy : Std.Mutex 
     if route == .prepare then
       let some body ← Secret.Locked.allocate request.length.toUInt32 | return .error 422 "backend"
       try
-        -- The setup header reader takes one byte at a time, ending at the blank line.
         match ← link.fillLocked body with
         | 1 => body.withView (fun bytes => dispatch bytes body.wipe)
         | 2 => return .error 400 "malformed"
         | _ => if ← link.deadlinePassed then return .error 408 "timeout" else return .error 400 "malformed"
       finally body.wipe
     else
-      let body ← try Server.readBody socket frame request.length.toUSize
+      let body ← try Server.readBody socket ⟨request, .empty, 0⟩ request.length.toUSize
         catch _ => return .error 400 "malformed"
       let some body := body |
         if ← link.deadlinePassed then return .error 408 "timeout" else return .error 400 "malformed"
       try dispatch body (Secret.wipe body) finally Secret.wipe body
-  finally Secret.wipe frame.tail
 
 private def setup (held : Held) (listener : Http.Listener) (tls : Http.Tls)
     (pins : List (String × String)) (bodyMillis : UInt64) : IO Ready := do
