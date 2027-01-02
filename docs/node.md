@@ -327,7 +327,7 @@ The two salt draws must differ. Retired keys such as `[[pin_slots]]`, `pin_norma
 
 The public configuration says nothing about the PINs. The slots live in the guardian's process,
 which allows no core dump. Like its keys, the slots' salts, verifiers and role masks are in
-native memory locked against swap. A check copies a salt out for one Argon2id run and wipes the
+native memory locked against swap and left out of a dump. A check copies a salt out for one Argon2id run and wipes the
 copy, and it compares verifiers and unmasks the role inside the locked store. The store is wiped
 when a preparation is discarded or the guardian ends its serving loop. A process killed by an
 unhandled signal does not run cleanup. Before a correct guess the two slots are indistinguishable: both carry the same

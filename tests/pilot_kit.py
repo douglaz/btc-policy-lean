@@ -459,7 +459,8 @@ def stop_after_partial_soak_init(folder):
         raise KeyError("desk_rpc")
 
     with patch.object(soak.Soak, "open", open_incomplete), patch.object(soak.Soak, "cleanup") as cleanup, \
-            patch.object(soak.shutil, "rmtree"), patch.object(soak, "report"):
+            patch.object(soak, "report"):
+        # Its memory folder is gone too, as on a second `stop` after one that was interrupted, or after a restart.
         insist(soak.stop(SimpleNamespace(state_dir=state)) == 1, "stop took a partial initialization for a scanned one")
         cleanup.assert_called_once_with(attached=True)
     insist(survivor.rows()[0]["outcome"] == "NOT SCANNED" and json.loads(survivor.record.read_text())["stopped"],

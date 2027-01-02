@@ -265,6 +265,7 @@ static bool signature_stack_open(struct signature_stack *stack)
         munmap(base, (size_t)page + usable);
         return false;
     }
+    (void)madvise(bytes, usable, MADV_DONTDUMP);
     *stack = (struct signature_stack){bytes, (size_t)page};
     return true;
 }
@@ -2340,6 +2341,7 @@ LEAN_EXPORT lean_obj_res btc_policy_node_read_secret_file(b_lean_obj_arg path, u
         munmap(buffer, size);
         goto refused;
     }
+    (void)madvise(buffer, size, MADV_DONTDUMP);
     size_t len = 0;
     int fd = open_secret(lean_string_cstr(path), &fault);
     if (fd >= 0) {
@@ -2677,6 +2679,7 @@ static lean_object *read_pins(bool two_lines, const char *prompt)
         munmap(buffer, capacity);
         return lean_box(0);
     }
+    (void)madvise(buffer, capacity, MADV_DONTDUMP);
 
     bool terminal = isatty(STDIN_FILENO);
     bool echo_changed = false;
@@ -2781,6 +2784,7 @@ static lean_sarray_object *locked_buffer_new(size_t capacity)
         munmap(buffer, size);
         return NULL;
     }
+    (void)madvise(buffer, size, MADV_DONTDUMP);
     lean_set_non_heap_header_for_big((lean_object *)buffer, LeanScalarArray, 1);
     buffer->m_capacity = capacity;
     return buffer;

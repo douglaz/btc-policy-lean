@@ -585,7 +585,8 @@ def stop(args):
         soak.cleanup(attached=True)
         outcome, scanned = secret_scan(soak)
         detail.append(scanned)
-        shutil.rmtree(soak.ram)
+        if soak.ram.exists():
+            shutil.rmtree(soak.ram)
         soak.facts["stopped"] = at
         soak.save()
     except (ValueError, OSError, subprocess.SubprocessError) as error:

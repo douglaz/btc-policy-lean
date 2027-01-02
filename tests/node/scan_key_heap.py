@@ -46,7 +46,7 @@ def scan_guardian(binary, tools, scan):
 def live_pins(pid, pins, scan, role):
     needles = {f"PIN {position}": [pin] for position, pin in enumerate(pins)}
     locked = set()
-    found, _ = scan(pid, needles, locked)
+    found, _ = scan(pid, needles, locked, flags=("lo", "dd"))
     if found or locked != needles.keys():
         if role == "coordinator":
             raise ValueError("key heap: live coordinator PINs are not exclusively in locked mappings")
