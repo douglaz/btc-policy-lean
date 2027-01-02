@@ -710,7 +710,8 @@ class Guardian:
     def arguments(self):
         vault, vm = self.vault, self.vm
         backend = vault.chain.vms[vm].backend
-        command = [f"--endpoint {address(vm)}:{vault.port}", f"--backend {backend['rpc_addr']}", *vault.pilot.flags]
+        option = "--chain-backend" if vm in vault.pilot.rust else "--backend"
+        command = [f"--endpoint {address(vm)}:{vault.port}", f"{option} {backend['rpc_addr']}", *vault.pilot.flags]
         typed = base64.b64decode(backend["auth"]) + b"\n"
         if vault.wallet is not None:
             command.append("--escape-credential")
