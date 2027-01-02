@@ -485,7 +485,7 @@ def soak_secret_scan(folder):
         survivor.save()
         survivor.ram.mkdir(mode=0o700)
         try:
-            survivor.secrets.write_text(json.dumps({"cores": ["00"] * 6} | (
+            survivor.secrets.write_text(json.dumps({"cores": ["00"] * 6, "pins": ["1", "9"]} | (
                 {} if inventory is None else {"inventory": [value.hex() for value in inventory]})))
             with patch.object(soak.Soak, "cleanup"):
                 code = soak.stop(SimpleNamespace(state_dir=state))

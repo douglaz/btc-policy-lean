@@ -231,6 +231,7 @@ class Soak:
         vault.sealed = vault.folder / "setup" / "sealed"
         vault.manifest = json.loads((vault.sealed / "manifest.json").read_text())
         vault.policy = facts["policy"]
+        vault.pins = tuple(pin.encode() for pin in secrets["pins"])
         vault.key, vault.user = vault.secrets / "coordinator.key", vault.secrets / "signer" / "key"
         vault.cold = [vault.secrets / f"cold-{index}" / "key" for index in range(3)]
         vault.vms = facts["vms"]
@@ -341,9 +342,7 @@ def spend(soak):
     name = f"spend-{facts['spends'] + 1}-{int(time.time())}"
     planned = vault.plan(name, pilot.unit // 20)
     begin_transaction(soak, "spend", planned[1]["hot.psbt"])
-    from getpass import getpass
-    pin = getpass("Normal PIN for the soak spend: ").encode()
-    reply, hot, _ = vault.spend(name, pilot.unit // 20, pin, node=node, planned=planned)
+    reply, hot, _ = vault.spend(name, pilot.unit // 20, vault.pins[0], node=node, planned=planned)
     insist(reply.startswith(f"node {node} accepted"), f"the soak's Hot spend: {reply}")
     absent = vault.silent(hot, vault.policy["hold_secs"] - 5, "the soak's Hot spend")
     vault.released(hot, 120, "the soak's Hot spend")
@@ -422,7 +421,8 @@ def init(args):
         soak.facts.update({"vms": vault.vms, "policy": vault.policy, "wallet_id": vault.manifest.get("wallet_id", ""),
                            "desk_rpc": chain.desk.rpc, "miner": chain.address if chain.regtest else None})
         d.c.write_private(soak.secrets, json.dumps({"cores": [core.password for core in chain.daemons],
-                                                   "inventory": [value.hex() for value in pilot.inventory if value not in vault.pins]}) + "\n")
+                                                   "pins": [pin.decode() for pin in vault.pins],
+                                                   "inventory": [value.hex() for value in pilot.inventory]}) + "\n")
         soak.facts["funding"] = funding = []
         # Persist the metadata before the first wallet call. Its response can be lost after broadcast.
         soak.save()
