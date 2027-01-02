@@ -493,10 +493,10 @@
   },
   "spend-one-input": {
     "vault": "destination-wpkh",
-    "display": "vault 3349b55dafa5aea3bfad2bc42624d5d38f44ebf581bfaea0d28719d60ea337b7 authorization (caller hint; the sealed state is authority)\nprimary hot-destination transaction: 5000 sat fee, 100000 sat leaving the vault, 1 input(s)\n  output 0: 100000 sat to bc1qn596lhfeudhc4rxmlzf7w6a9nfrgc093guzmq2\n  output 1: 65000 sat to bc1qfg9u3ac3d4w5j9t54zmqu2agjkl7h0n0cpqh6rkxtc26am6gnaescjhpap (vault change)\nescape-destination transaction: 5000 sat fee, 165000 sat leaving the vault, 1 input(s)\n  output 0: 165000 sat to bc1qv8vfkfxys6wzw9rdkpkz9qk305d48u8ffdr7gm\n",
+    "display": "vault 3349b55dafa5aea3bfad2bc42624d5d38f44ebf581bfaea0d28719d60ea337b7 authorization (caller hint; the sealed state is authority)\nprimary hot-destination transaction: 5000 sat fee, 100000 sat leaving the vault, 1 input(s)\n  output 0: 100000 sat to bc1qn596lhfeudhc4rxmlzf7w6a9nfrgc093guzmq2\n  output 1: 65000 sat to bc1qfg9u3ac3d4w5j9t54zmqu2agjkl7h0n0cpqh6rkxtc26am6gnaescjhpap (vault change)\nescape-destination transaction: 5000 sat fee, 165000 sat leaving the vault, 1 input(s)\n  output 0: 165000 sat to bc1qhuhvzf2plqkz6lft53kgf70javx7nl03jttsqfc340r3m9ppn2lsmlyysx\n",
     "digests": [
       "e6ac49249324d34b738b018bfa95f3449da3b23724a8bba855f7387c9be74d28",
-      "c7570256eebb9dd24ab16caece68259a9df2351ed7eb686a7dbc51d46da5497d"
+      "51be2c8f90e291f3177f24f0704e6f2c9023eb9bc27ceb4ae098f42ff7d2bb25"
     ],
     "coverage": [
       "one-input",
@@ -506,12 +506,12 @@
   },
   "spend-two-inputs": {
     "vault": "destination-wpkh",
-    "display": "vault 3349b55dafa5aea3bfad2bc42624d5d38f44ebf581bfaea0d28719d60ea337b7 authorization (caller hint; the sealed state is authority)\nprimary hot-destination transaction: 5000 sat fee, 120000 sat leaving the vault, 2 input(s)\n  output 0: 80000 sat to bc1qn596lhfeudhc4rxmlzf7w6a9nfrgc093guzmq2\n  output 1: 40000 sat to bc1qn596lhfeudhc4rxmlzf7w6a9nfrgc093guzmq2\n  output 2: 110000 sat to bc1qfg9u3ac3d4w5j9t54zmqu2agjkl7h0n0cpqh6rkxtc26am6gnaescjhpap (vault change)\nescape-destination transaction: 10000 sat fee, 225000 sat leaving the vault, 2 input(s)\n  output 0: 225000 sat to bc1qv8vfkfxys6wzw9rdkpkz9qk305d48u8ffdr7gm\n",
+    "display": "vault 3349b55dafa5aea3bfad2bc42624d5d38f44ebf581bfaea0d28719d60ea337b7 authorization (caller hint; the sealed state is authority)\nprimary hot-destination transaction: 5000 sat fee, 120000 sat leaving the vault, 2 input(s)\n  output 0: 80000 sat to bc1qn596lhfeudhc4rxmlzf7w6a9nfrgc093guzmq2\n  output 1: 40000 sat to bc1qn596lhfeudhc4rxmlzf7w6a9nfrgc093guzmq2\n  output 2: 110000 sat to bc1qfg9u3ac3d4w5j9t54zmqu2agjkl7h0n0cpqh6rkxtc26am6gnaescjhpap (vault change)\nescape-destination transaction: 10000 sat fee, 225000 sat leaving the vault, 2 input(s)\n  output 0: 225000 sat to bc1qhuhvzf2plqkz6lft53kgf70javx7nl03jttsqfc340r3m9ppn2lsmlyysx\n",
     "digests": [
       "774f87b68683dd11f1cc7b2a669cee9d73e39706f46166145a9805a9c76c3745",
       "3fefeea4011769144b17f7b600e9bf22916e20185c6fe82b87bce4d43a47781f",
-      "b4ec5ddec38ca0b737473f9d50da3ef895378328d3c8a9ed979a1d41c3a8bbd2",
-      "0c3e65b1d07d52422a9e4f902f23af8c31e2695566080ae8a4eb6085e7108282"
+      "e95d3f6dc6733f8a497565630acf0b9ed754220fd351190374d129801152b1e7",
+      "1e07b1152168727cda623c04348fa58d211f540ac30a103eca128ede1488b5e3"
     ],
     "coverage": [
       "several-inputs",
@@ -521,12 +521,12 @@
   },
   "spend-reordered-inputs": {
     "vault": "destination-wpkh",
-    "display": "vault 3349b55dafa5aea3bfad2bc42624d5d38f44ebf581bfaea0d28719d60ea337b7 authorization (caller hint; the sealed state is authority)\nprimary hot-destination transaction: 5000 sat fee, 120000 sat leaving the vault, 2 input(s)\n  output 0: 80000 sat to bc1qn596lhfeudhc4rxmlzf7w6a9nfrgc093guzmq2\n  output 1: 40000 sat to bc1qn596lhfeudhc4rxmlzf7w6a9nfrgc093guzmq2\n  output 2: 110000 sat to bc1qfg9u3ac3d4w5j9t54zmqu2agjkl7h0n0cpqh6rkxtc26am6gnaescjhpap (vault change)\nescape-destination transaction: 10000 sat fee, 225000 sat leaving the vault, 2 input(s)\n  output 0: 225000 sat to bc1qv8vfkfxys6wzw9rdkpkz9qk305d48u8ffdr7gm\n",
+    "display": "vault 3349b55dafa5aea3bfad2bc42624d5d38f44ebf581bfaea0d28719d60ea337b7 authorization (caller hint; the sealed state is authority)\nprimary hot-destination transaction: 5000 sat fee, 120000 sat leaving the vault, 2 input(s)\n  output 0: 80000 sat to bc1qn596lhfeudhc4rxmlzf7w6a9nfrgc093guzmq2\n  output 1: 40000 sat to bc1qn596lhfeudhc4rxmlzf7w6a9nfrgc093guzmq2\n  output 2: 110000 sat to bc1qfg9u3ac3d4w5j9t54zmqu2agjkl7h0n0cpqh6rkxtc26am6gnaescjhpap (vault change)\nescape-destination transaction: 10000 sat fee, 225000 sat leaving the vault, 2 input(s)\n  output 0: 225000 sat to bc1qhuhvzf2plqkz6lft53kgf70javx7nl03jttsqfc340r3m9ppn2lsmlyysx\n",
     "digests": [
       "774f87b68683dd11f1cc7b2a669cee9d73e39706f46166145a9805a9c76c3745",
       "3fefeea4011769144b17f7b600e9bf22916e20185c6fe82b87bce4d43a47781f",
-      "631dfa239ad360b6f8925844bf9bbad2190f87895bb91d5e2647838e646357c5",
-      "093e043b14a667fa2f63e11debcae42ea38c927e9f84cfe7468c0eb8f949ce7a"
+      "bc924886071799051f11ecb22b3edc247fb783a44f1d68b7f1d81b2a870d830d",
+      "1dde0a033f6bed209e809a12b26c6aedc5a245faeb12edc7cbad40b43ed40373"
     ],
     "coverage": [
       "reordered-inputs"
@@ -534,10 +534,10 @@
   },
   "spend-fee-cap-equality": {
     "vault": "destination-coverage-floor",
-    "display": "vault 3349b55dafa5aea3bfad2bc42624d5d38f44ebf581bfaea0d28719d60ea337b7 authorization (caller hint; the sealed state is authority)\nprimary hot-destination transaction: 17000 sat fee, 153000 sat leaving the vault, 1 input(s)\n  output 0: 153000 sat to bc1qn596lhfeudhc4rxmlzf7w6a9nfrgc093guzmq2\nescape-destination transaction: 17000 sat fee, 153000 sat leaving the vault, 1 input(s)\n  output 0: 153000 sat to bc1qv8vfkfxys6wzw9rdkpkz9qk305d48u8ffdr7gm\n",
+    "display": "vault 3349b55dafa5aea3bfad2bc42624d5d38f44ebf581bfaea0d28719d60ea337b7 authorization (caller hint; the sealed state is authority)\nprimary hot-destination transaction: 17000 sat fee, 153000 sat leaving the vault, 1 input(s)\n  output 0: 153000 sat to bc1qn596lhfeudhc4rxmlzf7w6a9nfrgc093guzmq2\nescape-destination transaction: 17000 sat fee, 153000 sat leaving the vault, 1 input(s)\n  output 0: 153000 sat to bc1qhuhvzf2plqkz6lft53kgf70javx7nl03jttsqfc340r3m9ppn2lsmlyysx\n",
     "digests": [
       "b54078cbef4abeb7d5067cab73e8ca3bda06bffb2a504cd093d3e52d5fd587c1",
-      "cf1f7e5251c09b0ab5af927f21fce43cfcb30a13e2da02e0a4a836d0f2734d1a"
+      "ab87c52953145e725aa173aa5eaf7dc8084337458baf30a4867376c1c61e9a09"
     ],
     "coverage": [
       "fee-cap-equality"
@@ -545,10 +545,10 @@
   },
   "spend-escape-coverage-floor": {
     "vault": "destination-coverage-floor",
-    "display": "vault 3349b55dafa5aea3bfad2bc42624d5d38f44ebf581bfaea0d28719d60ea337b7 authorization (caller hint; the sealed state is authority)\nprimary hot-destination transaction: 5000 sat fee, 100000 sat leaving the vault, 1 input(s)\n  output 0: 100000 sat to bc1qn596lhfeudhc4rxmlzf7w6a9nfrgc093guzmq2\n  output 1: 65000 sat to bc1qfg9u3ac3d4w5j9t54zmqu2agjkl7h0n0cpqh6rkxtc26am6gnaescjhpap (vault change)\nescape-destination transaction: 5000 sat fee, 86700 sat leaving the vault, 1 input(s)\n  output 0: 86700 sat to bc1qv8vfkfxys6wzw9rdkpkz9qk305d48u8ffdr7gm\n  output 1: 78300 sat to bc1qfg9u3ac3d4w5j9t54zmqu2agjkl7h0n0cpqh6rkxtc26am6gnaescjhpap (vault change)\n",
+    "display": "vault 3349b55dafa5aea3bfad2bc42624d5d38f44ebf581bfaea0d28719d60ea337b7 authorization (caller hint; the sealed state is authority)\nprimary hot-destination transaction: 5000 sat fee, 100000 sat leaving the vault, 1 input(s)\n  output 0: 100000 sat to bc1qn596lhfeudhc4rxmlzf7w6a9nfrgc093guzmq2\n  output 1: 65000 sat to bc1qfg9u3ac3d4w5j9t54zmqu2agjkl7h0n0cpqh6rkxtc26am6gnaescjhpap (vault change)\nescape-destination transaction: 5000 sat fee, 86700 sat leaving the vault, 1 input(s)\n  output 0: 86700 sat to bc1qhuhvzf2plqkz6lft53kgf70javx7nl03jttsqfc340r3m9ppn2lsmlyysx\n  output 1: 78300 sat to bc1qfg9u3ac3d4w5j9t54zmqu2agjkl7h0n0cpqh6rkxtc26am6gnaescjhpap (vault change)\n",
     "digests": [
       "e6ac49249324d34b738b018bfa95f3449da3b23724a8bba855f7387c9be74d28",
-      "6bb0d32d2d056f856b19ebdcca307daee2ec21524e1d7bb3514778dcbeb0d5bb"
+      "a99a1f72059a27da4a80c98b44a7e05cf94676679f8e5ca8fdc153b90f0aa858"
     ],
     "coverage": [
       "escape-change",
@@ -565,10 +565,10 @@
   },
   "spend-hot-budget-equality": {
     "vault": "destination-wpkh",
-    "display": "vault 3349b55dafa5aea3bfad2bc42624d5d38f44ebf581bfaea0d28719d60ea337b7 authorization (caller hint; the sealed state is authority)\nprimary hot-destination transaction: 5000 sat fee, 286326153 sat leaving the vault, 1 input(s)\n  output 0: 143165576 sat to bc1qn596lhfeudhc4rxmlzf7w6a9nfrgc093guzmq2\n  output 1: 143160577 sat to bc1qn596lhfeudhc4rxmlzf7w6a9nfrgc093guzmq2\n  output 2: 286331153 sat to bc1qfg9u3ac3d4w5j9t54zmqu2agjkl7h0n0cpqh6rkxtc26am6gnaescjhpap (vault change)\nescape-destination transaction: 5000 sat fee, 572657306 sat leaving the vault, 1 input(s)\n  output 0: 572657306 sat to bc1qv8vfkfxys6wzw9rdkpkz9qk305d48u8ffdr7gm\n",
+    "display": "vault 3349b55dafa5aea3bfad2bc42624d5d38f44ebf581bfaea0d28719d60ea337b7 authorization (caller hint; the sealed state is authority)\nprimary hot-destination transaction: 5000 sat fee, 286326153 sat leaving the vault, 1 input(s)\n  output 0: 143165576 sat to bc1qn596lhfeudhc4rxmlzf7w6a9nfrgc093guzmq2\n  output 1: 143160577 sat to bc1qn596lhfeudhc4rxmlzf7w6a9nfrgc093guzmq2\n  output 2: 286331153 sat to bc1qfg9u3ac3d4w5j9t54zmqu2agjkl7h0n0cpqh6rkxtc26am6gnaescjhpap (vault change)\nescape-destination transaction: 5000 sat fee, 572657306 sat leaving the vault, 1 input(s)\n  output 0: 572657306 sat to bc1qhuhvzf2plqkz6lft53kgf70javx7nl03jttsqfc340r3m9ppn2lsmlyysx\n",
     "digests": [
       "7cb22f8a56f33c84d460c0dcd2234c9ccc75cb53cc3d6519bc0ccabda22338e3",
-      "ca573cfc3c3f7fb98ac2328023a2fc39798fe9439f54b96ffc458899da144779"
+      "1d3f4b6655e682f24a64aa8ae9efb19f737878bf827ff667e84e419ba8f9a2d2"
     ],
     "coverage": [
       "hot-budget-equality"
@@ -801,10 +801,10 @@
   },
   "spend-dust-p2wpkh-at-threshold": {
     "vault": "destination-wpkh",
-    "display": "vault 3349b55dafa5aea3bfad2bc42624d5d38f44ebf581bfaea0d28719d60ea337b7 authorization (caller hint; the sealed state is authority)\nprimary hot-destination transaction: 5000 sat fee, 294 sat leaving the vault, 1 input(s)\n  output 0: 294 sat to bc1qn596lhfeudhc4rxmlzf7w6a9nfrgc093guzmq2\n  output 1: 164706 sat to bc1qfg9u3ac3d4w5j9t54zmqu2agjkl7h0n0cpqh6rkxtc26am6gnaescjhpap (vault change)\nescape-destination transaction: 5000 sat fee, 165000 sat leaving the vault, 1 input(s)\n  output 0: 165000 sat to bc1qpdgm4u9sdr6at9rdf0zy0tx632c7q0fnm5rcl9\n",
+    "display": "vault 3349b55dafa5aea3bfad2bc42624d5d38f44ebf581bfaea0d28719d60ea337b7 authorization (caller hint; the sealed state is authority)\nprimary hot-destination transaction: 5000 sat fee, 294 sat leaving the vault, 1 input(s)\n  output 0: 294 sat to bc1qn596lhfeudhc4rxmlzf7w6a9nfrgc093guzmq2\n  output 1: 164706 sat to bc1qfg9u3ac3d4w5j9t54zmqu2agjkl7h0n0cpqh6rkxtc26am6gnaescjhpap (vault change)\nescape-destination transaction: 5000 sat fee, 165000 sat leaving the vault, 1 input(s)\n  output 0: 165000 sat to bc1qp5xhfxjqzqv6qtf5mmjmxsn50a27rle5zegw42jnur38vuzl9aksclcmfu\n",
     "digests": [
       "b95bc450125b52030acbf3d6b516d47245d611acac475fed69dfad1cd41a4a4c",
-      "9dc9bf91aaeb71d34e6fdcf78d07e97e58024cb7c5476231b788500083b5e874"
+      "65194a5f3031936e48a079609d2638b70fdca34d5ccb64de97c1087185f5f99b"
     ],
     "coverage": [
       "dust-threshold-equality"
@@ -817,10 +817,10 @@
   },
   "spend-dust-p2wsh-at-threshold": {
     "vault": "destination-wsh-pk",
-    "display": "vault 3349b55dafa5aea3bfad2bc42624d5d38f44ebf581bfaea0d28719d60ea337b7 authorization (caller hint; the sealed state is authority)\nprimary hot-destination transaction: 5000 sat fee, 330 sat leaving the vault, 1 input(s)\n  output 0: 330 sat to bc1qajxqmx4a0uruspvhshv50475ruv277a28k3q8fzsa46sarhyqhuskkkf7l\n  output 1: 164670 sat to bc1qfg9u3ac3d4w5j9t54zmqu2agjkl7h0n0cpqh6rkxtc26am6gnaescjhpap (vault change)\nescape-destination transaction: 5000 sat fee, 165000 sat leaving the vault, 1 input(s)\n  output 0: 165000 sat to bc1qpdgm4u9sdr6at9rdf0zy0tx632c7q0fnm5rcl9\n",
+    "display": "vault 3349b55dafa5aea3bfad2bc42624d5d38f44ebf581bfaea0d28719d60ea337b7 authorization (caller hint; the sealed state is authority)\nprimary hot-destination transaction: 5000 sat fee, 330 sat leaving the vault, 1 input(s)\n  output 0: 330 sat to bc1qajxqmx4a0uruspvhshv50475ruv277a28k3q8fzsa46sarhyqhuskkkf7l\n  output 1: 164670 sat to bc1qfg9u3ac3d4w5j9t54zmqu2agjkl7h0n0cpqh6rkxtc26am6gnaescjhpap (vault change)\nescape-destination transaction: 5000 sat fee, 165000 sat leaving the vault, 1 input(s)\n  output 0: 165000 sat to bc1qp5xhfxjqzqv6qtf5mmjmxsn50a27rle5zegw42jnur38vuzl9aksclcmfu\n",
     "digests": [
       "1560a16325e95fc089f64c0f64b5f6c5b1c6ddc0452b62d6ab7c4b3bc7065717",
-      "9dc9bf91aaeb71d34e6fdcf78d07e97e58024cb7c5476231b788500083b5e874"
+      "65194a5f3031936e48a079609d2638b70fdca34d5ccb64de97c1087185f5f99b"
     ],
     "coverage": [
       "dust-threshold-equality"
@@ -833,10 +833,10 @@
   },
   "spend-dust-p2sh-at-threshold": {
     "vault": "destination-sh-wsh",
-    "display": "vault 3349b55dafa5aea3bfad2bc42624d5d38f44ebf581bfaea0d28719d60ea337b7 authorization (caller hint; the sealed state is authority)\nprimary hot-destination transaction: 5000 sat fee, 540 sat leaving the vault, 1 input(s)\n  output 0: 540 sat to 2N6ZngRU7HZvz6kwXjo75rF5TEa8pfE96mz\n  output 1: 164460 sat to tb1qfg9u3ac3d4w5j9t54zmqu2agjkl7h0n0cpqh6rkxtc26am6gnaes06pw8w (vault change)\nescape-destination transaction: 5000 sat fee, 165000 sat leaving the vault, 1 input(s)\n  output 0: 165000 sat to tb1qpdgm4u9sdr6at9rdf0zy0tx632c7q0fn3jctyk\n",
+    "display": "vault 3349b55dafa5aea3bfad2bc42624d5d38f44ebf581bfaea0d28719d60ea337b7 authorization (caller hint; the sealed state is authority)\nprimary hot-destination transaction: 5000 sat fee, 540 sat leaving the vault, 1 input(s)\n  output 0: 540 sat to 2N6ZngRU7HZvz6kwXjo75rF5TEa8pfE96mz\n  output 1: 164460 sat to tb1qfg9u3ac3d4w5j9t54zmqu2agjkl7h0n0cpqh6rkxtc26am6gnaes06pw8w (vault change)\nescape-destination transaction: 5000 sat fee, 165000 sat leaving the vault, 1 input(s)\n  output 0: 165000 sat to tb1qp5xhfxjqzqv6qtf5mmjmxsn50a27rle5zegw42jnur38vuzl9aks0hw5nn\n",
     "digests": [
       "2f5ec9828c0e7ff448daf69c6396e64092351f848bd16c305180e8adb8e84a46",
-      "9dc9bf91aaeb71d34e6fdcf78d07e97e58024cb7c5476231b788500083b5e874"
+      "65194a5f3031936e48a079609d2638b70fdca34d5ccb64de97c1087185f5f99b"
     ],
     "coverage": [
       "dust-threshold-equality"
@@ -849,10 +849,10 @@
   },
   "spend-dust-p2pkh-at-threshold": {
     "vault": "destination-bare-pkh",
-    "display": "vault 3349b55dafa5aea3bfad2bc42624d5d38f44ebf581bfaea0d28719d60ea337b7 authorization (caller hint; the sealed state is authority)\nprimary hot-destination transaction: 5000 sat fee, 546 sat leaving the vault, 1 input(s)\n  output 0: 546 sat to muwRVvfxgDqtyFucR1QdaEfri7n4bXj2ro\n  output 1: 164454 sat to bcrt1qfg9u3ac3d4w5j9t54zmqu2agjkl7h0n0cpqh6rkxtc26am6gnaeszrtgj5 (vault change)\nescape-destination transaction: 5000 sat fee, 165000 sat leaving the vault, 1 input(s)\n  output 0: 165000 sat to bcrt1qv8vfkfxys6wzw9rdkpkz9qk305d48u8fpzpqyp\n",
+    "display": "vault 3349b55dafa5aea3bfad2bc42624d5d38f44ebf581bfaea0d28719d60ea337b7 authorization (caller hint; the sealed state is authority)\nprimary hot-destination transaction: 5000 sat fee, 546 sat leaving the vault, 1 input(s)\n  output 0: 546 sat to muwRVvfxgDqtyFucR1QdaEfri7n4bXj2ro\n  output 1: 164454 sat to bcrt1qfg9u3ac3d4w5j9t54zmqu2agjkl7h0n0cpqh6rkxtc26am6gnaeszrtgj5 (vault change)\nescape-destination transaction: 5000 sat fee, 165000 sat leaving the vault, 1 input(s)\n  output 0: 165000 sat to bcrt1qhuhvzf2plqkz6lft53kgf70javx7nl03jttsqfc340r3m9ppn2lspwcdln\n",
     "digests": [
       "2b4cad42cae5089aaef7fb2b20df6f53f51bace402aa7f535a8de97aedc3c65a",
-      "c7570256eebb9dd24ab16caece68259a9df2351ed7eb686a7dbc51d46da5497d"
+      "51be2c8f90e291f3177f24f0704e6f2c9023eb9bc27ceb4ae098f42ff7d2bb25"
     ],
     "coverage": [
       "dust-threshold-equality"
@@ -865,10 +865,10 @@
   },
   "spend-dust-vault-change-at-threshold": {
     "vault": "destination-wpkh",
-    "display": "vault 3349b55dafa5aea3bfad2bc42624d5d38f44ebf581bfaea0d28719d60ea337b7 authorization (caller hint; the sealed state is authority)\nprimary hot-destination transaction: 5000 sat fee, 164670 sat leaving the vault, 1 input(s)\n  output 0: 164670 sat to bc1qn596lhfeudhc4rxmlzf7w6a9nfrgc093guzmq2\n  output 1: 330 sat to bc1qfg9u3ac3d4w5j9t54zmqu2agjkl7h0n0cpqh6rkxtc26am6gnaescjhpap (vault change)\nescape-destination transaction: 5000 sat fee, 165000 sat leaving the vault, 1 input(s)\n  output 0: 165000 sat to bc1qv8vfkfxys6wzw9rdkpkz9qk305d48u8ffdr7gm\n",
+    "display": "vault 3349b55dafa5aea3bfad2bc42624d5d38f44ebf581bfaea0d28719d60ea337b7 authorization (caller hint; the sealed state is authority)\nprimary hot-destination transaction: 5000 sat fee, 164670 sat leaving the vault, 1 input(s)\n  output 0: 164670 sat to bc1qn596lhfeudhc4rxmlzf7w6a9nfrgc093guzmq2\n  output 1: 330 sat to bc1qfg9u3ac3d4w5j9t54zmqu2agjkl7h0n0cpqh6rkxtc26am6gnaescjhpap (vault change)\nescape-destination transaction: 5000 sat fee, 165000 sat leaving the vault, 1 input(s)\n  output 0: 165000 sat to bc1qhuhvzf2plqkz6lft53kgf70javx7nl03jttsqfc340r3m9ppn2lsmlyysx\n",
     "digests": [
       "c8f16fba857b5b15923e46a7a913880f2417a62a1e2efd0aa5784a86606f3b3a",
-      "c7570256eebb9dd24ab16caece68259a9df2351ed7eb686a7dbc51d46da5497d"
+      "51be2c8f90e291f3177f24f0704e6f2c9023eb9bc27ceb4ae098f42ff7d2bb25"
     ],
     "coverage": [
       "dust-threshold-equality"
@@ -976,10 +976,10 @@
   },
   "spend-hot-wpkh": {
     "vault": "destination-wpkh",
-    "display": "vault 3349b55dafa5aea3bfad2bc42624d5d38f44ebf581bfaea0d28719d60ea337b7 authorization (caller hint; the sealed state is authority)\nprimary hot-destination transaction: 5000 sat fee, 100000 sat leaving the vault, 1 input(s)\n  output 0: 100000 sat to bc1qn596lhfeudhc4rxmlzf7w6a9nfrgc093guzmq2\n  output 1: 65000 sat to bc1qfg9u3ac3d4w5j9t54zmqu2agjkl7h0n0cpqh6rkxtc26am6gnaescjhpap (vault change)\nescape-destination transaction: 5000 sat fee, 165000 sat leaving the vault, 1 input(s)\n  output 0: 165000 sat to bc1qpdgm4u9sdr6at9rdf0zy0tx632c7q0fnm5rcl9\n",
+    "display": "vault 3349b55dafa5aea3bfad2bc42624d5d38f44ebf581bfaea0d28719d60ea337b7 authorization (caller hint; the sealed state is authority)\nprimary hot-destination transaction: 5000 sat fee, 100000 sat leaving the vault, 1 input(s)\n  output 0: 100000 sat to bc1qn596lhfeudhc4rxmlzf7w6a9nfrgc093guzmq2\n  output 1: 65000 sat to bc1qfg9u3ac3d4w5j9t54zmqu2agjkl7h0n0cpqh6rkxtc26am6gnaescjhpap (vault change)\nescape-destination transaction: 5000 sat fee, 165000 sat leaving the vault, 1 input(s)\n  output 0: 165000 sat to bc1qp5xhfxjqzqv6qtf5mmjmxsn50a27rle5zegw42jnur38vuzl9aksclcmfu\n",
     "digests": [
       "e6ac49249324d34b738b018bfa95f3449da3b23724a8bba855f7387c9be74d28",
-      "9dc9bf91aaeb71d34e6fdcf78d07e97e58024cb7c5476231b788500083b5e874"
+      "65194a5f3031936e48a079609d2638b70fdca34d5ccb64de97c1087185f5f99b"
     ],
     "coverage": [
       "descriptor-wpkh",
@@ -988,10 +988,10 @@
   },
   "spend-hot-multipath-two": {
     "vault": "destination-multipath-two",
-    "display": "vault 3349b55dafa5aea3bfad2bc42624d5d38f44ebf581bfaea0d28719d60ea337b7 authorization (caller hint; the sealed state is authority)\nprimary hot-destination transaction: 5000 sat fee, 100000 sat leaving the vault, 1 input(s)\n  output 0: 100000 sat to tb1q4cecthaz2yjyu8r37fuw56sfjufw0kmqe9gle0\n  output 1: 65000 sat to tb1qfg9u3ac3d4w5j9t54zmqu2agjkl7h0n0cpqh6rkxtc26am6gnaes06pw8w (vault change)\nescape-destination transaction: 5000 sat fee, 165000 sat leaving the vault, 1 input(s)\n  output 0: 165000 sat to tb1qpdgm4u9sdr6at9rdf0zy0tx632c7q0fn3jctyk\n",
+    "display": "vault 3349b55dafa5aea3bfad2bc42624d5d38f44ebf581bfaea0d28719d60ea337b7 authorization (caller hint; the sealed state is authority)\nprimary hot-destination transaction: 5000 sat fee, 100000 sat leaving the vault, 1 input(s)\n  output 0: 100000 sat to tb1q4cecthaz2yjyu8r37fuw56sfjufw0kmqe9gle0\n  output 1: 65000 sat to tb1qfg9u3ac3d4w5j9t54zmqu2agjkl7h0n0cpqh6rkxtc26am6gnaes06pw8w (vault change)\nescape-destination transaction: 5000 sat fee, 165000 sat leaving the vault, 1 input(s)\n  output 0: 165000 sat to tb1qp5xhfxjqzqv6qtf5mmjmxsn50a27rle5zegw42jnur38vuzl9aks0hw5nn\n",
     "digests": [
       "9e99212099e746a2da7e93abeff094c4a1524806c6b2a1d13f1fb96a1fa0bb71",
-      "9dc9bf91aaeb71d34e6fdcf78d07e97e58024cb7c5476231b788500083b5e874"
+      "65194a5f3031936e48a079609d2638b70fdca34d5ccb64de97c1087185f5f99b"
     ],
     "coverage": [
       "descriptor-multipath-two",
@@ -1000,10 +1000,10 @@
   },
   "spend-hot-multipath-three": {
     "vault": "destination-multipath-three",
-    "display": "vault 3349b55dafa5aea3bfad2bc42624d5d38f44ebf581bfaea0d28719d60ea337b7 authorization (caller hint; the sealed state is authority)\nprimary hot-destination transaction: 5000 sat fee, 100000 sat leaving the vault, 1 input(s)\n  output 0: 100000 sat to bcrt1q98ncvw20pmfh6eekjl5tfr582ny0s583es0acxsleewmkneph8ksy73m0z\n  output 1: 65000 sat to bcrt1qfg9u3ac3d4w5j9t54zmqu2agjkl7h0n0cpqh6rkxtc26am6gnaeszrtgj5 (vault change)\nescape-destination transaction: 5000 sat fee, 165000 sat leaving the vault, 1 input(s)\n  output 0: 165000 sat to bcrt1qpdgm4u9sdr6at9rdf0zy0tx632c7q0fnnmpxnl\n",
+    "display": "vault 3349b55dafa5aea3bfad2bc42624d5d38f44ebf581bfaea0d28719d60ea337b7 authorization (caller hint; the sealed state is authority)\nprimary hot-destination transaction: 5000 sat fee, 100000 sat leaving the vault, 1 input(s)\n  output 0: 100000 sat to bcrt1q98ncvw20pmfh6eekjl5tfr582ny0s583es0acxsleewmkneph8ksy73m0z\n  output 1: 65000 sat to bcrt1qfg9u3ac3d4w5j9t54zmqu2agjkl7h0n0cpqh6rkxtc26am6gnaeszrtgj5 (vault change)\nescape-destination transaction: 5000 sat fee, 165000 sat leaving the vault, 1 input(s)\n  output 0: 165000 sat to bcrt1qp5xhfxjqzqv6qtf5mmjmxsn50a27rle5zegw42jnur38vuzl9akszwyjxf\n",
     "digests": [
       "6a82d7f819d1af519e5d502e7f4b95c6eaac27a43c59fd10b198f8ba691222c9",
-      "9dc9bf91aaeb71d34e6fdcf78d07e97e58024cb7c5476231b788500083b5e874"
+      "65194a5f3031936e48a079609d2638b70fdca34d5ccb64de97c1087185f5f99b"
     ],
     "coverage": [
       "descriptor-multipath-three",
@@ -1013,10 +1013,10 @@
   },
   "spend-hot-wsh-pk": {
     "vault": "destination-wsh-pk",
-    "display": "vault 3349b55dafa5aea3bfad2bc42624d5d38f44ebf581bfaea0d28719d60ea337b7 authorization (caller hint; the sealed state is authority)\nprimary hot-destination transaction: 5000 sat fee, 100000 sat leaving the vault, 1 input(s)\n  output 0: 100000 sat to bc1qajxqmx4a0uruspvhshv50475ruv277a28k3q8fzsa46sarhyqhuskkkf7l\n  output 1: 65000 sat to bc1qfg9u3ac3d4w5j9t54zmqu2agjkl7h0n0cpqh6rkxtc26am6gnaescjhpap (vault change)\nescape-destination transaction: 5000 sat fee, 165000 sat leaving the vault, 1 input(s)\n  output 0: 165000 sat to bc1qpdgm4u9sdr6at9rdf0zy0tx632c7q0fnm5rcl9\n",
+    "display": "vault 3349b55dafa5aea3bfad2bc42624d5d38f44ebf581bfaea0d28719d60ea337b7 authorization (caller hint; the sealed state is authority)\nprimary hot-destination transaction: 5000 sat fee, 100000 sat leaving the vault, 1 input(s)\n  output 0: 100000 sat to bc1qajxqmx4a0uruspvhshv50475ruv277a28k3q8fzsa46sarhyqhuskkkf7l\n  output 1: 65000 sat to bc1qfg9u3ac3d4w5j9t54zmqu2agjkl7h0n0cpqh6rkxtc26am6gnaescjhpap (vault change)\nescape-destination transaction: 5000 sat fee, 165000 sat leaving the vault, 1 input(s)\n  output 0: 165000 sat to bc1qp5xhfxjqzqv6qtf5mmjmxsn50a27rle5zegw42jnur38vuzl9aksclcmfu\n",
     "digests": [
       "f1642e7ed62c0521d0f511e33a2481f255d68b8ba8abe0097995cd2b18b305c1",
-      "9dc9bf91aaeb71d34e6fdcf78d07e97e58024cb7c5476231b788500083b5e874"
+      "65194a5f3031936e48a079609d2638b70fdca34d5ccb64de97c1087185f5f99b"
     ],
     "coverage": [
       "descriptor-wsh-pk"
@@ -1024,10 +1024,10 @@
   },
   "spend-hot-wsh-pkh": {
     "vault": "destination-wsh-pkh",
-    "display": "vault 3349b55dafa5aea3bfad2bc42624d5d38f44ebf581bfaea0d28719d60ea337b7 authorization (caller hint; the sealed state is authority)\nprimary hot-destination transaction: 5000 sat fee, 100000 sat leaving the vault, 1 input(s)\n  output 0: 100000 sat to tb1qyqmk0fh55gkhduj8ygqutjuu044yg5j43rk4h3j8n53dvscdhz4s99873l\n  output 1: 65000 sat to tb1qfg9u3ac3d4w5j9t54zmqu2agjkl7h0n0cpqh6rkxtc26am6gnaes06pw8w (vault change)\nescape-destination transaction: 5000 sat fee, 165000 sat leaving the vault, 1 input(s)\n  output 0: 165000 sat to tb1qpdgm4u9sdr6at9rdf0zy0tx632c7q0fn3jctyk\n",
+    "display": "vault 3349b55dafa5aea3bfad2bc42624d5d38f44ebf581bfaea0d28719d60ea337b7 authorization (caller hint; the sealed state is authority)\nprimary hot-destination transaction: 5000 sat fee, 100000 sat leaving the vault, 1 input(s)\n  output 0: 100000 sat to tb1qyqmk0fh55gkhduj8ygqutjuu044yg5j43rk4h3j8n53dvscdhz4s99873l\n  output 1: 65000 sat to tb1qfg9u3ac3d4w5j9t54zmqu2agjkl7h0n0cpqh6rkxtc26am6gnaes06pw8w (vault change)\nescape-destination transaction: 5000 sat fee, 165000 sat leaving the vault, 1 input(s)\n  output 0: 165000 sat to tb1qp5xhfxjqzqv6qtf5mmjmxsn50a27rle5zegw42jnur38vuzl9aks0hw5nn\n",
     "digests": [
       "85bc17fbb5fbc5572c33ef2dc459cc641856740bcd4d22b045e07e17e9408503",
-      "9dc9bf91aaeb71d34e6fdcf78d07e97e58024cb7c5476231b788500083b5e874"
+      "65194a5f3031936e48a079609d2638b70fdca34d5ccb64de97c1087185f5f99b"
     ],
     "coverage": [
       "descriptor-wsh-pkh"
@@ -1035,10 +1035,10 @@
   },
   "spend-hot-wsh-sortedmulti": {
     "vault": "destination-wsh-sortedmulti",
-    "display": "vault 3349b55dafa5aea3bfad2bc42624d5d38f44ebf581bfaea0d28719d60ea337b7 authorization (caller hint; the sealed state is authority)\nprimary hot-destination transaction: 5000 sat fee, 100000 sat leaving the vault, 1 input(s)\n  output 0: 100000 sat to bc1qejajz2smalatrjunall600988rhfuvdrgpqn68x0h5s4cf49eccsm0j7jh\n  output 1: 65000 sat to bc1qfg9u3ac3d4w5j9t54zmqu2agjkl7h0n0cpqh6rkxtc26am6gnaescjhpap (vault change)\nescape-destination transaction: 5000 sat fee, 165000 sat leaving the vault, 1 input(s)\n  output 0: 165000 sat to bc1qpdgm4u9sdr6at9rdf0zy0tx632c7q0fnm5rcl9\n",
+    "display": "vault 3349b55dafa5aea3bfad2bc42624d5d38f44ebf581bfaea0d28719d60ea337b7 authorization (caller hint; the sealed state is authority)\nprimary hot-destination transaction: 5000 sat fee, 100000 sat leaving the vault, 1 input(s)\n  output 0: 100000 sat to bc1qejajz2smalatrjunall600988rhfuvdrgpqn68x0h5s4cf49eccsm0j7jh\n  output 1: 65000 sat to bc1qfg9u3ac3d4w5j9t54zmqu2agjkl7h0n0cpqh6rkxtc26am6gnaescjhpap (vault change)\nescape-destination transaction: 5000 sat fee, 165000 sat leaving the vault, 1 input(s)\n  output 0: 165000 sat to bc1qp5xhfxjqzqv6qtf5mmjmxsn50a27rle5zegw42jnur38vuzl9aksclcmfu\n",
     "digests": [
       "66b020f1ede4592a32c788a8eaf99218849f4a918eeb54451c7e9db81cbbd0c4",
-      "9dc9bf91aaeb71d34e6fdcf78d07e97e58024cb7c5476231b788500083b5e874"
+      "65194a5f3031936e48a079609d2638b70fdca34d5ccb64de97c1087185f5f99b"
     ],
     "coverage": [
       "descriptor-wsh-sortedmulti"
@@ -1046,10 +1046,10 @@
   },
   "spend-hot-wsh-older": {
     "vault": "destination-wsh-older",
-    "display": "vault 3349b55dafa5aea3bfad2bc42624d5d38f44ebf581bfaea0d28719d60ea337b7 authorization (caller hint; the sealed state is authority)\nprimary hot-destination transaction: 5000 sat fee, 100000 sat leaving the vault, 1 input(s)\n  output 0: 100000 sat to bc1qj8mlu5glt8us4v4stdc9h0nvkz322rah4e09mgyghjfl435l2vrq5gq55m\n  output 1: 65000 sat to bc1qfg9u3ac3d4w5j9t54zmqu2agjkl7h0n0cpqh6rkxtc26am6gnaescjhpap (vault change)\nescape-destination transaction: 5000 sat fee, 165000 sat leaving the vault, 1 input(s)\n  output 0: 165000 sat to bc1qpdgm4u9sdr6at9rdf0zy0tx632c7q0fnm5rcl9\n",
+    "display": "vault 3349b55dafa5aea3bfad2bc42624d5d38f44ebf581bfaea0d28719d60ea337b7 authorization (caller hint; the sealed state is authority)\nprimary hot-destination transaction: 5000 sat fee, 100000 sat leaving the vault, 1 input(s)\n  output 0: 100000 sat to bc1qj8mlu5glt8us4v4stdc9h0nvkz322rah4e09mgyghjfl435l2vrq5gq55m\n  output 1: 65000 sat to bc1qfg9u3ac3d4w5j9t54zmqu2agjkl7h0n0cpqh6rkxtc26am6gnaescjhpap (vault change)\nescape-destination transaction: 5000 sat fee, 165000 sat leaving the vault, 1 input(s)\n  output 0: 165000 sat to bc1qp5xhfxjqzqv6qtf5mmjmxsn50a27rle5zegw42jnur38vuzl9aksclcmfu\n",
     "digests": [
       "a59daf23c109a0dba90f93b90f81704f9b906c0699ff6eee60efeb7e4be678a9",
-      "9dc9bf91aaeb71d34e6fdcf78d07e97e58024cb7c5476231b788500083b5e874"
+      "65194a5f3031936e48a079609d2638b70fdca34d5ccb64de97c1087185f5f99b"
     ],
     "coverage": [
       "descriptor-wsh-older"
@@ -1057,10 +1057,10 @@
   },
   "spend-hot-wsh-after": {
     "vault": "destination-wsh-after",
-    "display": "vault 3349b55dafa5aea3bfad2bc42624d5d38f44ebf581bfaea0d28719d60ea337b7 authorization (caller hint; the sealed state is authority)\nprimary hot-destination transaction: 5000 sat fee, 100000 sat leaving the vault, 1 input(s)\n  output 0: 100000 sat to bc1q9gkupxgrjmhmky7a2cduhh5lvawxge0mhw720s63sarrp46k979sz4ccl4\n  output 1: 65000 sat to bc1qfg9u3ac3d4w5j9t54zmqu2agjkl7h0n0cpqh6rkxtc26am6gnaescjhpap (vault change)\nescape-destination transaction: 5000 sat fee, 165000 sat leaving the vault, 1 input(s)\n  output 0: 165000 sat to bc1qpdgm4u9sdr6at9rdf0zy0tx632c7q0fnm5rcl9\n",
+    "display": "vault 3349b55dafa5aea3bfad2bc42624d5d38f44ebf581bfaea0d28719d60ea337b7 authorization (caller hint; the sealed state is authority)\nprimary hot-destination transaction: 5000 sat fee, 100000 sat leaving the vault, 1 input(s)\n  output 0: 100000 sat to bc1q9gkupxgrjmhmky7a2cduhh5lvawxge0mhw720s63sarrp46k979sz4ccl4\n  output 1: 65000 sat to bc1qfg9u3ac3d4w5j9t54zmqu2agjkl7h0n0cpqh6rkxtc26am6gnaescjhpap (vault change)\nescape-destination transaction: 5000 sat fee, 165000 sat leaving the vault, 1 input(s)\n  output 0: 165000 sat to bc1qp5xhfxjqzqv6qtf5mmjmxsn50a27rle5zegw42jnur38vuzl9aksclcmfu\n",
     "digests": [
       "31b15b6aa9b62f50c9f0bb771bf9156431500b1692908034fb9eb9f78930ddaf",
-      "9dc9bf91aaeb71d34e6fdcf78d07e97e58024cb7c5476231b788500083b5e874"
+      "65194a5f3031936e48a079609d2638b70fdca34d5ccb64de97c1087185f5f99b"
     ],
     "coverage": [
       "descriptor-wsh-after"
@@ -1068,10 +1068,10 @@
   },
   "spend-hot-wsh-and-v": {
     "vault": "destination-wsh-and-v",
-    "display": "vault 3349b55dafa5aea3bfad2bc42624d5d38f44ebf581bfaea0d28719d60ea337b7 authorization (caller hint; the sealed state is authority)\nprimary hot-destination transaction: 5000 sat fee, 100000 sat leaving the vault, 1 input(s)\n  output 0: 100000 sat to bcrt1q9mv2jk3d7phd4wchgh3q6962zhaml3hnr3rnev5scv9sa8e6g3qqpsx3u2\n  output 1: 65000 sat to bcrt1qfg9u3ac3d4w5j9t54zmqu2agjkl7h0n0cpqh6rkxtc26am6gnaeszrtgj5 (vault change)\nescape-destination transaction: 5000 sat fee, 165000 sat leaving the vault, 1 input(s)\n  output 0: 165000 sat to bcrt1qpdgm4u9sdr6at9rdf0zy0tx632c7q0fnnmpxnl\n",
+    "display": "vault 3349b55dafa5aea3bfad2bc42624d5d38f44ebf581bfaea0d28719d60ea337b7 authorization (caller hint; the sealed state is authority)\nprimary hot-destination transaction: 5000 sat fee, 100000 sat leaving the vault, 1 input(s)\n  output 0: 100000 sat to bcrt1q9mv2jk3d7phd4wchgh3q6962zhaml3hnr3rnev5scv9sa8e6g3qqpsx3u2\n  output 1: 65000 sat to bcrt1qfg9u3ac3d4w5j9t54zmqu2agjkl7h0n0cpqh6rkxtc26am6gnaeszrtgj5 (vault change)\nescape-destination transaction: 5000 sat fee, 165000 sat leaving the vault, 1 input(s)\n  output 0: 165000 sat to bcrt1qp5xhfxjqzqv6qtf5mmjmxsn50a27rle5zegw42jnur38vuzl9akszwyjxf\n",
     "digests": [
       "946d78f3e5de427b033471ef9af33b02f4310f24760490900fdd619c1885f694",
-      "9dc9bf91aaeb71d34e6fdcf78d07e97e58024cb7c5476231b788500083b5e874"
+      "65194a5f3031936e48a079609d2638b70fdca34d5ccb64de97c1087185f5f99b"
     ],
     "coverage": [
       "descriptor-wsh-and-v"
@@ -1079,10 +1079,10 @@
   },
   "spend-hot-wsh-or-i": {
     "vault": "destination-wsh-or-i",
-    "display": "vault 3349b55dafa5aea3bfad2bc42624d5d38f44ebf581bfaea0d28719d60ea337b7 authorization (caller hint; the sealed state is authority)\nprimary hot-destination transaction: 5000 sat fee, 100000 sat leaving the vault, 1 input(s)\n  output 0: 100000 sat to bc1qf7eh458hdlztqyqjqx3vphqd40xdmamnr6udv7fc0v8cfr6c8v6s7qkpcg\n  output 1: 65000 sat to bc1qfg9u3ac3d4w5j9t54zmqu2agjkl7h0n0cpqh6rkxtc26am6gnaescjhpap (vault change)\nescape-destination transaction: 5000 sat fee, 165000 sat leaving the vault, 1 input(s)\n  output 0: 165000 sat to bc1qpdgm4u9sdr6at9rdf0zy0tx632c7q0fnm5rcl9\n",
+    "display": "vault 3349b55dafa5aea3bfad2bc42624d5d38f44ebf581bfaea0d28719d60ea337b7 authorization (caller hint; the sealed state is authority)\nprimary hot-destination transaction: 5000 sat fee, 100000 sat leaving the vault, 1 input(s)\n  output 0: 100000 sat to bc1qf7eh458hdlztqyqjqx3vphqd40xdmamnr6udv7fc0v8cfr6c8v6s7qkpcg\n  output 1: 65000 sat to bc1qfg9u3ac3d4w5j9t54zmqu2agjkl7h0n0cpqh6rkxtc26am6gnaescjhpap (vault change)\nescape-destination transaction: 5000 sat fee, 165000 sat leaving the vault, 1 input(s)\n  output 0: 165000 sat to bc1qp5xhfxjqzqv6qtf5mmjmxsn50a27rle5zegw42jnur38vuzl9aksclcmfu\n",
     "digests": [
       "aa297f1aa302e878cec91e3b8c69a2e7dc4e1412c6fb8895bcd56efba0e932c5",
-      "9dc9bf91aaeb71d34e6fdcf78d07e97e58024cb7c5476231b788500083b5e874"
+      "65194a5f3031936e48a079609d2638b70fdca34d5ccb64de97c1087185f5f99b"
     ],
     "coverage": [
       "descriptor-wsh-or-i"
@@ -1090,10 +1090,10 @@
   },
   "spend-hot-sh-wpkh": {
     "vault": "destination-sh-wpkh",
-    "display": "vault 3349b55dafa5aea3bfad2bc42624d5d38f44ebf581bfaea0d28719d60ea337b7 authorization (caller hint; the sealed state is authority)\nprimary hot-destination transaction: 5000 sat fee, 100000 sat leaving the vault, 1 input(s)\n  output 0: 100000 sat to 2NCsQydEJjMA5e9KHbb6enzKbgMAgkdjBRh\n  output 1: 65000 sat to bcrt1qfg9u3ac3d4w5j9t54zmqu2agjkl7h0n0cpqh6rkxtc26am6gnaeszrtgj5 (vault change)\nescape-destination transaction: 5000 sat fee, 165000 sat leaving the vault, 1 input(s)\n  output 0: 165000 sat to bcrt1qpdgm4u9sdr6at9rdf0zy0tx632c7q0fnnmpxnl\n",
+    "display": "vault 3349b55dafa5aea3bfad2bc42624d5d38f44ebf581bfaea0d28719d60ea337b7 authorization (caller hint; the sealed state is authority)\nprimary hot-destination transaction: 5000 sat fee, 100000 sat leaving the vault, 1 input(s)\n  output 0: 100000 sat to 2NCsQydEJjMA5e9KHbb6enzKbgMAgkdjBRh\n  output 1: 65000 sat to bcrt1qfg9u3ac3d4w5j9t54zmqu2agjkl7h0n0cpqh6rkxtc26am6gnaeszrtgj5 (vault change)\nescape-destination transaction: 5000 sat fee, 165000 sat leaving the vault, 1 input(s)\n  output 0: 165000 sat to bcrt1qp5xhfxjqzqv6qtf5mmjmxsn50a27rle5zegw42jnur38vuzl9akszwyjxf\n",
     "digests": [
       "dfdb4399300e9ddd754d31512a2fbbdf713384b67f14de8d269c6ceb4d3a88e8",
-      "9dc9bf91aaeb71d34e6fdcf78d07e97e58024cb7c5476231b788500083b5e874"
+      "65194a5f3031936e48a079609d2638b70fdca34d5ccb64de97c1087185f5f99b"
     ],
     "coverage": [
       "descriptor-sh-wpkh"
@@ -1101,10 +1101,10 @@
   },
   "spend-hot-sh-wsh": {
     "vault": "destination-sh-wsh",
-    "display": "vault 3349b55dafa5aea3bfad2bc42624d5d38f44ebf581bfaea0d28719d60ea337b7 authorization (caller hint; the sealed state is authority)\nprimary hot-destination transaction: 5000 sat fee, 100000 sat leaving the vault, 1 input(s)\n  output 0: 100000 sat to 2N6ZngRU7HZvz6kwXjo75rF5TEa8pfE96mz\n  output 1: 65000 sat to tb1qfg9u3ac3d4w5j9t54zmqu2agjkl7h0n0cpqh6rkxtc26am6gnaes06pw8w (vault change)\nescape-destination transaction: 5000 sat fee, 165000 sat leaving the vault, 1 input(s)\n  output 0: 165000 sat to tb1qpdgm4u9sdr6at9rdf0zy0tx632c7q0fn3jctyk\n",
+    "display": "vault 3349b55dafa5aea3bfad2bc42624d5d38f44ebf581bfaea0d28719d60ea337b7 authorization (caller hint; the sealed state is authority)\nprimary hot-destination transaction: 5000 sat fee, 100000 sat leaving the vault, 1 input(s)\n  output 0: 100000 sat to 2N6ZngRU7HZvz6kwXjo75rF5TEa8pfE96mz\n  output 1: 65000 sat to tb1qfg9u3ac3d4w5j9t54zmqu2agjkl7h0n0cpqh6rkxtc26am6gnaes06pw8w (vault change)\nescape-destination transaction: 5000 sat fee, 165000 sat leaving the vault, 1 input(s)\n  output 0: 165000 sat to tb1qp5xhfxjqzqv6qtf5mmjmxsn50a27rle5zegw42jnur38vuzl9aks0hw5nn\n",
     "digests": [
       "a564bffa6f07ab7f6efdac4da130db79a276063afda01d59f8cd607ab22af77f",
-      "9dc9bf91aaeb71d34e6fdcf78d07e97e58024cb7c5476231b788500083b5e874"
+      "65194a5f3031936e48a079609d2638b70fdca34d5ccb64de97c1087185f5f99b"
     ],
     "coverage": [
       "descriptor-sh-wsh"
@@ -1112,10 +1112,10 @@
   },
   "spend-hot-sh-sortedmulti": {
     "vault": "destination-sh-sortedmulti",
-    "display": "vault 3349b55dafa5aea3bfad2bc42624d5d38f44ebf581bfaea0d28719d60ea337b7 authorization (caller hint; the sealed state is authority)\nprimary hot-destination transaction: 5000 sat fee, 100000 sat leaving the vault, 1 input(s)\n  output 0: 100000 sat to 3CXRGPqSyTDyTf7LLQLz4MsMR9XrhF87mR\n  output 1: 65000 sat to bc1qfg9u3ac3d4w5j9t54zmqu2agjkl7h0n0cpqh6rkxtc26am6gnaescjhpap (vault change)\nescape-destination transaction: 5000 sat fee, 165000 sat leaving the vault, 1 input(s)\n  output 0: 165000 sat to bc1qpdgm4u9sdr6at9rdf0zy0tx632c7q0fnm5rcl9\n",
+    "display": "vault 3349b55dafa5aea3bfad2bc42624d5d38f44ebf581bfaea0d28719d60ea337b7 authorization (caller hint; the sealed state is authority)\nprimary hot-destination transaction: 5000 sat fee, 100000 sat leaving the vault, 1 input(s)\n  output 0: 100000 sat to 3CXRGPqSyTDyTf7LLQLz4MsMR9XrhF87mR\n  output 1: 65000 sat to bc1qfg9u3ac3d4w5j9t54zmqu2agjkl7h0n0cpqh6rkxtc26am6gnaescjhpap (vault change)\nescape-destination transaction: 5000 sat fee, 165000 sat leaving the vault, 1 input(s)\n  output 0: 165000 sat to bc1qp5xhfxjqzqv6qtf5mmjmxsn50a27rle5zegw42jnur38vuzl9aksclcmfu\n",
     "digests": [
       "6f12312e82e6735a660249c99b025d722ba3f10ad2e77af79676ab83efe45482",
-      "9dc9bf91aaeb71d34e6fdcf78d07e97e58024cb7c5476231b788500083b5e874"
+      "65194a5f3031936e48a079609d2638b70fdca34d5ccb64de97c1087185f5f99b"
     ],
     "coverage": [
       "descriptor-sh-sortedmulti"
@@ -1123,10 +1123,10 @@
   },
   "spend-hot-bare-pk": {
     "vault": "destination-bare-pk",
-    "display": "vault 3349b55dafa5aea3bfad2bc42624d5d38f44ebf581bfaea0d28719d60ea337b7 authorization (caller hint; the sealed state is authority)\nprimary hot-destination transaction: 5000 sat fee, 100000 sat leaving the vault, 1 input(s)\n  output 0: 100000 sat to 2102139ae46a1133f1f9d23f25efba0f6dd87bf7ddaf568a5fb9e0a3bfda73176237ac\n  output 1: 65000 sat to bc1qfg9u3ac3d4w5j9t54zmqu2agjkl7h0n0cpqh6rkxtc26am6gnaescjhpap (vault change)\nescape-destination transaction: 5000 sat fee, 165000 sat leaving the vault, 1 input(s)\n  output 0: 165000 sat to bc1qpdgm4u9sdr6at9rdf0zy0tx632c7q0fnm5rcl9\n",
+    "display": "vault 3349b55dafa5aea3bfad2bc42624d5d38f44ebf581bfaea0d28719d60ea337b7 authorization (caller hint; the sealed state is authority)\nprimary hot-destination transaction: 5000 sat fee, 100000 sat leaving the vault, 1 input(s)\n  output 0: 100000 sat to 2102139ae46a1133f1f9d23f25efba0f6dd87bf7ddaf568a5fb9e0a3bfda73176237ac\n  output 1: 65000 sat to bc1qfg9u3ac3d4w5j9t54zmqu2agjkl7h0n0cpqh6rkxtc26am6gnaescjhpap (vault change)\nescape-destination transaction: 5000 sat fee, 165000 sat leaving the vault, 1 input(s)\n  output 0: 165000 sat to bc1qp5xhfxjqzqv6qtf5mmjmxsn50a27rle5zegw42jnur38vuzl9aksclcmfu\n",
     "digests": [
       "79b23a4b31476c9a417e31a012d45f98ce208aa215169d4829b23a209f93dd93",
-      "9dc9bf91aaeb71d34e6fdcf78d07e97e58024cb7c5476231b788500083b5e874"
+      "65194a5f3031936e48a079609d2638b70fdca34d5ccb64de97c1087185f5f99b"
     ],
     "coverage": [
       "descriptor-bare-pk"
@@ -1134,10 +1134,10 @@
   },
   "spend-hot-bare-pkh": {
     "vault": "destination-bare-pkh",
-    "display": "vault 3349b55dafa5aea3bfad2bc42624d5d38f44ebf581bfaea0d28719d60ea337b7 authorization (caller hint; the sealed state is authority)\nprimary hot-destination transaction: 5000 sat fee, 100000 sat leaving the vault, 1 input(s)\n  output 0: 100000 sat to muwRVvfxgDqtyFucR1QdaEfri7n4bXj2ro\n  output 1: 65000 sat to bcrt1qfg9u3ac3d4w5j9t54zmqu2agjkl7h0n0cpqh6rkxtc26am6gnaeszrtgj5 (vault change)\nescape-destination transaction: 5000 sat fee, 165000 sat leaving the vault, 1 input(s)\n  output 0: 165000 sat to bcrt1qv8vfkfxys6wzw9rdkpkz9qk305d48u8fpzpqyp\n",
+    "display": "vault 3349b55dafa5aea3bfad2bc42624d5d38f44ebf581bfaea0d28719d60ea337b7 authorization (caller hint; the sealed state is authority)\nprimary hot-destination transaction: 5000 sat fee, 100000 sat leaving the vault, 1 input(s)\n  output 0: 100000 sat to muwRVvfxgDqtyFucR1QdaEfri7n4bXj2ro\n  output 1: 65000 sat to bcrt1qfg9u3ac3d4w5j9t54zmqu2agjkl7h0n0cpqh6rkxtc26am6gnaeszrtgj5 (vault change)\nescape-destination transaction: 5000 sat fee, 165000 sat leaving the vault, 1 input(s)\n  output 0: 165000 sat to bcrt1qhuhvzf2plqkz6lft53kgf70javx7nl03jttsqfc340r3m9ppn2lspwcdln\n",
     "digests": [
       "5f7d380ab6b4b31e8336d0921fa253611023cd979f0a1689db6ced5bf23310fc",
-      "c7570256eebb9dd24ab16caece68259a9df2351ed7eb686a7dbc51d46da5497d"
+      "51be2c8f90e291f3177f24f0704e6f2c9023eb9bc27ceb4ae098f42ff7d2bb25"
     ],
     "coverage": [
       "descriptor-bare-pkh"
@@ -1145,10 +1145,10 @@
   },
   "spend-hot-bare-multi": {
     "vault": "destination-bare-multi",
-    "display": "vault 3349b55dafa5aea3bfad2bc42624d5d38f44ebf581bfaea0d28719d60ea337b7 authorization (caller hint; the sealed state is authority)\nprimary hot-destination transaction: 5000 sat fee, 100000 sat leaving the vault, 1 input(s)\n  output 0: 100000 sat to 5121033bb9aec1f1eb9ec7fa735fc4fcd0ab7c7b00f024a9728087f745ddaa42583d112102bc82dd73e5161dba0884a36f2080d682ffc274bf62fca8f9eb0aadf82a8d733c21027461f371914ab32671045a155d9831ea8793d77cd59592c4340f86cbc18347b553ae\n  output 1: 65000 sat to bc1qfg9u3ac3d4w5j9t54zmqu2agjkl7h0n0cpqh6rkxtc26am6gnaescjhpap (vault change)\nescape-destination transaction: 5000 sat fee, 165000 sat leaving the vault, 1 input(s)\n  output 0: 165000 sat to bc1qpdgm4u9sdr6at9rdf0zy0tx632c7q0fnm5rcl9\n",
+    "display": "vault 3349b55dafa5aea3bfad2bc42624d5d38f44ebf581bfaea0d28719d60ea337b7 authorization (caller hint; the sealed state is authority)\nprimary hot-destination transaction: 5000 sat fee, 100000 sat leaving the vault, 1 input(s)\n  output 0: 100000 sat to 5121033bb9aec1f1eb9ec7fa735fc4fcd0ab7c7b00f024a9728087f745ddaa42583d112102bc82dd73e5161dba0884a36f2080d682ffc274bf62fca8f9eb0aadf82a8d733c21027461f371914ab32671045a155d9831ea8793d77cd59592c4340f86cbc18347b553ae\n  output 1: 65000 sat to bc1qfg9u3ac3d4w5j9t54zmqu2agjkl7h0n0cpqh6rkxtc26am6gnaescjhpap (vault change)\nescape-destination transaction: 5000 sat fee, 165000 sat leaving the vault, 1 input(s)\n  output 0: 165000 sat to bc1qp5xhfxjqzqv6qtf5mmjmxsn50a27rle5zegw42jnur38vuzl9aksclcmfu\n",
     "digests": [
       "bdbaa0f7dcf6b348e6a85b3ba1c5ad50300652793d60a68d698baefd31a8ff6d",
-      "9dc9bf91aaeb71d34e6fdcf78d07e97e58024cb7c5476231b788500083b5e874"
+      "65194a5f3031936e48a079609d2638b70fdca34d5ccb64de97c1087185f5f99b"
     ],
     "coverage": [
       "descriptor-bare-multi"
@@ -1156,10 +1156,10 @@
   },
   "spend-hot-bare-sortedmulti": {
     "vault": "destination-bare-sortedmulti",
-    "display": "vault 3349b55dafa5aea3bfad2bc42624d5d38f44ebf581bfaea0d28719d60ea337b7 authorization (caller hint; the sealed state is authority)\nprimary hot-destination transaction: 5000 sat fee, 100000 sat leaving the vault, 1 input(s)\n  output 0: 100000 sat to 5221027461f371914ab32671045a155d9831ea8793d77cd59592c4340f86cbc18347b52102bc82dd73e5161dba0884a36f2080d682ffc274bf62fca8f9eb0aadf82a8d733c21033bb9aec1f1eb9ec7fa735fc4fcd0ab7c7b00f024a9728087f745ddaa42583d1153ae\n  output 1: 65000 sat to tb1qfg9u3ac3d4w5j9t54zmqu2agjkl7h0n0cpqh6rkxtc26am6gnaes06pw8w (vault change)\nescape-destination transaction: 5000 sat fee, 165000 sat leaving the vault, 1 input(s)\n  output 0: 165000 sat to tb1qpdgm4u9sdr6at9rdf0zy0tx632c7q0fn3jctyk\n",
+    "display": "vault 3349b55dafa5aea3bfad2bc42624d5d38f44ebf581bfaea0d28719d60ea337b7 authorization (caller hint; the sealed state is authority)\nprimary hot-destination transaction: 5000 sat fee, 100000 sat leaving the vault, 1 input(s)\n  output 0: 100000 sat to 5221027461f371914ab32671045a155d9831ea8793d77cd59592c4340f86cbc18347b52102bc82dd73e5161dba0884a36f2080d682ffc274bf62fca8f9eb0aadf82a8d733c21033bb9aec1f1eb9ec7fa735fc4fcd0ab7c7b00f024a9728087f745ddaa42583d1153ae\n  output 1: 65000 sat to tb1qfg9u3ac3d4w5j9t54zmqu2agjkl7h0n0cpqh6rkxtc26am6gnaes06pw8w (vault change)\nescape-destination transaction: 5000 sat fee, 165000 sat leaving the vault, 1 input(s)\n  output 0: 165000 sat to tb1qp5xhfxjqzqv6qtf5mmjmxsn50a27rle5zegw42jnur38vuzl9aks0hw5nn\n",
     "digests": [
       "5600e8b3abc364265369c5ca3507a7ef64e63caff1f6f40f6cfbf3925bf0b138",
-      "9dc9bf91aaeb71d34e6fdcf78d07e97e58024cb7c5476231b788500083b5e874"
+      "65194a5f3031936e48a079609d2638b70fdca34d5ccb64de97c1087185f5f99b"
     ],
     "coverage": [
       "descriptor-bare-sortedmulti"
@@ -1167,12 +1167,12 @@
   },
   "spend-escape-several-outputs": {
     "vault": "destination-wpkh",
-    "display": "vault 3349b55dafa5aea3bfad2bc42624d5d38f44ebf581bfaea0d28719d60ea337b7 authorization (caller hint; the sealed state is authority)\nprimary hot-destination transaction: 5000 sat fee, 100000 sat leaving the vault, 2 input(s)\n  output 0: 100000 sat to bc1qn596lhfeudhc4rxmlzf7w6a9nfrgc093guzmq2\n  output 1: 130000 sat to bc1qfg9u3ac3d4w5j9t54zmqu2agjkl7h0n0cpqh6rkxtc26am6gnaescjhpap (vault change)\nescape-destination transaction: 4000 sat fee, 231000 sat leaving the vault, 2 input(s)\n  output 0: 100000 sat to bc1qv8vfkfxys6wzw9rdkpkz9qk305d48u8ffdr7gm\n  output 1: 81000 sat to bc1qe8mk4wajpjdhnh6592gn66vsr6537yjcdw5gn7\n  output 2: 50000 sat to bc1qv8vfkfxys6wzw9rdkpkz9qk305d48u8ffdr7gm\n",
+    "display": "vault 3349b55dafa5aea3bfad2bc42624d5d38f44ebf581bfaea0d28719d60ea337b7 authorization (caller hint; the sealed state is authority)\nprimary hot-destination transaction: 5000 sat fee, 100000 sat leaving the vault, 2 input(s)\n  output 0: 100000 sat to bc1qn596lhfeudhc4rxmlzf7w6a9nfrgc093guzmq2\n  output 1: 130000 sat to bc1qfg9u3ac3d4w5j9t54zmqu2agjkl7h0n0cpqh6rkxtc26am6gnaescjhpap (vault change)\nescape-destination transaction: 4000 sat fee, 231000 sat leaving the vault, 2 input(s)\n  output 0: 100000 sat to bc1qhuhvzf2plqkz6lft53kgf70javx7nl03jttsqfc340r3m9ppn2lsmlyysx\n  output 1: 81000 sat to bc1qmmrmkd0hh6mxmlwm8rhqlzhtzdgt62w7azecqwnh7kvy44cc6ljssgdwxg\n  output 2: 50000 sat to bc1qhuhvzf2plqkz6lft53kgf70javx7nl03jttsqfc340r3m9ppn2lsmlyysx\n",
     "digests": [
       "c37259d5c46bc8ab1da91885bdf38c1009725440d7b8c8d39cf427136de19421",
       "527e8639ec5809f93972522e9efbbe523c05071ab815aa124624f98daa9e9884",
-      "619b9cba3b54f9392ac1f0b78e195678fc592c6c6faa60e38ed00f3f3200c3bd",
-      "b67a9c413265fb3a9b0bec735cbd6b5e40f8d059174b7bf1a468397732a7fe7d"
+      "e896cd9e45d6a071649aaac092496df46c4db56197182db559e9012cd52ea805",
+      "af30d145a11e2c94fb1ba92258a3e93f533441f4b746a2bf1fea72ae67471f5c"
     ],
     "coverage": [
       "inclusive-bound",
@@ -1240,12 +1240,12 @@
   },
   "vault-3-of-5-bitcoin-spend": {
     "vault": "vault-3-of-5-bitcoin",
-    "display": "vault f52b18a7d558c4b75f22b56e68e468817d5fa3c82e0059c8ac13c4749897d35b authorization (caller hint; the sealed state is authority)\nprimary hot-destination transaction: 500 sat fee, 100000 sat leaving the vault, 2 input(s)\n  output 0: 100000 sat to bc1qnjcyurk5gguqcgtupl76a5pjv3fknk42jsryf0\n  output 1: 699500 sat to bc1qatdwylhg5sseswkha08h38fsf86wtu3th7uaup30kj8qw2jathmsqd979f (vault change)\nescape-destination transaction: 500 sat fee, 799500 sat leaving the vault, 2 input(s)\n  output 0: 799500 sat to bc1qa65v2r2mdfnkd2t5d6hcqr6cdhzgxxqkcggs9x\n",
+    "display": "vault f52b18a7d558c4b75f22b56e68e468817d5fa3c82e0059c8ac13c4749897d35b authorization (caller hint; the sealed state is authority)\nprimary hot-destination transaction: 500 sat fee, 100000 sat leaving the vault, 2 input(s)\n  output 0: 100000 sat to bc1qnjcyurk5gguqcgtupl76a5pjv3fknk42jsryf0\n  output 1: 699500 sat to bc1qatdwylhg5sseswkha08h38fsf86wtu3th7uaup30kj8qw2jathmsqd979f (vault change)\nescape-destination transaction: 500 sat fee, 799500 sat leaving the vault, 2 input(s)\n  output 0: 799500 sat to bc1q8aqd5hjcrkx6t4rtarvfamjeuwpgk3xj7jcm4l5ku308lrpcqpvswuuck6\n",
     "digests": [
       "1ab48280765130f4e7be82588efbc022b04ef8b590fa1bfae89724dd807ec901",
       "15c003cc42272d2f85bdbe6503a73a4fe0ac42f1e3314debe1cb489251806f57",
-      "0613924c623b76b1545ba6e98da91d2635c1e8c7474d3affe270fed75925686b",
-      "af40355541789bb1dc74175fab44fecfa9d7e605a3ab55ba2d2d5fcfd4ab7a6d"
+      "79ed9771704cd128d1e740445fd7ac6664b05a81651cd327deeba481e28bec87",
+      "ba38213b0b15f9118cf4bee631a83b900348d4b8ae9a23b17dbde1ac1e8072ac"
     ],
     "coverage": []
   },

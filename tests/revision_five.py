@@ -8,6 +8,7 @@ from copy import deepcopy
 import json
 import os
 from pathlib import Path
+import re
 import struct
 import subprocess
 import sys
@@ -98,6 +99,47 @@ def verify(directory, expected=None):
              f"revision-5 manifest expected {expected}, got {outcome.stderr!r}")
 
 
+ONE_KEY, NO_LOCK = "one key alone can spend from it", "it can be spent without a relative lock of fourteen days"
+LOCKED = "wsh(and_v(v:older({}),multi(2,A,B,C)))"
+# CNF-196: descriptors by the answers that are yes. `and_n(X,Y)` is how MAN-39 renders `andor(X,Y,0)`.
+ESCAPE_WALLETS = {
+    (ONE_KEY, NO_LOCK): ("wpkh(A)", "tr(A)", "tr(A,multi_a(2,B,C))", "wsh(sortedmulti(2,A,A,B))", "wsh(t:or_c(pk(A),v:pk(B)))"),
+    (ONE_KEY,): ("wsh(and_v(v:older(2016),pk(A)))",
+                 "wsh(or_i(and_v(v:older(2016),multi(2,A,B)),and_v(v:older(52560),pk(C))))",
+                 f"wsh(and_v(v:older(2016),and_v(v:sha256({'5a' * 32}),pk(A))))", "wsh(and_v(v:older(2016),or_b(pk(A),s:pk(B))))"),
+    (NO_LOCK,): ("wsh(sortedmulti(2,A,B,C))", "sh(wsh(sortedmulti(2,A,B,C)))", "wsh(and_v(v:after(2000000000),multi(2,A,B,C)))",
+                 "wsh(or_i(and_v(v:older(2016),multi(2,A,B)),multi(2,C,D)))",
+                 "wsh(or_i(multi(2,C,D),and_v(v:older(2016),multi(2,A,B))))",
+                 "wsh(or_d(multi(2,A,B),and_v(v:older(2016),multi(2,C,D))))",
+                 "wsh(andor(multi(2,A,B),older(2016),multi(2,C,D)))", "wsh(and_v(or_c(pk(A),v:older(2016)),multi(2,B,C)))",
+                 "wsh(thresh(3,pk(A),s:pk(B),s:pk(C),sln:older(2016)))",
+                 *(LOCKED.format(lock) for lock in (2015, 65536, 67551, 4196666))),
+    (): (*(LOCKED.format(lock) for lock in (2016, 65535, 67552, 4196667)), "wsh(and_n(multi(2,A,B,C),older(2016)))",
+         "wsh(and_v(v:older(2016),thresh(2,pk(A),s:pk(B),s:pk(C))))",
+         "wsh(and_v(v:older(2016),t:or_c(multi(2,A,B),v:multi(2,C,D))))")}
+
+
+def escape_refusal(answers):
+    return "escape-wallet: mainnet refuses this escape wallet: " + ", and ".join(answers) if answers else None
+
+
+def escape_wallets(root, m):
+    """CNF-196, offline: mainnet names each answer that is yes, and signet takes every wallet."""
+    for network in ("bitcoin", "signet"):
+        keys = {name: c.destination([], 0, network != "bitcoin").expression for name in "ABCDE"}
+        write = lambda text: c.checksum(re.sub(r"\b[A-E]\b", lambda name: keys[name[0]], text))
+        for answers, texts in ESCAPE_WALLETS.items():
+            for index, text in enumerate(texts):
+                case = deepcopy(m) | {"network": network, "escape_descriptor": write(text), "hot_allowlist": [write("wpkh(E)")]}
+                seal(case)
+                folder = root / f"escape-{network}-{len(answers)}-{answers[:1] == (NO_LOCK,)}-{index}"
+                artifacts(folder, case)
+                try:
+                    verify(folder, escape_refusal(answers) if network == "bitcoin" else None)
+                except ValueError as error:
+                    raise ValueError(f"CNF-196 {network} {text}: {error}") from None
+
+
 def assembled(root, m):
     assembly = deepcopy(m)
     for node in assembly["nodes"]:
@@ -108,7 +150,7 @@ def assembled(root, m):
 
 def published_manifest(root):
     """WIR-34's manifest vector: the published fields give the published preimage and digest, and
-    both the verifier and the node report that digest for the set sealed over them."""
+    the node's reader gives that digest. It is no vault for mainnet: its escape wallet is one key."""
     vector = PUBLISHED["descriptor_manifest"]
     *hot, escape = (group["canonical"] for group in vector["descriptors"])
     stated = vector["manifest"]
@@ -123,8 +165,7 @@ def published_manifest(root):
              m["manifest_hash"] == vector["manifest_hash"], "published manifest vector does not reproduce")
     folder = root / "published"
     artifacts(folder, m)
-    c.insist(verify(folder)["manifest_hash"] == vector["manifest_hash"],
-             "the verifier reports another digest for the published manifest")
+    verify(folder, escape_refusal((ONE_KEY, NO_LOCK)))
     assembled(folder, m)
     configs(folder, m, {"valid": {}})
     return m
@@ -137,8 +178,9 @@ def published_locks(root, m):
     reasons = {0x400000: "template:zero-lock", 0x410001: "template:lock-too-large", 1: "template:height-lock",
                30375: "template:height-lock", 0x80400001: "descriptor:unsupported", 0: "descriptor:unsupported"}
     c.insist(set(reasons) == set(vector["refused"]) and vector["accepted"], "the published refused locks changed")
+    strong = re.sub(r"\b[ABC]\b", lambda _: c.destination([], 0, False).expression, LOCKED.format(2016))
     for lock in vector["accepted"] + vector["refused"]:
-        case = deepcopy(m)
+        case = deepcopy(m) | {"escape_descriptor": c.checksum(strong)}
         case.update(vault_descriptor=c.checksum(vector["template"].replace("{lock}", str(lock))), recovery_timelock=lock)
         seal(case)
         folder = root / f"published-lock-{lock}"
@@ -343,5 +385,6 @@ if __name__ == "__main__":
         m = manifest_cases(root)
         configs(root, m, {"valid": {}, "bad-local": {"hold_secs": 600}})
         published_locks(root, published_manifest(root))
+        escape_wallets(root, m)
         wires(root)
         subprocess.run([BIN / "node-test", "revision-five", root], check=True)

@@ -114,7 +114,9 @@ def compile_script(tree, resolve):
 def script_at(tree, branch=0, index=0):
     return compile_script(tree, lambda key: key.at(branch, index))
 
-RANGED = ("wpkh", Key(101, (2, 3), "*", True, "[12345678/84'/0'/0']"))
+# An escape wallet that `MAN-51` admits on mainnet.
+RANGED = ("wsh", ("and_v", ("v", ("older", 2016)), ("multi", 2, *(
+    Key(scalar, (2, 3), "*", True, f"[{scalar:08x}/84'/0'/0']") for scalar in (101, 108, 109)))))
 
 TWO_PATHS = ("wpkh", Key(102, ((0, 1), 7), "*", True))
 THREE_PATHS = ("wsh", ("multi", 2, Key(103, (4, (0, 1, 2)), "*", True),
@@ -125,7 +127,7 @@ HOT = ("wpkh", Key(107))
 UNSORTED = tuple(sorted((Key(110), Key(111), Key(112)), key=lambda key: point(key.scalar), reverse=True))
 
 FORMS = {
-    "wpkh": ("bitcoin", RANGED, 0, 0),
+    "wpkh": ("bitcoin", HOT, 0, 0),
     "multipath-two": ("signet", TWO_PATHS, 1, 0),
     "multipath-three": ("regtest", THREE_PATHS, 2, 3),
     "wsh-pk": ("bitcoin", ("wsh", ("pk", Key(113, extended=True))), 0, 0),
@@ -149,7 +151,7 @@ FORMS = {
 }
 
 def seal(cases, base58check, name, network, hot, bound=3, coverage=95):
-    """A revision-5 vault: the ranged Escape cosigner plus the given Hot destinations."""
+    """A revision-5 vault: the ranged Escape wallet plus the given Hot destinations."""
     def descriptor(tree):
         return cases.checksummed(render(tree, network, base58check))
 
@@ -161,8 +163,8 @@ def seal(cases, base58check, name, network, hot, bound=3, coverage=95):
 
 def vaults(cases, base58check):
     """Each destination form is a Hot allowlist entry beside the plain Hot key.
-    The Escape is always the ranged cosigner that `MAN-28` admits."""
+    The Escape is always the ranged wallet that `MAN-28` admits."""
     for name, (network, tree, _, _) in FORMS.items():
         seal(cases, base58check, "destination-" + name, network,
-             (HOT,) if tree == RANGED else (tree, HOT), bound=0 if tree == FIXED else 3)
+             tuple({tree, HOT}), bound=0 if tree == FIXED else 3)
     seal(cases, base58check, "destination-coverage-floor", "bitcoin", (HOT,), coverage=51)

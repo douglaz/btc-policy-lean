@@ -629,6 +629,16 @@ patterns = ["Verifier/StrictJson.lean", "Verifier/ArtifactSchema.lean"]
 controls = ["integer-range-widened"]
 
 [[entry]]
+patterns = ["Verifier/EscapeWallet.lean"]
+targets = ["btc-policy-verify", "btc-policy-operator", "btc-policy-node", "node-test"]
+checks = ["revision-five", "node-hardware"]
+
+[[entry]]
+patterns = ["Verifier/EscapeWallet.lean", "Verifier/DescriptorGrammar.lean", "tests/revision_five.py"]
+controls = ["escape-wallet-else-ignored", "escape-wallet-lock-plain"]
+full = "The escape wallet controls rebuild the installed programs in isolation."
+
+[[entry]]
 patterns = ["Verifier/DescriptorGrammar.lean"]
 controls = ["descriptor-depth-widened", "miniscript-type-unchecked"]
 
@@ -1070,6 +1080,6 @@ patterns = ["Node/SetupWire.lean", "Node/Guardian.lean", "Node/Server.lean", "No
             "tests/node/setup_checks.py", "tests/node/setup_wire.py", "tests/vectors/setup/**"]
 targets = ["btc-policy-node", "btc-policy-operator", "node-test"]
 checks = ["node-setup", "node-record"]
-controls = ["guardian-clone-accepted", "ceremony-weak-cost-silent", "start-with-other-unsealed-values",
+controls = ["escape-wallet-guardian-skips", "guardian-clone-accepted", "ceremony-weak-cost-silent", "start-with-other-unsealed-values",
             "assembly-before-confirmation", "independence-record-unwritten", "custody-on-stdout"]
 full = "The setup transcript, TLS checks and lifecycle changes run against the exact candidate."

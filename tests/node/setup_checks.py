@@ -390,6 +390,7 @@ def real_node(root, bin, inventory):
         changed = changed.replace(old, foreign["manifest_hash"])
         c.insist(public_key not in changed and client.endorse(changed, expect=422) == {"error": "coordinator-key"},
                  "a configuration named a coordinator other than its pairing")
+        mainnet_escape(client, guardian, configuration, vault.manifest)
         client.endorse(configuration)
         client.prepare(configuration, vault.pins, attempt)
         # A correct preparation survives a malformed endorsement.
@@ -414,6 +415,26 @@ def real_node(root, bin, inventory):
             c.insist(replaced.setup.endorse(configuration, expect=422) == {"error": "member"},
                      "a replacement guardian endorsed the lost key's vault")
     print("CNF-174, CNF-175, CNF-177, CNF-192 and CNF-193: live guardian protocol passed")
+
+
+def mainnet_escape(client, guardian, configuration, manifest):
+    """CNF-196: the guardian itself refuses a mainnet configuration with a weak escape wallet and says why on its
+    screen. One with a strong escape wallet gets as far as the refusal of this test guardian's network."""
+    bare = re.sub(r"\n\[escape_operator\]\n[^\[]*", "\n", wire.unsigned(configuration))
+    keys = [c.destination([], 0, testnet=False) for _ in range(4)]
+    for weak, form in ((False, k.locked_multisig), (True, k.multisig)):
+        sealed = manifest | {"network": "bitcoin", "hot_allowlist": [keys[3].descriptor],
+                             "escape_descriptor": form([key.expression for key in keys[:3]])}
+        text = bare.replace('network = "regtest"', 'network = "bitcoin"')
+        for old, new in ((manifest["escape_descriptor"], sealed["escape_descriptor"]),
+                         (*manifest["hot_allowlist"], *sealed["hot_allowlist"]),
+                         (manifest["manifest_hash"], c.manifest_hash(sealed))):
+            text = text.replace(old, new)
+        answer = client.endorse(text, expect=422)
+        shown = os.read(guardian.process.stderr.fileno(), 65536).decode()
+        c.insist((answer == {"error": "configuration"}) is weak and
+                 ("mainnet refuses this escape wallet: it can be spent without a relative lock of fourteen days\n" in shown) is weak,
+                 f"a guardian answered a {'weak' if weak else 'strong'} mainnet escape wallet with {answer}, and showed {shown!r}")
 
 
 def wire_deadlines(root, bin, inventory):

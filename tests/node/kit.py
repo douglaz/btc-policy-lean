@@ -235,7 +235,8 @@ def refusals(root, node, operator, inventory):
         case.mkdir()
         try:
             result = ceremony(case, node, operator, inventory, ports=l.available_ports(5),
-                              backends=["127.0.0.1:8332"] * 5, network="bitcoin", flags=flags, expect=1)
+                              backends=["127.0.0.1:8332"] * 5, network="bitcoin", flags=flags, expect=1,
+                              escape_keys=3, escape_form=locked_multisig)
         except ValueError as error:
             if str(error).startswith("setup exited 0, expected 1"):
                 raise ValueError(f"mainnet endorsement passed: {label}") from None
@@ -245,7 +246,7 @@ def refusals(root, node, operator, inventory):
     case.mkdir()
     # The backend is a local fixture reporting the network string. No Bitcoin Core or peer is contacted.
     with ceremony(case, node, operator, inventory, ports=l.available_ports(5), backends=["127.0.0.1:8332"] * 5,
-                  network="bitcoin", flags=("--pilot-mainnet",)) as vault:
+                  network="bitcoin", flags=("--pilot-mainnet",), escape_keys=3, escape_form=locked_multisig) as vault:
         refused = run([operator, "test-sign", "--sealed", vault.sealed, "--key", "missing"], cwd=case, expect=1)
         c.insist(b"the built-in test signer never signs for network bitcoin" in refused.stderr,
                  "the built-in test signer took a mainnet vault")

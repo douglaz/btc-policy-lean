@@ -397,7 +397,12 @@ def custody : String :=
     "none at home. No single key may be able to spend from it, and every way to spend from it has to wait for a " ++
     "relative lock of at least 2016 blocks, about fourteen days (less is allowed on a test network): a coercer who " ++
     "holds you can have whatever you can reach, and " ++
-    "the lock gives help the time to come. This program does not check that."
+    "the lock gives help the time to come. On mainnet this program refuses an escape wallet that fails one of " ++
+    "these two. It cannot check who holds a key, or where."
+
+/-- What `MAN-51` has mainnet say to the escape wallet of this input, if it refuses it. -/
+def Spec.escapeRefusal (spec : Spec) : Option String :=
+  (DescriptorGrammar.parse spec.escape).toOption.bind fun parsed => EscapeWallet.refusal parsed.output
 
 private def clock (secs : Nat) : String :=
   let minutes := secs / 60 % 60

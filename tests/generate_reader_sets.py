@@ -161,9 +161,16 @@ class Cases:
     def good_node_keys(self, count=3):
         return sorted(self.points[i] for i in range(2, 2 + count))
 
+    def strong(self, network, first=None):
+        """An escape wallet that `MAN-51` admits: two of three keys behind fourteen days."""
+        keys = [f"[{name}]{self.extended(network, point)}/2/*" for name, point in
+                (("abad1dea/2", 34), ("abad1deb/2", 45), ("abad1dec/2", 46))]
+        return self.checksummed(f"wsh(and_v(v:older(2016),{self.multi(2, [first or keys[0], *keys[1:]])}))")
+
     def manifest(self, network):
         destination = self.checksummed(f"wpkh([deadbeef/0']{self.extended(network)}/<0;1>/*)")
-        escape = self.checksummed(f"sh(wpkh([abad1dea/2]{self.extended(network, 34)}/2/*))")
+        escape = (self.strong(network) if network == "bitcoin" else
+                  self.checksummed(f"sh(wpkh([abad1dea/2]{self.extended(network, 34)}/2/*))"))
         definite = self.checksummed(f"wpkh({self.points[35]})")
         return {
             "protocol_version": REVISION,
@@ -426,7 +433,7 @@ def wallet_network_and_nodes(c):
     c.case("network-unknown", "network:expected-bitcoin-signet-regtest", bind=False,
            edit=lambda m: m.update(network="testnet"))
     c.case("network-escape-flavor", "destination:escape:expected-xpub:got-tpub", sign_for_control=True,
-           edit=lambda m: m.update(escape_descriptor=c.checksummed(f"wpkh([abad1dea/2]{c.extended('signet', 34)}/2/*)")))
+           edit=lambda m: m.update(escape_descriptor=c.strong("signet")))
     wrong_hot = c.checksummed(f"wpkh({c.extended('bitcoin')})")
     c.case("network-hot-flavor", "destination:hot[0]:expected-tpub:got-xpub", network="signet",
            edit=lambda m: m.update(hot_allowlist=[wrong_hot]))
@@ -483,8 +490,9 @@ def wallet_network_and_nodes(c):
     # MAN-26 and MAN-28: one key expression used twice is one cosigner. Two expressions under one
     # master fingerprint are refused, and so is a Hot key under a cosigner's own extended key.
     cosigner = f"[0badcafe]{c.extended('bitcoin', 36)}/*"
-    c.case("good-repeated-cosigner", ACCEPTED, edit=lambda m: m.update(
-        escape_descriptor=c.checksummed(f"wsh(or_i(and_v(v:pk({cosigner}),older(1)),pk({cosigner})))")))
+    repeated = f"[0badcafe]{c.extended('signet', 36)}/*"
+    c.case("good-repeated-cosigner", ACCEPTED, network="signet", edit=lambda m: m.update(
+        escape_descriptor=c.checksummed(f"wsh(or_i(and_v(v:pk({repeated}),older(1)),pk({repeated})))")))
     c.case("independence-shared-fingerprint", "independence:fingerprint", sign_for_control=True, edit=lambda m: m.update(
         escape_descriptor=c.checksummed(f"wsh(sortedmulti(2,{cosigner},[0badcafe]{c.extended('bitcoin', 37)}/*))")))
     c.case("independence-hot-key", "independence:key-intersection", edit=lambda m: m.update(
@@ -641,7 +649,8 @@ def larger_vaults(cases):
                 for i, key in enumerate(keys)
             ]
             hot = cases.checksummed(f"wpkh({cases.points[35]})")
-            escape = cases.checksummed(f"wpkh([0badcafe]{cases.extended(network, 36)}/*)")
+            cosigner = f"[0badcafe]{cases.extended(network, 36)}/*"
+            escape = cases.strong(network, cosigner) if network == "bitcoin" else cases.checksummed(f"wpkh({cosigner})")
             manifest.update(t=threshold, n=count, nodes=nodes, hot_allowlist=[hot],
                             escape_descriptor=escape)
 

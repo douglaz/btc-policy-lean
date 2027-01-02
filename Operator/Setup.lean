@@ -380,6 +380,7 @@ def run (keyPath folder : String) (input bearerPath : Option String) (allowShare
       unless spec.coordinator == hexEncode pub do throw "coordinator_auth_pubkey differs from --key"
       let notes ← output out bearerPath spec.readAuth allowShared
       unless Verifier.RecoverySequence.valid spec.lock do throw "invalid recovery timelock"
+      if spec.network == "bitcoin" then if let some reason := spec.escapeRefusal then throw reason
       let record ← Ceremony.confirmLock spec
       let (spec, peers) ← pair key codes spec
       let (manifest, assembly) ← spec.manifest (peers.map fun _ => "")
@@ -392,6 +393,7 @@ def run (keyPath folder : String) (input bearerPath : Option String) (allowShare
       if let .error fault := Node.Configuration.parseUnsigned configuration.toUTF8 then throw fault.diagnostic.2
       let signatures ← peers.zipIdx.mapM fun (peer, index) => signature index peer manifest assembly configuration
       Coordinator.warn Ceremony.custody
+      if let some reason := spec.escapeRefusal then Coordinator.warn (reason ++ ".")
       for line in Ceremony.advice spec do emit line
       emit configuration
       let digest := SetupWire.checkDigest configuration.toUTF8

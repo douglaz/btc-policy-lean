@@ -125,6 +125,7 @@ NODE_CONTROLS = {
     "surfaces-pending-queue", "tls-arrival-unpinned", "tls-ber-default-admitted",
     "tls-ber-header-admitted", "tls-binding-unverified", "tls-drop-skipped",
     "tls-shared-binding-tag", "share-after-handshake", "header-deadline-after-handshake", "share-name-kept-from-startup",
+    "escape-wallet-else-ignored", "escape-wallet-lock-plain", "escape-wallet-guardian-skips",
     "artifact-limit-widened", "backup-index-any-name", "backup-index-open", "ceremony-file-mode-from-umask",
     "escape-proof-any-signers", "escape-proof-one-signer", "escape-proof-any-transaction", "left-out-wait-is-one-hour",
     "config-backend-host-name", "config-size-unbounded", "independence-record-unwritten", "query-ignored-everywhere",
@@ -430,7 +431,7 @@ def scratch_copy(root, name):
             return
         if name in NODE_RECORD_CONTROLS:
             shutil.copy2(root / "README.md", scratch / "README.md", follow_symlinks=False)
-            for dirname in ("conformance", "docs", "tests", "Tests", "tools", "S25Proofs", "S25Exhibits", "Node"):
+            for dirname in ("conformance", "docs", "tests", "Tests", "tools", "S25Proofs", "S25Exhibits", "Node", "Verifier"):
                 shutil.copytree(root / dirname, scratch / dirname, symlinks=True,
                                 ignore=shutil.ignore_patterns(".lake"))
             yield scratch
@@ -561,8 +562,8 @@ def reader_controls(plant):
          "wallet-sibling", "wallet-id-mismatch", "accepted"),
         ("condition-4", "  checkClaims m template\n", "",
          "claim-t", "template-claims-mismatch", "accepted"),
-        ("condition-5", "  let (network, _) ← checkNetwork m cold\n",
-         "  let network := 1\n",
+        ("condition-5", "  let (network, escape) ← checkNetwork m cold\n",
+         "  let (network, escape) := (1, (DescriptorGrammar.parse m.escapeDescriptor).toOption.elim (.bare .zero) (·.output))\n",
          "network-escape-flavor", "destination:escape:expected-xpub:got-tpub", "accepted"),
         ("condition-6", "  checkCoordinator m coordinator\n", "",
          "coordinator-mismatch", "coordinator-mismatch", "accepted"),
@@ -2333,6 +2334,31 @@ def node_controls(plant):
             replace_once(scratch / source, original, mutant)
             command(("lake", "build", "btc-policy-operator"), scratch)
             expect_failure((sys.executable, "-I", "tests/node/setup_checks.py", "--only", "coordinator"), scratch, diagnostic)
+
+    for name, source, original, mutant, suite, diagnostic in (
+            ("escape-wallet-lock-plain", "Verifier/EscapeWallet.lean", "≤ lock % 2 ^ 16", "≤ lock",
+             "tests/revision_five.py", "CNF-196 bitcoin wsh(and_v(v:older(65536),multi(2,A,B,C))): "),
+            ("escape-wallet-guardian-skips", "Node/Config.lean", "(validateAssembly manifest descriptor walletId coordinator)",
+             "(validateAssembly manifest descriptor walletId coordinator (cold := true))",
+             "tests/node/setup_checks.py", "a guardian answered a weak mainnet escape wallet with {'error': 'network'}"),
+    ):
+        @plant(name)
+        def run(scratch, source=source, original=original, mutant=mutant, suite=suite, diagnostic=diagnostic):
+            replace_once(scratch / source, original, mutant)
+            more = () if "revision" in suite else ("btc-policy-node", "btc-policy-operator")
+            command(("lake", "build", "btc-policy-verify", "node-test", *more), scratch)
+            expect_failure((sys.executable, "-IB", suite), scratch, diagnostic)
+
+    @plant("escape-wallet-else-ignored")
+    def run(scratch):
+        replace_once(scratch / "Verifier/DescriptorGrammar.lean",
+                     "left.opens holds met || right.opens holds met\n  | .thresh", "left.opens holds met\n  | .thresh")
+        # The proof of the first answer holds for this reading too, with one case fewer to write out.
+        replace_once(scratch / "Verifier/EscapeWallet.lean", "  case case17 condition left right => "
+                     "exact h.imp (fun both => ⟨condition both.1, left both.2⟩) right\n", "")
+        command(("lake", "build", "btc-policy-verify", "node-test"), scratch)
+        expect_failure((sys.executable, "-IB", "tests/revision_five.py"), scratch,
+                       "CNF-196 bitcoin wsh(andor(multi(2,A,B),older(2016),multi(2,C,D))): ")
 
     @plant("backup-retired-member-admitted")
     def run(scratch):

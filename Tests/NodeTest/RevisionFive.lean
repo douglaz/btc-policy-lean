@@ -25,6 +25,17 @@ private def manifest (root : System.FilePath) : IO Unit := do
     | throw (IO.userError "revision-5 endorsed startup inputs refused")
   check (hexEncode vault.manifestHash == hash) "startup manifest hash"
 
+/-- `WIR-34`'s manifest is a hash vector: `MAN-51` refuses the escape wallet that it names on mainnet. -/
+private def published (root : System.FilePath) : IO Unit := do
+  let text ← IO.FS.readFile (root / "assembly.json")
+  check (readAssembly text matches .error (.escapeWallet _)) "the published manifest was assembled"
+  let .ok assembly := readAssembly text (cold := true)
+    | throw (IO.userError "the published manifest was refused to Recovery")
+  check (hexEncode assembly.manifestHash == (← IO.FS.readFile (root / "manifest-hash.txt")).trimAscii.toString)
+    "published manifest hash"
+  check (Configuration.parseEndorsed (← read root "valid.toml") matches .error (.sharedManifest _))
+    "a guardian starts with the published manifest"
+
 private def localCheck (root : System.FilePath) : IO Unit := do
   match Configuration.parseEndorsed (← read root "bad-local.toml") with
   | .error .holdAge => pure ()
@@ -100,8 +111,7 @@ private def envelope (root : System.FilePath) : IO Unit := do
 def run (directory : String) : IO UInt32 := do
   let root := System.FilePath.mk directory
   manifest root
-  -- WIR-34: the manifest the specification publishes.
-  manifest (root / "published")
+  published (root / "published")
   localCheck root
   Tests.NodeTest.S25State.startup (root / "valid.toml")
   relay root "spend"

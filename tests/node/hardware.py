@@ -102,15 +102,21 @@ class Desk:
         self.user, self.recovery, self.guardians = people(vault)
         path = f"84'/{0 if self.network == 'bitcoin' else 1}'/0'"
         self.escape, self.hot = (Account(seed(name), path, self.network) for name in ("escape", "hot"))
+        self.beside = [Account(seed(name), path, self.network) for name in ("escape 1", "escape 2")]
         self.coordinator = c.public(seed("coordinator")).hex()
         self.sealed = None
+
+    def escaping(self, text):
+        """The escape wallet of one key, or on mainnet a wallet that `MAN-51` admits with this key in it."""
+        keys = [text, *(account.text() for account in self.beside)]
+        return k.locked_multisig([f"{key}/*" for key in keys]) if self.network == "bitcoin" else c.checksum(f"wpkh({text}/*)")
 
     def spec(self, option=True):
         """The ceremony input, with the option or with the same keys in definite form."""
         single = lambda account: c.checksum(f"wpkh({account.text()}/*)")
         policy = {name: value for name, value in c.FIXTURES.items() if name != "network" and name != "protocol_version"}
         spec = {"network": self.network, "recovery_timelock": self.vault["recovery_timelock"],
-                "coordinator_auth_pubkey": self.coordinator, "escape_descriptor": single(self.escape),
+                "coordinator_auth_pubkey": self.coordinator, "escape_descriptor": self.escaping(self.escape.text()),
                 "hot_allowlist": [single(self.hot)],
                 "policy": policy | {"max_derivation_index": 20, "max_msg_bytes": c.MAX_MSG_BYTES},
                 "guardians": [{"signing_pubkey": held.signing_pubkey, "channel_pubkey": held.channel_pubkey,
@@ -311,6 +317,23 @@ def refused(desk):
     return len(cases)
 
 
+def escape_wallets(desk):
+    """CNF-196: setup names each answer that is yes. Mainnet is refused before any pairing, and a test network warned."""
+    one, *_ = keys = [f"{account.text()}/*" for account in (desk.escape, *desk.beside)]
+    alone, early = "one key alone can spend from it", "it can be spent without a relative lock of fourteen days"
+    for descriptor, found in ((c.checksum(f"wpkh({one})"), f"{alone}, and {early}"),
+                              (c.checksum(f"wsh(and_v(v:older(2016),pk({one})))"), alone), (k.multisig(keys), early),
+                              (k.locked_multisig(keys), None)):
+        out, made = desk.setup(desk.spec(option=False) | {"escape_descriptor": descriptor})
+        said = [line for line in made.stderr.splitlines() if "mainnet refuses" in line]
+        refused = bool(found) and desk.network == "bitcoin"
+        insist((made.returncode == 1, not desk.paired, not out.exists()) == (refused,) * 3,
+               f"setup on {desk.network} with {descriptor}: exit {made.returncode}: {made.stderr[-400:]}")
+        insist(not found and not said or len(said) == 1 and said[0].endswith(
+            f"mainnet refuses this escape wallet: {found}" + "." * (not refused)) and said[0].startswith("WARNING: ") is not refused,
+            f"setup on {desk.network} said this of {descriptor}: {said}")
+
+
 def corpus(desk):
     """CNF-187: each other text of the file, with its index entry refreshed so that it reaches the check."""
     vault, n = desk.vault, len(desk.guardians)
@@ -416,7 +439,7 @@ def independence(desk):
     single = lambda text, tail="/*": c.checksum(f"wpkh({text}{tail})")
     colds = lambda *texts: spec | {"recovery_xpubs": list(texts)}
     named = lambda account, fingerprint: account.text(fingerprint=fingerprint)
-    escape = lambda text: spec | {"escape_descriptor": single(text)}
+    escape = lambda text: spec | {"escape_descriptor": desk.escaping(text)}
     hot = lambda text: spec | {"hot_allowlist": [single(text)]}
     held = desk.guardians[0]
     parent = bytes.fromhex(held.parent_pubkey)
@@ -513,8 +536,12 @@ def unshown(desk):
     vault, own = desk.vault, hints(desk.vault["user"])
     held = SimpleNamespace(user=desk.user.definite, manifest=json.loads((desk.sealed / "manifest.json").read_text()))
     ours = j.vault_script(held)
-    wallet = lambda account: b"\0\x14" + c.hash160(c.public(c.child(account.secret, account.chain, 0)[0]))
+    first = lambda account: c.public(c.child(account.secret, account.chain, 0)[0])
+    wallet = lambda account: b"\0\x14" + c.hash160(first(account))
     hot, escape = wallet(desk.hot), wallet(desk.escape)
+    if desk.network == "bitcoin":
+        keys = b"".join(b"\x21" + first(account) for account in (desk.escape, *desk.beside))
+        escape = b"\0\x20" + c.sha256(b"\x52" + keys + b"\x53\xaf\x02\xe0\x07\xb2")
     parent = l.tx_bytes(bytes(range(36)), b"\xff" * 4, [l.txout(j.COIN, ours), l.txout(j.COIN, ours)])
     coin, other = ((l.hash256(parent)[::-1].hex(), index, j.COIN) for index in (0, 1))
     sat = 10_000
@@ -638,6 +665,7 @@ def run(root, bin, vault):
     desk = Desk(folder, (bin / "btc-policy-operator").resolve(), (bin / "btc-policy-verify").resolve(), vault)
     published(desk)
     confirmed(desk)
+    escape_wallets(desk)
     counts = refused(desk), corpus(desk), independence(desk), unshown(desk)
     challenged(desk)
     if desk.network == "signet":

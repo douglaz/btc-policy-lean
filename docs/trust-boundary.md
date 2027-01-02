@@ -244,6 +244,15 @@ wildcards before the CHN-8 derivation-path refusal can apply. Condition (2) then
 origins and extended keys from the vault template. See the OVR-17 record for forms
 outside this subset and the remaining conformance gaps.
 
+## The escape wallet on mainnet
+
+On `bitcoin` the shared validator refuses an escape wallet that one cosigner alone can spend, or that can be
+spent without a relative lock of fourteen days (MAN-51). It reads public text: it takes every hash as known and every
+absolute time as past, and counts two key expressions as two cosigners. It sees nothing of who holds a key or
+where. Lean proves that an answer of no to the first question leaves no single cosigner that opens the
+descriptor under the reading, and a table of cases is the evidence that the reading is the specification's. Recovery does
+not run the check.
+
 ## Destination lookup cost
 
 Each descriptor expands in lockstep over its multipath tuples. A definite path builds

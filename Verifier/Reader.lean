@@ -1,5 +1,6 @@
 import Verifier.ArtifactSchema
 import Verifier.DescriptorGrammar
+import Verifier.EscapeWallet
 import Verifier.ManifestIndependence
 import Verifier.RecoverySequence
 import Verifier.Seal
@@ -80,6 +81,8 @@ inductive Refusal where
   | channelRepeated (index : Nat)
   | policyRange (field : String)
   | independence (reason : ManifestIndependence.Error)
+  /-- `MAN-51` on mainnet, in words that name each answer that is yes. -/
+  | escapeWallet (reason : String)
   | walletPolicy (reason : WalletPolicy.Error)
   | backupIndex (reason : IndexError)
   | manifestWidths
@@ -203,6 +206,7 @@ def Refusal.code : Refusal → String
     | .fingerprint => "fingerprint"
     | .derivation => "derivation"
     | .intersection => "key-intersection"
+  | .escapeWallet reason => "escape-wallet: " ++ reason
   | .walletPolicy reason => "wallet-policy:" ++ reason.code
   | .backupIndex reason => "backup-index:" ++ indexReason reason
   | .manifestWidths => "manifest-widths"
@@ -501,7 +505,7 @@ def validateAssembly (m : ArtifactSchema.Manifest) (descriptor wallet coordinato
   let walletId := sha256 template.descriptor.toUTF8
   checkWalletId m wallet walletId
   checkClaims m template
-  let (network, _) ← checkNetwork m cold
+  let (network, escape) ← checkNetwork m cold
   checkCoordinator m coordinator
   -- `MAN-10` names the user key and the node keys, `DOM-12` the recovery keys.
   if (template.userKey :: template.nodeKeys ++ template.recoveryKeys).contains coordinator then
@@ -513,6 +517,9 @@ def validateAssembly (m : ArtifactSchema.Manifest) (descriptor wallet coordinato
   let roles := namedRoles template coordinator
   (ManifestIndependence.check m.escapeDescriptor m.hotAllowlist roles m.maxDerivationIndex.toNat).mapError
     Refusal.independence
+  -- Recovery from the cold keys does not depend on it (`OPR-12`).
+  if !cold && m.network == "bitcoin" then
+    if let some reason := EscapeWallet.refusal escape then throw (.escapeWallet reason)
   return ⟨template, walletId, manifestHash⟩
 
 /-- `MAN-28`'s evidence for public values this validator accepted. `accounts` are the vault's keys under
@@ -565,10 +572,10 @@ def validateEndorsed (m : ArtifactSchema.Manifest) (descriptor wallet coordinato
 private def fromCheck (result : Except Refusal α) : ExceptT Refusal IO α :=
   ExceptT.mk (pure result)
 
-def readAssembly (text : String) : Except Refusal Assembly := do
+def readAssembly (text : String) (cold := false) : Except Refusal Assembly := do
   checkRevision text
   let manifest ← decodeManifest text .assembly
-  let checked ← validateAssembly manifest manifest.vaultDescriptor manifest.walletId manifest.coordinatorAuthPubkey
+  let checked ← validateAssembly manifest manifest.vaultDescriptor manifest.walletId manifest.coordinatorAuthPubkey cold
   if !manifest.manifestHash.isEmpty then checkManifestHash manifest manifest.manifestHash checked.manifestHash
   return checked
 

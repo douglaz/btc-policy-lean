@@ -499,9 +499,17 @@ def spend_cases(pair, script_at, fixtures, coins, sibling, foreign, derivation):
 def larger_vault_cases(record, accepted, vault_cases, reader, base58check):
     fixtures = runpy.run_path(str(ROOT / "tests/destination_fixtures.py"))
     hot = fixtures["script_at"](("wpkh", fixtures["Key"](35)))
-    # The ranged Escape cosigner sealed by the reader fixtures: child 0 of point 36 under chain 0x42...
-    scalar, _ = fixtures["child"](36, b"\x42" * 32, 0)
-    escape = b"\0\x14" + fixtures["hash160"](fixtures["point"](scalar))
+
+    def escape_key(scalar, *steps):
+        """A ranged Escape cosigner sealed by the reader fixtures, at index 0."""
+        chain = b"\x42" * 32
+        for step in (*steps, 0):
+            scalar, chain = fixtures["child"](scalar, chain, step)
+        return fixtures["point"](scalar)
+
+    one = b"\0\x14" + fixtures["hash160"](escape_key(36))
+    two = fixtures["compile_script"](("wsh", ("and_v", ("v", ("older", 2016)), (
+        "multi", 2, escape_key(36), escape_key(45, 2), escape_key(46, 2)))), lambda key: key)
 
     for vault, network, threshold, count in reader["LARGER_VAULTS"]:
         report = vault_cases[vault]["report"]
@@ -516,7 +524,7 @@ def larger_vault_cases(record, accepted, vault_cases, reader, base58check):
         inputs, maps = zip(*(parent(funding, i, ws) for i in range(len(amounts))))
         coins = tuple((txin, fields, amount) for txin, fields, amount in zip(inputs, maps, amounts))
         refresh = Tx(inputs, (Output(total - 500, vault_script),))
-        sweep = Tx(inputs, (Output(total - 500, escape),))
+        sweep = Tx(inputs, (Output(total - 500, two if network == "bitcoin" else one),))
         primary = Tx(inputs, (Output(100_000, hot), Output(total - 100_500, vault_script)))
         accepted(vault + "-refresh", refresh, maps, amounts, vault=vault, ws=ws)
         pairs = Pairs(record, vault_cases, ws, base58check, prefix=vault + "-spend")

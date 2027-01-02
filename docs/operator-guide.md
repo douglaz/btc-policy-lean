@@ -88,8 +88,27 @@ Set each sealed policy value deliberately. The standard Hold and duress delay ar
 each. The commitment age has to cover the Hold plus combine slack. The duress delay is a
 ceiling. A prior Hot spend in its fire window can shorten it. Setup reports the floor under
 its stated conditions, and the relative wait consensus enforces for every escape `older`.
-An `older(65536)` enforces no wait. Put escape keys on separate devices in different places
-and use a script that requires multiple keys and a relative lock on every spending path.
+An `older(65536)` enforces no wait.
+
+**What escape wallet to make.** The sweep after a duress PIN goes to this wallet, perhaps while someone
+still holds you. So nobody, you included, may be able to empty it quickly or with one key. Make three
+keys, each on a device of its own that you use for nothing else. Keep each in a different place and none
+at home. Any two of them can then spend, and only fourteen days after the coins arrived, so you can also lose
+one. That wallet has this descriptor:
+
+```text
+wsh(and_v(v:older(2016),multi(2,KEY1,KEY2,KEY3)))
+```
+
+Put in place of each `KEY` what its device exports, followed by `/0/*`: the fingerprint and path in brackets,
+then the extended public key, such as `[d34db33f/48'/0'/0'/2']xpub6E…/0/*`. Write `2016` exactly as it is: it
+is a number of blocks, about fourteen days, and some larger numbers mean a shorter wait or none.
+
+On mainnet setup, every guardian and the offline verifier refuse an escape wallet that one key can spend, or
+that can be spent without a relative lock of fourteen days, and say which of the two it is. On a test network setup only warns. Every
+wallet of a single key, every multisig without the lock and every Taproot wallet (`tr`) is refused. So is a wallet
+with a later way out for one key. No program can see who holds a key or where it lies, or whether you still
+can spend: [prove that with the keys](#9-check-a-backup) before you fund the vault.
 
 **For hardware signers.** Choose the wallet policy option before proceeding. Supply the user
 account `user_xpub` and the three `recovery_xpubs`, with their origins, in place of their

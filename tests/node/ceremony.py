@@ -773,8 +773,9 @@ def config_cases(dirpath, vault, inventory):
     add("escape-operator-credential", 14, "unknown configuration table key", operator=escape | {"credential_hex": "00" * 32})
     add("escape-operator-remote-unpinned", 119, "escape operator tls_pubkey_hex is 64 lowercase hex characters, required off loopback only",
         operator=escape | {"endpoint": "192.0.2.1:19700"})
-    main_escape, main_hot = (destination(inventory, top["max_derivation_index"], testnet=False) for _ in range(2))
-    stated, own, rows, _ = reseal_local(vault, {}, network="bitcoin", escape_descriptor=main_escape.descriptor,
+    *main_escape, main_hot = (destination(inventory, top["max_derivation_index"], testnet=False) for _ in range(4))
+    stated, own, rows, _ = reseal_local(vault, {}, network="bitcoin", escape_descriptor=checksum(
+        f"wsh(and_v(v:older(2016),multi(2,{','.join(key.expression for key in main_escape)})))"),
                                        hot_allowlist=[main_hot.descriptor])
     add("escape-operator-mainnet", 147, "escape operator is for test networks only", full=config_text(stated, own, rows, operator=escape))
     for key, status, text, value in (("max_attempts", 70, "PIN attempt limit must be 1 to 1024", 0),

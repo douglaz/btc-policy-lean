@@ -9,7 +9,7 @@
 # gate stage. Every row was read against the pinned commit.
 schema_version: 2
 specification: "Protocol v2 clean architecture specification, numeric schema revision 5"
-specification_commit: 95948d6b0b1c398d00aecedd447164509f687efe
+specification_commit: 124c302aa5dc847542e0275754f43cadce09e6c8
 profile: loopback-and-routable-regtest
 
 # Each entry names a failure message, the file that raises it, the run that
@@ -242,7 +242,7 @@ evidence:
   manifest-refusals: {run: revision-five, source: tests/revision_five.py, assertion: "revision-5 manifest expected ", plants: []}
   manifest-hash: {run: revision-five, source: tests/revision_five.py, assertion: "independent manifest hash vector drift", plants: []}
   published-manifest: {run: revision-five, source: tests/revision_five.py, assertion: "published manifest vector does not reproduce", plants: []}
-  published-verifier: {run: revision-five, source: tests/revision_five.py, assertion: "the verifier reports another digest for the published manifest", plants: []}
+  published-verifier: {run: revision-five, source: Tests/NodeTest/RevisionFive.lean, assertion: "published manifest hash", plants: []}
   published-assembly: {run: revision-five, source: Tests/NodeTest/RevisionFive.lean, assertion: "assembly manifest hash", plants: []}
   published-locks: {run: revision-five, source: tests/revision_five.py, assertion: "the published refused locks changed", plants: []}
   published-wire: {run: revision-five, source: tests/revision_five.py, assertion: "published ", plants: []}
@@ -643,6 +643,9 @@ evidence:
   setup-budget: {run: node-setup, source: tests/node/setup_checks.py, assertion: "the requested budget block", plants: [ceremony-budget-ignored]}
   setup-waits: {run: node-setup, source: tests/node/setup_checks.py, assertion: "a left-out wait is not six hours: ", plants: [left-out-wait-is-one-hour]}
   setup-custody: {run: node-setup, source: tests/node/setup_checks.py, assertion: "the custody warning was not sent to standard error", plants: [custody-on-stdout]}
+  escape-wallet-table: {run: revision-five, source: tests/revision_five.py, assertion: "CNF-196 ", plants: [escape-wallet-else-ignored, escape-wallet-lock-plain]}
+  escape-wallet-guardian: {run: node-setup, source: tests/node/setup_checks.py, assertion: "a guardian answered a ", plants: [escape-wallet-guardian-skips]}
+  escape-wallet-setup: {run: node-hardware, source: tests/node/hardware.py, assertion: "setup on ", plants: []}
   setup-lock-before-pair: {run: node-setup, source: tests/node/setup_checks.py, assertion: "a guardian was paired before the timelock confirmation", plants: [assembly-before-confirmation]}
   setup-record: {run: node-setup, source: tests/node/setup_checks.py, assertion: "independence.txt lacks a compared key", plants: [independence-record-unwritten]}
   setup-backup-public: {run: node-kit, source: tests/node/ceremony_files.py, assertion: "backup index does not name the exact files", plants: []}
@@ -723,14 +726,14 @@ requirements:
   WIR-7: {status: pass, evidence: [request-schema, relay-padding], theorems: []}
   WIR-21: {status: pass, evidence: [coordinator-digest, coordinator-vector], theorems: []}
   WIR-33: {status: pass, evidence: [key-vector, key-vector-native], theorems: []}
-  WIR-34: {status: partial, evidence: [published-manifest, published-verifier, published-assembly], theorems: [], limit: "The published fields give the published preimage and digest, and the verifier and the node report that digest. The other input spellings of each descriptor are rendered by the vector stage and not by this run."}
+  WIR-34: {status: partial, evidence: [published-manifest, published-verifier, published-assembly], theorems: [], limit: "The published fields give the published preimage and digest, and the shared reader reports that digest. Mainnet refuses the manifest itself for its escape wallet (MAN-51). The other input spellings of each descriptor are rendered by the vector stage and not by this run."}
   WIR-37: {status: pass, evidence: [published-wire, published-envelope, coordinator-vector, padded-vector, envelope-length, published-locks], theorems: []}
   MAN-2: {status: pass, evidence: [manifest-hash, manifest-refusals, verify-sealed], theorems: []}
   MAN-3: {status: partial, evidence: [config-cases, channel-header-precedence], theorems: [], limit: "The remaining assertions cover the cited behavior in the coordinator setup profile."}
   MAN-16: {status: partial, evidence: [key-scalar-range, key-vector, key-vector-native, key-redraw, key-parent-gone], theorems: [], limit: "Zero, the group order and larger values are refused and the smallest and largest valid scalars are kept unreduced. A child that BIP-32 declares invalid, at either step and for either reason, makes the guardian draw another parent secret. The system generator cannot be made to return an invalid draw, so its own second draw is not run. Locked memory and disabled core dumps are in the native code and not exercised."}
   MAN-22: {status: partial, evidence: [config-cases, carrier-vector], theorems: [], limit: "The Carrier cost is checked for two slots of equal cost and the stretch against an independent vector. The maximum over two unequal costs, a fresh salt at each process start and the single work slot shared with PIN evaluation are not tested."}
   MAN-23: {status: partial, evidence: [pin-budget-correct, pin-budget-lockout, pin-budget-charge, config-cases, ingress-refusals], theorems: [], limit: "The budget is driven at fixture times and through /sign on the test binary. That a Normal and a Duress PIN take the same path in constant time is not measured."}
-  MAN-26: {status: partial, evidence: [hardware-input-refused, hardware-shared-refused], theorems: [], limit: "The assembly's output warns that a shared seed turns duress into theft, that no single key may spend from the escape wallet and that every way to spend from it has to wait for its lock. It judges no descriptor. The preconditions of the escape descriptor are in the offline-ceremony-verifier record, with MAN-28. That each key was made on a device of its own is a step of the operator guide, which no program can see."}
+  MAN-26: {status: partial, evidence: [hardware-input-refused, hardware-shared-refused, setup-custody], theorems: [], limit: "The assembly's output warns of every escape wallet that a shared seed turns duress into theft, that no single key may spend from it and that every way to spend from it has to wait for its lock. What the descriptor itself says of the last two is MAN-51. The preconditions of the escape descriptor are in the offline-ceremony-verifier record, with MAN-28. That each key was made on a device of its own is a step of the operator guide, which no program can see."}
   SEC-37: {status: partial, evidence: [setup-attempt-health], theorems: [], limit: "Related setup evidence only. This requirement has no dedicated assertion in this run."}
   STO-9: {status: partial, evidence: [volatile-latch-first, panic-free], theorems: [Node.S25Agreement.lock_order_acyclic, Node.S25Agreement.deadline_agrees], limit: "The lock order is typed and proved acyclic over the lock ranks. That no runtime worker takes a lock is a rule of the code; no test measures it."}
   STO-13: {status: partial, evidence: [deadline-thread-independent, heartbeat-frozen], theorems: [], limit: "The lifecycle fixture refuses thread starts while the runtime starts its drivers and checks that deadline ticks continue. The fixture checks the maximum gap without measuring a hard latency bound."}
@@ -880,7 +883,7 @@ requirements:
   STO-5: {status: partial, evidence: [guardian-no-writes, setup-interface-closed], theorems: [], limit: "One guardian is traced from startup through Lockdown. No persistent latch is read or written."}
   MAN-7: {status: partial, evidence: [setup-canonical, setup-backup-canonical, config-cases], theorems: [], limit: "The fixture covers the canonical public text and local timing validation."}
   MAN-8: {status: partial, evidence: [setup-no-guardian-file, setup-backend-network], theorems: [], limit: "Core is supplied on the guardian host. Off-loopback warning output has no independent assertion."}
-  MAN-9: {status: partial, evidence: [config-cases, setup-backup-canonical], theorems: [], limit: "The timing cases and parser exercise the public checks."}
+  MAN-9: {status: partial, evidence: [config-cases, escape-wallet-setup, setup-backup-canonical], theorems: [], limit: "The timing cases and parser exercise the public checks."}
   MAN-11: {status: partial, evidence: [setup-configuration-held, setup-replacement, manifest-refusals], theorems: [], limit: "The supported case covers member endpoints and the endorsed public manifest."}
   MAN-14: {status: partial, evidence: [setup-pilot-rule, setup-backend-network], theorems: [], limit: "The local fixture checks refusal without the pilot flag and with weak PIN cost."}
   MAN-15: {status: partial, evidence: [setup-no-guardian-file, key-parent-gone, pin-heap, setup-replacement], theorems: [], limit: "The sampled heap scan and working folder check cover setup custody."}
@@ -893,7 +896,7 @@ requirements:
   MAN-25: {status: partial, evidence: [setup-host-line-bound, setup-output-pairing, setup-no-guardian-file, setup-backend-network, setup-repeat-pair], theorems: [], limit: "The local guardian receives host values before showing a code."}
   MAN-27: {status: partial, evidence: [setup-canonical, setup-waits, setup-budget], theorems: [], limit: "The JSON input and both six-hour defaults are exercised."}
   MAN-28: {status: partial, evidence: [setup-record, hardware-shared-refused, hardware-shared-recorded, hardware-ancestors-recorded], theorems: [], limit: "The evidence file records compared public keys. Physical key and device separation remain premises."}
-  MAN-29: {status: partial, evidence: [setup-confirm-first, setup-custody, setup-waits, setup-record, setup-sequence-mask], theorems: [], limit: "The warning, comparison and waits are exercised, including a sequence value of 65536 that has no effective wait."}
+  MAN-29: {status: partial, evidence: [setup-confirm-first, setup-custody, setup-waits, setup-record, setup-sequence-mask, escape-wallet-setup], theorems: [], limit: "The warning, comparison and waits are exercised, including a sequence value of 65536 that has no effective wait."}
   MAN-30: {status: partial, evidence: [setup-configuration-held, setup-retired-key, setup-confirm-first], theorems: [], limit: "The guardian retains only its most recent successfully endorsed configuration."}
   MAN-31: {status: partial, evidence: [setup-no-partial, setup-owner-modes, setup-attempt-health], theorems: [], limit: "The coordinator writes the endorsed set before sending any start."}
   MAN-32: {status: partial, evidence: [setup-output-exists, setup-owner-modes], theorems: [], limit: "Existing output is refused before pairing and public modes are checked across umasks. Interrupted staging is not yet exercised."}
@@ -904,7 +907,7 @@ requirements:
   MAN-37: {status: partial, evidence: [setup-custody, setup-confirm-first], theorems: [], limit: "Setup depends on a trusted coordinator and screen comparison."}
   MAN-38: {status: partial, evidence: [setup-pilot-rule], theorems: [], limit: "The weak-cost guardian refuses the test mainnet configuration."}
   MAN-40: {status: partial, evidence: [setup-bearer-parent-modeless, setup-bearer-parent, setup-parent, setup-owner-modes], theorems: [], limit: "Tests cover ordinary Linux modes and simulate a read-credential parent on a filesystem without meaningful mode bits."}
-  MAN-41: {status: partial, evidence: [setup-canonical, setup-backup-canonical, verify-sealed, manifest-refusals], theorems: [Node.S25Agreement.startup_valid], limit: "The common validator is exercised at setup and offline verification."}
+  MAN-41: {status: partial, evidence: [setup-canonical, setup-backup-canonical, verify-sealed, manifest-refusals, escape-wallet-table, escape-wallet-guardian], theorems: [Node.S25Agreement.startup_valid], limit: "The common validator is exercised at setup and offline verification."}
   MAN-42: {status: partial, evidence: [config-cases, operator-over-tls], theorems: [], limit: "The local tests exercise separately pinned escape operator transport. The test network credential is supplied on the guardian host."}
   MAN-43: {status: partial, evidence: [setup-peer-binding, setup-interface-closed, setup-repeat-pair], theorems: [], limit: "The real guardian setup service closes when the vault API starts."}
   MAN-44: {status: partial, evidence: [setup-retired-key, config-cases], theorems: [], limit: "Each retired key is exercised on the configuration parser and at endorsement."}
@@ -914,6 +917,7 @@ requirements:
   MAN-48: {status: partial, evidence: [hardware-policy-file, hardware-policy-verified, hardware-policy-backup, setup-backup-public], theorems: [], limit: "The field and index semantics are tested with and without the hardware policy."}
   MAN-49: {status: partial, evidence: [setup-pairing-vector, setup-repeat-pair, setup-peer-binding], theorems: [], limit: "The code vectors and repeat pairing are exercised on local connections."}
   MAN-50: {status: partial, evidence: [setup-vault-id-display, setup-code-vector, setup-configuration-held, setup-confirm-first], theorems: [], limit: "The tests assert configuration and check-code agreement. Human inspection remains a procedure."}
+  MAN-51: {status: partial, evidence: [escape-wallet-table, escape-wallet-guardian, escape-wallet-setup], theorems: [Verifier.EscapeWallet.no_one_key], limit: "The theorem is over this program's own reading of a descriptor: an answer of no to the first question leaves no single cosigner that opens it. That the reading is the one of the specification is the table of CNF-196. Who holds a key, and whether the wallet survives the loss of one, no program sees (DOM-11)."}
   CNF-48: {status: partial, evidence: [volatile-latch-first], theorems: [], limit: "The in-memory Lockdown latch is exercised. The retired file latch is gone."}
   CNF-56: {status: partial, evidence: [setup-replacement, setup-attempt-health], theorems: [], limit: "A replacement at the same endpoint draws another key and cannot endorse the old vault."}
   CNF-77: {status: partial, evidence: [setup-signature-refused, setup-invalidated, manifest-refusals], theorems: [], limit: "A bad signature is refused at setup, preparation and offline manifest validation."}
@@ -933,6 +937,7 @@ requirements:
   CNF-193: {status: partial, evidence: [setup-pairing-vector, setup-repeat-pair, setup-peer-binding], theorems: [], limit: "The pairing inputs and binding roles are exercised with local connections."}
   CNF-194: {status: partial, evidence: [setup-endpoint-fallback, setup-interrupted, setup-interrupted-artifacts, setup-unsent, setup-already-serving, setup-no-partial, setup-other-run, setup-attempt-health, setup-split-attempts], theorems: [], limit: "Refusals, both lost start cases, and the split between simultaneous runs are exercised. The full 300-second deadline is not driven here."}
   CNF-195: {status: partial, evidence: [setup-code-vector, setup-display, setup-confirm-first, setup-configuration-held], theorems: [], limit: "Comparison and digest gates are exercised. The required human screen review is a procedure."}
+  CNF-196: {status: partial, evidence: [escape-wallet-table, escape-wallet-guardian, escape-wallet-setup], theorems: [], limit: "Offline verification runs the whole table on both networks. Setup runs one descriptor for each of the four answers on both, and a live guardian one wallet that mainnet refuses and one that it takes. The case that andor spells with a third branch of 0 is run as and_n, its rendering under MAN-39."}
 
 # Outside this record. Each needs its own milestone or owner authorization.
 unsupported:

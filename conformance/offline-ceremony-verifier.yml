@@ -3,7 +3,7 @@
 # tests/revision_five.py exercise the revision-5 seal, endorsements, public ranges, independence and
 # recovery sequence. Lean proof references to the retired formal package were removed with that package.
 schema_version: 1
-specification_commit: 95948d6b0b1c398d00aecedd447164509f687efe
+specification_commit: 124c302aa5dc847542e0275754f43cadce09e6c8
 implementation_commit: null
 profile: offline-ceremony-verifier
 related_profiles: [transaction-group-validator.yml]
@@ -302,10 +302,10 @@ requirements:
   - id: MAN-41
     status: partial
     owning_clause: 09-manifest-config-ceremony.md#MAN-41
-    source_paths: ["Verifier/Reader.lean","Verifier/ArtifactSchema.lean","Verifier/Seal.lean","Verifier/ManifestIndependence.lean"]
+    source_paths: ["Verifier/Reader.lean","Verifier/ArtifactSchema.lean","Verifier/Seal.lean","Verifier/ManifestIndependence.lean","Verifier/EscapeWallet.lean"]
     proof_refs: []
-    test_refs: ["tests/revision_five.py | sealed policy ranges, including policy-range:escape_coverage_pct at 50 and policy-range:escape_feerate_floor for coverage 100 with a positive floor","tests/revision_five.py | template, network, identity, endpoint, coordinator, hash and endorsement refusals of the endorsed phase","tests/reader_sets/cases.json | destination-coverage-floor, a sealed coverage of 51","tests/reader_sets/cases.json | good-wide seals 2^53 - 1 in seven fields, integer-hot-window-secs and integer-max-msg-bytes one more"]
-    negative_controls: ["integer-range-widened"]
+    test_refs: ["tests/revision_five.py | the table of CNF-196 on bitcoin and signet (MAN-51)","tests/revision_five.py | sealed policy ranges, including policy-range:escape_coverage_pct at 50 and policy-range:escape_feerate_floor for coverage 100 with a positive floor","tests/revision_five.py | template, network, identity, endpoint, coordinator, hash and endorsement refusals of the endorsed phase","tests/reader_sets/cases.json | destination-coverage-floor, a sealed coverage of 51","tests/reader_sets/cases.json | good-wide seals 2^53 - 1 in seven fields, integer-hot-window-secs and integer-max-msg-bytes one more"]
+    negative_controls: ["integer-range-widened","escape-wallet-else-ignored","escape-wallet-lock-plain"]
     evidence_refs: ["docs/local-gate.md | Local gate"]
     premises: ["The specification and published vector sources resolve to the locked revisions"]
     excluded_cases: ["The unsigned phase (ceremony assemble), ceremony seal and node startup","A node's local startup checks, including the listen_addr (MAN-45) and read_auth (MAN-46) checks"]
