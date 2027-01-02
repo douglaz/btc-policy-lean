@@ -313,7 +313,7 @@ class Crowd:
 
     def __init__(self, address, source, size):
         self.address, self.source, self.size = address, source, size
-        self.open, self.lives, self.peak = {}, [], 0
+        self.open, self.admitted, self.lives, self.peak = {}, {}, [], 0
 
     def __enter__(self):
         return self
@@ -322,9 +322,7 @@ class Crowd:
         for client in self.open:
             client.close()
 
-    def turn(self, wait=0.02):
-        """Replace what the node closed within `wait` seconds. The peak counts what outlived its first second."""
-        time.sleep(0.05)
+    def collect(self, wait):
         closed = select.select(list(self.open), [], [], wait)[0] if self.open else []
         now = time.monotonic()
         for client in closed:
@@ -333,9 +331,32 @@ class Crowd:
             except ConnectionError:
                 answer = b""
             insist(answer == b"", "a connection that stayed silent got an answer")
-            self.lives.append(now - self.open.pop(client))
+            began = self.open.pop(client)
+            admitted = self.admitted.pop(client, None)
+            if admitted is not None:
+                self.lives.append((now - began, now - admitted))
             client.close()
-        self.peak = max(self.peak, sum(now - began > 1 for began in self.open.values()))
+
+    def sample(self):
+        """A later answered relay has drained the earlier arrivals from the accept queue."""
+        self.collect(0)
+        now = time.monotonic()
+        for client in self.open:
+            self.admitted.setdefault(client, now)
+        self.peak = max(self.peak, len(self.open))
+
+    def finish(self):
+        """Observe the admitted connections through their deadline without replacing them."""
+        while self.admitted:
+            remaining = min(self.admitted.values()) + 6.5 - time.monotonic()
+            if remaining <= 0:
+                break
+            self.collect(remaining)
+
+    def turn(self, wait=0.02):
+        """Replace what the node closed within `wait` seconds."""
+        time.sleep(0.05)
+        self.collect(wait)
         fresh = self.size - len(self.open)
         for _ in range(fresh):
             began = time.monotonic()
@@ -383,12 +404,15 @@ def share(root, data):
                 for source in (first, second):
                     insist(relayed(contexts["member"], address, source),
                            f"a relay was not served while a stranger took every place it could: {source}")
+                crowd.sample()
             insist(t.dropped(contexts["unbound"], address, t.POST.format("/channel", "").encode(), source=first),
                    "a member's address authorized a caller")
+            crowd.finish()
         insist(crowd.peak == 96, f"one stranger's arrivals kept another number of places than 96: {crowd.peak}")
-        lives = [life for life in crowd.lives if life > 1]
-        insist(len(lives) >= 96 and 4.5 < min(lives) and max(lives) < 6.5,
-               f"a silent connection was not closed 5 seconds after it arrived: {min(lives)} to {max(lives)}")
+        timed = sum(4.5 < lifetime and since_admitted < 6.5 for lifetime, since_admitted in crowd.lives)
+        insist(timed >= 96 and timed == len(crowd.lives) and not crowd.admitted,
+               f"a silent connection was not closed 5 seconds after it arrived: "
+               f"{timed} in time, {len(crowd.lives) - timed} outside the window, {len(crowd.admitted)} still open")
         part(address, contexts["member"], stranger, first, second)
     names(root)
     print("API-26: 96 common places, 16 more for each other member's address, all given on arrival; one "
