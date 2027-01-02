@@ -352,6 +352,7 @@ struct guard_link {
 /* The cell comes first, so the cell functions below read the guard as a guard_cell. */
 struct guard {
     guard_cell cell;
+    guard_cell history;
     struct guard_link links[GUARD_LINKS];
 };
 
@@ -362,6 +363,7 @@ LEAN_EXPORT lean_obj_res btc_policy_node_guard_create(uint8_t locked, uint8_t po
     if (guard == NULL)
         abort();
     atomic_init(&guard->cell, (locked || poisoned ? GUARD_LOCKED : 0) | (poisoned ? GUARD_POISONED : 0));
+    atomic_init(&guard->history, 0);
     for (size_t i = 0; i < GUARD_LINKS; ++i) {
         atomic_init(&guard->links[i].fd, -1);
         atomic_init(&guard->links[i].scans, 0);
@@ -690,10 +692,10 @@ LEAN_EXPORT lean_obj_res btc_policy_node_link_close(b_lean_obj_arg handle)
     return lean_box(0);
 }
 
-LEAN_EXPORT uint64_t btc_policy_node_guard_read(b_lean_obj_arg state)
+LEAN_EXPORT uint64_t btc_policy_node_guard_read(b_lean_obj_arg state, uint8_t history)
 {
-    guard_cell *cell = lean_get_external_data(state);
-    return atomic_load(cell);
+    struct guard *guard = lean_get_external_data(state);
+    return atomic_load(history ? &guard->history : &guard->cell);
 }
 
 LEAN_EXPORT uint8_t btc_policy_node_guard_close(b_lean_obj_arg state, uint8_t poisoned)
@@ -715,9 +717,10 @@ LEAN_EXPORT uint8_t btc_policy_node_guard_heartbeat(b_lean_obj_arg state, uint64
     return 1;
 }
 
-LEAN_EXPORT uint8_t btc_policy_node_guard_compare(b_lean_obj_arg state, uint64_t expected, uint64_t next)
+LEAN_EXPORT uint8_t btc_policy_node_guard_compare(b_lean_obj_arg state, uint8_t history, uint64_t expected, uint64_t next)
 {
-    guard_cell *cell = lean_get_external_data(state);
+    struct guard *guard = lean_get_external_data(state);
+    guard_cell *cell = history ? &guard->history : &guard->cell;
     unsigned long long prior = expected;
     return atomic_compare_exchange_strong(cell, &prior, next);
 }

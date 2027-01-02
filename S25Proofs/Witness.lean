@@ -117,8 +117,8 @@ theorem ingressSpendVerified (cfg : Config) (s : NodeState) (env : StepEnv)
           · exact prev
           · exact ruleSpendVerified cfg t env req _ _ prev
 
-theorem evaluatedAccepted (s : NodeState) (key : ReplayKey) :
-    (s.evaluated key).retainedHistory.accepted = s.retainedHistory.accepted := by
+theorem evaluatedAccepted (s : NodeState) (key : ReplayKey) (peers : Nat) :
+    (s.evaluated key peers).retainedHistory.accepted = s.retainedHistory.accepted := by
   unfold NodeState.evaluated
   split <;> rfl
 

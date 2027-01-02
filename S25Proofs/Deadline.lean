@@ -209,7 +209,7 @@ theorem signedOwn (cfg : Config) (c : CheckedTx) (shares : List Share)
   unfold NodeState.reserveSlot
   split <;> rfl
 
-@[simp] theorem evaluatedSched (s : NodeState) (key : ReplayKey) : (s.evaluated key).sched = s.sched := by
+@[simp] theorem evaluatedSched (s : NodeState) (key : ReplayKey) (peers : Nat) : (s.evaluated key peers).sched = s.sched := by
   unfold NodeState.evaluated
   split <;> rfl
 
@@ -366,7 +366,7 @@ theorem freshSpendTightens (cfg : Config) (s : NodeState) (env : StepEnv) (req :
     refine Tightens.trans ?_ (registerSpendTightens _ _ _ _ _ _ _ _)
     first
       | exact pruneTightens _ _ _
-      | exact (pruneTightens _ _ _).same (evaluatedSched _ _)
+      | exact (pruneTightens _ _ _).same (evaluatedSched _ _ _)
 
 theorem ruleSpendTightens (cfg : Config) (s : NodeState) (env : StepEnv) (req : SpendRequest)
     (i : HolderIntent) (pin : PinVerdict) : Tightens cfg s.sched (s.ruleSpend cfg env req i pin).state.sched := by
@@ -427,7 +427,7 @@ theorem registerRefreshTightens (cfg : Config) (s : NodeState) (reg : StepEnv) (
     first
       | exact Tightens.register [_] ⟨rfl, rfl, rfl, rfl, rfl⟩ rfl (fresh _ _ rfl own) (distinct _)
           (Nat.le_succ _)
-      | exact Tightens.rebase (evaluatedSched _ _)
+      | exact Tightens.rebase (evaluatedSched _ _ _)
           (Tightens.register [_] ⟨rfl, rfl, rfl, rfl, rfl⟩ rfl (fresh _ _ rfl own) (distinct _) (Nat.le_succ _))
 
 theorem ingressRefreshTightens (cfg : Config) (s : NodeState) (env : StepEnv) (req : RefreshRequest) :

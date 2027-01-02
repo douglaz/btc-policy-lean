@@ -12,7 +12,7 @@ open Verifier
 
 def triggers : List (String × Bool) :=
   [("duress", true), ("compromise", true), ("patch", false), ("dead-node", false), ("key-change", false),
-   ("forgotten-pin", false), ("lost-recovery-key", false)]
+   ("forgotten-pin", false), ("lost-recovery-key", false), ("full-history", false)]
 
 /-- Coins by their outpoint, with their amounts. -/
 abbrev Coins := List (String × Nat)

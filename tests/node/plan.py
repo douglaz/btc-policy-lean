@@ -1339,6 +1339,7 @@ def rotates_not(desk):
         for name, words, code, reason in (
                 ("no-trigger", ("--trigger", "theft"), 2, "--trigger is one of duress, compromise"),
                 ("no-next", ("--trigger", "patch"), 1, "the trigger is compromise"),
+                ("no-history-next", ("--trigger", "full-history"), 1, "the trigger is compromise"),
                 ("x.watch", ("--trigger", "duress"), 1, "has the name of a file of the watch"),
                 ("other", ("--trigger", "duress"), 1, "has no step of a rotation"),
                 ("out/deep/record", ("--trigger", "duress", "--sweep", move.folder / "out"), 1, "lies inside it"),
@@ -1349,6 +1350,10 @@ def rotates_not(desk):
             insist(run.returncode == code and reason in run.stderr and other.read_text() == "notes\n" and
                    not (move.folder / "out").exists() and (name == "other" or not move.record.exists()), f"a plan of a rotation: {name}: {run}")
             other.unlink()
+        move.record = move.folder / "full-history"
+        run = move.step("plan", "--trigger", "full-history", "--successor", next_)
+        insist(run.returncode == 0 and "The next vault is there. The coins can move now." in run.stdout and
+               move.steps()[-1]["sweep_first"] is False, f"a rotation for a nearly full history: {run}")
         move.record = move.folder / "patch"
         run = move.step("plan", "--trigger", "patch", "--successor", next_)
         insist(run.returncode == 0 and "The next vault is there. The coins can move now." in run.stdout, f"a rotation for a patch: {run}")

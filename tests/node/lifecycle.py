@@ -285,7 +285,7 @@ def read_surface(port_number, path):
 
 # A routable node adds `peers`.
 HEALTH = {"serving", "locked_down", "last_deadline_tick", "setup_attempt", "vault_wallet_serving",
-          "vault_chain_sync"}
+          "vault_chain_sync", "history_used"}
 CHAIN_STATES = ("ready", "stalled", "scanning", "catching_up", "never_synced")
 
 
@@ -297,6 +297,8 @@ def check_health(health, locked, wallet=None):
              "health heartbeat or latch")
     c.insist(type(health["vault_wallet_serving"]) is bool and
              (wallet is None or health["vault_wallet_serving"] is wallet), "health wallet flag")
+    c.insist(type(health["history_used"]) is int and health["history_used"] in (0, 50, 80, 95),
+             "health history level")
     chain = health["vault_chain_sync"]
     percent = chain.get("percent")
     c.insist(set(chain) == {"state", "percent", "automatic_escape_chain_ready"} and chain["state"] in CHAIN_STATES and

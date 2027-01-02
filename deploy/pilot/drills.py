@@ -135,7 +135,8 @@ def rust_members(text):
 
 HEALTHY_ROW = re.compile(
     r"guardian (\d) \S+: serving, not locked down, heartbeat \d+ s ago, "
-    r"(descriptor wallet serving|VAULT SCAN FALLBACK), vault coins at the tip, pending \d+")
+    r"(descriptor wallet serving|VAULT SCAN FALLBACK), vault coins at the tip, "
+    r"history: (?:less than 50 percent used|50 percent or more used), pending \d+")
 
 
 def all_well(code, text, rust_nodes=()):

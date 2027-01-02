@@ -2,12 +2,19 @@
 Escape:LineageBounds.normative 4a8a21c95f01 the model names the number that stands here, and the two are equal
 Escape:NodeState.checkRetirement 764050444870 the model names the number that stands here, and the two are equal
 Figures 2d2315471e4e the model also holds the figures that only its documents publish
+Ingress:HistoryFootprint 624a4b6330de the type moves to State for the retained charge counter
+Ingress:HistoryFootprint.add d1786c4ea987 the addition moves with the type to State
+Ingress:HistoryFootprint.level 18a96c0fb644 API-19 projects the highest of the five ceiling levels
 Ingress:NodeState.commitRuling c592dfefb0d9 the program makes gate 12's write outside the step, as the NodeWrite of S25Proofs/Invariant.lean; NodeState.bindRuling is the model's
 Ingress:NodeState.commitRulingWith 0454777b5d78 the program makes gate 12's write outside the step, as the NodeWrite of S25Proofs/Invariant.lean; NodeState.bindRuling is the model's
+Ingress:NodeState.evaluated b7aac0d6848a a fresh evaluation records the unchanged charge and maintains its sum
+Ingress:NodeState.freshSpend c876744d1237 pass the policy member count to compute the retained charge
+Ingress:NodeState.registerRefresh da7ca30afb92 pass the policy member count to compute the retained charge
 Ingress:ReplayKey.indexFootprint caaf94701691 the history keeps a PSBT packed in a ByteArray; the count of its bytes is the model's
 Ingress:ReplayKey.retainedFootprint a3c9aba4fa64 the history keeps a PSBT packed in a ByteArray; the count of its bytes is the model's
 Ingress:Request.fits e79b6a6a9a92 the model names the number that stands here, and the two are equal
 Ingress:Request.wireLength 6d73c62dcc98 the model names the number that stands here, and the two are equal
+Ingress:RetainedHistory.charge 5b4d46d308fd a fresh evaluation adds its retained footprint to the running total
 Lifecycle:Candidate.capDeadline 38bcc434c023 the C that Lean emits has no branch on the Duress bit (DUR-13); S25Proofs/Select.lean proves the result equal to the model's choice
 Lifecycle:NodeState.computeDeadline d5e31468ebf4 the C that Lean emits has no branch on the Duress bit (DUR-13); S25Proofs/Select.lean proves the result equal to the model's choice
 Lifecycle:NodeState.holderDecision 76dd8011d26c the C that Lean emits has no branch on the Duress bit (DUR-13); S25Proofs/Select.lean proves the result equal to the model's choice
@@ -24,7 +31,10 @@ Recovery:recoveryLock 7ac7e836d525 the model names the number that stands here, 
 Release:EffectJournal.queueFor 1923cb148ecd the model names the number that stands here, and the two are equal
 Req 926fe1400da3 the tag that links a declaration to its requirement exists in the model only
 State:EffectJournal.queueBytes f3f63c62dbe4 the model names the number that stands here, and the two are equal
+State:HistoryFootprint 974e734df64d the footprint now lives with RetainedHistory and derives its instances
+State:HistoryFootprint.add deb189456cb8 the same addition lives with the footprint
 State:Request.padLength 47ba5fe202c4 the model names the number that stands here, and the two are equal
+State:RetainedHistory 5d283d6c45b7 the implementation stores the running total of evaluated charges for API-19
 State:RulingPhase 72659322bb75 the program makes gate 12's write outside the step, as the NodeWrite of S25Proofs/Invariant.lean; NodeState.bindRuling is the model's
 Transaction 7ad34cbf6bdb imports ByteArray for RawMember, and not the tag's module
 Transaction:CheckedTx.sameCoins c24c61bd41b4 tries the equal order first, which already gives the model's answer

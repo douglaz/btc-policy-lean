@@ -239,13 +239,16 @@ that arrived meanwhile and checks each coin against its own block. A command tha
 `Bitcoin Core did not answer` is trying again. Ctrl-C during this step ends the command with exit 1
 and nothing composed or sent. Bitcoin Core may still finish that scan, and the next run waits for it.
 
-**A vault has room for a limited number of payments.** A guardian keeps a record of each request whose
-signatures it checked until it dies, and nothing empties that history. It has 4,096 records, which payments and
-Refreshes share. A Hot spend takes three and a Refresh two, also when a later check refuses it: 1,365 payments
-in the vault's life, or 2,048 Refreshes, or a mix. A request sent again takes none if the guardian repeats its
-first answer, and can take them again if it was refused for a reason that passes, such as a full limit. Very large transactions can fill the history's 128 MiB first. A full guardian refuses
-`HISTORY_CAPACITY` with check `retained_history_capacity`. Count both, and move to a new vault
-(section 10) in good time: its sweep is a Hot spend too.
+**A vault has room for a limited number of payments and Refreshes.** Each guardian keeps a history
+of requests whose user signatures it verified, even if a later check refused the request. `status`
+shows whether each guardian has used less than 50 percent, at least 50, at least 80, or at least
+95. It also says when a guardian gives no usable figure. `watch` raises `HISTORY_NEARLY_FULL` at 80 or 95 percent and when an
+answering guardian omits the figure or reports an invalid one.
+
+When `status` says **The vault needs a successor soon**, too few guardians can sign and report
+less than 80 percent used. Set up the next vault and rotate with `rotate plan --trigger full-history
+--successor DIR` (section 10). Start at 80 percent. The move needs room for another payment,
+and even a low reading cannot tell you whether it fits.
 
 ### A Hot spend
 
@@ -812,6 +815,7 @@ watch: poll 7: 4 of 5 guardians can sign, 2 alert(s) active
 | `QUORUM_LOSSES_REDUCED` | Fewer than five guardians can sign. The level is `1 lost`, `2 lost` or `quorum lost`, and a change of level is raised again | `federation` |
 | `LOCKED_DOWN` | A guardian reports `locked_down`. The latch is permanent, so the alert stays raised while that guardian does not answer | `guardian N` |
 | `AUTOMATIC_ESCAPE_UNAVAILABLE` | An answering guardian lacks chain readiness after the same rechecks as `status`. The level is its chain state or `not reported`. A change in level raises it again. It keeps its last level while unreachable and clears when the guardian reports readiness | `guardian N` |
+| `HISTORY_NEARLY_FULL` | An answering guardian reports 80 percent or more, 95 percent or more, or no usable history figure. A change of level raises it again. It keeps its last level while unreachable and clears when the guardian reports less than 80 percent used | `guardian N` |
 | `PEER_DELIVERY_FAILING` | A guardian gave up a delivery to a peer and has had no reply from it since. Clears when the guardian reports a reply, and stays while it does not answer. Loopback guardians report no links | `guardian N peer M` |
 | `CHANNEL_FRESHNESS_REJECT_BURST` | A guardian refused `--burst` (3) or more stale channel messages within `--burst-secs` (300) of this run. What it had refused before the first read of the run is only a baseline and raises nothing | `guardian N` |
 | `RECOVERY_PATH_SPEND` | Event. A guardian reports a vault coin spent by the recovery branch that this watch had not told from it. Also when the journal holds the transaction | `guardian N` |
@@ -833,6 +837,7 @@ invent a spend, and can keep one to itself. No line names a transaction: your ow
 | `RECOVERY_PATH_SPEND` | Look at once at the vault's coins with your own Bitcoin Core. If one left and you did not run Recovery, two recovery keys are stolen: refresh every remaining coin now (section 5), which starts its timelock again, then retire the vault (section 10). If none left, find out why the guardian says so |
 | `UNRECOGNIZED_SPEND` | The same look. If a coin left by a transaction that is not yours, treat it as a theft: someone holds enough keys to spend. Freeze (section 5), then find out which keys. If the transaction is yours and was sent from another desk or journal, compare the two journals. If none left, inspect the guardian that says so |
 | `EVENT_GAP` | A spend can be among the lost alerts and no later line will tell it: compare the vault's coins with what you spent, with your own Bitcoin Core. Then find out why. Either no watch ran for a long time, or the guardian lists far more than an honest one |
+| `HISTORY_NEARLY_FULL` | An answering guardian reports 80 percent or more, 95 percent or more, or no usable history figure. A change of level raises it again. It keeps its last level while unreachable and clears when the guardian reports less than 80 percent used | `guardian N` |
 | `PEER_DELIVERY_FAILING` | Check both hosts and the network between them. Two guardians that cannot reach each other may not see the same requests, and a freeze may not reach both. From inside the federation this is the only sign of a partition, so do not leave it |
 | `GUARDIAN_UNREACHABLE_OR_STALE` at `alerts not read` | Run `status`. Check the credential of this desk, and the versions of the guardian and of this desk. Until it clears, look at the vault's coins yourself |
 
@@ -1169,7 +1174,7 @@ A vault with an empty Hot allowlist has the last route alone: a sweep is the Esc
 | `--trigger` | Order |
 | --- | --- |
 | `duress`, `compromise` | The sweep first, and the next vault afterwards. A lost key that somebody else may have is a compromise, and so is a guardian release that is known to be compromised |
-| `patch`, `dead-node`, `key-change`, `forgotten-pin`, `lost-recovery-key` | The next vault first. `--successor` names its sealed folder, and without it no plan is made |
+| `patch`, `dead-node`, `key-change`, `forgotten-pin`, `lost-recovery-key`, `full-history` | The next vault first. `--successor` names its sealed folder, and without it no plan is made |
 
 1. Plan. It lists the coins, says what each route can move, and with `--sweep` writes a pair of transactions for the sweep
    into a new folder. The payment of the pair is a small one to one of the Hot wallets, and goes out only under the first PIN.

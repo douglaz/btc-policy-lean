@@ -268,6 +268,50 @@ private def refusalOrder (dir : System.FilePath) : IO Unit := do
       wrong := s!"{file} left {left.replayKeys.length} replay entries and {left.retainedHistory.evaluated.length} evaluated pairs: {reply.compress}" :: wrong
   check wrong.isEmpty s!"S25 refused against SPN-26's order: {wrong}"
 
+private def history (dir : System.FilePath) : IO Unit := do
+  let health := fun (s : S25Ingress.Service) => do (← S25Http.create s.shared).health
+  let level := fun (s : S25Ingress.Service) (n : Nat) => do
+    let value ← json (← health s)
+    return field value ["history_used"] == some (toJson n)
+  let limits : S25.Limits := { historySlots := 6 }
+  let normal ← fixture dir limits
+  let duress ← fixture dir limits
+  check (← level normal 0) "S25 new guardian history was not zero"
+  refusal (← send normal dir "no-value.json") "USER_SIG_INVALID" "user_signature"
+  check (← level normal 0) "S25 history charged before signature verification"
+  sent normal dir "history-normal.json"
+  sent duress dir "duress.json"
+  check ((← level normal 50) && (← level duress 50) && (← health normal).body == (← health duress).body)
+    "S25 history level diverged under the two PINs"
+  check ((← send duress dir "alternate.channel" true).status == 200 && (← snapshot duress).armed &&
+    (← health normal).body == (← health duress).body) "S25 an arm changed the history level"
+
+  let wall ← IO.mkRef 1000
+  let clock : Clock.Source := ⟨wall.get, IO.monoNanosNow, ← IO.monoNanosNow⟩
+  let service ← fixture dir { historyReferences := 12 } (source := some clock)
+  let first ← send service dir "normal.json"
+  accepted first
+  check (← level service 0) "S25 history level counted the replay index"
+  check ((← send service dir "replay.json").body == first.body && (← level service 0))
+    "S25 exact replay changed the history level"
+  let certificate : S25.RetirementCertificate := ⟨1, 2, 3, 4, 10, 19, 1, true⟩
+  let job ← Locks.spawn fun worker => service.shared.finish worker fun state =>
+    let entry : S25.EscapeEnvelope × S25.RetirementCertificate := (⟨1, 0, [], []⟩, certificate)
+    let result := S25.Node.step service.shared.config state S25Clock.noInput .health
+    { result with state.retainedHistory := state.retainedHistory.recordCertificate entry }
+  IO.ofExcept (← IO.wait job)
+  check ((← snapshot service).retainedHistory.retirementCertificates == [certificate] && (← level service 0))
+    "S25 certificate changed the history level"
+  wall.set 1200
+  let job ← Locks.spawn fun worker => service.shared.prunePass worker
+  discard (IO.ofExcept (← IO.wait job))
+  check ((← snapshot service).replayKeys.isEmpty && (← level service 0)) "S25 replay pruning changed the history level"
+  refusal (← send service dir "history-later.json") "DEST_NOT_ALLOWED" "destination_allowlist"
+  check (← level service 50) "S25 later refusal lost the committed history charge"
+  let refresh ← fixture dir { historySlots := 4 }
+  sent refresh dir "refresh.json"
+  check (← level refresh 50) "S25 Refresh lost the committed history charge"
+
 /-- `SPN-23`: a request refused at its PIN names the pair it carries when gate 20 would replay a refusal
     of its Spend: one recorded with this Escape, or with another once the history holds this pair. A pair
     that was accepted is named too, and one never seen is not. -/
@@ -912,6 +956,7 @@ def run (directory : String) (hold := false) : IO UInt32 := do
   ruling dir
   witnessFields dir
   refusalOrder dir
+  history dir
   boundAtCommit dir
   boundInPreflight dir
   unboundAfterCommit dir

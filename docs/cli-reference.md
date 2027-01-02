@@ -147,7 +147,7 @@ Usage: btc-policy-operator --help
        SUBMITTING is --core HOST:PORT --core-auth FILE --journal FILE --watch-grace-secs N [--node N].
        Give --watch-grace-secs at least the guardians' longest combine_slack_secs and 60 more.
        setup confirms the timelock, then asks for the guardian check-code comparison before reading PINs.
-       TRIGGER is duress, compromise, patch, dead-node, key-change, forgotten-pin, lost-recovery-key.
+       TRIGGER is duress, compromise, patch, dead-node, key-change, forgotten-pin, lost-recovery-key, full-history.
        spend submit, freeze and rotate sweep show the spend, take the word SPEND and then the PIN from standard input.
        A submitting command exits 0 only when your own Bitcoin Core showed the transaction. One guardian
        endpoint that answers slowly can use up the time of the ones after it. A pending id cannot say which

@@ -3,6 +3,33 @@ import S25Proofs.Unwinding
 
 namespace S25
 
+private theorem HistoryFootprint.add_assoc (a b c : HistoryFootprint) :
+    (a.add b).add c = a.add (b.add c) := by
+  cases a; cases b; cases c
+  simp [HistoryFootprint.add, Nat.add_assoc]
+
+private theorem retainedFold_add (keys : List ReplayKey) (peers : Nat) (a b : HistoryFootprint) :
+    keys.foldl (fun acc key => acc.add (key.retainedFootprint peers)) (a.add b) =
+      a.add (keys.foldl (fun acc key => acc.add (key.retainedFootprint peers)) b) := by
+  induction keys generalizing b with
+  | nil => rfl
+  | cons key rest ih => simp only [List.foldl_cons, HistoryFootprint.add_assoc, ih]
+
+/-- Starting at zero, each committed evaluation maintains the zero-cost accounting fold.
+    Replay leaves both sides alone. -/
+theorem NodeState.evaluated_charged (s : NodeState) (key : ReplayKey) (peers : Nat)
+    (prior : s.retainedHistory.charged = s.retainedHistory.evaluated.foldl
+      (fun acc key => acc.add (key.retainedFootprint peers)) {}) :
+    let h := (s.evaluated key peers).retainedHistory
+    h.charged = h.evaluated.foldl (fun acc key => acc.add (key.retainedFootprint peers)) {} := by
+  have leftZero (f : HistoryFootprint) : ({} : HistoryFootprint).add f = f := by cases f; simp [HistoryFootprint.add]
+  have rightZero (f : HistoryFootprint) : f.add {} = f := by cases f; rfl
+  unfold NodeState.evaluated
+  split
+  · exact prior
+  · simpa only [RetainedHistory.charge, prior, List.foldl_cons, leftZero, rightZero] using
+      (retainedFold_add s.retainedHistory.evaluated peers (key.retainedFootprint peers) {}).symm
+
 theorem hasProvenanceIff (s : NodeState) (c : Candidate) :
     s.hasProvenance c = true ↔ c.checked ∈ s.retainedHistory.accepted := by
   simp only [NodeState.hasProvenance, List.any_eq_true, decide_eq_true_eq]

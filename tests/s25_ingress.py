@@ -78,16 +78,16 @@ def alternate_signature(digest):
     return c.utils.encode_dss_signature(r, min(s, c.ORDER - s)).hex()
 
 
-def request(primary, nonce, escape=None, pin=PIN_NORMAL, alternate=False):
+def request(primary, nonce, escape=None, pin=PIN_NORMAL, alternate=False, expiry=1200):
     kind = "spend" if escape is not None else "refresh"
     fields = {kind: primary}
     data = WALLET + struct.pack("<IB", 5, 1 if escape is not None else 2) + framed(primary.encode())
     if escape is not None:
         data += framed(escape.encode()) + framed(pin)
         fields.update(escape=escape, pin=pin.decode())
-    fields.update(nonce=nonce, expiry=1200, policy_version=2, coord_sig="")
+    fields.update(nonce=nonce, expiry=expiry, policy_version=2, coord_sig="")
     shape = compact({kind: dict(fields, nonce="", **({"pin": ""} if escape is not None else {}))})
-    data += framed(nonce.encode()) + struct.pack("<QI", 1200, 2)
+    data += framed(nonce.encode()) + struct.pack("<QI", expiry, 2)
     digest = c.tagged("btc-policy/coord-request/v0", data)
     fields["coord_sig"] = alternate_signature(digest) if alternate else low_s_sign((8).to_bytes(32, "big"), digest)
     raw = compact({kind: fields})
@@ -194,6 +194,8 @@ def fixtures(root):
         "unauth-wallet.channel": envelope(duress_pad, nonce, wallet=wallet, manifest=manifest),
         "unauth-digest.channel": envelope(b"", other, kind=kind, key=3),
         "normal.json": normal, "duress.json": duress,
+        "history-normal.json": request(hot, "duress", escape)[0],
+        "history-later.json": request(wrong, "history-later", escape, expiry=1300)[0],
         "locking.json": locking, "locking.channel": envelope(locking_pad, 9),
         "second.json": second, "second.channel": envelope(second_pad, 10),
         "replay.json": request(hot, "replay", escape)[0],

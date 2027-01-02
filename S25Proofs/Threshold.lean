@@ -180,8 +180,8 @@ theorem CandStep.append {bounded : Bool} {cfg : Config} {s t u : NodeState} {ope
   unfold NodeState.reserveSlot
   split <;> rfl
 
-@[simp] theorem evaluatedCandidates (s : NodeState) (key : ReplayKey) :
-    (s.evaluated key).candidates = s.candidates := by
+@[simp] theorem evaluatedCandidates (s : NodeState) (key : ReplayKey) (peers : Nat) :
+    (s.evaluated key peers).candidates = s.candidates := by
   unfold NodeState.evaluated
   split <;> rfl
 

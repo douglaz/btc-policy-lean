@@ -365,7 +365,7 @@ theorem publishSpendPin (cfg : Config) (s : NodeState) (req : SpendRequest) (i :
 theorem reserveSlotPin (s : NodeState) (hot escape : Digest) : PinSame s (s.reserveSlot hot escape) := by
   unfold NodeState.reserveSlot; pin_same
 
-theorem evaluatedPin (s : NodeState) (key : ReplayKey) : PinSame s (s.evaluated key) := by
+theorem evaluatedPin (s : NodeState) (key : ReplayKey) (peers : Nat) : PinSame s (s.evaluated key peers) := by
   unfold NodeState.evaluated; pin_same
 
 theorem admitNoncePin (cfg : Config) (s : NodeState) (env : StepEnv) (r : Request) (admitted : NodeState)
@@ -432,7 +432,7 @@ theorem steadyAddReplay {cfg : Config} {s t : NodeState} (step : Steady cfg s t)
   step.pin ⟨rfl, rfl, rfl, rfl, rfl⟩
 
 theorem steadyEvaluated {cfg : Config} {s t : NodeState} (step : Steady cfg s t) (key : ReplayKey) :
-    Steady cfg s (t.evaluated key) := step.pin (evaluatedPin t key)
+    Steady cfg s (t.evaluated key cfg.policy.members.length) := step.pin (evaluatedPin t key _)
 
 theorem steadySchedule {cfg : Config} {s t : NodeState} (step : Steady cfg s t) (now : Nat)
     (hot : Option Candidate) : Steady cfg s (t.acceptanceSchedule cfg now hot) :=
@@ -450,7 +450,7 @@ theorem steadyPrune {cfg : Config} {s t : NodeState} (step : Steady cfg s t) (en
 
 theorem steadyPrunedEvaluated {cfg : Config} {s t : NodeState} (step : Steady cfg s t) (env : StepEnv)
     (key : ReplayKey) (b : Bool) :
-    Steady cfg s (if b then (t.prune cfg env).evaluated key else t.prune cfg env) := by
+    Steady cfg s (if b then (t.prune cfg env).evaluated key cfg.policy.members.length else t.prune cfg env) := by
   split
   · exact steadyEvaluated (steadyPrune step env) key
   · exact steadyPrune step env

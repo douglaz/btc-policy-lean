@@ -129,7 +129,7 @@ theorem publishSpendStill (cfg : Config) (s : NodeState) (req : SpendRequest) (i
   dsimp only
   split <;> exact ⟨rfl, rfl, rfl, rfl, rfl⟩
 
-theorem evaluatedStill (s : NodeState) (key : ReplayKey) : Still s (s.evaluated key) := by
+theorem evaluatedStill (s : NodeState) (key : ReplayKey) (peers : Nat) : Still s (s.evaluated key peers) := by
   unfold NodeState.evaluated
   split <;> exact ⟨rfl, rfl, rfl, rfl, rfl⟩
 
@@ -138,9 +138,9 @@ theorem publishSpendGuard {cfg : Config} {s : NodeState} {req : SpendRequest} {i
     EscapeHeld (s.publishSpend cfg req i reply stage propagate).state c :=
   guard.still (publishSpendStill cfg s req i reply stage propagate)
 
-theorem evaluatedGuard {s : NodeState} {key : ReplayKey} {c : Candidate} (guard : EscapeHeld s c) :
-    EscapeHeld (s.evaluated key) c :=
-  guard.still (evaluatedStill s key)
+theorem evaluatedGuard {s : NodeState} {key : ReplayKey} {peers : Nat} {c : Candidate} (guard : EscapeHeld s c) :
+    EscapeHeld (s.evaluated key peers) c :=
+  guard.still (evaluatedStill s key peers)
 
 theorem addReplayGuard {s : NodeState} {key : ReplayKey} {pair : Option (Digest × Digest)}
     {reply : Reply} {c : Candidate} (guard : EscapeHeld s c) : EscapeHeld (s.addReplay key pair reply) c :=
@@ -1025,7 +1025,7 @@ def NodeState.book (s : NodeState) : List PartialRow × List Proposal :=
   unfold NodeState.reserveSlot
   split <;> rfl
 
-@[simp] theorem evaluatedBook (s : NodeState) (key : ReplayKey) : (s.evaluated key).book = s.book := by
+@[simp] theorem evaluatedBook (s : NodeState) (key : ReplayKey) (peers : Nat) : (s.evaluated key peers).book = s.book := by
   unfold NodeState.evaluated
   split <;> rfl
 
@@ -1112,7 +1112,7 @@ theorem registerRefreshBook (cfg : Config) (s : NodeState) (reg : StepEnv) (req 
     first
       | done
       | rfl
-      | exact Eq.trans rfl (evaluatedBook s req.replayKey)
+      | exact Eq.trans rfl (evaluatedBook s req.replayKey _)
 
 theorem ingressRefreshBook (cfg : Config) (s : NodeState) (env : StepEnv) (req : RefreshRequest) :
     (s.ingressRefresh cfg env req).state.book = s.book := by

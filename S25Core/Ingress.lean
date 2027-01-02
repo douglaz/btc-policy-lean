@@ -130,22 +130,19 @@ def SpendRequest.cacheableRefusal (req : SpendRequest) (cfg : Config) : Refusal 
   | .txShape | .unknownInput | .destination | .fee => req.hot.userSigOk cfg
   | _ => false
 
-structure HistoryFootprint where
-  records : Nat := 0
-  bytes : Nat := 0
-  references : Nat := 0
-  variants : Nat := 0
-  edges : Nat := 0
-  selections : Nat := 0
-
-def HistoryFootprint.add (a b : HistoryFootprint) : HistoryFootprint :=
-  ⟨a.records + b.records, a.bytes + b.bytes, a.references + b.references,
-    a.variants + b.variants, a.edges + b.edges, a.selections + b.selections⟩
-
 def HistoryFootprint.fits (f : HistoryFootprint) (limits : Limits) : Bool :=
   f.records ≤ limits.historySlots && f.bytes ≤ limits.historyBytes &&
     f.references ≤ limits.historyReferences && f.variants ≤ limits.historyVariants &&
     f.edges ≤ limits.historyEdges && f.selections ≤ limits.historySelections
+
+/-- The highest reported share of any of the five accounting ceilings (API-19). -/
+def HistoryFootprint.level (f : HistoryFootprint) (limits : Limits) : Nat :=
+  let reaches := fun p =>
+    let used := fun charge ceiling => ceiling > 0 && p * ceiling ≤ 100 * charge
+    used f.records limits.historySlots || used f.bytes limits.historyBytes ||
+    used f.references limits.historyReferences || used f.variants limits.historyVariants ||
+    used f.edges limits.historyEdges
+  if reaches 95 then 95 else if reaches 80 then 80 else if reaches 50 then 50 else 0
 
 def ReplayKey.material (key : ReplayKey) : List RawMember :=
   key.principal :: key.escape.toList
@@ -190,9 +187,12 @@ def NodeState.evaluationFootprint (cfg : Config) (s : NodeState) (key : ReplayKe
   if s.retainedHistory.evaluated.contains key then key.indexFootprint
   else key.indexFootprint.add (key.retainedFootprint cfg.policy.members.length)
 
-def NodeState.evaluated (s : NodeState) (key : ReplayKey) : NodeState :=
+def RetainedHistory.charge (h : RetainedHistory) (key : ReplayKey) (peers : Nat) : RetainedHistory :=
+  { h with evaluated := key :: h.evaluated, charged := (key.retainedFootprint peers).add h.charged }
+
+def NodeState.evaluated (s : NodeState) (key : ReplayKey) (peers : Nat) : NodeState :=
   if s.retainedHistory.evaluated.contains key then s
-  else { s with retainedHistory := { s.retainedHistory with evaluated := key :: s.retainedHistory.evaluated } }
+  else { s with retainedHistory := s.retainedHistory.charge key peers }
 
 def NodeState.reserveSlot (s : NodeState) (hot escape : Digest) : NodeState :=
   if s.selectedSlots.any (fun slot => slot.escapeId == escape) then s else
@@ -298,7 +298,7 @@ def NodeState.freshSpend (cfg : Config) (s : NodeState) (env : StepEnv)
   if !env.preflight.fresh then
     return s.publishSpend cfg req i (.refused .preflight) true true
   let s := s.prune cfg env
-  let s := if req.hot.userSigOk cfg then s.evaluated req.replayKey else s
+  let s := if req.hot.userSigOk cfg then s.evaluated req.replayKey cfg.policy.members.length else s
   match checkedMember cfg req.auth.expiry .hot req.hot env.preflight.prevouts env.preflight.unconfirmedClaims with
   | .error .hotBudget =>
     return (s.reserveSlot hotId escapeId).publishSpend cfg req i (.refused .hotBudget) true true
@@ -497,7 +497,7 @@ def NodeState.refreshReplacementOk (s : NodeState) (view : ChainView) (member : 
 def NodeState.registerRefresh (cfg : Config) (s : NodeState) (reg : StepEnv)
     (req : RefreshRequest) : Transition RelayDelivery := Id.run do
   if !reg.preflight.fresh then return .refuse s .preflight
-  let s := if req.refresh.userSigOk cfg then s.evaluated req.replayKey else s
+  let s := if req.refresh.userSigOk cfg then s.evaluated req.replayKey cfg.policy.members.length else s
   match checkedMember cfg req.auth.expiry .refresh req.refresh reg.preflight.prevouts [] with
   | .error reason => return .refuse s reason
   | .ok member =>

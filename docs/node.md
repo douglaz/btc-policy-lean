@@ -9,7 +9,7 @@ one `S25Core` state and steps it through thin adapters for
 HTTP, the authenticated channel, its clocks and Bitcoin Core. The conformance record maps
 each specification requirement to the runtime assertions, planted controls and theorems that
 check it against specification commit
-[`12ba6e6`](https://github.com/douglaz/btc-policy-spec/tree/12ba6e639c9d5fa9f6e08b7fd5c3eede068342e6).
+[`95948d6`](https://github.com/douglaz/btc-policy-spec/tree/95948d6b0b1c398d00aecedd447164509f687efe).
 [Node conformance record](../conformance/minimal-node.yml)
 
 ## Build and run
@@ -67,7 +67,7 @@ certificate decides what is served. [Routable listener](#routable-listener)
 | POST | `/sign` | Submit a tagged Spend (`spend`, `escape`, `pin`, `nonce`, `expiry`, `policy_version`, `coord_sig`) or a PIN-less Refresh (`refresh`, `nonce`, `expiry`, `policy_version`, `coord_sig`). The coordinator signs the revision-5 digest of the canonical fields. HTTP 200 carries `accepted` (`commitment_id`, `first_seen`, `remaining_secs`) or `refusal` (`code`, `check`, `detail`). Oversize returns 413 before the body is read, malformed input 400, a finalized input or a witness script other than the sealed one included, and an unfinished body 408. Two signing permits govern jobs; saturation returns 429. A 408 can leave its job running and holding its permit. |
 | POST | `/channel` | Receive a padded revision-5 envelope from a peer: a relayed coordinator request or one partial signature. A poisoned node answers 500 before parsing. The receiver checks the envelope, freshness, replay and quota, then the canonical inner payload. Replies carry `ACCEPTED`, `REJECTED` with a reason, `UNKNOWN_CANDIDATE`, or `RATE_LIMITED` with a retry interval. |
 | GET | `/events` | Pull the retained alerts after `since=<u64>`. The response carries `alerts` and the highest assigned `cursor`. The read takes the alert queue's own lock and never the sign lock, so a running signature does not delay it, and a poisoned node still answers. |
-| GET | `/healthz` | Read `serving`, `locked_down`, `last_deadline_tick`, `setup_attempt`, `vault_wallet_serving` and `vault_chain_sync`. The heartbeat is a nondecreasing Unix-time bucket of ten seconds. `setup_attempt` is the hash of the attempt accepted by this process. `vault_wallet_serving` is `true` while the node's own watch-only descriptor wallet serves its vault reads. `vault_chain_sync` says whether the vault's coins are known at the chain tip, which Automatic Escape needs. [Vault cache](#vault-cache) Under the routable form the reply also carries `peers`. |
+| GET | `/healthz` | Read `serving`, `locked_down`, `last_deadline_tick`, `setup_attempt`, `vault_wallet_serving` `vault_chain_sync` and `history_used`. The heartbeat is a nondecreasing Unix-time bucket of ten seconds. `setup_attempt` is the hash of the attempt accepted by this process. `vault_wallet_serving` is `true` while the node's own watch-only descriptor wallet serves its vault reads. `vault_chain_sync` says whether the vault's coins are known at the chain tip, which Automatic Escape needs. [Vault cache](#vault-cache) `history_used` is the highest of 0, 50, 80 and 95 percent reached by committed Spend and Refresh charges at any of the five history ceilings. Under the routable form the reply also carries `peers`. |
 | GET | `/pending` | Read the unsettled Spend commitments still before their expiry, as sorted lowercase IDs. A concurrent snapshot receives 429; a poisoned node 500. |
 
 With matched inputs and delivery, the core gives equal public observations for the Normal

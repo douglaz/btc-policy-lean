@@ -30,6 +30,7 @@ HOSTILE = "$(touch pwned)`touch pwned`;touch pwned"
 CLASSES = ("GUARDIAN_UNREACHABLE_OR_STALE", "QUORUM_LOSSES_REDUCED", "LOCKED_DOWN", "RECOVERY_PATH_SPEND",
            "CHANNEL_FRESHNESS_REJECT_BURST", "UNREQUESTED_PENDING_COMMITMENT")
 ESCAPE = "AUTOMATIC_ESCAPE_UNAVAILABLE"
+HISTORY = "HISTORY_NEARLY_FULL"
 LINK = "PEER_DELIVERY_FAILING"
 # A guardian can write a short PIN with the length of a list or the age of a heartbeat.
 PIN = 4821
@@ -41,9 +42,9 @@ def sync(state, percent=None):
 
 
 def answer(health=True, locked=False, age=1, pending=(), alerts=(), chain=sync("ready"), delay=0, submits=None, cursor=None,
-           busy=0):
+           busy=0, history=0):
     return {"health": health, "locked": locked, "age": age, "pending": pending, "alerts": alerts,
-            "chain": chain, "delay": delay, "submits": submits, "cursor": cursor, "busy": busy}
+            "chain": chain, "delay": delay, "submits": submits, "cursor": cursor, "busy": busy, "history": history}
 
 
 def recovery(txid, kind="RECOVERY_PATH_SPEND"):
@@ -91,8 +92,9 @@ class Guardian(http.server.BaseHTTPRequestHandler):
             return self.reply(503, {"error": "down"})
         if self.path == "/healthz":
             tick = int(time.time()) - step["age"]
+            history = {"history_used": step["history"]} if step["history"] is not None else {}
             return self.reply(200, {"serving": True, "locked_down": step["locked"], "last_deadline_tick": tick,
-                                    "setup_attempt": "aa" * 32, "vault_wallet_serving": True, **step["chain"]})
+                                    "setup_attempt": "aa" * 32, "vault_wallet_serving": True, **history, **step["chain"]})
         if self.path == "/pending":
             if server.turned_away < step["busy"]:
                 server.turned_away += 1
@@ -210,10 +212,10 @@ def slow_answers(vault):
     c.insist("pending 0" in lines[0] and "PENDING UNREAD (HTTP 429)" in lines[1] and code == 3,
              f"status took a busy guardian for a lost one: {lines}")
     c.insist(1 < asked[1] <= 10, f"status asked a busy guardian too often: {asked[1]} times")
-    c.insist(lines[4].endswith(": UNREACHABLE (an unexpected HTTP status), pending 1, ALERTS [RECOVERY_PATH_SPEND]")
+    c.insist(lines[4].endswith(": UNREACHABLE (an unexpected HTTP status), pending 1, ALERTS [RECOVERY_PATH_SPEND], history: not reported")
              and "PENDING NOT SUBMITTED HERE: 1 at guardians [4]; `pending` compares them" in lines,
              f"a failed health read hid what else a guardian said: {lines}")
-    c.insist(all(line.endswith(": UNREACHABLE") for line in lines[2:4]) and elapsed < 19,
+    c.insist(all(line.endswith(": UNREACHABLE, history: not reported") for line in lines[2:4]) and elapsed < 19,
              f"dead guardians cost more than the time of one read: {elapsed:.1f} s, {lines}")
 
 
@@ -229,7 +231,7 @@ def reported(vault):
     wrong = [{"peers": rows(0)[1:]}, {"locked_down": None},
              *({"peers": [row, *rows(node)[1:]]} for node, row in enumerate(first, 2))]
     code, lines, *_ = status(vault, [[answer(chain=sync("ready") | members)] for members in wrong])
-    c.insist(code == 3 and all(line.endswith(": UNREACHABLE (unreadable reply), pending 0") for line in lines[:5]),
+    c.insist(code == 3 and all(line.endswith(": UNREACHABLE (unreadable reply), pending 0, history: not reported") for line in lines[:5]),
              f"status took a health answer that contradicts itself or lacks a part: {lines}")
 
 
@@ -253,6 +255,38 @@ def chain_alerts(vault):
     ], f"watch Automatic Escape transitions differ: {moves}")
     c.insist("watch: poll 3: 4 of 5 guardians can sign, 3 alert(s) active" in printed,
              "watch dropped the Automatic Escape alert while its guardian was unreachable")
+
+
+def history_reports(vault):
+    labels = {0: "history: less than 50 percent used", 50: "history: 50 percent or more used",
+              80: "history: 80 percent or more used", 95: "history: 95 percent or more used"}
+    for value in (0, 50, 80, 95, 79, 100, "80", None):
+        code, lines, *_ = status(vault, [[answer(history=value)], [answer()], [answer()]])
+        label = labels.get(value, "history: not reported")
+        c.insist(label in lines[0] and code == (0 if value in (0, 50) else 3), f"status history level: {lines}")
+        text = lines[0].split("history:", 1)[1].split(",", 1)[0]
+        c.insist("history:" + text == label, f"status repeated a peer's history number: {text}")
+    full, offline, locked, low = answer(history=80), answer(health=False), answer(locked=True), answer(history=50)
+    for nodes, soon in [
+        ([full, full, low], True), ([full, offline, low], True), ([full, locked, low], True),
+        ([full, low, low], False), ([offline, offline, low], False),
+    ]:
+        _, lines, *_ = status(vault, [[node] for node in nodes])
+        c.insist(("The vault needs a successor soon." in lines) == soon, f"status history quorum: {lines}")
+
+    operator, sealed, ports, desk = vault
+    log = desk / "watch-history.jsonl"
+    with ExitStack() as stack:
+        script = [low, full, full, answer(history=95), answer(history=None), offline, low]
+        guardians(stack, ports, [script, [low], [low]])
+        printed = watch(operator, sealed, desk, "--journal", desk / "journal", "--count", len(script),
+                        "--interval", 0, "--log", log, expect=3)
+    moves = [(row["key"], row["state"], row["level"]) for row in records(log) if row["class"] == HISTORY]
+    c.insist(moves == [("guardian 0", state, level) for state, level in [
+        ("raised", "80 percent or more"), ("raised", "95 percent or more"),
+        ("raised", "not reported"), ("cleared", "not reported"),
+    ]] and "watch: poll 6: 2 of 3 guardians can sign, 3 alert(s) active" in printed,
+             f"watch history transitions differ: {moves}, {printed}")
 
 
 def forget(desk):
@@ -309,13 +343,13 @@ def crowded(ports, operator, sealed, desk, journal, healthy, spent):
     calls.unlink()
 
 
-def stage(root, node, operator, inventory):
+def stage(root, node, operator, inventory, members=5):
     """A sealed vault, the ports where its guardians would serve, and a desk whose record holds one commitment."""
-    ports = l.available_ports(5)
+    ports = l.available_ports(members)
     auth = {"auth": base64.b64encode(b"fixture:" + c.secret(inventory, 16).hex().encode()).decode()}
     (root / "vault").mkdir()
-    vault = k.ceremony(root / "vault", node, operator, inventory, ports=ports, backends=["127.0.0.1:8332"] * 5,
-                       secrets_for=lambda _: auth)
+    vault = k.ceremony(root / "vault", node, operator, inventory, ports=ports, backends=["127.0.0.1:8332"] * members,
+                       hosts=[l.HOST] * members, secrets_for=lambda _: auth)
     # The stand-ins answer for the sealed guardians, and node i serves where its guardian was spawned.
     with vault:
         spawned = [guardian.spawn_index for guardian in vault.guardians]
@@ -334,9 +368,10 @@ def reads(root, node, operator, inventory):
         c.scan_evidence(vault[3], inventory)
 
     vaults = []
-    for case in (cases := (slow_answers, repeated, reported, chain_alerts)):
+    for case in (cases := (slow_answers, repeated, reported, chain_alerts, history_reports)):
         (root / case.__name__).mkdir()
-        vaults.append((operator, *stage(root / case.__name__, node, operator, inventory)))
+        vaults.append((operator, *stage(root / case.__name__, node, operator, inventory,
+                                       members=3 if case is history_reports else 5)))
     with ThreadPoolExecutor(len(cases)) as pool:
         for job in [pool.submit(run, *work) for work in zip(cases, vaults)]:
             job.result()
@@ -441,7 +476,7 @@ def check(root, node, operator, inventory):
     told = result.stdout.decode()
     c.insist(result.returncode == 3 and all(text in told for text in (
         "EVENTS UNREAD (unreadable reply), ALERTS [CHANNEL_FRESHNESS_REJECT, RECOVERY_PATH_SPEND, UNKNOWN], DELIVERY FAILING to members [1, 2, 4]\n",
-        "UNREACHABLE (an unexpected HTTP status)\n", "EVENTS UNREAD (unreadable reply)\n", "pending more than 512\n",
+        "UNREACHABLE (an unexpected HTTP status), history: not reported\n", "EVENTS UNREAD (unreadable reply)\n", "pending more than 512\n",
         "heartbeat older than 60 s STALE", "pending 1\n",
         "PENDING NOT SUBMITTED HERE: more than 512 at guardians [3, 4]; `pending` compares them\n"))
         and HOSTILE not in told and str(PIN) not in re.sub(r"127\.0\.0\.1:\d+", "", told),

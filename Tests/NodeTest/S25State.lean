@@ -55,7 +55,7 @@ private def health (reads : S25Http.Reads) (locked : Bool) (heartbeat : Option N
   return response.status == 200 && (← body response) == Json.mkObj
     [("serving", toJson true), ("locked_down", toJson locked), ("last_deadline_tick", toJson heartbeat),
       ("setup_attempt", toJson (String.ofList (List.replicate 64 '0'))), ("vault_wallet_serving", toJson wallet),
-      ("vault_chain_sync", .mkObj [("state", "never_synced"), ("percent", .null),
+      ("history_used", toJson (0 : Nat)), ("vault_chain_sync", .mkObj [("state", "never_synced"), ("percent", .null),
         ("automatic_escape_chain_ready", toJson false)])]
 
 /-- Public PIN slots for fixtures that parse a configuration and classify no PIN. -/
@@ -329,7 +329,24 @@ private def sizeBounds : IO Unit := do
         (bounds 9).1 == planned Verifier.minimumWitness && (inputs < 4 || (bounds 71).1 < (bounds 72).1))
         "S25 a guardian and the composer bound a size differently"
 
+private def historyLevels : IO Unit := do
+  let limits : S25.Limits := {}
+  let cases : List (Nat × (Nat → S25.HistoryFootprint)) := [
+    (limits.historySlots, fun n => { records := n }),
+    (limits.historyBytes, fun n => { bytes := n }),
+    (limits.historyReferences, fun n => { references := n }),
+    (limits.historyVariants, fun n => { variants := n }),
+    (limits.historyEdges, fun n => { edges := n })]
+  for (ceiling, charge) in cases do
+    for (p, below) in [(50, 0), (80, 50), (95, 80)] do
+      let first := (ceiling * p + 99) / 100
+      check ((charge first).level limits == p && (charge (first - 1)).level limits == below)
+        "S25 history accounting ceiling rounded to the wrong level"
+  check (({ selections := limits.historySelections } : S25.HistoryFootprint).level limits == 0)
+    "S25 history level counted selection slots"
+
 def run : IO UInt32 := do
+  historyLevels
   sizeBounds
   pinBudget
   peerReport

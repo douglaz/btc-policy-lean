@@ -162,6 +162,14 @@ def assess (vault : Sealed) (settings : Settings) (memory : Memory) (poll : Stat
       kind, key, level,
       summary := s!"guardian {row.index}: Automatic Escape chain readiness is {level}",
       members := [("guardian", toString row.index)] }
+  let history := rows.filterMap fun row => do
+    let kind := "HISTORY_NEARLY_FULL"
+    let key := guardianKey row.index
+    let some used := row.history | memory.active.find? (fun alert => alert.kind == kind && alert.key == key)
+    let level ← used.warning
+    return {
+      kind, key, level, summary := s!"guardian {row.index}: history is {level}",
+      members := [("guardian", toString row.index)] }
   let peers := List.range rows.length
   let failing := rows.flatMap fun row => peers.filterMap fun peer => do
     let kind := "PEER_DELIVERY_FAILING"
@@ -187,7 +195,7 @@ def assess (vault : Sealed) (settings : Settings) (memory : Memory) (poll : Stat
   let (memory, bursts) := freshness settings memory rows
   let (kept, spends) := events memory poll
   ({ memory with kept, pending := pending.map fun (index, ids, _) => (index, ids) },
-    down ++ (quorum rows vault.threshold).toList ++ locked ++ unavailable ++ failing ++ bursts ++ unrequested, spends)
+    down ++ (quorum rows vault.threshold).toList ++ locked ++ unavailable ++ history ++ failing ++ bursts ++ unrequested, spends)
 
 /-- The alerts raised and cleared between two sets of conditions. -/
 def changes (before now : List Alert) : List (String × Alert) :=

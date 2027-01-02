@@ -37,19 +37,18 @@ theorem registerSpendTwin {cfg : Config} {l r : NodeState} (twin : Twin cfg l r)
            exact base.update rfl rfl rfl rfl rfl rfl rfl rfl rfl)
 
 theorem evaluatedTwin {cfg : Config} {l r : NodeState} (twin : Twin cfg l r) (key : ReplayKey) :
-    Twin cfg (l.evaluated key) (r.evaluated key) := by
+    Twin cfg (l.evaluated key cfg.policy.members.length) (r.evaluated key cfg.policy.members.length) := by
   unfold NodeState.evaluated
   have same : l.retainedHistory = r.retainedHistory := twin.field NodeState.retainedHistory (fun _ => rfl)
   rw [same]
   split
   · exact twin
-  · exact twin.update (congrArg (fun e : NodeState => ({ e with retainedHistory := { r.retainedHistory with
-      evaluated := key :: r.retainedHistory.evaluated } } : NodeState)) twin.erase) rfl rfl rfl rfl rfl rfl rfl rfl
+  · exact twin.update (congrArg (fun e : NodeState => ({ e with retainedHistory := r.retainedHistory.charge key cfg.policy.members.length } : NodeState)) twin.erase) rfl rfl rfl rfl rfl rfl rfl rfl
 
 theorem evaluatedPins (y : NodeState) (a : Bool) (d : Nat) (sl : List SelectedSlot) (it : List HolderIntent)
-    (key : ReplayKey) :
-    ({ y with armed := a, overlayDeadline := d, selectedSlots := sl, intents := it } : NodeState).evaluated key =
-      { y.evaluated key with armed := a, overlayDeadline := d, selectedSlots := sl, intents := it } := by
+    (key : ReplayKey) (peers : Nat) :
+    ({ y with armed := a, overlayDeadline := d, selectedSlots := sl, intents := it } : NodeState).evaluated key peers =
+      { y.evaluated key peers with armed := a, overlayDeadline := d, selectedSlots := sl, intents := it } := by
   unfold NodeState.evaluated
   simp only
   split <;> rfl
@@ -137,7 +136,7 @@ theorem reserveSlotCoord (s : NodeState) (hot escape : Digest) :
     (s.reserveSlot hot escape).coordHighWater = s.coordHighWater := by
   unfold NodeState.reserveSlot; split <;> rfl
 
-theorem evaluatedCoord (s : NodeState) (key : ReplayKey) : (s.evaluated key).coordHighWater = s.coordHighWater := by
+theorem evaluatedCoord (s : NodeState) (key : ReplayKey) (peers : Nat) : (s.evaluated key peers).coordHighWater = s.coordHighWater := by
   unfold NodeState.evaluated; split <;> rfl
 
 theorem registerSpendCoord (cfg : Config) (s : NodeState) (env : StepEnv) (req : SpendRequest) (i : HolderIntent)

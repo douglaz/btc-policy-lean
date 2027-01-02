@@ -207,7 +207,7 @@ def mixed_members(folder):
 def mixed_status():
     """A mixed vault is well when only its Rust guardians lack a descriptor wallet, and in no other case."""
     row = ("guardian {} 10.77.0.1:7001: serving, not locked down, heartbeat 5 s ago, {}, "
-           "vault coins at the tip, pending 0")
+           "vault coins at the tip, history: less than 50 percent used, pending 0")
     wallet, scan = "descriptor wallet serving", "VAULT SCAN FALLBACK"
 
     def text(*sources, last="status: ATTENTION"):
@@ -215,9 +215,13 @@ def mixed_status():
 
     mixed = text(scan, wallet, wallet, scan, wallet)
     insist(drills.all_well(0, text(*[wallet] * 5, last="status: ok")), "a clean status was refused")
-    insist(drills.all_well(3, mixed, (0, 3)), "the Rust guardians' scan fallback was refused")
+    insist(drills.all_well(3, mixed, (0, 3)) and
+           drills.all_well(3, mixed.replace("less than 50 percent used", "50 percent or more used"), (0, 3)),
+           "the Rust guardians' scan fallback was refused")
     for bad, rust in ((mixed, (0,)), (mixed, ()), (mixed.replace("5 s ago", "older than 60 s STALE", 1), (0, 3)),
                       (mixed.replace("coins at the tip", "coins behind", 1), (0, 3)),
+                      (mixed.replace("less than 50 percent used", "80 percent or more used", 1), (0, 3)),
+                      (mixed.replace("less than 50 percent used", "not reported", 1), (0, 3)),
                       (mixed.replace("pending 0", "pending 0, ALERTS [x]", 1), (0, 3)),
                       (mixed.replace("status:", "PENDING NOT SUBMITTED HERE: [x]\nstatus:"), (0, 3)),
                       ("\n".join(mixed.splitlines()[1:]), (0, 3))):

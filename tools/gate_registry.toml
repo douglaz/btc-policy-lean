@@ -189,7 +189,7 @@ full = "The ruling owner control rebuilds the fixture executable in isolation."
 
 [[entry]]
 patterns = ["Node/S25State.lean"]
-controls = ["s25-tick-skips-volatile-latch", "s25-detached-permit-leak"]
+controls = ["s25-tick-skips-volatile-latch", "s25-detached-permit-leak", "s25-history-one-pin", "s25-history-counts-index"]
 full = "S25 ownership and deadline controls rebuild the test executable in isolation."
 
 [[entry]]
@@ -876,7 +876,7 @@ full = "The operator kit's walk, replay and drill run against the exact candidat
 [[entry]]
 patterns = ["Operator/Status.lean"]
 controls = ["status-catching-up-accepted", "status-window-per-guardian", "status-recheck-ages-heartbeats", "status-journal-before-answers",
-            "status-repeats-peer-text", "status-count-unbounded", "pending-prints-foreign-id", "record-missing-reads-empty",
+            "status-prints-history-number", "status-repeats-peer-text", "status-count-unbounded", "pending-prints-foreign-id", "record-missing-reads-empty",
             "status-age-unbounded", "pending-names-unbounded", "status-guardians-in-turn",
             "status-unread-health-hides-rest", "status-recheck-ends-unread", "status-contradicting-link-read"]
 full = "The status controls rebuild the operator and run it against scripted guardians."

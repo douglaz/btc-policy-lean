@@ -43,7 +43,7 @@ def pendingReply (obs : S25.PublicObs) : Routes.Reply :=
 def Reads.health (reads : Reads) : BaseIO Routes.Reply := do
   let shared := reads.shared
   return Health.reply (healthObs shared.config (← shared.latches) shared.serving shared.generationClaimed).body
-    (chainReport (← reads.chain)) reads.setupAttempt (← reads.peers.mapM (·.report))
+    (chainReport (← reads.chain)) reads.setupAttempt (← shared.historyUsed).toNat (← reads.peers.mapM (·.report))
 
 def Reads.pending (reads : Reads) : IO Routes.Reply := do
   if (← reads.shared.latches).poisoned then return Pending.failed

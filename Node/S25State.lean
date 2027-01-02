@@ -38,6 +38,8 @@ def create (config : S25.Config) (clock : Clock.Source) (persist : BaseIO Bool)
 
 def Shared.latches (shared : Shared) : BaseIO Poison.Snapshot := shared.guard.snapshot
 
+def Shared.historyUsed (shared : Shared) : BaseIO UInt64 := shared.guard.historyUsed
+
 def Shared.poisonLatch (shared : Shared) : BaseIO Unit := shared.guard.latchPoison
 
 /-- Every S25 outbound write goes through this guard's links, over TLS off loopback. -/
@@ -58,6 +60,8 @@ private def Shared.withStore (shared : Shared) (worker : Locks.Section)
     own lock, which is held only for this copy. -/
 private def Shared.write (shared : Shared) (state : S25.NodeState) : BaseIO Unit := do
   shared.state.set state
+  let charged := state.retainedHistory.charged
+  shared.guard.publishHistory (charged.level shared.config.limits).toUInt64
   shared.alertQueue.atomically do set (state.alerts, state.alertCursor)
 
 /-- The retained alerts and the cursor, from the alert queue's own lock alone. -/

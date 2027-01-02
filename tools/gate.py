@@ -90,7 +90,7 @@ NODE_CONTROLS = {
     "rotate-needs-no-next", "rotate-needs-a-sweep", "rotate-unproved-end-succeeds", "rotate-absent-file-deleted",
     "operator-report-unflushed", "escape-last-line-unflushed", "escape-refusal-tells-number",
     "status-catching-up-accepted", "status-window-per-guardian", "status-recheck-ages-heartbeats", "status-journal-before-answers",
-    "status-repeats-peer-text", "watch-repeats-peer-text", "watch-escape-unavailable-omitted",
+    "status-prints-history-number", "status-repeats-peer-text", "watch-repeats-peer-text", "watch-escape-unavailable-omitted",
     "watch-recovery-explained", "watch-last-words-lost", "watch-dropped-reject-read-as-none", "watch-gap-untold", "watch-consumed-before-line", "watch-file-holds-text",
     "status-count-unbounded", "watch-counts-foreign", "watch-second-foreign-silent", "pending-prints-foreign-id",
     "record-missing-reads-empty", "status-age-unbounded", "pending-names-unbounded", "submit-node-wraps",
@@ -119,7 +119,7 @@ NODE_CONTROLS = {
     "s25-settlement-unmarks-terminal",
     "coordinator-signature-unverified", "signature-bound-widened", "signature-bound-reads-user", "pin-budget-correct-resets", "pin-budget-forgets-failures",
     "s25-settlement-needs-proposal", "s25-settlement-unbounded", "s25-sign-pin-unwiped",
-    "s25-tick-skips-volatile-latch",
+    "s25-history-one-pin", "s25-history-counts-index", "s25-tick-skips-volatile-latch",
     "s25-watch-active-stepback", "s25-watch-unlinked-range", "s25-watched-counts-mempool-spends",
     "s25-watched-omits-authorized-outputs", "sign-body-unbounded", "signature-hex-boxed", "surfaces-health-arm",
     "surfaces-pending-queue", "tls-arrival-unpinned", "tls-ber-default-admitted",
@@ -1240,6 +1240,21 @@ def node_controls(plant):
         command(("lake", "build", "node-test"), scratch)
         expect_failure((sys.executable, "-IB", "tests/s25_ingress.py", "--unit"), scratch,
                        "node-test: S25 Carrier changed a live ruling owner", exact=True)
+
+    @plant("s25-history-one-pin")
+    def run(scratch):
+        replace_once(scratch / "Node/S25State.lean",
+                     "  shared.guard.publishHistory (charged.level shared.config.limits).toUInt64",
+                     "  unless state.intents.any (·.localDuress) do\n"
+                     "    shared.guard.publishHistory (charged.level shared.config.limits).toUInt64")
+        s25_partial_failure(scratch, "--unit", "node-test: S25 history level diverged under the two PINs")
+
+    @plant("s25-history-counts-index")
+    def run(scratch):
+        replace_once(scratch / "Node/S25State.lean", "  let charged := state.retainedHistory.charged",
+                     "  let charged := state.replayKeys.foldl (fun acc row => acc.add row.key.indexFootprint)"
+                     " state.retainedHistory.charged")
+        s25_partial_failure(scratch, "--unit", "node-test: S25 history level counted the replay index")
 
     @plant("s25-tick-skips-volatile-latch")
     def run(scratch):
@@ -2679,11 +2694,21 @@ def node_controls(plant):
             command(("lake", "build", "btc-policy-operator", "btc-policy-verify"), scratch)
             expect_failure((sys.executable, "-I", "tests/node/plan.py", ".lake/build/bin", "--only", case), scratch, diagnostic)
 
+    @plant("status-prints-history-number")
+    def run(scratch):
+        replace_once(scratch / "Operator/Status.lean", "chain := chainSync answer, history :=",
+                     'chain := ((chainSync answer).1, (chainSync answer).2 ++\n'
+                     '             (((Json.field answer "history_used").bind Json.nat).filter (· == 79)).'
+                     'elim "" (fun raw => s!", history: {raw}")), history :=')
+        command(("lake", "build", "btc-policy-node", "btc-policy-operator", "btc-policy-verify"), scratch)
+        expect_failure((sys.executable, "-I", "tests/node/kit.py", "--only", "reads"), scratch,
+                       "kit: status repeated a peer's history number: ")
+
     @plant("watch-escape-unavailable-omitted")
     def run(scratch):
         replace_once(scratch / "Operator/Watch.lean",
-                     "++ locked ++ unavailable ++ failing",
-                     "++ locked ++ failing")
+                     "++ locked ++ unavailable ++ history ++ failing",
+                     "++ locked ++ history ++ failing")
         command(("lake", "build", "btc-policy-node", "btc-policy-operator", "btc-policy-verify"), scratch)
         expect_failure((sys.executable, "-I", "tests/node/kit.py", "--only", "reads"), scratch,
                        "kit: watch Automatic Escape transitions differ: ")

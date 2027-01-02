@@ -217,9 +217,23 @@ structure RetirementCertificate where
   linked : Bool
   deriving DecidableEq, BEq, Repr
 
+structure HistoryFootprint where
+  records : Nat := 0
+  bytes : Nat := 0
+  references : Nat := 0
+  variants : Nat := 0
+  edges : Nat := 0
+  selections : Nat := 0
+  deriving DecidableEq, BEq, Repr
+
+def HistoryFootprint.add (a b : HistoryFootprint) : HistoryFootprint :=
+  ⟨a.records + b.records, a.bytes + b.bytes, a.references + b.references,
+    a.variants + b.variants, a.edges + b.edges, a.selections + b.selections⟩
+
 structure RetainedHistory where
   accepted : List CheckedTx := []
   evaluated : List ReplayKey := []
+  charged : HistoryFootprint := {}
   cohorts : List (Digest × List Digest) := []
   retiredEnvelopes : List EscapeEnvelope := []
   retirementCertificates : List RetirementCertificate := []

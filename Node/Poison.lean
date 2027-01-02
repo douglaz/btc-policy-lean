@@ -17,7 +17,7 @@ private instance : Nonempty Cell := CellType.property
 private opaque newCell (locked poisoned : Bool) : BaseIO Cell
 
 @[extern "btc_policy_node_guard_read"]
-private opaque readCell (state : @& Cell) : BaseIO UInt64 := pure 3
+private opaque readCell (state : @& Cell) (history : Bool) : BaseIO UInt64 := pure 3
 
 @[extern "btc_policy_node_guard_close"]
 private opaque closeCell (state : @& Cell) (poisoned : Bool) : BaseIO Bool := pure false
@@ -26,7 +26,7 @@ private opaque closeCell (state : @& Cell) (poisoned : Bool) : BaseIO Bool := pu
 private opaque tickCell (state : @& Cell) (rawWall : UInt64) : BaseIO Bool := pure false
 
 @[extern "btc_policy_node_guard_compare"]
-private opaque compareCell (state : @& Cell) (expected next : UInt64) : BaseIO Bool := pure false
+private opaque compareCell (state : @& Cell) (history : Bool) (expected next : UInt64) : BaseIO Bool := pure false
 
 @[extern "btc_policy_node_guard_wallet"]
 private opaque walletCell (state : @& Cell) (serving : Bool) : BaseIO Bool := pure false
@@ -73,7 +73,15 @@ private def Snapshot.encode (view : Snapshot) : UInt64 :=
     (view.walletServing.toNat.toUInt64 <<< 2)
 
 def State.snapshot (state : State) : BaseIO Snapshot :=
-  Snapshot.decode <$> readCell state.cell
+  Snapshot.decode <$> readCell state.cell false
+
+def State.historyUsed (state : State) : BaseIO UInt64 := readCell state.cell true
+
+/-- Store writers serialize publication of the history level independently of the latch word. -/
+def State.publishHistory (state : State) (level : UInt64) : BaseIO Unit := do
+  let prior ← state.historyUsed
+  if prior != level then
+    let _ ← compareCell state.cell true prior level
 
 def State.locked (state : State) : BaseIO Bool := return (← state.snapshot).locked
 
@@ -115,10 +123,10 @@ def Publication.persistRequired (publication : Publication) : Bool :=
 /-- Publish a guard transition at one linearization point. A concurrent update
     retries the transition against the current word. -/
 private partial def State.publish (state : State) (next : Snapshot → Snapshot) : BaseIO Publication := do
-  let bits ← readCell state.cell
+  let bits ← readCell state.cell false
   let before := Snapshot.decode bits
   let after := next before
-  if ← compareCell state.cell bits after.encode then
+  if ← compareCell state.cell false bits after.encode then
     return ⟨before, after⟩
   state.publish next
 

@@ -21,6 +21,36 @@ structure Queue where
   /-- The highest channel reject count listed for each peer, and 0 for a peer that certainly had none. -/
   counts : List (Nat × Nat) := []
 
+inductive HistoryLevel where
+  | belowHalf | half | nearlyFull | critical | unreported
+  deriving BEq
+
+def HistoryLevel.read (value : Option Nat) : HistoryLevel :=
+  match value with
+  | some 0 => .belowHalf
+  | some 50 => .half
+  | some 80 => .nearlyFull
+  | some 95 => .critical
+  | _ => .unreported
+
+def HistoryLevel.low : HistoryLevel → Bool
+  | .belowHalf | .half => true
+  | _ => false
+
+def HistoryLevel.warning : HistoryLevel → Option String
+  | .nearlyFull => some "80 percent or more"
+  | .critical => some "95 percent or more"
+  | .unreported => some "not reported"
+  | _ => none
+
+private def HistoryLevel.text (level : HistoryLevel) : String :=
+  "history: " ++ match level with
+  | .belowHalf => "less than 50 percent used"
+  | .half => "50 percent or more used"
+  | .nearlyFull => "80 percent or more used"
+  | .critical => "95 percent or more used"
+  | .unreported => "not reported"
+
 structure Row where
   index : Nat
   line : String
@@ -40,6 +70,8 @@ structure Row where
   heard : Nat
   /-- Each peer whose delivery row the last health answer had, and whether that link is failing (`API-19`). -/
   links : List (Nat × Bool) := []
+  /-- None when the health answer itself could not be read. -/
+  history : Option HistoryLevel := none
 
 private def flag (value : StrictJson.Value) (name : String) : Option Bool :=
   match Json.field value name with
@@ -74,6 +106,7 @@ private structure Health where
   tick : Option Nat
   chain : String × String
   links : List (Nat × Bool)
+  history : HistoryLevel
 
 /-- Whether the link to each other member is failing. There is one row for each, in node order, and `ok` is true
     exactly while `failing_since` is null: a link with another row, or none, would pass for one that works. -/
@@ -100,7 +133,7 @@ private def readHealth (vault : Sealed) (index : Nat) (answer : StrictJson.Value
   guard ((Node.Secret.decodeHex attempt.toUTF8 32).isSome)
   return { serving := ← flag answer "serving", locked := ← flag answer "locked_down", tick, links,
            wallet := ← flag answer "vault_wallet_serving",
-           chain := chainSync answer }
+           chain := chainSync answer, history := HistoryLevel.read ((Json.field answer "history_used").bind Json.nat) }
 
 private abbrev Answer := Except String StrictJson.Value
 
@@ -238,7 +271,7 @@ private def guardian (net : Net) (reads : Reads) (stale : Nat) : Row := Id.run d
     | .ok health => pure health
     | .error why =>
       let extra := if why == "unreachable" then "" else s!" ({why})"
-      let read := (if unread && !poisoned then [] else [pendingText]) ++ alerted
+      let read := (if unread && !poisoned then [] else [pendingText]) ++ alerted ++ [HistoryLevel.unreported.text]
       return {
         index, line := s!"{name}: {", ".intercalate (s!"UNREACHABLE{extra}" :: read)}", live := false, locked := false
         healthy := false, pending := ids, down := some s!"unreachable{extra}"
@@ -254,17 +287,17 @@ private def guardian (net : Net) (reads : Reads) (stale : Nat) : Row := Id.run d
   let (level, chain) := health.chain
   let parts := [if health.serving then "serving" else "NOT SERVING",
     if health.locked then "LOCKED DOWN" else "not locked down", beat,
-    if health.wallet then "descriptor wallet serving" else "VAULT SCAN FALLBACK", chain, pendingText] ++ events ++ alerted ++
+    if health.wallet then "descriptor wallet serving" else "VAULT SCAN FALLBACK", chain, health.history.text, pendingText] ++ events ++ alerted ++
     (if failing.isEmpty then [] else [s!"DELIVERY FAILING to members {failing}"])
   let live := health.serving && !unread && !old
   let healthy := live && !health.locked && !unread && events.isEmpty && alerts.isEmpty && failing.isEmpty &&
-    health.wallet && level == "ready"
+    health.wallet && level == "ready" && health.history.low
   let down := if poisoned then some "poisoned" else if !health.serving then some "not serving"
     else if old then some (if age.isSome then "stale heartbeat" else "no heartbeat")
     else if unread then some "pending unread"
     else none
   return ⟨index, s!"{name}: {", ".intercalate parts}", live, health.locked, healthy, ids, down,
-    queue, !unread, some level, reads.heard, health.links⟩
+    queue, !unread, some level, reads.heard, health.links, some health.history⟩
 
 /-- The spending bound `S25.federationSpendBound` proves: with `honest` guardians each
     holding its own window and a spend needing `q` of them, one window releases at most
@@ -330,8 +363,11 @@ def report (vault : Sealed) (key : Option Node.Secret.Key) (bearers : Nat → Op
   let pending := if foreign.isEmpty then [] else
     let holders := (rows.filter (·.pending.any (!record.ids.contains ·))).map (·.index)
     [s!"PENDING NOT SUBMITTED HERE: {held foreign.length} at guardians {holders}; `pending` compares them"]
+  let low := rows.countP fun row => row.live && !row.locked && row.history.any HistoryLevel.low
+  let near := rows.any fun row => row.history.any fun level => level == .nearlyFull || level == .critical
+  let history := if near && low < t then ["The vault needs a successor soon."] else []
   let healthy := rows.all (·.healthy) && foreign.isEmpty
-  return ("\n".intercalate (rows.map (·.line) ++ [quorum] ++ freeze ++ pending ++ boundLines vault ++
+  return ("\n".intercalate (rows.map (·.line) ++ [quorum] ++ freeze ++ history ++ pending ++ boundLines vault ++
     [if healthy then "status: ok" else "status: ATTENTION"]), healthy)
 
 /-- `OPR-53`: what each guardian holds, and each commitment against the other guardians and the record.
