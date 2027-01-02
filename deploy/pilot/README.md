@@ -129,6 +129,11 @@ address with valueless signet coins, wait for a confirmation and repeat the comm
 same state folder. `STATE/desk/signet-core` holds the wallet and the chain between runs,
 including across `down.sh` without `--purge`.
 
+A run ends by returning its coins to that wallet, while the keys still exist: what the escape
+and Hot wallets hold at once, then each vault by two cold keys, once its 2,048 s lock has
+passed. On signet that adds about an hour. The step `coins-returned` names the transactions,
+and each wallet or vault that failed. A failure there does not change the drills' result.
+
 ```sh
 deploy/pilot/up.sh --state-dir "$STATE" --disk 32768
 nix develop --no-update-lock-file --command deploy/pilot/desk.sh --state-dir "$STATE" \
@@ -179,7 +184,7 @@ soak check                          # a checkpoint: guardians, status, alerts, c
 soak check --spend                  # the same, with one Hot spend waited for until mined
 soak check --refresh                # the same, with one Refresh
 soak status                         # age, checkpoints, alerts and what runs
-soak stop                           # the retirement plan, then stop everything the soak started
+soak stop                           # the retirement plan, the coins back, then stop everything the soak started
 ```
 
 `init` takes `--unit-sats` and `--name` (default `survivor`) and needs three units plus fees
@@ -196,7 +201,8 @@ the total since `init` too. `--spend` sends a twentieth of a unit to the Hot add
 through its Hold until it is mined; `--refresh` consolidates the vault's coins once they are old enough.
 With both, the Refresh goes first. Each command appends a JSON line to
 `STATE/soak/log.jsonl` and rewrites `STATE/soak/report.md`. `stop` writes the retirement plan
-for what the vault holds to `STATE/soak/retire.json`, then ends `watch`, the guardians and the
+for what the vault holds to `STATE/soak/retire.json`, returns the vault's coins to the desk wallet
+by two cold keys once their lock has passed (about an hour on signet), then ends `watch`, the guardians and the
 six instances, scans `STATE/soak` for the soak's scalars, PINs and credentials, and marks the soak
 stopped. The scan leaves out what the drills' scan does; if it finds a secret, `stop` records
 `FAILED` and exits 1. A soak that an earlier kit started, or whose `init` failed before the vault was

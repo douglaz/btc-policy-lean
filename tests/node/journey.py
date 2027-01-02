@@ -93,7 +93,8 @@ class Core:
         self.child = None
 
     def __call__(self, method, *params, wallet=""):
-        client = http.client.HTTPConnection(HOST, self.rpc, timeout=60)
+        # A scan of a public network's coin set takes many minutes on a loaded host.
+        client = http.client.HTTPConnection(HOST, self.rpc, timeout=3600 if method == "scantxoutset" else 60)
         try:
             client.request("POST", "/wallet/" + wallet if wallet else "/",
                            json.dumps({"jsonrpc": "2.0", "id": 1, "method": method, "params": params},

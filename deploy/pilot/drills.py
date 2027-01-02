@@ -231,6 +231,7 @@ class Pilot:
         self.record = []
         self.drill = 0
         self.vaults = []
+        self.opened = int(time.time())
 
     def program(self, vm):
         """The guardian program VM `vm` runs."""
@@ -269,8 +270,8 @@ class Pilot:
                f"{result.stderr.decode(errors='replace')[-300:]}")
         return result
 
-    def op(self, *args, stdin=b"", expect=0, cwd=None):
-        result = k.run([self.operator, *args], stdin, cwd or self.desk, expect)
+    def op(self, *args, stdin=b"", expect=0, cwd=None, timeout=120):
+        result = k.run([self.operator, *args], stdin, cwd or self.desk, expect, timeout)
         return (result.stdout if expect in (0, 3) else result.stderr).decode()
 
     def reset(self, vm):
@@ -810,7 +811,7 @@ class Vault:
         self.user_scalar = c.secret(inventory)
         self.recovery = [c.secret(inventory) for _ in range(3)]
         self.escape = c.destination(inventory, self.policy["max_derivation_index"])
-        hot = c.destination(inventory, self.policy["max_derivation_index"])
+        self.hot = hot = c.destination(inventory, self.policy["max_derivation_index"])
         spec = {"network": pilot.network, "user_pubkey": c.public(self.user_scalar).hex(),
                 "recovery_pubkeys": [c.public(key).hex() for key in self.recovery], "recovery_timelock": LOCK,
                 "coordinator_auth_pubkey": c.public(coordinator).hex(), "escape_descriptor": self.escape.descriptor,
@@ -1423,6 +1424,70 @@ def report(record, path):
     Path(path).write_text(text, encoding="utf-8")
 
 
+def sweep(pilot, chain):
+    """Sends what the run's escape and Hot wallets hold to the desk wallet; the txid, or None without a coin."""
+    held = [row for vault in pilot.vaults if hasattr(vault, "hot") for row in (vault.escape, vault.hot)]
+    if not held:
+        return None
+    wallet = f"return-{pilot.desk.name}"
+    chain("createwallet", wallet, False, True)
+    try:
+        done = chain("importdescriptors", [{"desc": c.checksum(f"wpkh({k.private(row)})"), "timestamp": pilot.opened,
+                                            "range": [0, len(row.scalars) - 2]} for row in held], wallet=wallet)
+        insist(all(row["success"] for row in done), "the run's escape and Hot keys were not imported")
+        if not chain("listunspent", 1, wallet=wallet):
+            return None
+        # sendall recipients conf_target estimate_mode fee_rate
+        return chain("sendall", [chain.address], None, "unset", FUND_RATE, wallet=wallet)["txid"]
+    finally:
+        chain("unloadwallet", wallet)
+
+
+def recover(pilot, chain, vault):
+    """Moves every coin of `vault` to the desk wallet by two cold keys; the txid, or None without a coin."""
+    packet, final = vault.folder / "return.psbt", vault.folder / "return.hex"
+    try:
+        # The operator scans the coin set itself.
+        planned = vault.op("recover plan", *chain.desk.flags, "--to", chain.address, "--fee", pilot.recovery_fee, "--out",
+                           packet, timeout=3600)
+    except ValueError as error:
+        if "there is nothing to recover" in str(error):
+            return None
+        raise
+    txid = re.search(r"^recovery ([0-9a-f]{64}) ", planned, re.M)[1]
+    for key in (vault.cold[0], vault.cold[2]):
+        vault.sign(key, packet)
+    vault.op("recover finalize", *chain.desk.flags, "--psbt", packet, "--out", final, "--broadcast", "yes", timeout=3600)
+    return txid
+
+
+def give_back(pilot, chain):
+    """Returns the run's coins to the desk wallet while their keys still exist, so that the next run can use them.
+    A wallet or a vault that fails is named, and the others go on. Returns (detail, all went well)."""
+    sent, kept = [], []
+
+    def attempt(name, action, *args):
+        try:
+            if txid := action(pilot, chain, *args):
+                sent.append(f"{name} {txid}")
+        except (ValueError, OSError, KeyError, TypeError, subprocess.SubprocessError) as error:
+            kept.append(f"{name}: {error}")
+
+    chain.mine()
+    attempt("the escape and Hot wallets", sweep)
+    # The newest coin of a vault is at most as old as the last block: its lock counts from there.
+    chain.advance((LOCK & 0xFFFF) * 512 + 60)
+    for vault in pilot.vaults:
+        if hasattr(vault, "cold"):
+            attempt(f"vault {vault.name}", recover, vault)
+    for txid in [row.rsplit(" ", 1)[1] for row in sent]:
+        chain.unconfirmed.add(txid)
+    if sent:
+        chain.mine()
+    return (f"returned to the desk wallet: {', '.join(sent) or 'nothing'}"
+            + (f"; still held by keys that end with this run: {'; '.join(kept)}" if kept else "")), not kept
+
+
 class Unfunded(ValueError):
     """The desk wallet holds less than the selected drills need."""
 
@@ -1489,15 +1554,21 @@ def run(args):
                        "credentials of the run")
         except (ValueError, OSError, KeyError, IndexError, subprocess.SubprocessError) as error:
             pilot.step("failure", str(error), "FAILED")
-            failure = error
+            failure = f"{error} (after {len(pilot.record) - 1} recorded steps)"
         finally:
             for vault in pilot.vaults:
                 vault.stop()
+        pilot.drill = 0
+        try:
+            detail, whole = give_back(pilot, chain)
+        except (ValueError, OSError, subprocess.SubprocessError) as error:
+            detail, whole = f"the run's coins were not returned: {error}", False
+        pilot.step("coins-returned", detail, "ok" if whole else "attention-reported")
     write_record(pilot, args.record)
     if args.report:
         report(json.loads(args.record.read_text()), args.report)
     if failure is not None:
-        raise ValueError(f"{failure} (after {len(pilot.record) - 1} recorded steps)")
+        raise ValueError(failure)
     log(f"drills: PASS, {len(pilot.record)} steps recorded in {args.record}")
 
 

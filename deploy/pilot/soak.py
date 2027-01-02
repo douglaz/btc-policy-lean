@@ -571,6 +571,13 @@ def stop(args):
             seen = alerts(vault)[0]
         except (ValueError, OSError) as error:
             detail.append(f"watch log unreadable: {error}")
+        try:
+            # After the alerts of the soak: every guardian reports the cold keys' spend.
+            chain.address = chain.address or chain("getnewaddress", wallet="pilot")
+            soak.pilot.vaults.append(vault)
+            detail.append(d.give_back(soak.pilot, chain)[0])
+        except (ValueError, OSError, subprocess.SubprocessError) as error:
+            detail.append(f"the vault's coins were not returned: {error}")
     at = int(time.time())
     try:
         for core in soak.chain.vms:

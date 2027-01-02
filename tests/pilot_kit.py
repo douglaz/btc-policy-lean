@@ -392,6 +392,22 @@ def amounts(folder):
         insist("--unit-sats" in str(error), f"unit refusal: {error}")
 
 
+def coins_go_back_past_a_failure():
+    """One vault whose coins cannot move is named, and the coins of the others still go back."""
+    chain = SimpleNamespace(mine=lambda: None, advance=lambda seconds: None, unconfirmed=set())
+    pilot = SimpleNamespace(vaults=[SimpleNamespace(name=name, cold=()) for name in "ab"] + [SimpleNamespace(name="unsealed")])
+
+    def recover(_pilot, _chain, vault):
+        if vault.name == "a":
+            raise ValueError("no quorum of keys")
+        return "22" * 32
+
+    with patch.object(drills, "sweep", lambda *_: "11" * 32), patch.object(drills, "recover", recover):
+        detail, whole = drills.give_back(pilot, chain)
+    insist(not whole and "vault a: no quorum of keys" in detail and f"vault b {'22' * 32}" in detail
+           and "unsealed" not in detail and chain.unconfirmed == {"11" * 32, "22" * 32}, f"coins returned: {detail}")
+
+
 def sync_stops_on_a_dead_daemon():
     class Dead:
         up = True
@@ -508,6 +524,7 @@ def main():
         signet_desk(folder)
         amounts(folder)
         sync_stops_on_a_dead_daemon()
+        coins_go_back_past_a_failure()
         soak_safety(folder)
         stop_after_partial_soak_init(folder)
         soak_secret_scan(folder)

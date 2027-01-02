@@ -58,8 +58,8 @@ class Kit:
             guardian.kill()
 
 
-def run(args, stdin=b"", cwd=None, expect=0):
-    result = subprocess.run([str(a) for a in args], input=stdin, cwd=cwd, env={}, capture_output=True, timeout=120)
+def run(args, stdin=b"", cwd=None, expect=0, timeout=120):
+    result = subprocess.run([str(a) for a in args], input=stdin, cwd=cwd, env={}, capture_output=True, timeout=timeout)
     c.insist(result.returncode == expect,
              f"{Path(args[0]).name} {args[1]} exited {result.returncode}, not {expect}: {result.stderr.decode()[:300]}")
     return result
@@ -209,16 +209,18 @@ def locked_multisig(expressions):
     return c.checksum(f"wsh(and_v(v:multi(2,{','.join(expressions)}),older(2016)))")
 
 
+def private(destination):
+    """The private side of a test destination's ranged key expression."""
+    number = 0
+    for char in destination.expression.split("]")[1].split("/")[0]:
+        number = number * 58 + c.BASE58.index(char)
+    chain_code = number.to_bytes(82, "big")[13:45]
+    return c.base58check(bytes.fromhex("04358394") + bytes(9) + chain_code + b"\x00" + destination.scalars[0]) + "/*"
+
+
 def escape_keys(core, wallet, *destinations, held=(0, 1), form=multisig):
     """A Core descriptor wallet that holds the private side of a sealed escape descriptor: of its one key, or
     of the `held` keys of several in this `form`."""
-    def private(destination):
-        number = 0
-        for char in destination.expression.split("]")[1].split("/")[0]:
-            number = number * 58 + c.BASE58.index(char)
-        chain_code = number.to_bytes(82, "big")[13:45]
-        return c.base58check(bytes.fromhex("04358394") + bytes(9) + chain_code + b"\x00" + destination.scalars[0]) + "/*"
-
     keys = [private(row) if place in held else row.expression for place, row in enumerate(destinations)]
     descriptor = form(keys) if destinations[1:] else c.checksum(f"wpkh({keys[0]})")
     core("createwallet", wallet, False, True)
